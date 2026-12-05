@@ -1,7 +1,7 @@
 # POST /api/generate：接收律师确认后的字段 JSON，确定性渲染起诉状全文
 #
 # v2 第 4 步：不再调用 LLM 自由生成，改为 complaint_renderer 模板填槽（非 LLM）。
-# 标注（缺失/冲突/OCR）由代码按字段状态贴，稳定可控；prompt-b-generate.md 降为 v1 遗留。
+# 标注（缺失/冲突/OCR）由代码按字段状态贴，稳定可控。
 # 填空值包在 ⟦…⟧ 里返回，前端预览与 Word 导出据此标黄（律师确认单第 19 题）。
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
