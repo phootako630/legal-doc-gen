@@ -1,3 +1,4 @@
+// 上传页文件合并：重复文件去重、超出单文件 / 合计大小上限时给中文提示
 import { describe, expect, it } from 'vitest';
 import { mergeSelectedFiles } from './upload-limits';
 
