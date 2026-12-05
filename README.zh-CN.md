@@ -186,10 +186,9 @@ sequenceDiagram
 
 ```
 legal-doc-gen/
-├── AGENTS.md                        # AI 编码助手项目指令（总纲与索引）
+├── AGENTS.md                        # AI 编码助手项目指令：只写测试查不出的判断
 ├── CLAUDE.md                        # 供 Claude Code 导入 AGENTS.md
-├── CODING_STANDARDS.md              # 编码规范（写、改或评审代码前读）
-├── docs/agents/                     # 按需阅读的分支文档（律师规则、agent 流程、API、eval 等）
+├── tools/                           # 运维脚本：run-app（启动 + Playwright 走查）、case-review（案卷核对）、lawyer-questionnaire（律师确认单 Word）
 ├── README.md / README.zh-CN.md      # 本文件（英 / 中）
 ├── prompts/                         # LLM Prompt 与起诉状模板
 │   ├── prompt-a-extract.md          # 字段抽取（结构化）

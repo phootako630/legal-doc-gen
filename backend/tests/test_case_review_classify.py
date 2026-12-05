@@ -3,12 +3,12 @@ import importlib.util
 import json
 from pathlib import Path
 
-_SKILL = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "case-review"
-_EX = _SKILL / "examples" / "fictional"
+_TOOL = Path(__file__).resolve().parents[2] / "tools" / "case-review"
+_EX = _TOOL / "examples" / "fictional"
 
 
 def _module():
-    spec = importlib.util.spec_from_file_location("classify", _SKILL / "scripts" / "classify.py")
+    spec = importlib.util.spec_from_file_location("classify", _TOOL / "classify.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -51,7 +51,7 @@ def test_missing_model_answer_defaults_to_unknown(tmp_path):
 
 
 def _skill_layout(tmp_path, summary: str | None = None):
-    """按 SKILL.md 的真实布局：inspect.py 的 out/text 里同时有律师诉状和材料文本，旁边是 summary.md。"""
+    """按 case-review 流程的真实布局：inspect.py 的 out/text 里同时有律师诉状和材料文本，旁边是 summary.md。"""
     out = tmp_path / "out"
     text = out / "text"
     text.mkdir(parents=True)

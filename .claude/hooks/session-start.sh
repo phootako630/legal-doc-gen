@@ -1,7 +1,7 @@
 #!/bin/bash
 # 云端会话（Claude Code on the web）启动时安装依赖，让后端 ruff / pytest、前端 lint / build 开箱可跑。
 # 只装测试与 lint 需要的东西（与 .github/workflows/ci.yml 一致）；LibreOffice、unrar 等
-# 只有个别 skill 用到的工具，由对应 skill 按需安装，不拖慢每次会话启动。
+# 只有 tools/ 下个别脚本用到的工具，由脚本按需安装，不拖慢每次会话启动。
 #
 # 云端镜像里 `pip` 可能属于另一个 Python（曾出现 pip→3.13、python→3.11，依赖装进 3.13，
 # python -m pytest 找不到包）；镜像还预装了别的版本的 ruff / pytest，在 PATH 里排在前面。

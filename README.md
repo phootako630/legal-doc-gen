@@ -241,10 +241,9 @@ sequenceDiagram
 
 ```
 legal-doc-gen/
-├── AGENTS.md                        # Instructions for AI coding assistants (index; details in docs/agents/)
+├── AGENTS.md                        # Instructions for AI coding assistants: only judgment calls the checks can't catch
 ├── CLAUDE.md                        # Imports AGENTS.md for Claude Code
-├── CODING_STANDARDS.md              # Coding standards (read before writing or reviewing code)
-├── docs/agents/                     # Agent reference read on demand (lawyer rules, pipeline, API, eval…)
+├── tools/                           # Operator scripts: run-app (start + Playwright walkthrough), case-review, lawyer-questionnaire
 ├── README.md / README.zh-CN.md      # This file (English / Chinese)
 ├── prompts/                         # LLM prompts and the complaint template
 │   ├── prompt-a-extract.md          # Field extraction (structured)

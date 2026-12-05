@@ -1,9 +1,8 @@
-# 仓库规则测试：把编码规范与 AGENTS.md 里能机器检查的约定写成测试（原先只是文字，代码已悄悄违背过）
+# 仓库规则测试：编码约定与 AGENTS.md 里能机器检查的部分写成测试（原先只是文字，代码已悄悄违背过）
 # 只做静态检查（AST / 文件扫描），不导入业务模块、不联网。失败信息说明规则与理由，改代码而不是改白名单。
 from __future__ import annotations
 
 import ast
-import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -311,10 +310,7 @@ def test_every_template_placeholder_is_reviewable_or_wording():
 # ── 文档里的引用不能失效 ───────────────────────────────────────────────────────
 
 # 留下的说明文字只要还引用路径 / 模块，就必须指向真实存在的东西：文档与代码不一致时以代码为准，这里尽早报出
-_DOC_FILES = [REPO / "AGENTS.md", REPO / "CLAUDE.md", REPO / "CODING_STANDARDS.md"]
-_DOC_FILES += sorted((REPO / "docs").rglob("*.md")) if (REPO / "docs").exists() else []
-for _skill in ("case-review", "lawyer-questionnaire", "run-app"):
-    _DOC_FILES += sorted((REPO / ".claude" / "skills" / _skill).rglob("*.md"))
+_DOC_FILES = [REPO / "AGENTS.md", REPO / "CLAUDE.md", *sorted((REPO / "docs").rglob("*.md"))]
 _DOC_FILES = [p for p in _DOC_FILES if p.exists()]
 
 _PATH_BASES = [REPO, BACKEND, APP, REPO / "frontend", FRONTEND_SRC]
@@ -382,12 +378,28 @@ def test_doc_references_resolve(doc: Path):
     assert not broken, f"{doc.relative_to(REPO)} 引用了不存在的路径 / 符号：{sorted(set(broken))}"
 
 
-def test_skills_lock_matches_installed_skills():
-    """skills-lock.json 记录的外部 skill 与 .claude/skills 一一对应（删 skill 时一并删锁定项）。"""
-    lock = REPO / "skills-lock.json"
-    skills_dir = REPO / ".claude" / "skills"
-    if not lock.exists():
-        return
-    locked = set(json.loads(lock.read_text(encoding="utf-8"))["skills"])
-    installed = {p.name for p in skills_dir.iterdir() if p.is_dir()} if skills_dir.exists() else set()
-    assert locked <= installed, f"锁定了但未安装：{sorted(locked - installed)}"
+# 代码注释、配置里指向说明文档的引用（「见 docs/…md」「CODING_STANDARDS.md「…」」）：文档删了或改名，引用就成了死链
+_CODE_DOC_REF_RE = re.compile(r"(?<![\w/{$-])((?:docs|deploy|backend|frontend|prompts|tools)/[\w./-]+\.md|[A-Z][A-Z_]+\.md)\b")
+_CODE_GLOBS = ("*.py", "*.ts", "*.tsx", "*.js", "*.cjs", "*.sh", "*.yml", "*.yaml")
+_CODE_ROOTS = [APP, BACKEND / "scripts", BACKEND / "tests", FRONTEND_SRC, REPO / "tools", REPO / "deploy",
+               REPO / ".github", REPO / ".claude", REPO / "docker-compose.yml"]
+
+
+def _code_files() -> Iterator[Path]:
+    for root in _CODE_ROOTS:
+        if root.is_file():
+            yield root
+            continue
+        for pattern in _CODE_GLOBS:
+            for p in sorted(root.rglob(pattern)):
+                if not {"node_modules", "__pycache__"} & set(p.parts) and p.name != Path(__file__).name:
+                    yield p
+
+
+def test_code_comments_reference_existing_docs():
+    broken = []
+    for path in _code_files():
+        for ref in _CODE_DOC_REF_RE.findall(path.read_text(encoding="utf-8", errors="ignore")):
+            if not (REPO / ref).exists():
+                broken.append(f"{path.relative_to(REPO).as_posix()} → {ref}")
+    assert not broken, f"代码 / 配置引用了不存在的说明文档：{sorted(set(broken))}"
