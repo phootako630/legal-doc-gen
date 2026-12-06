@@ -1,0 +1,21 @@
+# ruff 配置：默认规则（E4 / E7 / E9 / F）之外，把编码规范里能机器检查的几条交给 lint
+# T20：线上代码用 logging，不用 print（脚本是命令行工具，可以 print）
+# TID251：禁用的导入——LLM 一律经 app.services.llm_client；不引入 LangChain 本体（只用 LangGraph）
+
+[lint]
+extend-select = ["T20", "TID251"]
+
+[lint.per-file-ignores]
+"scripts/**" = ["T20"]
+"eval_fixtures/**" = ["T20"]
+"tests/**" = ["T20", "TID251"]
+# 只有 LLM 客户端本身、按异常类型归类出错原因、eval 裁判（与抽取用不同模型）直接用 openai SDK
+"app/services/llm_client.py" = ["TID251"]
+"app/services/error_category.py" = ["TID251"]
+"scripts/case_eval/judge.py" = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"openai".msg = "LLM 一律经 app.services.llm_client.chat（超时、重试、备用模型都在那里）"
+"langchain".msg = "agent 只用 LangGraph 的图 + checkpoint + interrupt，不引入 LangChain 本体"
+"langchain_core".msg = "agent 只用 LangGraph 的图 + checkpoint + interrupt，不引入 LangChain 本体"
+"langchain_community".msg = "agent 只用 LangGraph 的图 + checkpoint + interrupt，不引入 LangChain 本体"

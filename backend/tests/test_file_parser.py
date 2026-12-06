@@ -39,3 +39,21 @@ def test_identify_type(filename, expected):
 )
 def test_identify_type_by_content(filename, text, expected):
     assert _identify_type(filename, text) == expected
+
+
+# 上传页把解析异常原文给律师看：损坏 / 扩展名不符的文件要给中文说明，不能透出解析库的英文报错
+@pytest.mark.parametrize("filename", ["合同.pdf", "合同.docx", "合同.doc"])
+def test_corrupt_file_error_is_chinese(filename):
+    import asyncio
+    import io
+    import re
+
+    from fastapi import UploadFile
+
+    from app.services.error_category import UnsupportedFileError
+    from app.services.file_parser import parse_file
+
+    with pytest.raises(UnsupportedFileError) as exc:
+        asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(b"not a real file"))))
+    assert re.search(r"[一-鿿]", str(exc.value))
+    assert "无法读取" in str(exc.value)

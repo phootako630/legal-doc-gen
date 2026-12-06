@@ -21,4 +21,11 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
     },
   },
+  {
+    // 项目规范：组件只管展示与交互，单文件不超过 200 行（业务逻辑放 src/lib/）
+    files: ['src/components/**/*.tsx'],
+    rules: {
+      'max-lines': ['error', { max: 200, skipBlankLines: true, skipComments: true }],
+    },
+  },
 );

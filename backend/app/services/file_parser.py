@@ -15,6 +15,8 @@ from app.services.error_category import UnsupportedFileError
 
 logger = logging.getLogger(__name__)
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
 # PDF / Word 解析是同步的 CPU 活（上百页的合同要几秒）：放进专用线程，不卡住事件循环，
 # 一位律师上传大文件时其他律师的页面照常响应；2 核服务器给 2 个线程
 _PARSE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="parse")
@@ -45,7 +47,7 @@ _TYPE_KEYWORDS: dict[str, str] = {
     # 条款在另一份战略 / 框架合同里。单独成一类：不当主合同取当事人、签约日期、台数，只在主合同引用时去里面找条款
     "合同": "合同",
     "验收": "验收报告",
-    # 实务中验收材料多为《电梯监督检验报告》，与验收报告归为同一类（见 docs/agents/agent-pipeline.md「真实材料形态」）
+    # 实务中验收材料多为《电梯监督检验报告》，与验收报告归为同一类
     "检验": "验收报告",
 }
 
@@ -99,15 +101,23 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
     content = await upload_file.read()
     identified_type = _identify_type(filename)
 
-    if filename.lower().endswith(".pdf"):
-        result = await _parse_pdf(filename, content, identified_type)
-    elif filename.lower().endswith((".docx", ".doc")):
-        loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            _PARSE_POOL, _parse_docx, filename, content, identified_type
-        )
-    else:
-        raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 .pdf / .docx")
+    try:
+        if filename.lower().endswith(".pdf"):
+            result = await _parse_pdf(filename, content, identified_type)
+        elif filename.lower().endswith((".docx", ".doc")):
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                _PARSE_POOL, _parse_docx, filename, content, identified_type
+            )
+        else:
+            raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 .pdf / .docx")
+    except Exception as exc:
+        # 上传页把异常原文给律师看：解析库的英文报错（「File is not a zip file」）换成中文说明
+        if isinstance(exc, UnsupportedFileError) or _CJK_RE.search(str(exc)):
+            raise
+        raise UnsupportedFileError(
+            f"文件《{filename}》无法读取：文件可能已损坏，或内容与扩展名不符（{type(exc).__name__}）"
+        ) from exc
     # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None
     result["source_id"] = case_snapshot.put_material(content)
     return result

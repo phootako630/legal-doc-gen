@@ -755,7 +755,7 @@ def _fully_read(f: dict) -> bool:
 def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, toc_read: bool = False) -> None:
     """
     OCR 页数上限用完、目标条款仍缺失：出处写明原因（审核页可见，起诉状【待补充】后也带上），
-    不让律师误以为合同没有约定（#71；CODING_STANDARDS.md「LLM、OCR 与解析出错」）。
+    不让律师误以为合同没有约定（#71；成本超限必须让律师看见，不静默降级）。
     例外：每份主合同都按目录读完了条款部分（toc_read）、违约条款原文和利率都没读到时，违约条款出处写明这一点、
     不带页数上限提示，派生规则按合同未约定写逾期付款利息 + LPR 并标待核实（用户选定，2026-11-16）。
     """
@@ -1397,8 +1397,11 @@ async def retention_node(state: GraphState) -> dict:
         }
     )
     answer = (decisions or {}).get("payable_ratio")
-    if answer in (None, ""):
-        return {}
     fields = copy.deepcopy(fields)
-    fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
+    if answer in (None, ""):
+        # 律师留空（断点页写明「留空表示该字段缺失」）：记为律师已答、值为空，起诉状写【待补充】；
+        # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围
+        fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    else:
+        fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
     return {"extracted_fields": fields}

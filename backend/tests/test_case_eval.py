@@ -248,7 +248,7 @@ def test_only_allowlisted_rule_sentences_can_be_judged():
 
 
 def test_verbatim_field_never_judged():
-    # 证据原文类字段配成 judge：退回逐字比对并警告，不交给裁判（CLAUDE.md「证据原文保留」）
+    # 证据原文类字段配成 judge：退回逐字比对并警告，不交给裁判（证据原文保留，不交给裁判改写）
     parsed = parse_spec({"value": "虚构置业有限公司", "match": "judge"}, "defendant_name")
     assert parsed["match"] == "text" and "逐字" in parsed["warning"]
     wrong = score_field("defendant_name", {"value": "虚构置业有限公司", "match": "judge"},
