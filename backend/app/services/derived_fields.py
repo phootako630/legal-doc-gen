@@ -711,10 +711,28 @@ def _breach_is_penalty(fields: dict) -> bool:
     """
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return False
-    text = (_str_value(fields, "breach_clause_text") or "") + (
-        _str_value(fields, "breach_interest_rate_text") or ""
-    )
-    return "违约金" in text
+    rate = _str_value(fields, "breach_interest_rate_text") or ""
+    clause = _str_value(fields, "breach_clause_text") or ""
+    # 按合同对计付标准本身的叫法（确认单（八）第 4 题）：同一条里「按每日万分之三支付逾期付款利息；逾期超过
+    # 90 日另付合同总价 10% 的违约金」，按日计的那部分合同叫「利息」，写逾期付款利息（#183 评审）。
+    # 先看利率字段本身，再看条款里带按日 / 按期费率的分句，最后才看整条
+    for text in [rate] + _rate_sentences(clause):
+        if "违约金" in text:
+            return True
+        if "利息" in text:
+            return False
+    return "违约金" in clause + rate
+
+
+_DAILY_RATE_HINT_RE = re.compile(r"每日|每天|按日|日万分之|日千分之|每逾期一日|每延迟一日")
+
+
+def _rate_sentences(clause: str) -> list[str]:
+    """条款里写计付费率的分句，按日计的排在前面（违约金 / 利息叫法以这几句为准）。"""
+    parts = [p for p in re.split(r"[；;。]", clause) if p.strip()]
+    daily = [p for p in parts if _DAILY_RATE_HINT_RE.search(p)]
+    other = [p for p in parts if p not in daily and RATE_MARK_RE.search(p)]
+    return daily + other
 
 
 _LOAN_RATE_SRC = "合同约定按同期贷款利率计付，按律师规则（确认单（七）第 1 题）写逾期付款利息、按一年期 LPR 计算"
@@ -830,12 +848,15 @@ def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
     违约条款写了具体计付标准、系统却没识别出费率：先按一年期 LPR 写，标待核实，出处带条款原文所在
     文件页码，提醒律师按原文核对（确认单（九）第 4 题选 C：「优先按照 LPR 输出，提示办案律师核实」）。
     """
-    cite = _cite(fields, "breach_clause_text")["prefix"] if _str_value(fields, "breach_clause_text") else ""
-    return {
+    result = {
         "value": LPR_INTEREST_BASIS,
-        "src": f"{cite}{reason}，按律师规则（确认单（九）第 4 题）先按一年期 LPR 写，待核实：请按条款原文核对计付标准",
+        "src": f"{reason}，按律师规则（确认单（九）第 4 题）先按一年期 LPR 写，待核实：请按条款原文核对计付标准",
         "channel": "text",
+        # 合同确有约定标准：条款里的上限仍照合同写进诉请（确认单（八）第 3 题，#183 评审），见 penalty_cap_field
+        "unrecognized_standard": True,
     }
+    # 出处带条款所在文件与页码：src 里没写页码时用节点上的 page（#183 评审）
+    return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
 
 
 def interest_basis_field(fields: dict) -> dict:
@@ -886,17 +907,20 @@ def interest_basis_field(fields: dict) -> dict:
     clause = _str_value(fields, "breach_clause_text") or ""
     if clause:
         # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款
-        cite = _cite(fields, "breach_clause_text")["prefix"]
         if _CLAUSE_STANDARD_RE.search(clause):
             # 原文写了具体计付标准（「十分之一」「万分之三」「5%」「每日100元」），只是没抽成利率：
             # 先按 LPR 写、标待核实（确认单（九）第 4 题）
             return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率")
         # 原文没写具体标准（「应支付逾期付款利息」「利率由双方另行协商」）：按常规话术写 LPR（#130），标待核实
-        return {
-            "value": LPR_INTEREST_BASIS,
-            "src": f"{cite}常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）",
-            "channel": "text",
-        }
+        return _with_cite(
+            {
+                "value": LPR_INTEREST_BASIS,
+                "src": "常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）",
+                "channel": "text",
+            },
+            fields,
+            "breach_clause_text",
+        )
     return {
         "value": LPR_INTEREST_BASIS,
         "src": f"常规话术（合同未约定甲方逾期付款利率）{_breach_toc_note(fields)}",
@@ -934,11 +958,14 @@ def penalty_cap_field(fields: dict) -> dict:
     none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
     basis_value = str(basis.get("value") or "")
+    # 合同写了计付标准、只是费率没识别出、先按 LPR 写的（确认单（九）第 4 题）：合同约定的上限仍照写，
+    # 不当成「未约定上限」静默丢掉（确认单（八）第 3 题，#183 评审）
+    fallback = bool(basis.get("unrecognized_standard"))
     if (
         is_lump_sum_penalty(fields)
         or is_daily_amount_penalty(fields)
         or not basis_value
-        or basis_value == LPR_INTEREST_BASIS
+        or (basis_value == LPR_INTEREST_BASIS and not fallback)
         or "最高" in basis_value
     ):
         return none
@@ -949,11 +976,10 @@ def penalty_cap_field(fields: dict) -> dict:
             # 数字后紧跟逗号又不像千分位（「1,5」）：分不清上限写到哪，宁缺勿造
             return {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
         if m:
-            return {
-                "value": f"，{_cut_unbalanced_close(m.group(0))}",
-                "src": "按合同违约条款约定的上限，待核实",
-                "channel": "text",
-            }
+            src = "按合同违约条款约定的上限，待核实"
+            if fallback:
+                src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
+            return {"value": f"，{_cut_unbalanced_close(m.group(0))}", "src": src, "channel": "text"}
     return none
 
 
@@ -1849,17 +1875,59 @@ def _option_spans(dispute: str) -> tuple[int, tuple[int, int], int] | None:
     if not m:
         return None
     pick = int(_CN_DIGIT.get(m.group(1) or m.group(2), m.group(1) or m.group(2)))
-    starts: list[int] = []  # 选项「(1)」「(2)」…的位置，须从 1 起连续编号
-    for it in _OPTION_ITEM_RE.finditer(dispute, m.end()):
+    items = _option_items(dispute, m.end())
+    if items is None or pick > len(items[0]):
+        return None
+    starts, ends, last_end = items
+    return starts[0], (starts[pick - 1], ends[pick - 1]), last_end
+
+
+def _option_items(dispute: str, after: int) -> tuple[list[int], list[int], int] | None:
+    """选项「(1)」「(2)」…的起止位置（须从 1 起连续编号、至少两项）与最后一项的止点；不成立返回 None。"""
+    starts: list[int] = []
+    for it in _OPTION_ITEM_RE.finditer(dispute, after):
         if int(_CN_DIGIT.get(it.group(1), it.group(1))) != len(starts) + 1:
             break
         starts.append(it.start())
-    if len(starts) < 2 or pick > len(starts):
+    if len(starts) < 2:
         return None
     last_end = dispute.find("。", starts[-1])
     last_end = len(dispute) if last_end < 0 else last_end
-    ends = starts[1:] + [last_end]
-    return starts[0], (starts[pick - 1], ends[pick - 1]), last_end
+    return starts, starts[1:] + [last_end], last_end
+
+
+# 列了几种解决方式、却没写选哪一种（「按以下方式____解决：(1)向……法院提起诉讼；(2)向……仲裁委员会提请仲裁」）
+_OPTION_LEAD_RE = re.compile(r"(?:按|按照|采用|选择|选用)(?:以下|下列|如下)[_＿]*种?(?:方式|项)")
+DEFAULT_LITIGATION_NOTE = (
+    "合同争议条款列了诉讼和仲裁两种方式、但没写选哪一种，按律师规则（确认单（八）第 1 题）先按诉讼，"
+    "请办案律师查看原件核对"
+)
+
+
+def _default_litigation_span(dispute: str) -> tuple[int, tuple[int, int], int] | None:
+    """
+    列了诉讼、仲裁几种方式但没选的：选诉讼那一项（确认单（八）第 1 题：「可以先按诉讼，需提示办案律师后续自行核对」）。
+    诉讼项须只有一项、且另有仲裁项；判不清（多项诉讼、没有仲裁项）返回 None，照原条款处理。
+    """
+    m = _OPTION_LEAD_RE.search(dispute)
+    if not m:
+        return None
+    items = _option_items(dispute, m.end())
+    if items is None:
+        return None
+    starts, ends, last_end = items
+    options = [dispute[a:b] for a, b in zip(starts, ends)]
+    litigation = [i for i, o in enumerate(options) if ("诉讼" in o or "法院" in o) and "仲裁" not in o]
+    if len(litigation) != 1 or not any("仲裁" in o for o in options):
+        return None
+    i = litigation[0]
+    return starts[0], (starts[i], ends[i]), last_end
+
+
+def litigation_by_default(fields: dict) -> bool:
+    """争议条款列了诉讼和仲裁、没写选哪一种，系统按诉讼处理（需提示律师核对）。"""
+    raw = re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
+    return not _OPTION_PICK_RE.search(raw) and _default_litigation_span(raw) is not None
 
 
 def selected_dispute_option(dispute: str) -> str:
@@ -1881,7 +1949,9 @@ def _dispute_selection(fields: dict) -> tuple[str, bool]:
     都不能把选中的诉讼改成仲裁；抽取出来的仲裁机构也可能来自没选的那一项，不能直接采用（#167 评审）。
     """
     raw = re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
-    spans = _option_spans(raw)
+    # 写明了选哪项按选中项；列了诉讼、仲裁却没选的，判管辖时按诉讼那项（确认单（八）第 1 题）——
+    # 只用于判断，起诉状引用的条款原文仍照抄全文（selected_dispute_option 不替律师删选项）
+    spans = _option_spans(raw) or _default_litigation_span(raw)
     if not spans:
         return raw, False
     a, b = spans[1]
@@ -1892,7 +1962,15 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     """
     按争议条款判定管辖方式，返回 (方式, 法院辖区或法院名, 说明)。
     方式：arbitration / strategic / named / plaintiff / defendant / sign_place / site / delivery / general / unread。
+    争议条款列了诉讼、仲裁两种方式却没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）。
     """
+    mode, court, note = _jurisdiction_core(fields)
+    if mode != "arbitration" and litigation_by_default(fields):
+        note = f"{note}（{DEFAULT_LITIGATION_NOTE}）"
+    return mode, court, note
+
+
+def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     dispute, picked = _dispute_selection(fields)
     # 主合同把争议解决交给战略 / 框架合同，又没读到战略合同的争议条款（没上传或没识别出）：
     # 管辖、文书类型都定不了，不按「未约定」去套被告住所地法院（#126）；先于「仲裁」判断：
@@ -2077,6 +2155,9 @@ def document_kind_field(fields: dict) -> dict:
         if mode == "general":
             return {"value": "民事起诉状", "src": "合同全文读完未见争议解决条款，按未约定，民事起诉状，待核实"}
         return {"value": "民事起诉状", "src": "争议条款未识别，暂按民事起诉状，待核实"}
+    if litigation_by_default(fields):
+        # 列了诉讼、仲裁却没选：按诉讼，提示律师核对（确认单（八）第 1 题）
+        return {"value": "民事起诉状", "src": f"{DEFAULT_LITIGATION_NOTE}，待核实"}
     return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
 
 

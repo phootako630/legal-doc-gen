@@ -247,6 +247,12 @@ def score_field(
         verdict, note = PENDING, f"{note}；{JUDGE_UNCALIBRATED}" if note else JUDGE_UNCALIBRATED
     elif match == "absent":
         verdict = CORRECT if _blank(actual) else WRONG
+    elif match == "contains" and not _blank(expected) and isinstance(actual, str) and actual.strip() and _equal(
+        match, expected, actual
+    ):
+        # 「包含」只断言关键句在：系统句别处留着【待补充】（如法院待律师填写）不影响这一项，法院留空由
+        # court_district / addressee 两项另行检查（#183 评审：虚构未约定管辖案R 仍要能检查「第二十四条」）
+        verdict = CORRECT
     elif _blank(actual):
         verdict = MISSING
     else:

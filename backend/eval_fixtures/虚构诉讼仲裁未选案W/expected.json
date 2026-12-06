@@ -1,0 +1,19 @@
+{
+  "title": "虚构诉讼仲裁未选案 W（争议条款列了诉讼、仲裁两种方式但没选 → 先按诉讼，工程所在地法院，提示律师核对）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "成都虚构置业有限公司",
+    "contract_sign_date": "2024年7月8日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2025年1月14日",
+    "document_kind": {
+      "value": "民事起诉状",
+      "note": "确认单（八）第 1 题选 A：既有诉讼又有仲裁、合同未选择时，先按诉讼，提示办案律师核对"
+    },
+    "court_district": "成都市武侯区",
+    "addressee": "成都市武侯区人民法院"
+  }
+}

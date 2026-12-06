@@ -1351,6 +1351,54 @@ def case_unrecognized_rate() -> None:
         })
 
 
+def case_unpicked_litigation_or_arbitration() -> None:
+    """争议条款列了诉讼和仲裁两种方式、却没写选哪一种（确认单（八）第 1 题）：先按诉讼（工程所在地法院），
+    文书类型与管辖的出处提示律师核对原件；起诉状引用的条款原文照抄全文。"""
+    case = "虚构诉讼仲裁未选案W"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000022成都虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000122", "title": "AH9000022成都虚构置业有限公司虚构府项目",
+        "contract_no": "AH9000022", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "成都虚构置业有限公司", "contact": "虚构辰", "contact_phone": "13800000022",
+        "buyer_address": "成都市锦江区虚构路22号", "site": "成都市武侯区虚构路22号虚构府",
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-07-08", "qty": "2", "qty_actual": "2",
+        "total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00",
+        "gov_accept": "2025-01-14", "last_pay_date": "2025-02-10", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "成都虚构府项目电梯采购合同.pdf"), [
+        """电梯采购合同
+
+合同编号：AH9000022
+甲方：成都虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 标的
+乙方向甲方供应电梯2台，工程地点：成都市武侯区虚构路22号虚构府。合同总价为人民币260,000元。
+
+第五条 付款方式
+5.1 电梯到货后15日内，甲方支付合同总价的90%。
+5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+
+第十六条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+
+第十七条 争议解决
+凡与合同履行有关而引起的一切争议，双方应首先通过友好协商解决，如经协商后仍不能达成协议时，任何一方可以按以下方式____解决（具体项目签约时由甲方选择）：(1)向工程所在地法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁。
+
+（以下无正文）
+甲方（盖章）：成都虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年7月8日""",
+    ])
+    for i, code in enumerate(["31105101202500000221", "31105101202500000222"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2025-95{i:02d}", "user": "成都虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2025年1月7日", "approve_date": "2025年1月14日",
+            "site": "成都市武侯区虚构路22号虚构府", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1373,4 +1421,5 @@ if __name__ == "__main__":
     case_concatenated_item_no()
     case_strategic_original_and_supplement()
     case_unrecognized_rate()
+    case_unpicked_litigation_or_arbitration()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
