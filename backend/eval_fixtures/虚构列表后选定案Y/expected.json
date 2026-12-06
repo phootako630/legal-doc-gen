@@ -1,0 +1,19 @@
+{
+  "title": "虚构列表后选定案 Y（争议条款选择写在选项列表之后、选项用「1、2、」编号 → 按选中的诉讼项，不套「先按诉讼」提示）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "南通虚构置业有限公司",
+    "contract_sign_date": "2024年3月12日",
+    "total_amount": 240000,
+    "paid_amount": 216000,
+    "unpaid_amount": 24000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月10日",
+    "document_kind": {
+      "value": "民事起诉状",
+      "note": "合同写明「双方选定第1项」（向工程所在地人民法院提起诉讼）：按选中项判断；不是确认单（八）第 1 题的「未选择」"
+    },
+    "court_district": "南通市崇川区",
+    "addressee": "南通市崇川区人民法院"
+  }
+}

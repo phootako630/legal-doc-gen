@@ -253,12 +253,11 @@ def score_field(
         verdict, note = PENDING, f"{note}；{JUDGE_UNCALIBRATED}" if note else JUDGE_UNCALIBRATED
     elif match == "absent":
         verdict = CORRECT if _blank(actual) else WRONG
-    elif _blank(actual) and not (parsed["allow_placeholder"] and isinstance(actual, str) and actual.strip()):
+    elif _blank(actual):
         # 含【待补充】算缺失；字段声明了 allow_placeholder 的（只用于 contains），句子别处留着【待补充】
         # （如法院待律师填写）不影响，只看关键句在不在——法院留空由 court_district / addressee 另查（#183 评审）
-        verdict = MISSING
-    elif _blank(actual):
-        verdict = CORRECT if _equal(match, expected, actual) else MISSING
+        placeholder_ok = parsed["allow_placeholder"] and isinstance(actual, str) and actual.strip()
+        verdict = CORRECT if placeholder_ok and _equal(match, expected, actual) else MISSING
     else:
         verdict = CORRECT if _equal(match, expected, actual) else WRONG
     result = FieldResult(key, verdict, expected, actual, match, src, note, warning=parsed["warning"],

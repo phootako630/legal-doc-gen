@@ -119,3 +119,101 @@ def test_explicitly_unpicked_forms_default_to_litigation(lead):
 def test_interest_term_follows_the_rate_sub_clause(clause, term):
     rate = {"value": "每日万分之三" if "万分之三" in clause else "每日万分之五", "src": "《虚构合同.pdf》第10条"}
     assert _breach(clause, breach_interest_rate_text=rate)["interest_term"]["value"] == term
+
+
+# ── 第三轮评审：选项编号写法、选择痕迹只在选项附近找、没有选择痕迹的不说「写了选择」──
+_LIT, _ARB = "向工程所在地法院提起诉讼", "向工程所在地仲裁委员会提请仲裁"
+
+
+@pytest.mark.parametrize(
+    "items",
+    [f"①{_LIT}；②{_ARB}。", f"1、{_LIT}；2、{_ARB}。", f"1.{_LIT}；2.{_ARB}。", f"一、{_LIT}；二、{_ARB}。"],
+)
+def test_unpicked_with_other_item_numbering_defaults_to_litigation(items):
+    f = _dispute(f"任何一方可以按以下方式____解决：{items}")
+    assert f["document_kind"]["value"] == "民事起诉状"
+    assert "确认单（八）第 1 题" in f["document_kind"]["src"]
+
+
+def test_picked_litigation_with_dun_numbering():
+    f = _dispute(f"任何一方可以按以下方式1解决：1、{_LIT}；2、向上海仲裁委员会提请仲裁。")
+    assert f["document_kind"]["value"] == "民事起诉状"
+    assert "确认单（八）第 1 题" not in f["document_kind"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"双方同意按以下方式：(1){_LIT}；(2){_ARB}。",  # 没写选择，也没有空格
+        f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。仲裁费用按本合同约定第8条承担。",  # 无关的「约定第」
+    ],
+)
+def test_no_pick_trace_is_unpicked_not_unlocated(clause):
+    f = _dispute(clause)
+    assert f["document_kind"]["value"] == "民事起诉状"
+    assert "确认单（八）第 1 题" in f["document_kind"]["src"]
+    assert "未能定位" not in f["document_kind"]["src"]
+
+
+def test_crossed_box_is_not_located_but_reminded():
+    # ☒ 有的合同表示选中、有的表示划掉：不据此定位，按原规则判断并提示核对
+    f = _dispute(f"任何一方可以按以下方式解决：(1)☒{_LIT}；(2)□{_ARB}。")
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert "未能定位" in f["document_kind"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "协商不成的，任何一方可向工程所在地法院起诉，也可向工程所在地仲裁委员会申请仲裁。",  # 不分项列出
+        f"任何一方可以按以下方式____解决：(1)向甲方所在地法院起诉；(2)向乙方所在地法院起诉；(3){_ARB}。",  # 两项诉讼
+        f"任何一方可以按以下方式Ⅱ解决：(1){_LIT}；(2){_ARB}。",  # 认不出的编号
+    ],
+)
+def test_undetermined_litigation_and_arbitration_reminded(clause):
+    # 八-1 字面范围内、系统判不清是否已选 / 选哪项：按原规则（仲裁），如实提示核对
+    f = _dispute(clause)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    src = f["document_kind"]["src"]
+    assert "无法判断" in src and "待核实" in src and "未能定位" not in src
+
+
+def test_arbitration_body_not_cut_with_also_prefix():
+    f = _dispute("协商不成的，任何一方可向工程所在地法院起诉，也可向工程所在地仲裁委员会申请仲裁。")
+    assert not str(f["addressee"]["value"] or "").startswith("也可")
+
+
+# ── 第三轮评审：八-4 按抽出的费率定位分句；同一分句两种叫法看主宾语，判断不了标待核实 ──
+@pytest.mark.parametrize(
+    ("clause", "rate", "term"),
+    [
+        ("甲方逾期付款的，应支付违约金，违约金按每日万分之三的利息计算。", "每日万分之三", "违约金"),
+        ("按每月1%支付逾期付款利息；并每日按未付款的万分之五支付违约金。", "每日万分之五", "违约金"),
+        ("按每月1%支付逾期付款利息；并每日按未付款的万分之五支付违约金。", "每月1%", "逾期付款利息"),
+    ],
+)
+def test_interest_term_located_by_extracted_rate(clause, rate, term):
+    f = _breach(clause, breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》第10条"})
+    assert f["interest_term"]["value"] == term
+    assert "核对叫法" not in f["interest_term"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "按每日万分之三支付逾期付款利息；并按每日万分之五支付违约金。",  # 费率没抽出、两句都按日计
+        "甲方逾期付款的，违约金及利息按每日万分之三计算。",  # 同一分句两种叫法都作主语
+    ],
+)
+def test_interest_term_ambiguous_marked_for_review(clause):
+    f = _breach(clause)
+    assert "核对叫法" in f["interest_term"]["src"] and "待核实" in f["interest_term"]["src"]
+
+
+def test_additional_penalty_not_claimed_is_reported_not_called_absent():
+    # X 案：叫法按利息写，但合同另约定了一次性违约金——出处如实说明、标待核实，不写「未约定」
+    f = _breach("甲方未按约定付款的，每逾期一日按应付未付款项的万分之三向乙方支付逾期付款利息，"
+                "逾期超过90日的，甲方另应按合同总价的5%向乙方支付违约金。")
+    for key in ("interest_term", "breach_clause_sentence"):
+        src = f[key]["src"]
+        assert "未约定" not in src and "另约定了违约金" in src and "待核实" in src, key

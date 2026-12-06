@@ -1454,6 +1454,55 @@ def case_mixed_interest_penalty_cap() -> None:
         })
 
 
+def case_dispute_pick_after_list() -> None:
+    """争议条款的选择写在选项列表之后、选项用「1、2、」编号（确认单（八）第 1 题的反面：合同已选，不套「先按诉讼」，
+    #183 评审）：文字版买卖合同第十五条「按以下方式解决：1、向工程所在地人民法院提起诉讼；2、向工程所在地仲裁委员会
+    提请仲裁。双方选定第1项。」→ 按选中的诉讼项，民事起诉状、工程所在地（南通市崇川区）人民法院，出处不带核对提示。"""
+    case = "虚构列表后选定案Y"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000025南通虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000125", "title": "AH9000025南通虚构置业有限公司虚构庭项目",
+        "contract_no": "AH9000025", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "南通虚构置业有限公司", "contact": "虚构午", "contact_phone": "13800000025",
+        "buyer_address": "南通市港闸区虚构路25号", "site": "南通市崇川区虚构路25号虚构庭",
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-03-12", "qty": "2", "qty_actual": "2",
+        "total": "240,000.00", "paid": "216,000.00", "unpaid": "24,000.00",
+        "gov_accept": "2024-09-10", "last_pay_date": "2024-10-08", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "南通虚构庭项目电梯采购合同.pdf"), [
+        """电梯采购合同
+
+合同编号：AH9000025
+甲方：南通虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 标的
+乙方向甲方供应电梯2台，工程地点：南通市崇川区虚构路25号虚构庭。合同总价为人民币240,000元。
+
+第五条 付款方式
+5.1 电梯到货后15日内，甲方支付合同总价的90%。
+5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+
+第十四条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+
+第十五条 争议解决
+因本合同引起的争议，双方协商解决；协商不成的，任何一方可以按以下方式解决：1、向工程所在地人民法院提起诉讼；2、向工程所在地仲裁委员会提请仲裁。双方选定第1项。
+
+（以下无正文）
+甲方（盖章）：南通虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年3月12日""",
+    ])
+    for i, code in enumerate(["31103206202400000251", "31103206202400000252"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-97{i:02d}", "user": "南通虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年9月3日", "approve_date": "2024年9月10日",
+            "site": "南通市崇川区虚构路25号虚构庭", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1478,4 +1527,5 @@ if __name__ == "__main__":
     case_unrecognized_rate()
     case_unpicked_litigation_or_arbitration()
     case_mixed_interest_penalty_cap()
+    case_dispute_pick_after_list()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
