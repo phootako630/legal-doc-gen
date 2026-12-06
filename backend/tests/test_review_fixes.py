@@ -235,12 +235,12 @@ def test_lump_sum_penalty_in_arbitration():
     assert "自申请仲裁之日起" not in text  # 计算期间整段换掉了
 
 
-def test_periodic_clause_without_extracted_rate_is_left_blank():
-    # 条款按日计违约金，但费率没抽出来：既不当固定金额，也不套用 LPR
+def test_periodic_clause_without_extracted_rate_uses_lpr_for_review():
+    # 条款按日计违约金，但费率没抽出来：不当固定金额；先按 LPR 写、标待核实（确认单（九）第 4 题）
     fields = _penalty("甲方逾期付款的，每日按未付款的万分之五支付违约金")
     text = render_complaint(fields)
-    assert "按照【待补充】计至实际付清之日止" in text
-    assert "贷款市场报价利率" not in text
+    assert "支付违约金（以" in text
+    assert "按照⚠️ 待核实：全国银行间同业拆借中心公布的一年期贷款市场报价利率计至实际付清之日止" in text
 
 
 def test_lawyer_set_basis_keeps_periodic_wording():

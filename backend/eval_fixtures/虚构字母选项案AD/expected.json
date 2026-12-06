@@ -1,0 +1,18 @@
+{
+  "title": "虚构字母选项案 AD（争议条款选项用字母编号、选的是 B 仲裁 → 编号认不出，按原规则仲裁、提示核对，不当成没选改判诉讼）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "淮安虚构置业有限公司",
+    "contract_sign_date": "2024年5月9日",
+    "total_amount": 240000,
+    "paid_amount": 216000,
+    "unpaid_amount": 24000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年11月12日",
+    "document_kind": {
+      "value": "仲裁申请书",
+      "review": "待核实",
+      "note": "合同写「按以下方式B解决」，(B) 为仲裁：应为仲裁申请书；字母编号系统认不出，出处提示核对、标待核实"
+    }
+  }
+}

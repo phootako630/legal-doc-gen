@@ -149,7 +149,7 @@ export interface ExtractedFields {
   warranty_period?: FieldValue; // 合同质保期（如「二年」）
   contract_sign_place?: FieldValue; // 合同盖章页「合同签订地」（约定签订地法院时推断管辖）
   contract_sign_place_cover?: FieldValue; // 合同封面「合同订立地点」（与盖章页不一致时交律师）
-  defendant_address_ref?: FieldValue; // 审批表买方地址 / 合同甲方地址（仅推断被告所在地法院）
+  defendant_address_ref?: FieldValue; // 审批表买方地址 / 合同甲方地址（仅供律师参考，不推断法院，确认单（九）第 2 题）
   penalty_cap?: FieldValue; // 派生：违约金 / 利息上限「，最高不超过……」
 }
 

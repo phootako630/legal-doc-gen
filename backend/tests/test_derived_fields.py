@@ -529,19 +529,51 @@ def test_retention_node_skips_guarantee_only():
     assert asyncio.run(retention_node(state)) == {}
 
 
-# 约定被告所在地法院、工商登记住址还没查：按审批表买方地址推断法院并在管辖句写明（新案卷核对）
-def test_defendant_seat_court_from_reference_address_real_shape():
-    fields = apply_derived_fields(
-        _f(
-            dispute_clause_text="协商不成，任何一方可依法向甲方所在地的人民法院起诉",
-            defendant_address_ref="湖南省邵阳市邵东市某某街道某路1号",
-        )
+# 被告住所地管辖、工商登记住址还没填：法院留空，不拿审批表买方地址 / 合同甲方地址推断（确认单（九）第 2 题选 C）
+@pytest.mark.parametrize(
+    "dispute",
+    [
+        {"value": "协商不成，任何一方可依法向甲方所在地的人民法院起诉", "src": "《合同.pdf》第10条"},  # 约定被告所在地
+        {"value": "协商不成，依法向人民法院起诉", "src": "《合同.pdf》第10条"},  # 未约定地点
+    ],
+)
+def test_defendant_seat_court_left_blank_without_registered_address(dispute):
+    from app.services.complaint_renderer import render_complaint
+
+    fields = _f(defendant_address_ref="湖南省邵阳市邵东市某某街道某路1号")
+    fields["dispute_clause_text"] = dispute
+    out = apply_derived_fields(fields)
+    court = out["court_district"]
+    assert court["value"] is None
+    assert "工商登记" in court["src"] and "确认单（九）第 2 题" in court["src"]
+    jurisdiction = out["jurisdiction_text"]["value"]
+    assert "邵东市" not in jurisdiction and "推断" not in jurisdiction
+    assert jurisdiction.endswith("故原告向【待补充】人民法院提起诉讼。")
+    assert out["addressee"]["value"] == "【待补充】人民法院"
+    assert "邵东市" not in render_complaint(fields)
+
+
+def test_no_dispute_clause_court_left_blank_without_registered_address():
+    from app.services.derived_fields import DISPUTE_ABSENT_NOTE
+
+    fields = _f(defendant_address_ref="广州市海珠区某某路1号", project_site="上海市杨浦区某某路1号")
+    fields["dispute_clause_text"] = {"value": None, "src": f"《合同.pdf》{DISPUTE_ABSENT_NOTE}"}
+    out = apply_derived_fields(fields)
+    assert out["court_district"]["value"] is None
+    jurisdiction = out["jurisdiction_text"]["value"]
+    assert "第二十四条" in jurisdiction and "广州市海珠区" not in jurisdiction
+
+
+def test_defendant_seat_court_inferred_once_registered_address_filled():
+    # 律师填了工商登记住址后再推断法院（确认单（九）第 2 题）
+    fields = _f(
+        dispute_clause_text="协商不成，任何一方可依法向甲方所在地的人民法院起诉",
+        defendant_address_ref="湖南省长沙市长沙县某某路1号",
     )
-    assert fields["court_district"]["value"] == "邵东市"
-    assert "待核实" in fields["court_district"]["src"]
-    text = fields["jurisdiction_text"]["value"]
-    assert "【系统按被告地址「湖南省邵阳市邵东市某某街道某路1号」推断，待核实】" in text
-    assert text.endswith("故原告向邵东市人民法院提起诉讼。")
+    fields["defendant_address"] = {"value": "湖南省浏阳市某某镇某某路1号", "src": "律师人工确认修改"}
+    out = apply_derived_fields(fields)
+    assert out["court_district"]["value"] == "浏阳市"
+    assert out["jurisdiction_text"]["value"].endswith("故原告向浏阳市人民法院提起诉讼。")
 
 
 def test_defendant_seat_court_prefers_registered_address():
@@ -605,6 +637,45 @@ def test_penalty_cap_thousands_separator(clause, cap):
     fields = apply_derived_fields(
         _f(breach_clause_text=clause, breach_interest_rate_text="每日万分之五的标准")
     )
+    assert fields["penalty_cap"]["value"] == cap
+
+
+# 按「每日万分之 X」计、有上限：合同写「违约金」就写违约金，写「逾期付款利息 / 利息」就写逾期付款利息
+# （确认单（八）第 4 题）；上限照合同写比例（第 3 题），合同里包住上限的括号不带进起诉状
+@pytest.mark.parametrize(
+    ("clause", "rate", "term", "cap"),
+    [
+        (
+            "买方逾期付款，应向对方支付违约金，迟延履行违约金以逾期部分价款总额每日万分之一计算。"
+            "违约金最高不超过合同总价的 10%。",
+            "以逾期部分价款总额每日万分之一的标准",
+            "违约金",
+            "，最高不超过合同总价的10%",
+        ),
+        (
+            "甲方逾期支付货款的，甲方按每天万分之三的利率向乙方支付逾期付款利息(但逾期付款利息累积最高不超过合同总价的3%)；"
+            "如甲方逾期达三个月或以上的，乙方有权解除合同。",
+            "日万分之三的利率",
+            "逾期付款利息",
+            "，最高不超过合同总价的3%",
+        ),
+        (
+            "甲方逾期付款的，按每日万分之二支付利息（最高不超过合同总价的5%）。",
+            "每日万分之二",
+            "逾期付款利息",
+            "，最高不超过合同总价的5%",
+        ),
+        (
+            "甲方逾期付款的，按每日万分之二支付违约金，最高不超过合同总价（含税）的10%。",
+            "每日万分之二",
+            "违约金",
+            "，最高不超过合同总价（含税）的10%",  # 上限自身成对的括号保留
+        ),
+    ],
+)
+def test_daily_rate_term_follows_contract_wording(clause, rate, term, cap):
+    fields = apply_derived_fields(_f(breach_clause_text=clause, breach_interest_rate_text=rate))
+    assert fields["interest_term"]["value"] == term
     assert fields["penalty_cap"]["value"] == cap
 
 

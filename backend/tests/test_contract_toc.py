@@ -247,7 +247,9 @@ def test_breach_clause_with_rate_is_not_treated_as_not_agreed(monkeypatch):
     f = out["extracted_fields"]
     assert "已读完条款部分" not in str(f["breach_interest_rate_text"].get("src"))
     basis = interest_basis_field(f)
-    assert basis["value"] != LPR_INTEREST_BASIS and basis["value"] is None
+    # 条款写了费率却没识别出：不当「未约定」；先按 LPR 写、标待核实，提醒按原文核对（确认单（九）第 4 题）
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "具体计付标准" in basis["src"] and "待核实" in basis["src"] and "常规话术" not in basis["src"]
 
 
 def test_unfinished_strategic_contract_keeps_budget_hint(monkeypatch):
@@ -271,8 +273,9 @@ def test_unfinished_strategic_contract_keeps_budget_hint(monkeypatch):
     assert OCR_BUDGET_HINT in out["extracted_fields"]["breach_interest_rate_text"]["src"]
 
 
-def test_breach_clause_with_fixed_amount_does_not_get_lpr():
-    # 违约条款原文写「每日支付100元利息」、利率字段空着且带页数上限提示：不套 LPR，交律师（#175 复审）
+def test_breach_clause_with_fixed_amount_gets_lpr_for_review():
+    # 违约条款原文写「每日支付100元利息」、利率字段空着且带页数上限提示：不当「未约定」；先按 LPR 写、标待核实，
+    # 出处提醒按原文核对（#175 复审；确认单（九）第 4 题）
     from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, interest_basis_field
 
     for clause in ("甲方逾期付款的，每日支付100元利息", "甲方逾期付款的，每日支付壹佰元利息"):
@@ -281,7 +284,8 @@ def test_breach_clause_with_fixed_amount_does_not_get_lpr():
             "breach_interest_rate_text": {"value": None, "src": f"{OCR_BUDGET_HINT}，合同可能未读完"},
         }
         basis = interest_basis_field(f)
-        assert basis["value"] != LPR_INTEREST_BASIS and basis["value"] is None, clause
+        assert basis["value"] == LPR_INTEREST_BASIS and "具体计付标准" in basis["src"], clause
+        assert "待核实" in basis["src"] and "《合同.pdf》" in basis["src"], clause
 
 
 def test_strategic_contract_must_be_fully_read_even_with_toc(monkeypatch):
@@ -323,7 +327,8 @@ def test_breach_clause_without_standard_gets_lpr_marked_for_review():
 
 
 def test_breach_clause_standard_detected_by_concrete_values():
-    # 只认具体计付数值：中文分数、百分比、按期计付金额 → 交律师；本金金额、只提「利率」、条款号 / 天数 → LPR 待核实。
+    # 只认具体计付数值：中文分数、百分比、按期计付金额 → 写有具体标准但没识别出，也先按 LPR 写、标待核实，出处说明
+    # 原文另有标准、请律师核对（确认单（九）第 4 题）；本金金额、只提「利率」、条款号 / 天数 → 未写标准，LPR 待核实。
     # 出处都带原文所在文件页码（#175 评审第四轮）
     from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, interest_basis_field
 
@@ -336,8 +341,11 @@ def test_breach_clause_standard_detected_by_concrete_values():
     for clause in ("甲方逾期付款的，按未付款项的十分之一支付利息", "甲方逾期付款的，每日支付100元利息",
                    "甲方逾期付款，按每逾期一日壹佰元支付利息", "甲方逾期付款按日0.5‰计付利息"):
         b = basis(clause)
-        assert b["value"] is None and "具体计付标准" in b["src"] and "《虚构合同.pdf》第11页" in b["src"], clause
+        assert b["value"] == LPR_INTEREST_BASIS and b.get("channel") == "text", clause
+        assert "具体计付标准" in b["src"] and "待核实" in b["src"] and "确认单（九）第 4 题" in b["src"], clause
+        assert "《虚构合同.pdf》第11页" in b["src"], clause
     for clause in ("欠付货款100万元，甲方逾期付款应支付利息，具体标准另行协商", "甲方逾期付款的，利率由双方另行协商",
                    "第11条 甲方逾期超过30天付款的，应支付利息"):
         b = basis(clause)
         assert b["value"] == LPR_INTEREST_BASIS and "待核实" in b["src"] and "《虚构合同.pdf》第11页" in b["src"], clause
+        assert "未写具体计付标准" in b["src"], clause

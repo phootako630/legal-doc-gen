@@ -1,0 +1,20 @@
+{
+  "title": "虚构空格留空案 AE（争议条款引导语处用一串空格留空、列了诉讼和仲裁 → 算没选，先按诉讼，提示核对）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "盐城虚构置业有限公司",
+    "contract_sign_date": "2024年6月11日",
+    "total_amount": 250000,
+    "paid_amount": 225000,
+    "unpaid_amount": 25000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月10日",
+    "document_kind": {
+      "value": "民事起诉状",
+      "review": "待核实",
+      "note": "确认单（八）第 1 题选 A：引导语处一串空格即「那一格空着」，合同未选择，先按诉讼，提示办案律师核对"
+    },
+    "court_district": {"value": "盐城市亭湖区", "review": "待核实"},
+    "addressee": "盐城市亭湖区人民法院"
+  }
+}

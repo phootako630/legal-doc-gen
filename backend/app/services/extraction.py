@@ -803,7 +803,7 @@ def apply_rule_guards(fields: dict) -> None:
             and node.get("value") not in (None, "")
             and "审批表" in str(node.get("src") or "")
         ):
-            # 审批表地址不写进起诉状，但留作推断被告所在地法院的参考（新案卷核对）
+            # 审批表地址不写进起诉状、也不推断法院（确认单（九）第 2 题），只留在审核页给律师参考
             if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
                 fields["defendant_address_ref"] = dict(node)
             fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}
