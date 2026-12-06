@@ -536,6 +536,58 @@
         "verdict": "正确"
       }
     },
+    "虚构勾选方式案AA": {
+      "acceptance_latest_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "addressee": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "court_district": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "defendant_name": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "paid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      }
+    },
     "虚构安装案A": {
       "acceptance_latest_date": {
         "silent": false,
@@ -1561,6 +1613,53 @@
         "verdict": "正确"
       },
       "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "paid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      }
+    },
+    "虚构违约金利息计算案Z": {
+      "acceptance_latest_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "defendant_name": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_term": {
         "silent": false,
         "source_ok": null,
         "verdict": "正确"

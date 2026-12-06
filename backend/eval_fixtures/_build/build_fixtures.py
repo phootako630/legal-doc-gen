@@ -1503,6 +1503,104 @@ def case_dispute_pick_after_list() -> None:
         })
 
 
+def case_penalty_named_with_interest_basis() -> None:
+    """违约条款叫「违约金」、计算方式里写了「利息」（确认单（八）第 4 题，#183 第四轮评审）+ 争议条款列了诉讼、仲裁两项，
+    列表后写「双方选第二种方式」（系统认不出的选择写法；#183 第四轮评审 P1：已选仲裁不能当成没选、改判诉讼）：文字版买卖合同第十四条「甲方逾期付款的，
+    应支付违约金，违约金按应付未付款每日万分之三的利息计算」→ 叫法看主语，写违约金；第十五条 → 不先按诉讼，按原规则判仲裁申请书，
+    出处提示「系统无法判断是否已选」、标待核实。"""
+    case = "虚构违约金利息计算案Z"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000026扬州虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000126", "title": "AH9000026扬州虚构置业有限公司虚构苑项目",
+        "contract_no": "AH9000026", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "扬州虚构置业有限公司", "contact": "虚构未", "contact_phone": "13800000026",
+        "buyer_address": "扬州市广陵区虚构路26号", "site": "扬州市邗江区虚构路26号虚构苑",
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-02-20", "qty": "2", "qty_actual": "2",
+        "total": "300,000.00", "paid": "270,000.00", "unpaid": "30,000.00",
+        "gov_accept": "2024-08-16", "last_pay_date": "2024-09-05", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "扬州虚构苑项目电梯采购合同.pdf"), [
+        """电梯采购合同
+
+合同编号：AH9000026
+甲方：扬州虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 标的
+乙方向甲方供应电梯2台，工程地点：扬州市邗江区虚构路26号虚构苑。合同总价为人民币300,000元。
+
+第五条 付款方式
+5.1 电梯到货后15日内，甲方支付合同总价的90%。
+5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+
+第十四条 违约责任
+甲方逾期付款的，应支付违约金，违约金按应付未付款每日万分之三的利息计算。
+
+第十五条 争议解决
+因本合同引起的争议，双方协商解决；协商不成的，双方同意按以下方式：(1)向工程所在地人民法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁。双方选第二种方式。
+
+（以下无正文）
+甲方（盖章）：扬州虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年2月20日""",
+    ])
+    for i, code in enumerate(["31103226202400000261", "31103226202400000262"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-926{i}", "user": "扬州虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年8月9日", "approve_date": "2024年8月16日",
+            "site": "扬州市邗江区虚构路26号虚构苑", "model": "HGP",
+        })
+
+
+def case_dispute_checked_option() -> None:
+    """争议条款在选项前打勾「√」（#183 第三轮评审）：文字版买卖合同第十五条「按以下方式解决：(1)√向工程所在地人民法院
+    提起诉讼；(2)向苏州仲裁委员会提请仲裁」→ 按打勾的诉讼项，民事起诉状、工程所在地（镇江市京口区）人民法院。"""
+    case = "虚构勾选方式案AA"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000027镇江虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000127", "title": "AH9000027镇江虚构置业有限公司虚构城项目",
+        "contract_no": "AH9000027", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "镇江虚构置业有限公司", "contact": "虚构申", "contact_phone": "13800000027",
+        "buyer_address": "镇江市润州区虚构路27号", "site": "镇江市京口区虚构路27号虚构城",
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-01-15", "qty": "2", "qty_actual": "2",
+        "total": "220,000.00", "paid": "198,000.00", "unpaid": "22,000.00",
+        "gov_accept": "2024-07-12", "last_pay_date": "2024-08-01", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "镇江虚构城项目电梯采购合同.pdf"), [
+        """电梯采购合同
+
+合同编号：AH9000027
+甲方：镇江虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 标的
+乙方向甲方供应电梯2台，工程地点：镇江市京口区虚构路27号虚构城。合同总价为人民币220,000元。
+
+第五条 付款方式
+5.1 电梯到货后15日内，甲方支付合同总价的90%。
+5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+
+第十四条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+
+第十五条 争议解决
+因本合同引起的争议，双方协商解决；协商不成的，任何一方可以按以下方式解决：(1)√向工程所在地人民法院提起诉讼；(2)向苏州仲裁委员会提请仲裁。
+
+（以下无正文）
+甲方（盖章）：镇江虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年1月15日""",
+    ])
+    for i, code in enumerate(["31103227202400000271", "31103227202400000272"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-927{i}", "user": "镇江虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年7月5日", "approve_date": "2024年7月12日",
+            "site": "镇江市京口区虚构路27号虚构城", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1528,4 +1626,6 @@ if __name__ == "__main__":
     case_unpicked_litigation_or_arbitration()
     case_mixed_interest_penalty_cap()
     case_dispute_pick_after_list()
+    case_penalty_named_with_interest_basis()
+    case_dispute_checked_option()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

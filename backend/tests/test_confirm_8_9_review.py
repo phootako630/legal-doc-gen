@@ -98,7 +98,7 @@ def test_pick_written_but_not_located_keeps_original_rule_with_reminder():
 
 @pytest.mark.parametrize(
     "lead",
-    ["按以下方式____解决", "按以下方式（ ）解决", "按以下方式解决", "按下列方式之一解决"],
+    ["按以下方式____解决", "按以下方式（ ）解决", "按下列方式之一解决", "按以下第（  ）种方式解决", "按以下第(  )种方式解决"],
 )
 def test_explicitly_unpicked_forms_default_to_litigation(lead):
     f = _dispute(f"任何一方可以{lead}：{_OPTIONS}")
@@ -144,7 +144,6 @@ def test_picked_litigation_with_dun_numbering():
 @pytest.mark.parametrize(
     "clause",
     [
-        f"双方同意按以下方式：(1){_LIT}；(2){_ARB}。",  # 没写选择，也没有空格
         f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。仲裁费用按本合同约定第8条承担。",  # 无关的「约定第」
     ],
 )
@@ -217,3 +216,55 @@ def test_additional_penalty_not_claimed_is_reported_not_called_absent():
     for key in ("interest_term", "breach_clause_sentence"):
         src = f[key]["src"]
         assert "未约定" not in src and "另约定了违约金" in src and "待核实" in src, key
+
+
+
+# ── 第四轮评审：只有看到空格（或「之一」）才先按诉讼；列表后有「选 / 同意」的句子、没有空格、编号认不出的，
+# 一律按原规则判断并提示「无法判断是否已选」——已选仲裁不能被改判为诉讼 ──
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"双方同意按以下方式：(1){_LIT}；(2){_ARB}。双方选第二种方式。",
+        f"发生争议按以下方式：(1){_LIT}；(2){_ARB}。双方同意选择仲裁方式解决。",
+        f"任何一方可以按以下方式解决：(1){_LIT}；(2){_ARB}。本条选择（2）。",
+        f"任何一方可以按以下方式解决：(1){_LIT}；(2){_ARB}。（双方选择：2）",
+        f"双方同意按以下方式：(1){_LIT}；(2){_ARB}。",  # 只有冒号、没有空格
+        f"任何一方可以按以下方式解决：(1){_LIT}；(2){_ARB}。",
+        f"任何一方可以按以下方式A解决：(A){_LIT}；(B){_ARB}。",  # 字母编号
+        f"任何一方可以按以下方式____解决：Ⅰ.{_LIT}；Ⅱ.{_ARB}。",  # 罗马数字编号
+    ],
+)
+def test_without_blank_never_defaults_to_litigation(clause):
+    f = _dispute(clause)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert "无法判断" in f["document_kind"]["src"] and "待核实" in f["document_kind"]["src"]
+
+
+@pytest.mark.parametrize(
+    ("option", "body"),
+    [
+        ("提交被申请人所在地仲裁委员会仲裁", "被申请人所在地仲裁委员会"),
+        ("向申请人住所地仲裁委员会申请仲裁", "申请人住所地仲裁委员会"),
+    ],
+)
+def test_arbitration_body_keeps_applicant_words(option, body):
+    f = _dispute(f"任何一方可以按以下方式(2)解决：(1){_LIT}；(2){option}。")
+    assert f["addressee"]["value"] == body
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # 乙方承担的违约金：原告不能主张，不提示
+        "甲方逾期付款的，每日按未付款的万分之三支付逾期付款利息。乙方逾期交货的，每日按货款的万分之五向甲方支付违约金。",
+        # 否定写法
+        "甲方逾期付款的，每日按未付款的万分之三支付逾期付款利息，乙方不再另行主张违约金。",
+        # 同位写法：计付费率那一句自己说是违约金
+        "甲方逾期付款的，按每日万分之三计付逾期付款利息作为违约金。",
+        "甲方逾期付款的，按每日万分之三支付利息（即违约金）。",
+    ],
+)
+def test_extra_penalty_note_not_misreported(clause):
+    f = _breach(clause)
+    for key in ("interest_term", "breach_clause_sentence"):
+        assert "另约定了违约金" not in f[key]["src"], key
