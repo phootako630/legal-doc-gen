@@ -1,0 +1,18 @@
+{
+  "title": "虚构可诉可裁案 AC（争议条款不分项写「可向法院起诉，也可向仲裁委员会申请仲裁」→ 按原规则仲裁、提示核对）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "宿迁虚构置业有限公司",
+    "contract_sign_date": "2024年4月18日",
+    "total_amount": 280000,
+    "paid_amount": 252000,
+    "unpaid_amount": 28000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年10月22日",
+    "document_kind": {
+      "value": "仲裁申请书",
+      "review": "待核实",
+      "note": "确认单（八）第 1 题字面范围内，是否先按诉讼待下一份确认单；现按原规则（出现仲裁即仲裁），出处提示「系统无法判断是否已选」，标待核实"
+    }
+  }
+}

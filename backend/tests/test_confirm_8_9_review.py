@@ -144,7 +144,7 @@ def test_picked_litigation_with_dun_numbering():
 @pytest.mark.parametrize(
     "clause",
     [
-        f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。仲裁费用按本合同约定第8条承担。",  # 无关的「约定第」
+        f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。本合同约定第8条另有说明的除外。",  # 无关的「约定第」
     ],
 )
 def test_no_pick_trace_is_unpicked_not_unlocated(clause):
@@ -268,3 +268,80 @@ def test_extra_penalty_note_not_misreported(clause):
     f = _breach(clause)
     for key in ("interest_term", "breach_clause_sentence"):
         assert "另约定了违约金" not in f[key]["src"], key
+
+
+
+# ── 第五轮评审：反向收口——看到空格（含纯空格），且列表之后没有任何可能是选择的文字，才先按诉讼 ──
+_ARB_OPTS = f"(1){_LIT}；(2){_ARB}。"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}本合同争议提交工程所在地仲裁委员会仲裁。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}本合同适用第(2)种。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}双方确定按第(2)种。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}本条款执行第2种。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}双方约定以第二项为准。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}双方约定采用仲裁。",
+        "按下列方式之一解决：(1)提交上海仲裁委员会仲裁；(2)向工程所在地人民法院起诉。本合同争议适用第(1)种。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}诉讼期间继续履行。双方选择第(1)种。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}仲裁费用按本合同约定第8条承担。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}本合同按(2)办理。",
+        f"任何一方可以按以下方式____解决：{_ARB_OPTS}双方一致以②处理。",
+    ],
+)
+def test_any_possible_choice_after_list_is_undetermined(clause):
+    f = _dispute(clause)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert "无法判断" in f["document_kind"]["src"]
+
+
+def test_space_only_blank_defaults_to_litigation():
+    # PDF 里画线的空格抽出来只剩一串空格：也算「那一格空着」
+    f = _dispute(f"任何一方可以按以下方式    解决：{_ARB_OPTS}")
+    assert f["document_kind"]["value"] == "民事起诉状"
+    assert "确认单（八）第 1 题" in f["document_kind"]["src"]
+
+
+def test_undetermined_note_mentions_rule_when_unpicked():
+    src = _dispute(f"双方同意按以下方式：{_ARB_OPTS}")["document_kind"]["src"]
+    assert "若合同确未选择" in src and "先按诉讼" in src
+
+
+def test_arbitration_body_keeps_applicant_side():
+    f = _dispute(f"任何一方可以按以下方式(2)解决：(1){_LIT}；(2)由申请方所在地仲裁委员会仲裁。")
+    assert f["addressee"]["value"] == "申请方所在地仲裁委员会"
+
+
+_LATE = "甲方逾期付款的，每日按未付款的万分之三支付逾期付款利息"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"{_LATE}，逾期超过30日，乙方有权要求甲方支付合同总价5%的违约金。",
+        f"{_LATE}；逾期超过30日的，甲方另应支付合同总价5%的违约金。",  # 另一句
+        f"{_LATE}，乙方还可要求甲方另行支付违约金5000元。",
+        f"{_LATE}，并支付卖方违约金5000元。",
+    ],
+)
+def test_buyer_paid_extra_penalty_reported(clause):
+    f = _breach(clause)
+    for key in ("interest_term", "breach_clause_sentence"):
+        src = f[key]["src"]
+        assert "未约定" not in src and "违约金" in src and "待核实" in src, key
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"{_LATE}，乙方逾期交货的，每日按货款的千分之一支付违约金。",
+        f"{_LATE}，承包人逾期完工的，承包人支付违约金。",
+        f"{_LATE}，出卖人逾期交货的，应支付违约金。",
+    ],
+)
+def test_seller_paid_penalty_in_same_sentence_not_reported(clause):
+    f = _breach(clause)
+    for key in ("interest_term", "breach_clause_sentence"):
+        assert "另约定了违约金" not in f[key]["src"] and "另有违约金" not in f[key]["src"], key

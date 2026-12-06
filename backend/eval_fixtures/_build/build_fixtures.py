@@ -1503,102 +1503,130 @@ def case_dispute_pick_after_list() -> None:
         })
 
 
-def case_penalty_named_with_interest_basis() -> None:
-    """违约条款叫「违约金」、计算方式里写了「利息」（确认单（八）第 4 题，#183 第四轮评审）+ 争议条款列了诉讼、仲裁两项，
-    列表后写「双方选第二种方式」（系统认不出的选择写法；#183 第四轮评审 P1：已选仲裁不能当成没选、改判诉讼）：文字版买卖合同第十四条「甲方逾期付款的，
-    应支付违约金，违约金按应付未付款每日万分之三的利息计算」→ 叫法看主语，写违约金；第十五条 → 不先按诉讼，按原规则判仲裁申请书，
-    出处提示「系统无法判断是否已选」、标待核实。"""
-    case = "虚构违约金利息计算案Z"
+def _sales_case(
+    case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
+    breach: str, dispute: str,
+) -> None:
+    """文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。"""
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
-    _approval(case, "AH9000026扬州虚构置业有限公司诉讼审批表.pdf", {
-        "serial": "SS2099-000126", "title": "AH9000026扬州虚构置业有限公司虚构苑项目",
-        "contract_no": "AH9000026", "branch_path": "集团/营销网络/梧桐分公司",
-        "buyer": "扬州虚构置业有限公司", "contact": "虚构未", "contact_phone": "13800000026",
-        "buyer_address": "扬州市广陵区虚构路26号", "site": "扬州市邗江区虚构路26号虚构苑",
-        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-02-20", "qty": "2", "qty_actual": "2",
-        "total": "300,000.00", "paid": "270,000.00", "unpaid": "30,000.00",
-        "gov_accept": "2024-08-16", "last_pay_date": "2024-09-05", "reason": "电梯已验收，买方未付验收款。",
+    site = f"{city}{district}虚构路{n}号{proj}"
+    _approval(case, f"AH90000{n}{buyer}诉讼审批表.pdf", {
+        "serial": f"SS2099-0001{n}", "title": f"AH90000{n}{buyer}{proj}项目",
+        "contract_no": f"AH90000{n}", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": contact, "contact_phone": f"138000000{n}",
+        "buyer_address": dates["buyer_address"], "site": site,
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": dates["sign_iso"], "qty": "2", "qty_actual": "2",
+        "total": money["total"], "paid": money["paid"], "unpaid": money["unpaid"],
+        "gov_accept": dates["accept_iso"], "last_pay_date": dates["last_pay"], "reason": "电梯已验收，买方未付验收款。",
     })
-    _text_pdf(os.path.join(ROOT, case, "materials", "扬州虚构苑项目电梯采购合同.pdf"), [
-        """电梯采购合同
+    _text_pdf(os.path.join(ROOT, case, "materials", f"{city[:2]}{proj}项目电梯采购合同.pdf"), [
+        f"""电梯采购合同
 
-合同编号：AH9000026
-甲方：扬州虚构置业有限公司
+合同编号：AH90000{n}
+甲方：{buyer}
 乙方：日立电梯（中国）有限公司梧桐分公司
 
 第一条 标的
-乙方向甲方供应电梯2台，工程地点：扬州市邗江区虚构路26号虚构苑。合同总价为人民币300,000元。
+乙方向甲方供应电梯2台，工程地点：{site}。合同总价为人民币{money["total"][:-3]}元。
 
 第五条 付款方式
 5.1 电梯到货后15日内，甲方支付合同总价的90%。
 5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
 
 第十四条 违约责任
-甲方逾期付款的，应支付违约金，违约金按应付未付款每日万分之三的利息计算。
+{breach}
 
 第十五条 争议解决
-因本合同引起的争议，双方协商解决；协商不成的，双方同意按以下方式：(1)向工程所在地人民法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁。双方选第二种方式。
+{dispute}
 
 （以下无正文）
-甲方（盖章）：扬州虚构置业有限公司
+甲方（盖章）：{buyer}
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
-签订日期：2024年2月20日""",
+签订日期：{dates["sign_cn"]}""",
     ])
-    for i, code in enumerate(["31103226202400000261", "31103226202400000262"], start=1):
+    for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
-            "report_no": f"XG-DTJ-2024-926{i}", "user": "扬州虚构置业有限公司",
+            "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
             "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": "2024年8月9日", "approve_date": "2024年8月16日",
-            "site": "扬州市邗江区虚构路26号虚构苑", "model": "HGP",
+            "inspect_date": dates["inspect_cn"], "approve_date": dates["accept_cn"],
+            "site": site, "model": "HGP",
         })
+
+
+_BREACH_PENALTY = "甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。"
+_LIT_ARB = "(1)向工程所在地人民法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁。"
+
+
+def case_penalty_named_with_interest_basis() -> None:
+    """违约条款叫「违约金」、计算方式里写了「利息」（确认单（八）第 4 题，#183 第四轮评审）+ 争议条款「方式____解决」
+    留了空格，列表后却写「双方选第二种方式」（系统认不出的选择写法；#183 第四、五轮评审 P1：列表后有可能是选择的文字时
+    不当成没选、不改判诉讼）：
+    第十四条「甲方逾期付款的，应支付违约金，违约金按应付未付款每日万分之三的利息计算」→ 叫法看主语，写违约金；
+    第十五条 → 不先按诉讼，按原规则判仲裁申请书，出处提示「系统无法判断是否已选」、标待核实。"""
+    _sales_case(
+        "虚构违约金利息计算案Z", "26", "扬州虚构置业有限公司", "邗江区", "扬州市", "虚构苑", "虚构未",
+        {"buyer_address": "扬州市广陵区虚构路26号", "sign_iso": "2024-02-20", "sign_cn": "2024年2月20日",
+         "accept_iso": "2024-08-16", "accept_cn": "2024年8月16日", "inspect_cn": "2024年8月9日", "last_pay": "2024-09-05"},
+        {"total": "300,000.00", "paid": "270,000.00", "unpaid": "30,000.00"},
+        "甲方逾期付款的，应支付违约金，违约金按应付未付款每日万分之三的利息计算。",
+        f"因本合同引起的争议，双方协商解决；协商不成的，双方同意按以下方式____解决：{_LIT_ARB}双方选第二种方式。",
+    )
 
 
 def case_dispute_checked_option() -> None:
-    """争议条款在选项前打勾「√」（#183 第三轮评审）：文字版买卖合同第十五条「按以下方式解决：(1)√向工程所在地人民法院
-    提起诉讼；(2)向苏州仲裁委员会提请仲裁」→ 按打勾的诉讼项，民事起诉状、工程所在地（镇江市京口区）人民法院。"""
-    case = "虚构勾选方式案AA"
-    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
-    _approval(case, "AH9000027镇江虚构置业有限公司诉讼审批表.pdf", {
-        "serial": "SS2099-000127", "title": "AH9000027镇江虚构置业有限公司虚构城项目",
-        "contract_no": "AH9000027", "branch_path": "集团/营销网络/梧桐分公司",
-        "buyer": "镇江虚构置业有限公司", "contact": "虚构申", "contact_phone": "13800000027",
-        "buyer_address": "镇江市润州区虚构路27号", "site": "镇江市京口区虚构路27号虚构城",
-        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-01-15", "qty": "2", "qty_actual": "2",
-        "total": "220,000.00", "paid": "198,000.00", "unpaid": "22,000.00",
-        "gov_accept": "2024-07-12", "last_pay_date": "2024-08-01", "reason": "电梯已验收，买方未付验收款。",
-    })
-    _text_pdf(os.path.join(ROOT, case, "materials", "镇江虚构城项目电梯采购合同.pdf"), [
-        """电梯采购合同
+    """争议条款在选项前打勾「√」（#183 第三轮评审）：第十五条「按以下方式解决：(1)√向工程所在地人民法院提起诉讼；
+    (2)向苏州仲裁委员会提请仲裁」→ 按打勾的诉讼项，民事起诉状、工程所在地（镇江市京口区）人民法院。"""
+    _sales_case(
+        "虚构勾选方式案AA", "27", "镇江虚构置业有限公司", "京口区", "镇江市", "虚构城", "虚构申",
+        {"buyer_address": "镇江市润州区虚构路27号", "sign_iso": "2024-01-15", "sign_cn": "2024年1月15日",
+         "accept_iso": "2024-07-12", "accept_cn": "2024年7月12日", "inspect_cn": "2024年7月5日", "last_pay": "2024-08-01"},
+        {"total": "220,000.00", "paid": "198,000.00", "unpaid": "22,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可以按以下方式解决：(1)√向工程所在地人民法院提起诉讼；"
+        "(2)向苏州仲裁委员会提请仲裁。",
+    )
 
-合同编号：AH9000027
-甲方：镇江虚构置业有限公司
-乙方：日立电梯（中国）有限公司梧桐分公司
 
-第一条 标的
-乙方向甲方供应电梯2台，工程地点：镇江市京口区虚构路27号虚构城。合同总价为人民币220,000元。
+def case_dispute_colon_only() -> None:
+    """争议条款列了诉讼、仲裁两项，引导语后只有冒号、没有空格，列表后也没有别的话（#183 第五轮评审）：
+    「双方同意按以下方式：(1)……法院……；(2)……仲裁委员会……」——没看到空格，系统确认不了「合同未选择」，
+    往保守方向按原规则判仲裁申请书，出处提示「系统无法判断是否已选（若合同确未选择，应先按诉讼）」、标待核实。"""
+    _sales_case(
+        "虚构只有冒号案AB", "28", "泰州虚构置业有限公司", "海陵区", "泰州市", "虚构里", "虚构酉",
+        {"buyer_address": "泰州市高港区虚构路28号", "sign_iso": "2024-03-05", "sign_cn": "2024年3月5日",
+         "accept_iso": "2024-09-03", "accept_cn": "2024年9月3日", "inspect_cn": "2024年8月27日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        f"因本合同引起的争议，双方协商解决；协商不成的，双方同意按以下方式：{_LIT_ARB}",
+    )
 
-第五条 付款方式
-5.1 电梯到货后15日内，甲方支付合同总价的90%。
-5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
 
-第十四条 违约责任
-甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+def case_dispute_either_unlisted() -> None:
+    """争议条款不分项写「可向……法院起诉，也可向……仲裁委员会申请仲裁」（确认单（八）第 1 题字面范围内，是否先按诉讼
+    待下一份确认单）：按原规则判仲裁申请书，出处提示「系统无法判断是否已选」、标待核实。"""
+    _sales_case(
+        "虚构可诉可裁案AC", "29", "宿迁虚构置业有限公司", "宿城区", "宿迁市", "虚构湖", "虚构戌",
+        {"buyer_address": "宿迁市宿豫区虚构路29号", "sign_iso": "2024-04-18", "sign_cn": "2024年4月18日",
+         "accept_iso": "2024-10-22", "accept_cn": "2024年10月22日", "inspect_cn": "2024年10月15日", "last_pay": "2024-11-12"},
+        {"total": "280,000.00", "paid": "252,000.00", "unpaid": "28,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院起诉，也可向工程所在地仲裁委员会申请仲裁。",
+    )
 
-第十五条 争议解决
-因本合同引起的争议，双方协商解决；协商不成的，任何一方可以按以下方式解决：(1)√向工程所在地人民法院提起诉讼；(2)向苏州仲裁委员会提请仲裁。
 
-（以下无正文）
-甲方（盖章）：镇江虚构置业有限公司
-乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
-签订日期：2024年1月15日""",
-    ])
-    for i, code in enumerate(["31103227202400000271", "31103227202400000272"], start=1):
-        _report(case, f"电梯监督检验报告{i}.pdf", {
-            "report_no": f"XG-DTJ-2024-927{i}", "user": "镇江虚构置业有限公司",
-            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": "2024年7月5日", "approve_date": "2024年7月12日",
-            "site": "镇江市京口区虚构路27号虚构城", "model": "HGP",
-        })
+def case_dispute_letter_options() -> None:
+    """争议条款选项用字母编号、选的是 B（仲裁）（#183 第四轮评审 P3）：「按以下方式B解决：(A)向……法院提起诉讼；
+    (B)向苏州仲裁委员会提请仲裁」→ 字母编号认不出，按原规则判仲裁申请书、提示「系统无法判断是否已选」；
+    不能当成没选改判诉讼。"""
+    _sales_case(
+        "虚构字母选项案AD", "30", "淮安虚构置业有限公司", "清江浦区", "淮安市", "虚构岸", "虚构亥",
+        {"buyer_address": "淮安市淮阴区虚构路30号", "sign_iso": "2024-05-09", "sign_cn": "2024年5月9日",
+         "accept_iso": "2024-11-12", "accept_cn": "2024年11月12日", "inspect_cn": "2024年11月5日", "last_pay": "2024-12-03"},
+        {"total": "240,000.00", "paid": "216,000.00", "unpaid": "24,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可以按以下方式B解决：(A)向工程所在地人民法院提起诉讼；"
+        "(B)向苏州仲裁委员会提请仲裁。",
+    )
 
 
 if __name__ == "__main__":
@@ -1628,4 +1656,7 @@ if __name__ == "__main__":
     case_dispute_pick_after_list()
     case_penalty_named_with_interest_basis()
     case_dispute_checked_option()
+    case_dispute_colon_only()
+    case_dispute_either_unlisted()
+    case_dispute_letter_options()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

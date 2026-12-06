@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, get_args
 
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
@@ -106,8 +106,8 @@ _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _ARBITRATION_BODY_RE = re.compile(f"([{_CJK}]{{2,20}}?仲裁委员会)")
 # 争议条款写明选项时，从选中项截机构：支持仲裁委员会 / 仲裁院 / 仲裁中心，截到的串按这些介词 / 动词切开取最后一段
 _PICKED_BODY_RE = re.compile(f"([{_CJK}]{{2,30}}?(?:仲裁委员会|仲裁院|仲裁中心))")
-# 「申请人 / 被申请人所在地仲裁委员会」里的「申请」不是动词（#183 评审）
-_BODY_LEAD_RE = re.compile(r"(?:提交|提请|交由|申请(?!人)|向|由|至|到|报|给)")
+# 「申请人 / 被申请人 / 申请方所在地仲裁委员会」里的「申请」不是动词（#183 评审）
+_BODY_LEAD_RE = re.compile(r"(?:提交|提请|交由|申请(?![人方])|向|由|至|到|报|给)")
 
 
 def _node(fields: dict, key: str) -> dict:
@@ -706,7 +706,7 @@ def _loan_rate_src(fields: dict) -> str:
     return f"{_LOAN_RATE_SRC}（依据：{'；'.join(srcs)}）" if srcs else _LOAN_RATE_SRC
 
 
-def _breach_is_penalty(fields: dict) -> bool:
+def _breach_is_penalty(fields: dict, term: RateTerm | None = None) -> bool:
     """
     合同的甲方逾期付款条款写的是「违约金」（而非利息）。直接按贷款利率计的「违约金」实质是利息，
     按逾期付款利息处理（确认单（七）第 1 题）。
@@ -715,11 +715,12 @@ def _breach_is_penalty(fields: dict) -> bool:
     """
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return False
-    return _rate_term(fields).is_penalty
+    return (term or _rate_term(fields)).is_penalty
 
 
 TermName = Literal["违约金", "利息"]
-_AMBIGUOUS = "判断不了"
+Ambiguous = Literal["判断不了"]
+_AMBIGUOUS: Ambiguous = "判断不了"
 _TERM_NAME_RE = re.compile(r"违约金|利息")
 # 叫法作主语 / 宾语：「违约金按……」「违约金为……」「支付违约金」「承担……违约金」；「按……的利息计算」只是描述计算方式
 _TERM_ROLE_RE = re.compile(
@@ -739,13 +740,12 @@ class _RatePart:
 class RateTerm:
     """违约条款给计付费率起的叫法（确认单（八）第 4 题）。"""
 
-    name: TermName | None  # 条款里的叫法；没有叫法或判断不了时为 None
     ambiguous: bool  # 两种叫法都有、系统判断不了（叫法标待核实）
     is_penalty: bool  # 诉请写「违约金」：有叫法按叫法；没有或判断不了时看整条有没有「违约金」
     rate_parts: tuple[_RatePart, ...]  # 定位到的费率分句
 
 
-def _name_in(text: str) -> TermName | Literal["判断不了"] | None:
+def _name_in(text: str) -> TermName | Ambiguous | None:
     """一段文字里计付标准的叫法：只有一种叫法就是它；两种都有时看哪个作主语 / 宾语，分不出返回「判断不了」；都没有返回 None。"""
     kinds = {m.group(0) for m in _TERM_NAME_RE.finditer(text)}
     if len(kinds) < 2:
@@ -783,43 +783,63 @@ def _rate_term(fields: dict) -> RateTerm:
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
     hits = tuple(_rate_parts(clause, rate))
-    for name in ("违约金", "利息"):
+    for name in get_args(TermName):
         if name in rate:
-            return RateTerm(name, False, name == "违约金", hits)
+            return RateTerm(False, name == "违约金", hits)
     names = set()
     for hit in hits:
         name = _name_in(hit.part) or _name_in(hit.sentence)
         if name:
             names.add(name)
     if len(names) == 1 and _AMBIGUOUS not in names:
-        name = names.pop()
-        return RateTerm(name, False, name == "违约金", hits)
-    return RateTerm(None, bool(names), "违约金" in clause + rate, hits)
+        return RateTerm(False, names.pop() == "违约金", hits)
+    return RateTerm(bool(names), "违约金" in clause + rate, hits)
 
 
 _TERM_AMBIGUOUS_NOTE = "；违约条款里违约金、利息两种叫法都有，系统判断不了计付费率用的是哪个，请按条款原文核对叫法，待核实"
 # 不是另约定一项违约金：否定（「乙方不再另行主张违约金」）、同位（「……利息作为违约金」「利息（即违约金）」）
 _NOT_EXTRA_PENALTY_RE = re.compile(r"不再|不另|不适用|无需|免除|不承担|不予|作为违约金|即违约金|视为违约金")
+_PARTY_RE = re.compile(f"({_PLAINTIFF_SIDE})|({_DEFENDANT_SIDE})")
+_PAY_VERB_RE = re.compile(r"支付|承担|赔偿|赔付|偿付|给付|缴纳")
+_PAYEE_MARKS = "向给予对"  # 「向乙方支付」「给乙方」：后面的一方是收款方
+
+
+def _penalty_payer(sentence: str, part_start: int, part: str) -> Literal["buyer", "seller"] | None:
+    """
+    违约金由谁支付：取付款动词（支付 / 承担 / 赔偿……）之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的
+    收款方——「乙方有权要求甲方支付」→ 甲方，「甲方另应向乙方支付」→ 甲方，「乙方逾期交货的，每日……支付违约金」→ 乙方。
+    找不到返回 None。
+    """
+    verb = _PAY_VERB_RE.search(part)
+    end = part_start + (verb.start() if verb else len(part))
+    for m in reversed(list(_PARTY_RE.finditer(sentence, 0, end))):
+        if m.start() > 0 and sentence[m.start() - 1] in _PAYEE_MARKS:
+            continue
+        return "seller" if m.group(1) else "buyer"
+    return None
 
 
 def _extra_penalty_note(fields: dict, term: RateTerm) -> str:
     """
-    叫法按利息写、合同另约定了违约金（「逾期超过90日的，另应按合同总价的5%支付违约金」）：系统不把这项写进诉请，
+    叫法按利息写、条款另约定了违约金（「逾期超过90日的，另应按合同总价的5%支付违约金」）：系统不把这项写进诉请，
     出处如实说明、标待核实，由律师决定是否主张（#183 评审：不能说「未约定违约金」）。
-    只看计付费率那一句（甲方逾期付款的句子）里费率分句以外的分句；乙方承担的、否定或同位写法不算。
-    认不准宁可不提示，返回空串。
+    看整条违约条款里费率分句以外、写着违约金的分句：甲方支付的 →「合同另约定了违约金」；分不出谁支付 → 中性说明；
+    乙方（原告）承担的、否定或同位写法不算。没有返回空串。
     """
+    clause = _str_value(fields, "breach_clause_text") or ""
     rate_parts = {hit.part for hit in term.rate_parts}
-    for sentence in dict.fromkeys(hit.sentence for hit in term.rate_parts):
-        for part in re.split(r"[，,]", sentence):
-            if (
-                "违约金" in part
-                and part not in rate_parts
-                and not _NOT_EXTRA_PENALTY_RE.search(part)
-                and not re.search(r"(?<![向给予])(?:乙方|卖方|供方|承包方)", part)
-            ):
+    unknown = ""
+    for sentence in re.split(r"[；;。]", clause):
+        for m in re.finditer(r"[^，,]+", sentence):
+            part = m.group(0)
+            if "违约金" not in part or part in rate_parts or _NOT_EXTRA_PENALTY_RE.search(part):
+                continue
+            payer = _penalty_payer(sentence, m.start(), part)
+            if payer == "buyer":
                 return f"合同另约定了违约金（「{part.strip()}」），系统未写入诉请，请律师决定是否主张，待核实"
-    return ""
+            if payer is None and not unknown:
+                unknown = f"条款里另有违约金的写法（「{part.strip()}」），请律师核对是否另行主张，待核实"
+    return unknown
 
 
 _LOAN_RATE_SRC = "合同约定按同期贷款利率计付，按律师规则（确认单（七）第 1 题）写逾期付款利息、按一年期 LPR 计算"
@@ -831,7 +851,7 @@ def interest_term_field(fields: dict) -> dict:
     否则写「逾期付款利息」（第三轮确认单第 4 题，安装 / 买卖合同一样）。
     """
     term = _rate_term(fields)
-    if loan_rate_reference(fields) != LOAN_RATE_PLAIN and term.is_penalty:
+    if _breach_is_penalty(fields, term):
         ambiguous = _TERM_AMBIGUOUS_NOTE if term.ambiguous else ""
         return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{ambiguous}"}
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
@@ -851,8 +871,9 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     """
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return {"value": "", "src": f"{_loan_rate_src(fields)}，不引用违约条款"}
-    if not _breach_is_penalty(fields):
-        extra = _extra_penalty_note(fields, _rate_term(fields))
+    term = _rate_term(fields)
+    if not _breach_is_penalty(fields, term):
+        extra = _extra_penalty_note(fields, term)
         if extra:
             return {"value": "", "src": f"计付费率按条款叫法写逾期付款利息，不引用违约条款；{extra}"}
         return {"value": "", "src": "合同未约定违约金，不引用违约条款"}
@@ -1984,8 +2005,14 @@ _CHOICE_TRACE_RE = re.compile(f"[{_CHECKED}☒]|选定")
 # 引导语与第一项之间只有空格 / 「之一」/「解决」/ 括号里的说明（「方式____解决（签约时由甲方选择）：」）；
 # 先按诉讼还须看到空格或「之一」（见 _dispute_choice）
 _UNPICKED_GAP_RE = re.compile(rf"{_BLANK}?(?:之一)?(?:解决|处理)?(?:[（(][^（()）]*[)）])?[：:，,]?")
-# 选项列表之后那一句里写着「选 / 同意」（「双方选第二种方式」「双方同意选择仲裁方式解决」）：可能写了选择，系统认不出
-_AFTER_LIST_CHOICE_RE = re.compile(r"选|同意")
+# 纯空格的空格：PDF 里画线留的空，抽出来只剩一串空格（「方式    解决」「第　　种」），去掉空白前在原文里找
+_SPACE_BLANK_RE = re.compile(r"(?:方式|第)(?:[ \t\u3000]{2,}|\u3000)(?:种|解决|处理)")
+# 列表之后可能是选择的文字（反向收口，#183 第五轮评审）：出现任何一个都不当成「没选」，按原规则判断并提示——
+# 「双方选第二种方式」「本合同争议提交……仲裁」「适用第(2)种」「双方约定以第二项为准」「双方约定采用仲裁」
+# 「本合同按(2)办理」；任何选项编号、「法院 / 诉讼」也算
+_POSSIBLE_CHOICE_RE = re.compile(
+    rf"选|同意|仲裁|诉讼|法院|第[^，,；;。]{{0,4}}[种项]|适用|采用|执行|确定|为准|办理|[（(【][{_NO_CHARS}][)）】]|[①②③④]"
+)
 # 不分项写「可向……法院起诉，也可向……仲裁委员会申请仲裁」
 _EITHER_COURT_RE = re.compile(r"(?:可|可以|或者?)(?:向|在|由)[^。；;]{0,25}法院[^。；;]{0,4}(?:起诉|诉讼)")
 
@@ -1999,6 +2026,7 @@ PICK_UNLOCATED_NOTE = (
 )
 CHOICE_UNDETERMINED_NOTE = (
     "合同争议条款同时写了诉讼和仲裁，系统无法判断是否已选、选的哪一种，按条款全文判断，请办案律师查看原件核对"
+    "（若合同确未选择，按律师规则（确认单（八）第 1 题）应先按诉讼）"
 )
 _CHOICE_NOTES: dict[DisputeChoice, str] = {
     "default": DEFAULT_LITIGATION_NOTE,
@@ -2052,18 +2080,23 @@ def _option_items(dispute: str, after: int) -> tuple[list[int], list[int], int] 
     return starts, starts[1:] + [last_end], last_end
 
 
+def _mentions_litigation(text: str) -> bool:
+    return "诉讼" in text or "法院" in text
+
+
 def _is_litigation_option(option: str) -> bool:
-    return ("诉讼" in option or "法院" in option) and "仲裁" not in option
+    return _mentions_litigation(option) and "仲裁" not in option
 
 
-def _dispute_choice(raw: str) -> tuple[DisputeChoice, tuple[int, int] | None]:
+def _dispute_choice(raw: str, original: str = "") -> tuple[DisputeChoice, tuple[int, int] | None]:
     """
     争议条款的选项情况（传入去掉空白的条款），返回 (情况, 用于判管辖的那一项 [起, 止))：
     picked 写明了选哪项、定位到了；
-    default 列了诉讼和仲裁、明确没选：引导语处看得到空格（「方式____」「第（  ）种」）或「之一」，引导语与第一项之间
-      没有别的字，列表后那一句也没有「选 / 同意」，且只有一项诉讼 → 按诉讼那项（确认单（八）第 1 题「合同未选择时」）；
+    default 列了诉讼和仲裁、明确没选：引导语处看得到空格（「方式____」「第（  ）种」，或原文 original 里的一串空格）
+      或「之一」，引导语与第一项之间没有别的字，列表之后也没有任何可能是选择的文字（_POSSIBLE_CHOICE_RE），且只有
+      一项诉讼 → 按诉讼那项（确认单（八）第 1 题「合同未选择时」）；
     unlocated 列了诉讼和仲裁、选项附近有认得的选择痕迹（「选择第(N)种」「选定」、勾选框）却定位不到选中项；
-    undetermined 同时写了诉讼和仲裁、但不属于上面几种（没有空格、列表后有「选 / 同意」、两项诉讼、编号认不出、
+    undetermined 同时写了诉讼和仲裁、但不属于上面几种（没有空格、列表后有可能是选择的文字、两项诉讼、编号认不出、
       不分项写「可向法院起诉，也可向仲裁委员会申请仲裁」）；
     none 其他。
     认不准的一律不先按诉讼：unlocated / undetermined 都按条款全文照原规则判断、如实提示律师核对——
@@ -2079,26 +2112,25 @@ def _dispute_choice(raw: str) -> tuple[DisputeChoice, tuple[int, int] | None]:
     if not items:
         # 选项用字母 / 罗马数字编号等认不出的写法：诉讼、仲裁都写了就提示
         tail = raw[lead.end() :]
-        both = "仲裁" in tail and ("法院" in tail or "诉讼" in tail)
+        both = "仲裁" in tail and _mentions_litigation(tail)
         return ("undetermined", None) if both else ("none", None)
     starts, ends, last_end = items
     options = [raw[a:b] for a, b in zip(starts, ends)]
     litigation = [i for i, o in enumerate(options) if _is_litigation_option(o)]
     if not litigation or not any("仲裁" in o for o in options):
         return "none", None
-    # 选择痕迹只在引导语到列表后那一句之间找：条款别处的「按本合同约定第8条」不算
+    # 认得的选择痕迹只在引导语到列表后那一句之间找（定位不到时说「写了选择」）：条款别处的「按本合同约定第8条」不算
     after_end = raw.find("。", last_end + 1)
-    after = raw[last_end : len(raw) if after_end < 0 else after_end]
-    region = raw[lead.start() : last_end] + after
+    region = raw[lead.start() : len(raw) if after_end < 0 else after_end]
     if _OPTION_PICK_RE.search(region) or _CHOICE_TRACE_RE.search(region):
         return "unlocated", None
     gap = raw[lead.end() : starts[0]]
-    blank_seen = bool(_BLANK_RE.search(lead.group(0) + gap)) or "之一" in gap
+    blank_seen = bool(_BLANK_RE.search(lead.group(0) + gap) or _SPACE_BLANK_RE.search(original)) or "之一" in gap
     if (
         len(litigation) == 1
         and blank_seen
         and _UNPICKED_GAP_RE.fullmatch(gap)
-        and not _AFTER_LIST_CHOICE_RE.search(after)
+        and not _POSSIBLE_CHOICE_RE.search(raw[last_end:])
     ):
         i = litigation[0]
         return "default", (starts[i], ends[i])
@@ -2109,9 +2141,13 @@ def _dispute_raw(fields: dict) -> str:
     return re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
 
 
+def _dispute_choice_of(fields: dict) -> tuple[DisputeChoice, tuple[int, int] | None]:
+    return _dispute_choice(_dispute_raw(fields), _str_value(fields, "dispute_clause_text") or "")
+
+
 def dispute_choice_note(fields: dict) -> str | None:
     """争议条款选项需要提示律师核对时的说明（先按诉讼 / 定位不到选中项 / 判断不了是否已选），否则 None。"""
-    return _CHOICE_NOTES.get(_dispute_choice(_dispute_raw(fields))[0])
+    return _CHOICE_NOTES.get(_dispute_choice_of(fields)[0])
 
 
 def selected_dispute_option(dispute: str) -> str:
@@ -2135,7 +2171,7 @@ def _dispute_selection(fields: dict) -> tuple[str, bool]:
     条款原文仍照抄全文（selected_dispute_option 不替律师删选项）。
     """
     raw = _dispute_raw(fields)
-    _, span = _dispute_choice(raw)  # 只有 picked / default 带选中项
+    _, span = _dispute_choice_of(fields)  # 只有 picked / default 带选中项
     if span is None:
         return raw, False
     a, b = span
