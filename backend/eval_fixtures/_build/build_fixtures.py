@@ -1399,6 +1399,61 @@ def case_unpicked_litigation_or_arbitration() -> None:
         })
 
 
+def case_mixed_interest_penalty_cap() -> None:
+    """同一条违约条款里利息、违约金用逗号连写（确认单（八）第 4 题）+ 写了计付标准、费率没识别出而先按 LPR 写时，
+    合同约定的上限照写（确认单（九）第 4 题、（八）第 3 题）：文字版安装合同第 3.2 条「每逾期一日按……万分之三
+    支付逾期付款利息，逾期超过90日的，另应按合同总价的5%支付违约金，逾期付款利息累计最高不超过合同总价的10%」，
+    **LLM 缓存是人为改过的**——利率字段改成未识别（同虚构未识别费率案V）→ 诉请写逾期付款利息（费率所在分句叫「利息」），
+    利率先按一年期 LPR 写、标待核实，括号末尾照写「最高不超过合同总价的10%」。"""
+    case = "虚构利息违约金连写案X"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000024常州虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000124", "title": "AH9000024常州虚构置业有限公司虚构湾项目",
+        "contract_no": "AH9000024", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "常州虚构置业有限公司", "contact": "虚构巳", "contact_phone": "13800000024",
+        "buyer_address": "常州市天宁区虚构路24号", "site": "常州市新北区虚构路24号虚构湾",
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-04-09", "qty": "2", "qty_actual": "2",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-10-15", "last_pay_date": "2024-08-20", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "常州虚构湾项目电梯安装合同.pdf"), [
+        """电梯安装合同
+
+合同编号：AH9000024
+甲方：常州虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：常州市新北区虚构路24号虚构湾。乙方负责安装电梯2台。
+
+二、合同价格及付款方式
+2.1 本合同安装总价为人民币90,000元（大写：玖万元整）。
+2.2 电梯进场后10日内，甲方支付合同价款的50%；电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+三、违约责任
+3.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+3.2 甲方未按本合同约定付款的，每逾期一日按应付未付款项的万分之三向乙方支付逾期付款利息，逾期超过90日的，甲方另应按合同总价的5%向乙方支付违约金，逾期付款利息累计最高不超过合同总价的10%。
+
+四、争议解决
+4.1 因本合同发生的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。
+
+五、其他
+5.1 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：常州虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年4月9日""",
+    ])
+    for i, code in enumerate(["31103204202400000241", "31103204202400000242"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-96{i:02d}", "user": "常州虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年10月8日", "approve_date": "2024年10月15日",
+            "site": "常州市新北区虚构路24号虚构湾", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1422,4 +1477,5 @@ if __name__ == "__main__":
     case_strategic_original_and_supplement()
     case_unrecognized_rate()
     case_unpicked_litigation_or_arbitration()
+    case_mixed_interest_penalty_cap()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

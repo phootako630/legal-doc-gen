@@ -19,7 +19,8 @@
     "jurisdiction_text": {
       "value": "第二十四条",
       "match": "contains",
-      "note": "依民诉法第二十四条；法院留空由 court_district、addressee 两项覆盖（#183 评审）"
+      "note": "依民诉法第二十四条；句中法院留【待补充】不影响本项（allow_placeholder），法院留空由 court_district、addressee 两项覆盖（#183 评审）",
+      "allow_placeholder": true
     },
     "addressee": {
       "value": null,

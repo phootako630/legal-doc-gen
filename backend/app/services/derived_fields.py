@@ -713,10 +713,10 @@ def _breach_is_penalty(fields: dict) -> bool:
         return False
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
-    # 按合同对计付标准本身的叫法（确认单（八）第 4 题）：同一条里「按每日万分之三支付逾期付款利息；逾期超过
+    # 按合同对计付标准本身的叫法（确认单（八）第 4 题）：同一条里「按每日万分之三支付逾期付款利息，逾期超过
     # 90 日另付合同总价 10% 的违约金」，按日计的那部分合同叫「利息」，写逾期付款利息（#183 评审）。
-    # 先看利率字段本身，再看条款里带按日 / 按期费率的分句，最后才看整条
-    for text in [rate] + _rate_sentences(clause):
+    # 先看利率字段本身，再看条款里费率所在分句，最后才看整条
+    for text in (rate, _rate_term_name(clause)):
         if "违约金" in text:
             return True
         if "利息" in text:
@@ -724,15 +724,28 @@ def _breach_is_penalty(fields: dict) -> bool:
     return "违约金" in clause + rate
 
 
-_DAILY_RATE_HINT_RE = re.compile(r"每日|每天|按日|日万分之|日千分之|每逾期一日|每延迟一日")
+_TERM_NAME_RE = re.compile(r"违约金|利息")
 
 
-def _rate_sentences(clause: str) -> list[str]:
-    """条款里写计付费率的分句，按日计的排在前面（违约金 / 利息叫法以这几句为准）。"""
-    parts = [p for p in re.split(r"[；;。]", clause) if p.strip()]
-    daily = [p for p in parts if _DAILY_RATE_HINT_RE.search(p)]
-    other = [p for p in parts if p not in daily and RATE_MARK_RE.search(p)]
-    return daily + other
+def _rate_term_name(clause: str) -> str:
+    """
+    条款给计付费率起的叫法（「违约金」/「利息」），没有返回空串。按期计的费率（每日 / 按月，见 _PERIOD_RE）优先；
+    取费率所在分句（逗号隔开）里的叫法，分句里没有时取同一句（；。隔开）里离费率最近的。
+    """
+    candidates = []
+    for sentence in re.split(r"[；;。]", clause):
+        for part in re.finditer(r"[^，,]+", sentence):
+            rate = RATE_MARK_RE.search(part.group(0))
+            if rate:
+                periodic = bool(_PERIOD_RE.search(part.group(0)) or _PERIOD_RE.search(sentence))
+                candidates.append((not periodic, sentence, part, part.start() + rate.start()))
+    for _, sentence, part, at in sorted(candidates, key=lambda c: c[0]):
+        names = list(_TERM_NAME_RE.finditer(sentence))
+        if not names:
+            continue
+        inside = [n for n in names if part.start() <= n.start() < part.end()]
+        return min(inside or names, key=lambda n: abs(n.start() - at)).group(0)
+    return ""
 
 
 _LOAN_RATE_SRC = "合同约定按同期贷款利率计付，按律师规则（确认单（七）第 1 题）写逾期付款利息、按一年期 LPR 计算"
@@ -960,12 +973,12 @@ def penalty_cap_field(fields: dict) -> dict:
     basis_value = str(basis.get("value") or "")
     # 合同写了计付标准、只是费率没识别出、先按 LPR 写的（确认单（九）第 4 题）：合同约定的上限仍照写，
     # 不当成「未约定上限」静默丢掉（确认单（八）第 3 题，#183 评审）
-    fallback = bool(basis.get("unrecognized_standard"))
+    rate_unrecognized = bool(basis.get("unrecognized_standard"))
     if (
         is_lump_sum_penalty(fields)
         or is_daily_amount_penalty(fields)
         or not basis_value
-        or (basis_value == LPR_INTEREST_BASIS and not fallback)
+        or (basis_value == LPR_INTEREST_BASIS and not rate_unrecognized)
         or "最高" in basis_value
     ):
         return none
@@ -977,7 +990,7 @@ def penalty_cap_field(fields: dict) -> dict:
             return {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
         if m:
             src = "按合同违约条款约定的上限，待核实"
-            if fallback:
+            if rate_unrecognized:
                 src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
             return {"value": f"，{_cut_unbalanced_close(m.group(0))}", "src": src, "channel": "text"}
     return none
@@ -1856,28 +1869,50 @@ STRATEGIC_UNRESOLVED_NOTE = (
 # 争议条款列了几种解决方式、写明了选哪一种：「任何一方可以按以下方式 1 解决：(1)向工程所在地法院提起诉讼；
 # (2)向工程所在地仲裁委员会提请仲裁」。只按选中的那一项判管辖，没选中的不参与——否则列出来的仲裁选项
 # 会把整篇改成仲裁申请书（新案卷核对：富利买卖选的是方式 1 诉讼，系统误写成仲裁申请书）
-# 选项编号常是手填在下划线空格里的（「按以下方式__1__解决」，OCR 成「方式_1解决」），下划线一并跳过
+# 选项编号常是手填在下划线空格里的（「按以下方式__1__解决」，OCR 成「方式_1解决」），下划线一并跳过；
+# 编号也有写成「②」「【2】」的，选择也有写在选项列表之后的（「双方选择第(2)种方式」「本合同选定第(2)项」）
+_PICK_NO = r"[（(【]?([1-9１-９一二三四①②③④])[)）】]?"
 _OPTION_PICK_RE = re.compile(
-    r"(?:按|按照|采用|选择|选用)(?:以下|下列|如下)?第?[_＿]*"
-    r"(?:[（(]?([1-9１-９一二三四])[)）]?[_＿]*种?(?:方式|项)"
-    r"|(?:方式|项)[_＿]*[（(]?([1-9１-９一二三四])[)）]?[_＿]*)"
+    r"(?:按|按照|采用|选择|选用|选定)(?:以下|下列|如下)?第?[_＿]*"
+    rf"(?:{_PICK_NO}[_＿]*种?(?:方式|项)"
+    rf"|(?:方式|项)[_＿]*{_PICK_NO}[_＿]*)"
 )
 _OPTION_ITEM_RE = re.compile(r"[（(]([1-9１-９一二三四])[)）]")
-_CN_DIGIT = {"一": "1", "二": "2", "三": "3", "四": "4", **{chr(0xFF10 + i): str(i) for i in range(1, 10)}}
+_CN_DIGIT = {
+    "一": "1", "二": "2", "三": "3", "四": "4", "①": "1", "②": "2", "③": "3", "④": "4",
+    **{chr(0xFF10 + i): str(i) for i in range(1, 10)},
+}
+# 勾选框写法：「(1)□向……法院提起诉讼；(2)☑向……仲裁委员会提请仲裁」
+_CHECKED_RE = re.compile(r"[☑✓✔√■]")
+
+
+def _pick_number(m: re.Match) -> int:
+    digit = next(g for g in m.groups() if g)
+    return int(_CN_DIGIT.get(digit, digit))
 
 
 def _option_spans(dispute: str) -> tuple[int, tuple[int, int], int] | None:
     """
-    争议条款写明「按以下第 N 种方式」时，返回 (第一项起点, 选中项的 [起, 止), 最后一项止)；
+    争议条款写明选第 N 种方式（列表前、列表后，或在选项前打勾）时，返回 (第一项起点, 选中项的 [起, 止), 最后一项止)；
     没写选哪项、选项编号对不上返回 None（不猜）。
     """
     m = _OPTION_PICK_RE.search(dispute)
-    if not m:
-        return None
-    pick = int(_CN_DIGIT.get(m.group(1) or m.group(2), m.group(1) or m.group(2)))
-    items = _option_items(dispute, m.end())
-    if items is None or pick > len(items[0]):
-        return None
+    if m:
+        # 选择写在列表之后（「……(2)提请仲裁。双方选择第(2)种方式」）：从列表的引导语开始找选项
+        lead = _OPTION_LEAD_RE.search(dispute, 0, m.start())
+        items = _option_items(dispute, m.end()) or (_option_items(dispute, lead.end()) if lead else None)
+        pick = _pick_number(m)
+        if items is None or pick > len(items[0]):
+            return None
+    else:
+        lead = _OPTION_LEAD_RE.search(dispute)
+        items = _option_items(dispute, lead.end()) if lead else None
+        if items is None:
+            return None
+        checked = [i for i, (a, b) in enumerate(zip(items[0], items[1])) if _CHECKED_RE.search(dispute[a : a + 6])]
+        if len(checked) != 1:
+            return None
+        pick = checked[0] + 1
     starts, ends, last_end = items
     return starts[0], (starts[pick - 1], ends[pick - 1]), last_end
 
@@ -1896,21 +1931,32 @@ def _option_items(dispute: str, after: int) -> tuple[list[int], list[int], int] 
     return starts, starts[1:] + [last_end], last_end
 
 
-# 列了几种解决方式、却没写选哪一种（「按以下方式____解决：(1)向……法院提起诉讼；(2)向……仲裁委员会提请仲裁」）
-_OPTION_LEAD_RE = re.compile(r"(?:按|按照|采用|选择|选用)(?:以下|下列|如下)[_＿]*种?(?:方式|项)")
+# 列选项的引导语：「按以下方式」「按下列第__种方式」
+_OPTION_LEAD_RE = re.compile(r"(?:按|按照|采用|选择|选用)(?:以下|下列|如下)第?[_＿]*种?(?:方式|项)")
+# 明确没选：引导语后是空格（「方式____解决」「方式（ ）解决」）、直接「方式解决」，或「方式之一解决」
+_OPTION_BLANK_RE = re.compile(
+    r"(?:按|按照|采用|选择|选用)(?:以下|下列|如下)第?(?:[_＿]+|[（(][)）])?种?(?:方式|项)"
+    r"(?:[_＿]+|[（(][)）]|之一)?(?:解决|处理)"
+)
+# 写了选择的痕迹（勾选、「选定」「选择第」「约定第」）：定位不到选中项时，不当成没选
+_PICK_MARK_RE = re.compile(r"[☑✓✔√■☒]|选定|(?:选择|选用|采用|约定)(?:上述|以上)?第")
 DEFAULT_LITIGATION_NOTE = (
     "合同争议条款列了诉讼和仲裁两种方式、但没写选哪一种，按律师规则（确认单（八）第 1 题）先按诉讼，"
     "请办案律师查看原件核对"
+)
+PICK_UNLOCATED_NOTE = (
+    "合同争议条款写了选哪一种方式，但系统未能定位选中的那一项，按条款全文判断，请办案律师查看原件核对"
 )
 
 
 def _default_litigation_span(dispute: str) -> tuple[int, tuple[int, int], int] | None:
     """
-    列了诉讼、仲裁几种方式但没选的：选诉讼那一项（确认单（八）第 1 题：「可以先按诉讼，需提示办案律师后续自行核对」）。
+    列了诉讼、仲裁几种方式而明确没选的（选项处是空格，或写「方式之一」，条款别处也没有选择的痕迹）：
+    选诉讼那一项（确认单（八）第 1 题：「可以先按诉讼，需提示办案律师后续自行核对」）。
     诉讼项须只有一项、且另有仲裁项；判不清（多项诉讼、没有仲裁项）返回 None，照原条款处理。
     """
-    m = _OPTION_LEAD_RE.search(dispute)
-    if not m:
+    m = _OPTION_BLANK_RE.search(dispute)
+    if not m or _PICK_MARK_RE.search(dispute):
         return None
     items = _option_items(dispute, m.end())
     if items is None:
@@ -1924,10 +1970,40 @@ def _default_litigation_span(dispute: str) -> tuple[int, tuple[int, int], int] |
     return starts[0], (starts[i], ends[i]), last_end
 
 
+def _dispute_choice(raw: str) -> tuple[str, tuple[int, int] | None]:
+    """
+    争议条款的选项情况（传入去掉空白的条款）：
+    picked 写明了选哪项、定位到了；default 列了诉讼和仲裁而明确没选、按诉讼那项（确认单（八）第 1 题）；
+    unlocated 列了诉讼和仲裁、写了选择却定位不到选中项（按条款全文判断、提示核对）；none 其他。
+    返回 (情况, 用于判管辖的那一项 [起, 止))。管辖、文书类型、仲裁机构都按这一个结论判断（#183 评审）。
+    """
+    spans = _option_spans(raw)
+    if spans:
+        return "picked", spans[1]
+    spans = _default_litigation_span(raw)
+    if spans:
+        return "default", spans[1]
+    lead = _OPTION_LEAD_RE.search(raw)
+    items = _option_items(raw, lead.end()) if lead else None
+    if items:
+        options = [raw[a:b] for a, b in zip(items[0], items[1])]
+        if any("仲裁" in o for o in options) and any("法院" in o or "诉讼" in o for o in options):
+            return "unlocated", None
+    return "none", None
+
+
+def _dispute_raw(fields: dict) -> str:
+    return re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
+
+
 def litigation_by_default(fields: dict) -> bool:
-    """争议条款列了诉讼和仲裁、没写选哪一种，系统按诉讼处理（需提示律师核对）。"""
-    raw = re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
-    return not _OPTION_PICK_RE.search(raw) and _default_litigation_span(raw) is not None
+    """争议条款列了诉讼和仲裁、明确没选，系统按诉讼处理（需提示律师核对）。"""
+    return _dispute_choice(_dispute_raw(fields))[0] == "default"
+
+
+def pick_unlocated(fields: dict) -> bool:
+    """争议条款列了诉讼和仲裁、写了选择，系统却定位不到选中项（按原规则判断，需提示律师核对）。"""
+    return _dispute_choice(_dispute_raw(fields))[0] == "unlocated"
 
 
 def selected_dispute_option(dispute: str) -> str:
@@ -1947,14 +2023,14 @@ def _dispute_selection(fields: dict) -> tuple[str, bool]:
     判管辖与截仲裁机构用的条款文字（去掉空白），以及条款是否写明了选哪一项。
     写明了选项时只返回选中的那一项：前言「双方可诉讼或仲裁」、附文「仲裁裁决为终局」里的「仲裁」
     都不能把选中的诉讼改成仲裁；抽取出来的仲裁机构也可能来自没选的那一项，不能直接采用（#167 评审）。
+    列了诉讼、仲裁而明确没选的，判管辖时按诉讼那项（确认单（八）第 1 题）——只用于判断，起诉状引用的
+    条款原文仍照抄全文（selected_dispute_option 不替律师删选项）。
     """
-    raw = re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
-    # 写明了选哪项按选中项；列了诉讼、仲裁却没选的，判管辖时按诉讼那项（确认单（八）第 1 题）——
-    # 只用于判断，起诉状引用的条款原文仍照抄全文（selected_dispute_option 不替律师删选项）
-    spans = _option_spans(raw) or _default_litigation_span(raw)
-    if not spans:
+    raw = _dispute_raw(fields)
+    _, span = _dispute_choice(raw)
+    if span is None:
         return raw, False
-    a, b = spans[1]
+    a, b = span
     return raw[a:b], True
 
 
@@ -1962,11 +2038,15 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     """
     按争议条款判定管辖方式，返回 (方式, 法院辖区或法院名, 说明)。
     方式：arbitration / strategic / named / plaintiff / defendant / sign_place / site / delivery / general / unread。
-    争议条款列了诉讼、仲裁两种方式却没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）。
+    争议条款列了诉讼、仲裁两种方式却明确没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）；
+    写了选择却定位不到选中项的，按条款全文判断，同样提示核对。
     """
     mode, court, note = _jurisdiction_core(fields)
-    if mode != "arbitration" and litigation_by_default(fields):
+    kind = _dispute_choice(_dispute_raw(fields))[0]
+    if kind == "default" and mode != "arbitration":
         note = f"{note}（{DEFAULT_LITIGATION_NOTE}）"
+    elif kind == "unlocated":
+        note = f"{note}（{PICK_UNLOCATED_NOTE}）"
     return mode, court, note
 
 
@@ -2147,6 +2227,8 @@ def document_kind_field(fields: dict) -> dict:
     """文书类型：争议条款约定仲裁 → 仲裁申请书，否则民事起诉状（补充确认单第 6 题）。"""
     mode, _, note = _jurisdiction(fields)
     if mode == "arbitration":
+        if pick_unlocated(fields):
+            return {"value": "仲裁申请书", "src": f"{PICK_UNLOCATED_NOTE}，待核实"}
         return {"value": "仲裁申请书", "src": "争议条款约定仲裁，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
@@ -2158,6 +2240,8 @@ def document_kind_field(fields: dict) -> dict:
     if litigation_by_default(fields):
         # 列了诉讼、仲裁却没选：按诉讼，提示律师核对（确认单（八）第 1 题）
         return {"value": "民事起诉状", "src": f"{DEFAULT_LITIGATION_NOTE}，待核实"}
+    if pick_unlocated(fields):
+        return {"value": "民事起诉状", "src": f"{PICK_UNLOCATED_NOTE}，待核实"}
     return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
 
 

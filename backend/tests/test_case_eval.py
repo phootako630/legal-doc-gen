@@ -37,14 +37,26 @@ def _node(value, src="《审批表》"):
         ("苏州市吴江区", "", MISSING),
         ("昆山市人民法院", "【待补充】人民法院", MISSING),  # 拼着待补充的派生值算缺失，不算取错
         (None, "【待补充】", CORRECT),
-        # 「包含」只看关键句：句子别处留着【待补充】时，关键句在就算对、不在仍按缺失（#183 评审）
-        ({"value": "第二十四条", "match": "contains"}, "依据民诉法第二十四条，故原告向【待补充】人民法院提起诉讼。", CORRECT),
-        ({"value": "昆山市人民法院", "match": "contains"}, "故原告向【待补充】人民法院提起诉讼。", MISSING),
+        # 「包含」默认仍把含【待补充】的句子算缺失；字段声明 allow_placeholder 时只看关键句在不在（#183 评审）
+        ({"value": "第二十四条", "match": "contains"}, "依据民诉法第二十四条，故原告向【待补充】人民法院提起诉讼。", MISSING),
+        ({"value": "第二十四条", "match": "contains", "allow_placeholder": True},
+         "依据民诉法第二十四条，故原告向【待补充】人民法院提起诉讼。", CORRECT),
+        ({"value": "昆山市人民法院", "match": "contains", "allow_placeholder": True},
+         "故原告向【待补充】人民法院提起诉讼。", MISSING),
         ({"pending": "确认单第 1 题"}, "随便", PENDING),
     ],
 )
 def test_score_field(spec, actual, verdict):
     assert score_field("k", spec, _node(actual)).verdict == verdict
+
+
+@pytest.mark.parametrize("spec", [
+    {"value": "第二十四条", "allow_placeholder": True},  # 只用于 contains
+    {"value": "第二十四条", "match": "contains", "allow_placeholder": "yes"},
+])
+def test_allow_placeholder_misuse_rejected(spec):
+    with pytest.raises(ValueError):
+        parse_spec(spec, "k")
 
 
 def test_score_field_absent_node_counts_as_missing():
