@@ -569,3 +569,20 @@ def test_concatenation_parent_from_heading_when_location_is_chapter():
     assert _concat_case(CONCAT_CLAUSE, "第3条")["payment_cite_location"]["value"] == "第3.14条"
     # 父标题不属于该章：不认
     assert _concat_case(with_heading, "第4条")["payment_cite_location"]["value"] == "第3.14条"
+
+
+def test_blank_retention_answer_stays_blank():
+    # 实测（AH2104660）：律师在质保金断点留空、金额也留空，起诉状却写了「支付至 100%」。
+    # 断点页写明「留空表示该字段缺失」：律师没定就是【待补充】，不能由派生规则按质保金兜底填 100%
+    from app.agent import nodes
+
+    raw = _case(None, None, None, None, retention_ratio="5%", retention_clause_text="质保金5%，质保期满后支付")
+    orig = nodes.interrupt
+    nodes.interrupt = lambda payload: {"payable_ratio": None}
+    try:
+        out = asyncio.run(nodes.retention_node({"extracted_fields": raw}))
+    finally:
+        nodes.interrupt = orig
+    fields = apply_derived_fields(out.get("extracted_fields", raw))
+    assert fields["payable_ratio"]["value"] is None
+    assert _retention_asks(fields) == []  # 律师已作答（留空），不再追问

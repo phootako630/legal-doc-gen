@@ -1397,8 +1397,11 @@ async def retention_node(state: GraphState) -> dict:
         }
     )
     answer = (decisions or {}).get("payable_ratio")
-    if answer in (None, ""):
-        return {}
     fields = copy.deepcopy(fields)
-    fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
+    if answer in (None, ""):
+        # 律师留空（断点页写明「留空表示该字段缺失」）：记为律师已答、值为空，起诉状写【待补充】；
+        # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围
+        fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    else:
+        fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
     return {"extracted_fields": fields}
