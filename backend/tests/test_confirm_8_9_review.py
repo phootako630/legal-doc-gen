@@ -144,7 +144,7 @@ def test_picked_litigation_with_dun_numbering():
 @pytest.mark.parametrize(
     "clause",
     [
-        f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。本合同约定第8条另有说明的除外。",  # 无关的「约定第」
+        f"任何一方可以按以下方式____解决：(1){_LIT}；(2){_ARB}。在争议审理期间，合同其他部分仍应继续履行。",  # 套话
     ],
 )
 def test_no_pick_trace_is_unpicked_not_unlocated(clause):
@@ -345,3 +345,82 @@ def test_seller_paid_penalty_in_same_sentence_not_reported(clause):
     f = _breach(clause)
     for key in ("interest_term", "breach_clause_sentence"):
         assert "另约定了违约金" not in f[key]["src"] and "另有违约金" not in f[key]["src"], key
+
+
+
+# ── 第六轮评审：最后一项之后只允许「……继续履行」这类套话（白名单），选择接在最后一项同一句里、或用词表外的说法，
+# 都不先按诉讼 ──
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "(1)向工程所在地法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁；双方选择后者。",
+        "(1)向工程所在地法院提起诉讼；(2)向工程所在地仲裁委员会提请仲裁，双方选第二种。",
+        "(1)向工程所在地仲裁委员会提请仲裁；(2)向工程所在地法院提起诉讼。双方确认按前一种。",
+        f"{_ARB_OPTS}双方约定方式乙。",
+        f"{_ARB_OPTS}双方确认按后者。",
+        f"{_ARB_OPTS}本合同项下争议按第2款。",
+        f"{_ARB_OPTS}方式：2",
+        f"{_ARB_OPTS}本合同约定第8条另有说明的除外。",
+    ],
+)
+def test_only_whitelisted_boilerplate_after_list_defaults(tail):
+    f = _dispute(f"任何一方可以按以下方式____解决：{tail}")
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert "无法判断" in f["document_kind"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"任何一方可以按以下方式　解决：{_ARB_OPTS}",  # 单个全角空格是排版，不算留空
+        f"任何一方可以按以下方式解决：{_ARB_OPTS}在第  种情形下另行协商。",  # 引导语以外的空格不算
+    ],
+)
+def test_space_blank_only_near_lead_and_at_least_two(clause):
+    f = _dispute(clause)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"{_LATE}；逾期超过30日的，甲方应赔偿乙方违约金5000元。",
+        f"{_LATE}，并赔偿乙方损失及违约金。",
+        f"{_LATE}；逾期超过30日的，甲方应给付乙方违约金5000元。",
+        f"{_LATE}；逾期超过30日的，由甲方承担合同总价5%的违约金。",
+    ],
+)
+def test_penalty_pay_verbs_recognized(clause):
+    src = _breach(clause)["interest_term"]["src"]
+    assert "另约定了违约金" in src and "未约定" not in src
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"{_LATE}，乙方有权另行收取违约金5000元。",
+        f"{_LATE}，乙方可要求其支付违约金。",
+        f"{_LATE}，乙方可另行主张合同总价5%的违约金。",
+    ],
+)
+def test_right_holder_is_not_payer(clause):
+    f = _breach(clause)
+    for key in ("interest_term", "breach_clause_sentence"):
+        src = f[key]["src"]
+        assert "未约定" not in src and "违约金" in src and "待核实" in src, key
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        f"{_LATE}，乙方逾期交货的，甲方可从货款中扣除违约金。",  # 乙方违约的情形
+        f"{_LATE}，乙方逾期交货的，每日按货款的千分之一支付违约金。",
+        f"{_LATE}，乙方不再另行主张违约金。",
+        "甲方逾期付款的，按每日万分之三计付逾期付款利息作为违约金。",
+    ],
+)
+def test_never_says_not_agreed_when_clause_mentions_penalty(clause):
+    f = _breach(clause)
+    for key in ("interest_term", "breach_clause_sentence"):
+        src = f[key]["src"]
+        assert "未约定" not in src and "另约定了违约金" not in src, key

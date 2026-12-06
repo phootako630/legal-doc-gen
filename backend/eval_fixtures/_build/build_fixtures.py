@@ -1629,6 +1629,20 @@ def case_dispute_letter_options() -> None:
     )
 
 
+def case_dispute_space_blank() -> None:
+    """争议条款引导语处用一串空格留空（PDF 画线留空，抽出来只剩空格，#183 第五、六轮评审）：
+    「任何一方可以按以下方式      解决：(1)……法院……；(2)……仲裁委员会……」→ 算「那一格空着」，先按诉讼（确认单（八）
+    第 1 题），民事起诉状、工程所在地（盐城市亭湖区）人民法院，出处提示核对、标待核实。"""
+    _sales_case(
+        "虚构空格留空案AE", "31", "盐城虚构置业有限公司", "亭湖区", "盐城市", "虚构坊", "虚构子",
+        {"buyer_address": "盐城市盐都区虚构路31号", "sign_iso": "2024-06-11", "sign_cn": "2024年6月11日",
+         "accept_iso": "2024-12-10", "accept_cn": "2024年12月10日", "inspect_cn": "2024年12月3日", "last_pay": "2025-01-06"},
+        {"total": "250,000.00", "paid": "225,000.00", "unpaid": "25,000.00"},
+        _BREACH_PENALTY,
+        f"协商不成的，按以下方式\u3000\u3000\u3000\u3000解决：{_LIT_ARB}",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1659,4 +1673,5 @@ if __name__ == "__main__":
     case_dispute_colon_only()
     case_dispute_either_unlisted()
     case_dispute_letter_options()
+    case_dispute_space_blank()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
