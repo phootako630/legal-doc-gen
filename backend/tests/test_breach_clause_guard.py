@@ -83,13 +83,14 @@ def test_rate_from_dropped_seller_sentence_cleared():
     assert fields == once
 
 
-def test_rate_cleared_but_buyer_sentence_has_rate_no_lpr():
-    # 甲方句子另写了利率、抽出的却是乙方的：不套用 LPR，交律师按原文填
+def test_rate_cleared_but_buyer_sentence_has_rate_lpr_for_review():
+    # 甲方句子另写了利率、抽出的却是乙方的：先按 LPR 写、标待核实，出处提醒按条款原文核对（确认单（九）第 4 题）
     text = "乙方延迟交货的，每日按合同总价万分之五支付违约金；甲方延期付款的，按每日万分之三支付逾期付款利息。"
     fields = _guard(text, rate="每日按合同总价万分之五支付违约金")
     assert fields["breach_interest_rate_text"]["value"] is None
     basis = interest_basis_field(fields)
-    assert basis["value"] is None and "LPR" in basis["src"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "另有利率约定" in basis["src"] and "待核实" in basis["src"] and "确认单（九）第 4 题" in basis["src"]
 
 
 def test_rate_in_kept_buyer_sentence_untouched():

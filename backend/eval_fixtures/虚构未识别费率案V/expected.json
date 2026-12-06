@@ -1,0 +1,33 @@
+{
+  "title": "虚构未识别费率案 V（违约条款写了具体计付标准、费率没识别出 → 先按 LPR 写、标待核实；约定被告住所地法院、工商住址未填 → 法院留空）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "无锡虚构置业有限公司",
+    "contract_sign_date": "2024年5月16日",
+    "total_amount": 80000,
+    "paid_amount": 40000,
+    "unpaid_amount": 40000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年11月20日",
+    "payable_ratio": "100%",
+    "interest_term": {
+      "value": "逾期付款利息",
+      "note": "确认单（八）第 4 题：合同写「逾期付款利息」就写逾期付款利息"
+    },
+    "interest_rate_basis": {
+      "value": "贷款市场报价利率",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（九）第 4 题：条款写了「每逾期一日按应付未付款项的万分之五」，但费率没识别出（缓存人为改过）→ 先按一年期 LPR 写、标待核实"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": null,
+      "note": "确认单（九）第 2 题选 C：约定甲方住所地法院，被告工商登记住址未填 → 法院留空，不按审批表买方地址（无锡市梁溪区）推断"
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district"
+    }
+  }
+}

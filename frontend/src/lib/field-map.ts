@@ -11,7 +11,7 @@ export const fieldNameMap: Record<string, string> = {
   defendant_credit_code: '被告统一社会信用代码',
   defendant_legal_rep: '被告法定代表人',
   defendant_address: '被告住址',
-  defendant_address_ref: '被告地址（审批表 / 合同，仅推断管辖）',
+  defendant_address_ref: '被告地址参考（审批表 / 合同，不推断管辖）',
   contacts: '联系人',
   contract_no: '合同编号',
   contract_title: '合同标题',

@@ -111,7 +111,7 @@ _ALL_CLAUSE_KEYS = [
     "retention_ratio",
     "retention_clause_text",
     "arbitration_institution",
-    "defendant_address_ref",  # 合同盖章页甲方地址：被告所在地管辖时推断法院用（新案卷核对）
+    "defendant_address_ref",  # 合同盖章页甲方地址：审核页参考，不推断法院（确认单（九）第 2 题）
     "contract_sign_place",  # 合同盖章页「合同签订地」：约定签订地法院时推断法院用
     "contract_sign_place_cover",  # 确认单（五）第 15 题：封面「合同订立地点」，与盖章页不一致时交律师
     "handover_clause_text",  # 确认单（五）第 6 题：约定移交物业才写「移交物业」

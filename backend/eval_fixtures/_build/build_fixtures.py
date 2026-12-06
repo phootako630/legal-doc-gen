@@ -1297,6 +1297,60 @@ def case_strategic_original_and_supplement() -> None:
         })
 
 
+def case_unrecognized_rate() -> None:
+    """违约条款写了具体计付标准、系统没识别出费率（确认单（九）第 4 题）+ 约定被告住所地法院、工商住址未填
+    （确认单（九）第 2 题）：文字版安装合同第 3.2 条「每逾期一日按应付未付款项的万分之五支付逾期付款利息」，
+    **LLM 缓存是人为改过的**——利率字段改成未识别（模拟抽取漏抽费率），条款原文照录 → 先按一年期 LPR 写、标待核实，
+    出处提醒按原文核对；争议条款约定甲方住所地法院，审批表买方地址在无锡市梁溪区 → 不据此推断，法院留空。"""
+    case = "虚构未识别费率案V"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, "AH9000022无锡虚构置业有限公司诉讼审批表.pdf", {
+        "serial": "SS2099-000122", "title": "AH9000022无锡虚构置业有限公司虚构园项目",
+        "contract_no": "AH9000022", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": "无锡虚构置业有限公司", "contact": "虚构卯", "contact_phone": "13800000022",
+        "buyer_address": "无锡市梁溪区虚构路22号", "site": "无锡市滨湖区虚构路22号虚构园",
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-16", "qty": "2", "qty_actual": "2",
+        "total": "80,000.00", "paid": "40,000.00", "unpaid": "40,000.00",
+        "gov_accept": "2024-11-20", "last_pay_date": "2024-09-01", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "无锡虚构园项目电梯安装合同.pdf"), [
+        """电梯安装合同
+
+合同编号：AH9000022
+甲方：无锡虚构置业有限公司
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：无锡市滨湖区虚构路22号虚构园。乙方负责安装电梯2台。
+
+二、合同价格及付款方式
+2.1 本合同安装总价为人民币80,000元（大写：捌万元整）。
+2.2 电梯进场后10日内，甲方支付合同价款的50%；电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+三、违约责任
+3.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+3.2 甲方未按本合同约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+四、争议解决
+4.1 因本合同发生的争议，双方协商解决；协商不成的，任何一方可向甲方住所地人民法院提起诉讼。
+
+五、其他
+5.1 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：无锡虚构置业有限公司
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月16日""",
+    ])
+    for i, code in enumerate(["31103202202400000221", "31103202202400000222"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-95{i:02d}", "user": "无锡虚构置业有限公司",
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年11月13日", "approve_date": "2024年11月20日",
+            "site": "无锡市滨湖区虚构路22号虚构园", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1318,4 +1372,5 @@ if __name__ == "__main__":
     case_sign_stamp_misread()
     case_concatenated_item_no()
     case_strategic_original_and_supplement()
+    case_unrecognized_rate()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

@@ -1,5 +1,5 @@
 {
-  "title": "虚构未约定管辖案 R（合同没有争议解决条款 → 依民诉法第二十四条向被告住所地法院起诉，不按工程所在地）",
+  "title": "虚构未约定管辖案 R（合同没有争议解决条款 → 依民诉法第二十四条向被告住所地法院起诉，不按工程所在地；被告工商住址未填，法院留空）",
   "decisions": {},
   "fields": {
     "defendant_name": "广州虚构建设有限公司",
@@ -12,11 +12,17 @@
     "payable_ratio": "100%",
     "interest_term": "逾期付款利息",
     "document_kind": "民事起诉状",
-    "court_district": "广州市海珠区",
-    "jurisdiction_text": {
-      "value": "第二十四条",
-      "match": "contains"
+    "court_district": {
+      "value": null,
+      "note": "确认单（九）第 2 题选 C：被告工商登记住址未填时法院留空，等律师填写后再推断，不按审批表买方地址（广州市海珠区）推断；按工程所在地会推成上海市杨浦区"
     },
-    "addressee": "广州市海珠区人民法院"
+    "jurisdiction_text": {
+      "value": null,
+      "note": "管辖句写「依据《中华人民共和国民事诉讼法》第二十四条，故原告向【待补充】人民法院提起诉讼。」（含【待补充】按留空计）；按工程所在地写成「因工程所在地为……」即判错"
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district：致送法院待律师填写工商住址后再推"
+    }
   }
 }

@@ -825,6 +825,19 @@ def is_lump_sum_penalty(fields: dict) -> bool:
     )
 
 
+def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
+    """
+    违约条款写了具体计付标准、系统却没识别出费率：先按一年期 LPR 写，标待核实，出处带条款原文所在
+    文件页码，提醒律师按原文核对（确认单（九）第 4 题选 C：「优先按照 LPR 输出，提示办案律师核实」）。
+    """
+    cite = _cite(fields, "breach_clause_text")["prefix"] if _str_value(fields, "breach_clause_text") else ""
+    return {
+        "value": LPR_INTEREST_BASIS,
+        "src": f"{cite}{reason}，按律师规则（确认单（九）第 4 题）先按一年期 LPR 写，待核实：请按条款原文核对计付标准",
+        "channel": "text",
+    }
+
+
 def interest_basis_field(fields: dict) -> dict:
     """
     合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。
@@ -851,14 +864,12 @@ def interest_basis_field(fields: dict) -> dict:
             "src": "按律师规则：合同约定按日计付的固定金额违约金，不按利率计算",
         }
     if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
-        # 条款按期计付但没有可直接套用的费率（费率没抽出来，或是「每日100元」这类每期固定金额，
-        # 写法尚未经律师确认）：不套用 LPR，也不当一次性金额，留给律师填
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
-            src = "合同约定按期计付的固定金额违约金（如每日若干元），写法待律师确认，不套用 LPR"
-        else:
-            src = "合同按日 / 年计违约金，但未识别出约定费率，请律师填写，不套用 LPR"
-        return {"value": None, "src": src}
+            # 按月 / 年计的每期固定金额（按日的已由 is_daily_amount_penalty 处理）：写法待律师确认（补充答复 Q6）
+            return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}
+        # 条款按日 / 年计违约金，但费率没抽出来：先按 LPR 写、标待核实（确认单（九）第 4 题）
+        return _unrecognized_standard_lpr(fields, "合同按日 / 年计违约金，但未识别出约定费率")
     if breach:
         return {
             "value": breach,
@@ -870,18 +881,16 @@ def interest_basis_field(fields: dict) -> dict:
     if SELLER_RATE_DROPPED_NOTE in str(_node(fields, "breach_interest_rate_text").get("src") or "") and (
         RATE_MARK_RE.search(_str_value(fields, "breach_clause_text") or "")
     ):
-        # 抽出的利率出自乙方延迟交货、已去掉，而甲方逾期付款的句子另写了利率：不套用 LPR（#130 评审）
-        return {"value": None, "src": "合同甲方逾期付款条款另有利率约定，但未识别出费率，请律师按条款原文填写，不套用 LPR"}
+        # 抽出的利率出自乙方延迟交货、已去掉，而甲方逾期付款的句子另写了利率（#130 评审）：先按 LPR 写、标待核实
+        return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款另有利率约定，但未识别出费率")
     clause = _str_value(fields, "breach_clause_text") or ""
     if clause:
         # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款
         cite = _cite(fields, "breach_clause_text")["prefix"]
         if _CLAUSE_STANDARD_RE.search(clause):
-            # 原文写了具体计付标准（「十分之一」「万分之三」「5%」「每日100元」），只是没抽成利率：不套用 LPR，交律师
-            return {
-                "value": None,
-                "src": f"{cite}合同甲方逾期付款条款写有具体计付标准，但未识别出费率，请律师按条款原文填写，不套用 LPR",
-            }
+            # 原文写了具体计付标准（「十分之一」「万分之三」「5%」「每日100元」），只是没抽成利率：
+            # 先按 LPR 写、标待核实（确认单（九）第 4 题）
+            return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率")
         # 原文没写具体标准（「应支付逾期付款利息」「利率由双方另行协商」）：按常规话术写 LPR（#130），标待核实
         return {
             "value": LPR_INTEREST_BASIS,
@@ -898,6 +907,21 @@ def interest_basis_field(fields: dict) -> dict:
 # 违约金 / 利息上限：「逾期付款违约金最高不超过安装费总额的10%」→「，最高不超过安装费总额的10%」
 # 逗号断句，但金额里的千分位逗号（「10,000元」「10，000元」）不算断句
 _CAP_RE = re.compile(r"最高(?:不得?超过|为)(?:[^。；;，,]|(?<=\d)[,，](?=\d{3})){1,40}")
+_BRACKET_PAIRS = {")": "(", "）": "（", "】": "【", "]": "["}
+
+
+def _cut_unbalanced_close(text: str) -> str:
+    """上限写在括号里（「(但逾期付款利息累积最高不超过合同总价的3%)」）：截到第一个没有配对的右括号之前，
+    不把合同的括号带进起诉状；上限自身成对的括号（「合同总价（含税）的10%」）保留。"""
+    opened: list[str] = []
+    for i, ch in enumerate(text):
+        if ch in _BRACKET_PAIRS.values():
+            opened.append(ch)
+        elif ch in _BRACKET_PAIRS:
+            if not opened or opened[-1] != _BRACKET_PAIRS[ch]:
+                return text[:i]
+            opened.pop()
+    return text
 
 
 def penalty_cap_field(fields: dict) -> dict:
@@ -926,7 +950,7 @@ def penalty_cap_field(fields: dict) -> dict:
             return {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
         if m:
             return {
-                "value": f"，{m.group(0)}",
+                "value": f"，{_cut_unbalanced_close(m.group(0))}",
                 "src": "按合同违约条款约定的上限，待核实",
                 "channel": "text",
             }
@@ -1958,30 +1982,20 @@ def _sign_place(fields: dict) -> tuple[str | None, str | None]:
 
 def _defendant_seat_court(fields: dict, basis: str) -> tuple[str | None, str]:
     """
-    被告住所地法院：先按被告住址（工商登记）推定；还没查工商时，按审批表买方地址 / 合同甲方地址
-    （`defendant_address_ref`，不写进起诉状）推断并标待核实（新案卷核对）。
+    被告住所地法院：只按被告住址（工商登记，律师查询后填写）推定。没填时法院留空，等律师填了再推；
+    审批表买方地址 / 合同甲方地址（`defendant_address_ref`）不拿来推断（确认单（九）第 2 题选 C：
+    审批表地址常与工商登记不同，曾推出别的法院）。
     """
     addr = _str_value(fields, "defendant_address")
     district = derive_court_district(addr)
     if district:
         return district, f"{basis}，按被告住址推定，待核实"
-    ref = _str_value(fields, "defendant_address_ref")
-    district = derive_court_district(ref)
-    if district:
-        return district, f"{basis}，被告住址（工商登记）未填，系统按「{ref}」推断，待核实"
-    return None, f"{basis}，按被告住址推定，请律师确定管辖法院"
-
-
-def _seat_ref_note(fields: dict) -> str:
-    """法院按被告参考地址推断时，管辖句里直接写明依据；律师改过法院或已填被告住址则不加。"""
-    if _lawyer_edited(fields.get("court_district")):
-        return ""
-    if derive_court_district(_str_value(fields, "defendant_address")):
-        return ""
-    ref = _str_value(fields, "defendant_address_ref")
-    if not derive_court_district(ref):
-        return ""
-    return f"【系统按被告地址「{ref}」推断，待核实】"
+    if addr:
+        return None, f"{basis}，被告住址「{addr}」未写明区县，请律师确定管辖法院"
+    return None, (
+        f"{basis}，被告住址（工商登记）未填：请律师查询工商登记住址填写后，系统再推断管辖法院"
+        "（确认单（九）第 2 题）"
+    )
 
 
 def _site_place(fields: dict, delivery: bool) -> tuple[str | None, str]:
@@ -2097,14 +2111,11 @@ def jurisdiction_text_field(fields: dict) -> dict:
         )
     elif mode == "general":
         text = (
-            f"{_GENERAL_JURISDICTION_BASIS}{_seat_ref_note(fields)}，"
-            f"故原告向{court}人民法院提起诉讼。"
+            f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}人民法院提起诉讼。"
         )
     elif mode == "sign_place":
         place = _sign_place(fields)[0] or _MISSING
         text = f"合同签订地为{place}，故原告向{court}人民法院提起诉讼。"
-    elif mode == "defendant":
-        text = f"{_seat_ref_note(fields)}故原告向{court}人民法院提起诉讼。"
     else:
         text = f"故原告向{court}人民法院提起诉讼。"
     return {
