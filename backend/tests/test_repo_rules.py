@@ -403,3 +403,25 @@ def test_code_comments_reference_existing_docs():
             if not (REPO / ref).exists():
                 broken.append(f"{path.relative_to(REPO).as_posix()} → {ref}")
     assert not broken, f"代码 / 配置引用了不存在的说明文档：{sorted(set(broken))}"
+
+
+# 运行时数据：config.py 里默认落在 backend/data/ 的路径，本地实测脚本要改到临时目录，仓库要忽略
+# （否则实测时案卷产物写进仓库目录，可能被误提交）
+def _data_dir_settings() -> list[tuple[str, str]]:
+    src = (APP / "config.py").read_text(encoding="utf-8")
+    return re.findall(r'os\.getenv\(\s*"(\w+)",\s*os\.path\.join\(_DATA_DIR,\s*"([^"]+)"\)', src)
+
+
+def test_local_run_script_isolates_every_data_path():
+    start = (REPO / "tools" / "run-app" / "start.sh").read_text(encoding="utf-8")
+    settings = _data_dir_settings()
+    assert settings, "没从 config.py 读到任何 _DATA_DIR 路径，检查正则"
+    missing = [name for name, _ in settings if f'{name}="$DATA/' not in start]
+    assert not missing, f"tools/run-app/start.sh 没把这些路径改到临时目录：{missing}"
+
+
+def test_data_paths_are_gitignored():
+    ignore = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    missing = [rel for _, rel in _data_dir_settings()
+               if not any(line.rstrip("/*").startswith(f"backend/data/{rel}".split(".")[0]) for line in ignore)]
+    assert not missing, f".gitignore 没忽略这些运行时数据：{missing}"
