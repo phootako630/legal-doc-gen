@@ -2,11 +2,8 @@
 # 先直接测纯函数（情况、选中项），再逐条经 apply_derived_fields 端到端核对文书类型与出处提示；另有选中项截取
 # 与几条管辖端到端。写法来自确认单（八）第 1 题与 #167、#183 各轮评审（原分散在 test_confirm_8_9_review.py、
 # test_jurisdiction_fixes.py，#184 合并）。全部虚构数据。
-import re
-
 import pytest
 
-from app.services import derived_fields
 from app.services.derived_fields import apply_derived_fields
 from app.services.dispute_choice import (
     CHOICE_NOTES,
@@ -15,6 +12,7 @@ from app.services.dispute_choice import (
     PICK_UNLOCATED_NOTE,
     choice_note,
     classify_choice,
+    compact,
     selected_dispute_option,
 )
 
@@ -136,7 +134,7 @@ def test_classify_choice(clause, kind, doc):
     # 只有 picked / default 带选中项；选中项本身决定诉讼还是仲裁
     assert (span is not None) == (kind in ("picked", "default"))
     if span is not None:
-        option = re.sub(r"\s+", "", clause)[span[0] : span[1]]
+        option = compact(clause)[span[0] : span[1]]
         assert ("仲裁" in option) == (doc == ARB_DOC), option
     assert choice_note(got) == CHOICE_NOTES.get(kind)
 
@@ -196,12 +194,6 @@ def test_selected_option_kept_others_dropped(clause, kept, dropped):
 )
 def test_unpicked_or_no_options_left_as_is(text):
     assert selected_dispute_option(text) == text
-
-
-def test_derived_fields_reexports():
-    # 拆分前从 derived_fields 导入的名字仍可用（#184）
-    assert derived_fields.selected_dispute_option is selected_dispute_option
-    assert derived_fields.DEFAULT_LITIGATION_NOTE == DEFAULT_LITIGATION_NOTE
 
 
 # ── 端到端：管辖法院、管辖句、致送也按同一结论 ──

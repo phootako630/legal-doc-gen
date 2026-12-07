@@ -128,9 +128,14 @@ def _is_litigation_option(option: str) -> bool:
     return _mentions_litigation(option) and "仲裁" not in option
 
 
+def compact(text: str) -> str:
+    """去掉条款里的全部空白；classify_choice 返回的选中项下标都以它的结果为准（调用方截取选中项须先经它）。"""
+    return re.sub(r"\s+", "", text)
+
+
 def classify_choice(original: str) -> tuple[DisputeChoice, tuple[int, int] | None]:
     """
-    争议条款的选项情况，返回 (情况, 去掉空白后的条款里用于判管辖的那一项 [起, 止))：
+    争议条款的选项情况，返回 (情况, 用于判管辖的那一项在 compact(original) 上的范围 [起, 止))：
     picked 写明了选哪项、定位到了；
     default 列了诉讼和仲裁、明确没选：引导语处看得到空格（「方式____」「第（  ）种」，或原文引导语处的一串空格）
       或「之一」，引导语与第一项之间没有别的字，最后一项之后只有白名单里的套话（_NEUTRAL_TAIL_RE），且只有
@@ -142,7 +147,7 @@ def classify_choice(original: str) -> tuple[DisputeChoice, tuple[int, int] | Non
     认不准的一律不先按诉讼：unlocated / undetermined 都按条款全文照原规则判断、如实提示律师核对——
     已选仲裁的条款不能被改判为诉讼（#183 第四～六轮评审）。管辖、文书类型、仲裁机构都按这一个结论判断。
     """
-    raw = re.sub(r"\s+", "", original)
+    raw = compact(original)
     spans = _option_spans(raw)
     if spans:
         return "picked", spans[1]

@@ -27,16 +27,8 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
-# 争议条款选项识别在 dispute_choice（#184 拆出）；原在本模块定义的公开名字用「X as X」再导出，旧 import 不断
-from app.services.dispute_choice import (
-    CHOICE_UNDETERMINED_NOTE as CHOICE_UNDETERMINED_NOTE,
-    DEFAULT_LITIGATION_NOTE as DEFAULT_LITIGATION_NOTE,
-    PICK_UNLOCATED_NOTE as PICK_UNLOCATED_NOTE,
-    DisputeChoice,
-    choice_note,
-    classify_choice,
-    selected_dispute_option as selected_dispute_option,
-)
+# 争议条款选项识别在 dispute_choice（#184 拆出）
+from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
 from app.services.payment_nodes import (
@@ -2001,7 +1993,7 @@ STRATEGIC_UNRESOLVED_NOTE = (
 
 
 def _dispute_raw(fields: dict) -> str:
-    return re.sub(r"\s+", "", _str_value(fields, "dispute_clause_text") or "")
+    return compact(_str_value(fields, "dispute_clause_text") or "")
 
 
 def _dispute_choice_of(fields: dict) -> tuple[DisputeChoice, tuple[int, int] | None]:
@@ -2038,9 +2030,9 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     写了选择却定位不到选中项、或判断不了是否已选的，按条款全文判断，同样提示核对（见 dispute_choice.classify_choice）。
     """
     mode, court, note = _jurisdiction_core(fields)
-    choice_note = dispute_choice_note(fields)
-    if choice_note and mode != "strategic":
-        note = f"{note}（{choice_note}）"
+    note_text = dispute_choice_note(fields)
+    if note_text and mode != "strategic":
+        note = f"{note}（{note_text}）"
     return mode, court, note
 
 
@@ -2221,9 +2213,9 @@ def arbitration_institution(fields: dict) -> str | None:
 def document_kind_field(fields: dict) -> dict:
     """文书类型：争议条款约定仲裁 → 仲裁申请书，否则民事起诉状（补充确认单第 6 题）。"""
     mode, _, note = _jurisdiction(fields)
-    choice_note = dispute_choice_note(fields)
+    note_text = dispute_choice_note(fields)
     if mode == "arbitration":
-        return {"value": "仲裁申请书", "src": f"{choice_note or '争议条款约定仲裁'}，待核实"}
+        return {"value": "仲裁申请书", "src": f"{note_text or '争议条款约定仲裁'}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
     if not _str_value(fields, "dispute_clause_text"):
@@ -2231,9 +2223,9 @@ def document_kind_field(fields: dict) -> dict:
         if mode == "general":
             return {"value": "民事起诉状", "src": "合同全文读完未见争议解决条款，按未约定，民事起诉状，待核实"}
         return {"value": "民事起诉状", "src": "争议条款未识别，暂按民事起诉状，待核实"}
-    if choice_note:
+    if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
-        return {"value": "民事起诉状", "src": f"{choice_note}，待核实"}
+        return {"value": "民事起诉状", "src": f"{note_text}，待核实"}
     return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
 
 

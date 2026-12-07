@@ -56,7 +56,7 @@
 
 律师确认单的答复变成规则时，按此清单逐项检查，避免漏改：
 
-1. **规则代码**：`backend/app/services/derived_fields.py`（派生字段、措辞切换；律师改过的值不覆盖，自身来源前缀写「按律师规则：」）；涉及抽取的改 `services/extraction.py` 的 `apply_rule_guards`
+1. **规则代码**：`backend/app/services/derived_fields.py`（派生字段、措辞切换；律师改过的值不覆盖，自身来源前缀写「按律师规则：」）；争议条款选项识别（确认单（八）第 1 题等相关规则）在 `services/dispute_choice.py`；涉及抽取的改 `services/extraction.py` 的 `apply_rule_guards`
 2. **模板**：`prompts/complaint-template.md`（新占位符），仲裁措辞改 `complaint_renderer.py` 的 `_ARBITRATION_TERMS`
 3. **抽取提示词**：`prompts/prompt-a-extract.md` / `prompt-a-clauses.md`（新字段、取值说明）
 4. **需要律师拍板的**：在 `agent/nodes.py` 加 interrupt 断点（参照 `qty_check_node` / `retention_node`）
