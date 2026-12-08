@@ -50,6 +50,7 @@ function replyBox(hasOpts) {
     columnWidths: [CONTENT_W],
     rows: [
       new TableRow({
+        cantSplit: true, // 回复框不跨页断开
         children: [
           new TableCell({
             width: { size: CONTENT_W, type: WidthType.DXA },
@@ -85,7 +86,7 @@ children.push(
   ...(FIRST_NOS.length === 0 ? [] : [para([
     t("标有"),
     t("【建议先答】", { bold: true, color: SEAL }),
-    t(`的第 ${FIRST_NOS.join("、")} 题影响大多数案件，请优先回复。`),
+    t(`的第 ${FIRST_NOS.join("、")} 题影响较大，请优先回复。`),
   ], { spacing: { after: 240, line: 360 } })]),
 );
 
