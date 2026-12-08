@@ -225,7 +225,7 @@ def test_never_says_not_agreed_when_clause_mentions_penalty(clause):
         assert "未约定" not in src and "另约定了违约金" not in src, key
 
 
-# ── 以下刻画 complaint-rules.md「逾期利息」「违约金」两条精简时移出文档的判断细节（当前行为）──
+# ── 费率没识别时的 LPR 兜底、叫法定位与违约金支付方 ──
 # 九-4：条款写了具体计付标准（分数、百分比，或按日 / 年计的违约金）但费率没抽出 → 先按 LPR 写、标待核实，出处带页码
 @pytest.mark.parametrize(
     ("clause", "term", "reason"),
@@ -258,8 +258,15 @@ def test_interest_term_rate_part_found_without_extracted_rate(clause):
     assert "核对叫法" not in f["interest_term"]["src"]
 
 
-# 另约定违约金谁支付：「向 / 给 / 予 / 对」后面的一方是收款方，不是支付方
-@pytest.mark.parametrize("mark", ["向", "给", "予", "对"])
+# 另约定违约金谁支付：「给 / 予 / 对」后面的一方是收款方，不是支付方（「向」见 test_additional_penalty_not_claimed_is_reported_not_called_absent）
+@pytest.mark.parametrize("mark", ["给", "予", "对"])
 def test_payee_after_marker_is_not_payer(mark):
     src = _breach(f"{_LATE}；逾期超过30日的，甲方另应{mark}乙方支付违约金5000元。")["interest_term"]["src"]
     assert "另约定了违约金" in src and "待核实" in src
+
+
+def test_cap_source_flags_unrecognized_rate():
+    # 九-4 先按 LPR 写时照写的上限：出处注明约定费率未识别、请按条款原文核对
+    f = _breach("甲方逾期付款的，每日按未付款的万分之五支付违约金，最高不超过合同总价的10%。")
+    src = f["penalty_cap"]["src"]
+    assert "约定费率未识别" in src and "请按条款原文核对" in src and "待核实" in src
