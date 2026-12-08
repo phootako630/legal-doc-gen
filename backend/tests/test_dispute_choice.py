@@ -4,6 +4,7 @@
 # test_jurisdiction_fixes.py，#184 合并）。全部虚构数据。
 import pytest
 
+from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
 from app.services.dispute_choice import (
     CHOICE_NOTES,
@@ -45,6 +46,10 @@ CASES = [
     pytest.param(f"任何一方可以按以下方式解决：{_OPTS}双方选择第(2)种方式。", "picked", ARB_DOC, id="picked-after-list"),
     pytest.param(f"任何一方可以按以下方式解决：{_OPTS}本合同选定第(2)项。", "picked", ARB_DOC, id="picked-selected-item"),
     pytest.param(f"任何一方可以按以下方式解决：(1)□{_LIT}；(2)☑{_ARB}。", "picked", ARB_DOC, id="picked-checkbox"),
+    *(
+        pytest.param(f"任何一方可以按以下方式解决：(1){mark}{_LIT}；(2)□{_ARB}。", "picked", LIT_DOC, id=f"picked-mark-{i}")
+        for i, mark in enumerate("✓✔√■")
+    ),
     pytest.param(f"任何一方可以按以下方式②解决：{_OPTS}", "picked", ARB_DOC, id="picked-circled"),
     pytest.param(f"任何一方可以按以下方式【2】解决：{_OPTS}", "picked", ARB_DOC, id="picked-square-bracket"),
     pytest.param(f"任何一方可以按以下方式1解决：1、{_LIT}；2、向上海仲裁委员会提请仲裁。", "picked", LIT_DOC,
@@ -68,10 +73,14 @@ CASES = [
     pytest.param(f"{_ANY}一、{_LIT}；二、{_ARB}。", "default", LIT_DOC, id="default-cn-items"),
     pytest.param(f"{_ANY}{_OPTS}在争议审理期间，合同其他部分仍应继续履行。", "default", LIT_DOC, id="default-boilerplate"),
     pytest.param(f"任何一方可以按以下方式    解决：{_OPTS}", "default", LIT_DOC, id="default-space-only-blank"),
+    pytest.param(f"任何一方可以按以下方式　　解决：{_OPTS}", "default", LIT_DOC, id="default-two-ideographic-spaces"),
+    # 选择痕迹只在引导语到列表后那一句之间找：引导语之前的「选定」不算
+    pytest.param(f"本合同由甲方选定的单位安装。{_ANY}{_OPTS}", "default", LIT_DOC, id="default-trace-before-lead"),
     # ── unlocated：选项附近写了选择，却定位不到选中项：按条款全文（出现仲裁即仲裁）并提示 ──
     pytest.param(_CLAUSE_17.format(pick="3").replace(" ", ""), "unlocated", ARB_DOC, id="unlocated-17-pick-3"),
     pytest.param(f"任何一方可以按以下方式解决：{_OPTS}双方选择第(5)种方式。", "unlocated", ARB_DOC, id="unlocated-out-of-range"),
     pytest.param(f"任何一方可以按以下方式解决：(1)☒{_LIT}；(2)□{_ARB}。", "unlocated", ARB_DOC, id="unlocated-crossed-box"),
+    pytest.param(f"任何一方可以按以下方式解决：(1)☑{_LIT}；(2)☑{_ARB}。", "unlocated", ARB_DOC, id="unlocated-both-checked"),
     # ── undetermined：同时写了诉讼和仲裁、判不清是否已选 / 选哪项：按条款全文并提示 ──
     pytest.param(_CLAUSE_17.format(pick="").replace(" ", ""), "undetermined", ARB_DOC, id="undetermined-17-no-blank"),
     pytest.param("协商不成的，任何一方可向工程所在地法院起诉，也可向工程所在地仲裁委员会申请仲裁。", "undetermined", ARB_DOC,
@@ -88,6 +97,12 @@ CASES = [
     pytest.param(f"任何一方可以按以下方式解决：{_OPTS}", "undetermined", ARB_DOC, id="undetermined-no-blank"),
     pytest.param(f"任何一方可以按以下方式A解决：(A){_LIT}；(B){_ARB}。", "undetermined", ARB_DOC, id="undetermined-letters"),
     pytest.param(f"{_ANY}Ⅰ.{_LIT}；Ⅱ.{_ARB}。", "undetermined", ARB_DOC, id="undetermined-roman-items"),
+    # 引导语与第一项之间有别的字（括号里的说明除外）
+    pytest.param(f"任何一方可以按以下方式____解决，双方约定如下：{_OPTS}", "undetermined", ARB_DOC,
+                 id="undetermined-words-before-items"),
+    # 列表后那一句之后的「选定」不算选择痕迹（不说「写了选择」），但它是套话以外的文字
+    pytest.param(f"{_ANY}{_OPTS}在争议审理期间，合同其他部分仍应继续履行。本合同经双方选定的代表签字后生效。",
+                 "undetermined", ARB_DOC, id="undetermined-trace-beyond-next-sentence"),
     # 列表后有可能是选择的文字（#183 第五轮评审）
     pytest.param(f"{_ANY}{_OPTS}本合同争议提交工程所在地仲裁委员会仲裁。", "undetermined", ARB_DOC, id="tail-submit-arb"),
     pytest.param(f"{_ANY}{_OPTS}本合同适用第(2)种。", "undetermined", ARB_DOC, id="tail-apply-2"),
@@ -110,6 +125,9 @@ CASES = [
     pytest.param(f"{_ANY}{_OPTS}本合同项下争议按第2款。", "undetermined", ARB_DOC, id="tail-paragraph-2"),
     pytest.param(f"{_ANY}{_OPTS}方式：2", "undetermined", ARB_DOC, id="tail-mode-colon-2"),
     pytest.param(f"{_ANY}{_OPTS}本合同约定第8条另有说明的除外。", "undetermined", ARB_DOC, id="tail-article-8"),
+    # 常见模板套话也不在白名单里：带这类套话的不先按诉讼
+    pytest.param(f"{_ANY}{_OPTS}仲裁裁决是终局的，对双方均有约束力。", "undetermined", ARB_DOC, id="tail-arb-award-final"),
+    pytest.param(f"{_ANY}{_OPTS}诉讼费用由败诉方承担。", "undetermined", ARB_DOC, id="tail-litigation-fee"),
     # 纯空格只认引导语处、至少两个（单个全角空格是排版）
     pytest.param(f"任何一方可以按以下方式　解决：{_OPTS}", "undetermined", ARB_DOC, id="undetermined-single-ideographic-space"),
     pytest.param(f"任何一方可以按以下方式解决：{_OPTS}在第  种情形下另行协商。", "undetermined", ARB_DOC,
@@ -210,3 +228,5 @@ def test_unpicked_defaults_to_litigation_jurisdiction():
     assert f["court_district"]["value"] == "上海市杨浦区"
     assert DEFAULT_LITIGATION_NOTE in f["court_district"]["src"]
     assert "仲裁委员会" not in str(f.get("addressee", {}).get("value") or "")
+    # 先按诉讼只用于判断：起诉状引用的条款原文照抄全文，不删掉仲裁选项
+    assert _ARB in render_complaint(f)

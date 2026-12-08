@@ -145,7 +145,8 @@ def derive_court_district(address: str | None) -> str | None:
     第 3 题）、「江苏省徐州市沛县某镇」→「沛县」（补充答复 Q5）；市辖区写「市 + 区」。
     地址省了「市」字的「苏州吴江区……」按「苏州市吴江区」推定；只写县级市名的「昆山中骏某项目」
     按「昆山市」推定（县级市法院不分区，确认单（六）B）。
-    推不出返回 None。
+    推不出返回 None。省「市」字只认两字城市 + 两字区名（#43 复审）；同名区县与路名不当县级市（#65 评审）；
+    小区、校区等不是行政区（律师校准）、「矿区」照常推（#167 评审）——见上方各常量注释。
     """
     if not address:
         return None
@@ -2018,7 +2019,7 @@ def _dispute_selection(fields: dict) -> tuple[str, bool]:
     写明了选项时只返回选中的那一项：前言「双方可诉讼或仲裁」、附文「仲裁裁决为终局」里的「仲裁」
     都不能把选中的诉讼改成仲裁；抽取出来的仲裁机构也可能来自没选的那一项，不能直接采用（#167 评审）。
     列了诉讼、仲裁而明确没选的，判管辖时按诉讼那项（确认单（八）第 1 题）——只用于判断，起诉状引用的
-    条款原文仍照抄全文（dispute_choice.selected_dispute_option 不替律师删选项）。
+    条款原文仍照抄全文（dispute_clause_text 不改，不替律师删选项）。
     """
     raw = _dispute_raw(fields)
     _, span = _dispute_choice_of(fields)  # 只有 picked / default 带选中项
@@ -2043,6 +2044,12 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
 
 
 def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
+    """
+    按顺序取第一个命中的方式：战略合同转引（#126）→ 仲裁（条款含「仲裁」，或仲裁机构只在附录、条款没写法院；
+    补充确认单第 6 题）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
+    按工程所在地）→ 没有条款（读完才按未约定，否则交律师；#176 评审）→ 工程所在地 / 交货地点（确认单（三）
+    第 9 题）→ 其余按未约定地点（第二十四条）。
+    """
     dispute, picked = _dispute_selection(fields)
     # 主合同把争议解决交给战略 / 框架合同，又没读到战略合同的争议条款（没上传或没识别出）：
     # 管辖、文书类型都定不了，不按「未约定」去套被告住所地法院（#126）；先于「仲裁」判断：
@@ -2185,7 +2192,10 @@ def _place_desc(label: str, place: str | None) -> str:
 
 
 def dispute_not_agreed(fields: dict) -> bool:
-    """合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句。"""
+    """
+    合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句
+    （新案件核对：系统原来按工程所在地推成了别的法院；只认 DISPUTE_ABSENT_NOTE 标记，#176 评审）。
+    """
     return not _str_value(fields, "dispute_clause_text") and _jurisdiction(fields)[0] == "general"
 
 
