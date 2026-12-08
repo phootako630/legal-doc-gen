@@ -14,9 +14,10 @@ import re
 from typing import Any
 
 from app.agent.nodes import _ALL_CLAUSE_KEYS
+from app.services.llm_client import CJK_CHARS
 from app.services.prompt_loader import read_template
 from scripts.case_eval.scoring import CORRECT, MISSING, WRONG
-from scripts.prompt_length_report import percentile
+from scripts.prompt_length_report import EST_CJK_WEIGHT, EST_OTHER_WEIGHT, estimate_from_counts, percentile
 
 EXTRACT_PROMPT = "prompt-a-extract.md"
 CLAUSES_PROMPT = "prompt-a-clauses.md"
@@ -32,9 +33,11 @@ GROUP_LABELS = {
     GROUP_CLAUSES_VIA_EXTRACT: "条款字段 ↔ 字段抽取（本案无条款抽取）",
 }
 
-# 估算 token 的口径：DeepSeek 文档的换算，中文字符 ≈ 0.6 token，其他字符（英文、数字、符号、空白）≈ 0.3 token
-TOKEN_RULE = "估算 token = 中文字符 × 0.6 + 其他字符 × 0.3（DeepSeek 文档的粗略换算，不是真实分词）"
-_CJK = re.compile(r"[　-〿㐀-䶿一-鿿豈-﫿＀-￯]")
+# 估算 token 的口径：DeepSeek 文档的换算，中文字符 ≈ 0.6 token，其他字符（英文、数字、符号、空白）≈ 0.3 token；
+# 系数在 prompt_length_report（线上日志据此对照真实 token 校准），中文字符正则与线上 llm_call 共用
+TOKEN_RULE = (
+    f"估算 token = 中文字符 × {EST_CJK_WEIGHT} + 其他字符 × {EST_OTHER_WEIGHT}（DeepSeek 文档的粗略换算，不是真实分词）"
+)
 _FILE_MARK = re.compile(r"【文件：")  # build_combined_text 给每份材料加的标记
 _PAGE_MARK = re.compile(r"【第\d+页】")  # 条款抽取给每页 OCR 文字加的标记
 _OUTPUT_KEY = re.compile(r'^\s*"([a-z_]+)"\s*:\s*[\[{]', re.M)
@@ -44,8 +47,7 @@ BUCKETS = (4000, 8000, 16000, 32000, 64000)
 
 
 def estimate_tokens(text: str) -> int:
-    cjk = len(_CJK.findall(text))
-    return round(cjk * 0.6 + (len(text) - cjk) * 0.3)
+    return estimate_from_counts(len(text), len(CJK_CHARS.findall(text)))
 
 
 @functools.lru_cache(maxsize=None)

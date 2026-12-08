@@ -109,6 +109,38 @@ def test_llm_call_has_node_duration_and_prompt(monkeypatch, tmp_path):
     assert "虚构机密取值" not in path.read_text(encoding="utf-8")
 
 
+def test_llm_call_records_prompt_chars_for_primary_and_fallback(monkeypatch, tmp_path):
+    # 输入字符数（含 JSON 模式补的系统指令）与其中中文字符数供 token ÷ 字符数校准；主 / 备用模型各记各的 model
+    path = _use_log(monkeypatch, tmp_path)
+    secret = "虚构机密取值ＡＢ，XG-2099"  # 中文 6 + 全角 3 = 9 个中文字符，其余 7 个
+    usage = SimpleNamespace(prompt_tokens=40, completion_tokens=5, total_tokens=45)
+    resp = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"a": 1}'), finish_reason="stop")], usage=usage
+    )
+    primary = AsyncMock(side_effect=[resp, openai.APITimeoutError(request=httpx.Request("POST", "http://x"))])
+    backup = AsyncMock(return_value=resp)
+    monkeypatch.setattr(llm_client, "_get_client", lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=primary))))
+    monkeypatch.setattr(llm_client, "_get_fallback_client", lambda _key: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=backup))))
+    monkeypatch.setattr(llm_client, "_primary_down_until", 0.0)
+    monkeypatch.setattr(llm_client, "LLM_FALLBACK_MODEL", "qwen-test")
+    monkeypatch.setattr(llm_client, "_fallback_keys", lambda: ["key-a"])
+
+    for _ in range(2):  # 第一次主模型返回；第二次主模型超时，改用备用模型
+        asyncio.run(llm_client.chat([{"role": "user", "content": secret}], json_mode=True))
+
+    calls = _events(path, "llm_call")
+    assert [c["model"] for c in calls] == [llm_client.DEEPSEEK_MODEL, "qwen-test"]
+    system = llm_client._JSON_SYSTEM_PROMPT
+    sys_cjk = len(llm_client.CJK_CHARS.findall(system))
+    for c in calls:
+        assert c["prompt_chars"] == len(system) + len(secret)
+        assert c["prompt_cjk_chars"] == sys_cjk + 9
+        assert c["prompt_tokens"] == 40
+    assert secret not in path.read_text(encoding="utf-8")
+
+
 # ── OCR：耗时分布、超时 / 限流页数、key 切换 ─────────────────────────────────
 def test_ocr_batch_records_timing_and_failures(monkeypatch, tmp_path):
     path = _use_log(monkeypatch, tmp_path)
