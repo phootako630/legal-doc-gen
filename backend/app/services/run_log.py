@@ -53,6 +53,11 @@ def current_prompt() -> str | None:
     return _prompt.get()
 
 
+def current_node() -> str | None:
+    """当前图节点名（traced_node 设置）；不在节点里为 None。eval 的输入长度统计按它归集调用。"""
+    return _node.get()
+
+
 def current_user() -> str | None:
     """当前请求的登录账号（登录中间件设置；未开启登录时为 None）。路由据此按账号隔离案件。"""
     return _user.get()

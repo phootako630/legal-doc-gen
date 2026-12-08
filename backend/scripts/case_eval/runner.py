@@ -20,6 +20,7 @@ from app.services.complaint_renderer import render_complaint, rendered_paragraph
 from app.services.file_parser import parse_file
 from app.services.complaint_readiness import conflict_keys
 from scripts.case_eval.cache import ReplayCache, patched
+from scripts.case_eval.context_length import case_groups
 from scripts.case_eval.judge import JUDGE_MODEL, call_judge, judge_results
 from scripts.case_eval.judge_rubrics import JUDGE_PARAGRAPH_KEYS
 from scripts.case_eval.tracing import NoopTracer, Tracing
@@ -126,6 +127,9 @@ async def run_case(case_dir: str, mode: str = "replay", strict: bool = False,
         await _run(case_dir, cache, result)
         tracer.finish(result)
     result["stats"] = cache.stats.as_dict()
+    # LLM 输入长度与逐字段打分的对照（context_length.py）：只有长度、计数与字段 key，不影响打分与基线
+    result["llm_inputs"] = list(cache.calls)
+    result["context_length"] = case_groups(cache.calls, result.get("results") or []) if not result["error"] else {}
     result["duration_s"] = round(time.monotonic() - started, 1)
     return result
 
