@@ -1,7 +1,8 @@
-# 管辖判断修复（新案卷核对 + 律师校准）：
+# 管辖判断修复（新案卷核对 + 律师校准时 LLM 裁判发现）：
 # 1. 争议条款写明选哪一种方式时，仲裁机构以选中项为准（条款写法 → 选中 / 未选等情况的测试在 test_dispute_choice.py，#184）；
 # 2. 「XX市某某小区」里的「小区」不是行政区，不推成「XX市某某小区人民法院」；
-# 3. 合同没有争议条款按未约定、没读到交律师。全部虚构数据。
+# 3. 合同没有争议条款按未约定、没读到交律师；
+# 4. 仲裁机构只写在合同附录里、争议条款没写法院，也算约定仲裁。全部虚构数据。
 import pytest
 
 from app.services.derived_fields import apply_derived_fields, derive_court_district
@@ -106,6 +107,17 @@ def test_picked_institution_not_swallow_leading_words(extracted):
         "按以下方式1解决：(1)争议应由北京某某仲裁委员会仲裁；(2)向工程所在地法院起诉。", extracted
     )
     assert f["addressee"]["value"] == "北京某某仲裁委员会"
+
+
+# ── 仲裁机构只写在合同附录里、争议条款没写法院也没出现「仲裁」：也算约定仲裁，整篇改为仲裁申请书 ──────────
+# （补充确认单第 6 题；律师新案例：徐州九里苏宁安装，专用条件第 19 条 + 附录一）
+@pytest.mark.parametrize("body", ["虚构国际经济贸易仲裁委员会", "虚构仲裁院", "虚构国际仲裁中心"])
+def test_institution_only_in_appendix_is_arbitration(body):
+    f = _with_institution("如果在雇主和承包商之间产生任何争端，应按附录一所列机构解决。", body)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert "待核实" in f["document_kind"]["src"]
+    assert f["addressee"]["value"] == body
+    assert f"故申请人向{body}提请仲裁" in f["jurisdiction_text"]["value"]
 
 
 # ── 合同没有争议条款：按未约定，依民诉法第二十四条向被告住所地法院起诉（新案件核对）─────────────────
