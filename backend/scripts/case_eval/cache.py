@@ -5,6 +5,7 @@
 #   - app.services.ocr_engine._ocr_image_b64：单页 OCR，键 = OCR 模型 + 页面图片。
 # 另外 eval 自己的 LLM 裁判（judge.py，#90）也经这里录制 / 回放（wrap_judge），键 = 裁判模型 + 消息。
 # 开了 --langfuse 时，三处每次调用（含命中缓存的回放）各记一条 Langfuse 记录（tracing.py）。
+# 每次 LLM 调用（含命中缓存的回放）另记一条输入长度（calls，context_length.py）：只有长度与计数，不含原文。
 # 页面图片由 PyMuPDF 确定性渲染，同一份 PDF 同一页每次哈希相同。
 # 缓存里是真实案卷的识别结果，只放在服务器的案卷目录下，不进仓库。
 from __future__ import annotations
@@ -17,9 +18,10 @@ from typing import Any, Callable
 
 from app import config
 from app.agent import nodes
-from app.services import llm_client, ocr_engine
+from app.services import llm_client, ocr_engine, run_log
 # 请求哈希键与线上调用录制共用（#157）：线上录下的返回可直接当这里的回放缓存
 from app.services.call_keys import digest, llm_key, ocr_key  # noqa: F401 — llm_key / ocr_key 供外部沿用
+from scripts.case_eval.context_length import measure_call
 from scripts.case_eval.tracing import NoopTracer, image_digest
 
 MODES = ("replay", "live")
@@ -77,6 +79,8 @@ class ReplayCache:
         self._lock = threading.Lock()  # OCR 在线程池里并发调用
         self.ocr_available = True  # 是否配置了 DashScope key（patched 进入时设置）
         self.tracer: Any = NoopTracer()  # Langfuse 追踪（eval_cases.py --langfuse 时换成 CaseTracer）
+        # 每次 LLM 调用的输入长度（节点、提示词模板、字符数、估算 token、文件数 / 页数），按调用顺序
+        self.calls: list[dict[str, Any]] = []
 
     def _path(self, kind: str, key: str, ext: str) -> str:
         return os.path.join(self.root, kind, f"{key}.{ext}")
@@ -103,6 +107,8 @@ class ReplayCache:
 
     def wrap_chat(self, real: Callable[..., Any]) -> Callable[..., Any]:
         async def chat(messages: list[dict], json_mode: bool = False) -> Any:
+            # 节点名与提示词模板取自运行日志的上下文（traced_node / load_prompt 设置），与线上 llm_call 同口径
+            self.calls.append(measure_call(messages, run_log.current_node(), run_log.current_prompt(), json_mode))
             with self.tracer.observe("LLM", "generation", model=config.DEEPSEEK_MODEL, input=messages) as obs:
                 path = self._path("llm", llm_key(messages, json_mode), "json")
                 cached = self._read(path)

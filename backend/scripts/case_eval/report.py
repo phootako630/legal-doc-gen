@@ -6,6 +6,7 @@ import json
 import os
 from typing import Any
 
+from scripts.case_eval import context_length
 from scripts.case_eval.attribution import CAUSES
 from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, SILENT, SOURCE_WRONG, WRONG
 
@@ -182,6 +183,8 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
         lines += [f"| {x['case']} | `{x['key']}` | {x['before']} | {x['after']} |" for x in changes]
     lines.append("")
 
+    lines += context_length.render_section(cases)
+
     for c in cases:
         lines.append(f"## {c.get('title') or c['case']}")
         lines.append("")
@@ -281,7 +284,8 @@ def write_report(out_dir: str, meta: dict[str, Any], cases: list[dict[str, Any]]
             _write(os.path.join(case_dir, "fields.json"), json.dumps(c["fields"], ensure_ascii=False, indent=1))
     slim = [{k: v for k, v in c.items() if k not in ("fields", "complaint")} for c in cases]
     _write(os.path.join(out_dir, "results.json"),
-           json.dumps({"meta": meta, "cases": slim}, ensure_ascii=False, indent=1))
+           json.dumps({"meta": meta, "cases": slim, "context_length": context_length.summary(cases)},
+                      ensure_ascii=False, indent=1))
     path = os.path.join(out_dir, "report.md")
     _write(path, render_markdown(meta, cases, changes, prev.get("_run") if prev else None) + extra)
     return path
