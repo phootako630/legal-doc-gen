@@ -58,6 +58,17 @@ def _get_client() -> AsyncOpenAI:
     return _client
 
 
+# 中文字符（含全角标点）。eval 的估算 token（case_eval/context_length.py）用同一个正则，
+# 线上按它分开记中文 / 其他字符数，才能与估算口径逐项对照、校准
+CJK_CHARS = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def prompt_char_counts(messages: list[Message]) -> tuple[int, int]:
+    """本次请求全部 messages 的（总字符数, 其中中文字符数）：只是两个长度，不含任何内容。"""
+    text = "".join(str(m.get("content") or "") for m in messages)
+    return len(text), len(CJK_CHARS.findall(text))
+
+
 def _strip_markdown_json(raw: str) -> str:
     """去除 LLM 返回内容中可能包裹的 ```json ... ``` 标记。"""
     cleaned = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.IGNORECASE)
@@ -182,6 +193,8 @@ async def _complete(
     if extra_body:
         kwargs["extra_body"] = extra_body
 
+    # 送出的输入长度（含 JSON 模式补的系统指令，与接口计的 prompt_tokens 同口径），供校准 token ÷ 字符数
+    prompt_chars, prompt_cjk_chars = prompt_char_counts(messages)
     last_exc: Exception | None = None
     last_content: str = ""  # 保留最近一次原始返回，用于 JSON 解析失败时的调试信息
     # 总时限覆盖对同一服务商的全部尝试：空返回 / 坏 JSON 后的重试只用剩余时间，不重新计 180 秒
@@ -216,6 +229,8 @@ async def _complete(
                 attempt=attempt,
                 finish_reason=choice.finish_reason,
                 prompt_tokens=getattr(usage, "prompt_tokens", None),
+                prompt_chars=prompt_chars,
+                prompt_cjk_chars=prompt_cjk_chars,
                 completion_tokens=getattr(usage, "completion_tokens", None),
                 duration_ms=round((time.monotonic() - t0) * 1000),
                 prompt=run_log.current_prompt(),

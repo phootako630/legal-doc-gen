@@ -16,7 +16,15 @@ from scripts.case_eval import context_length as cl
 from scripts.case_eval.cache import ReplayCache
 from scripts.case_eval.runner import run_case
 from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, WRONG
-from scripts.prompt_length_report import percentile, render, summarize
+from scripts.prompt_length_report import (
+    estimate_from_counts,
+    estimate_verdict,
+    percentile,
+    render,
+    render_calibration,
+    summarize,
+    summarize_calibration,
+)
 from tests.test_case_eval import _fake_chat, _make_case
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "prompt_length_report.py"
@@ -196,3 +204,68 @@ def test_script_reads_rotated_logs(tmp_path):
     out = subprocess.run([sys.executable, "-I", str(_SCRIPT), str(log), "--days", "0"],
                          capture_output=True, text=True, check=True).stdout
     assert "extract\tprompt-a-extract.md\t2\t3000\t7000\t7000\t1\t0" in out
+
+
+# ── token ÷ 字符数校准 ────────────────────────────────────────────────────────
+def _cal_line(node, model, tokens, chars=None, cjk=None, prompt="prompt-a-extract.md@aaaa1111"):
+    rec = {"ts": "2026-12-01T00:00:00.000+00:00", "event": "llm_call", "node": node, "prompt": prompt,
+           "model": model, "prompt_tokens": tokens}
+    if chars is not None:
+        rec |= {"prompt_chars": chars, "prompt_cjk_chars": cjk}
+    return json.dumps(rec)
+
+
+_CAL_LINES = [
+    _cal_line("extract", "deepseek-flash", 700, 1000, 800),  # 估算 540：真实/估算 1.30
+    _cal_line("extract", "deepseek-flash", 300, 1000, 500),  # 估算 450：真实/估算 0.67
+    _cal_line("extract", "deepseek-flash", 500),  # 加字段之前的旧记录：单列，不进比值
+    _cal_line("extract", "deepseek-flash", None, 1000, 800),  # 没有用量：不进校准表
+    _cal_line("ocr_augment", "deepseek-flash", 540, 1000, 800, prompt="prompt-a-clauses.md@cccc3333"),
+    _cal_line("extract", "qwen-test", 1000, 1000, 1000),  # 备用模型分词不同：单独一组
+]
+
+
+def test_estimate_from_counts_matches_eval_estimate():
+    text = "甲方应付款ABC 12"
+    assert estimate_from_counts(len(text), 5) == cl.estimate_tokens(text) == round(5 * 0.6 + 6 * 0.3)
+
+
+@pytest.mark.parametrize(("ratios", "verdict"), [([1.3, 1.2], "估算偏低"), ([0.5], "估算偏高"),
+                                                 ([1.05, 0.95], "接近"), ([], "—")])
+def test_estimate_verdict(ratios, verdict):
+    assert estimate_verdict(ratios) == verdict
+
+
+def test_calibration_groups_by_node_prompt_model_and_counts_old_records():
+    groups = summarize_calibration(_CAL_LINES, None)
+    ext = groups[("extract", "prompt-a-extract.md", "deepseek-flash")]
+    assert ext["chars"] == [1000, 1000] and ext["ratios"] == [0.7, 0.3] and ext["no_chars"] == 1
+    assert [round(r, 3) for r in ext["est_ratios"]] == [1.296, 0.667]
+    assert ext["cjk_shares"] == [0.8, 0.5]
+    total = groups[("（全部）", "（全部）", "deepseek-flash")]
+    assert len(total["chars"]) == 3 and total["no_chars"] == 1
+    assert groups[("extract", "prompt-a-extract.md", "qwen-test")]["ratios"] == [1.0]
+
+    out = render_calibration(groups).splitlines()
+    assert out[0].startswith("节点\t提示词\t模型\t有字符数条数")
+    # 每个模型先列汇总行，再按条数列各节点；比值 P50 取实际出现过的值
+    assert out[1] == "（全部）\t（全部）\tdeepseek-flash\t3\t1000\t1000\t1000\t80%\t0.540\t0.300\t0.700" \
+                     "\t1.00\t0.67\t1.30\t接近\t1"
+    assert out[2] == "extract\tprompt-a-extract.md\tdeepseek-flash\t2\t1000\t1000\t1000\t50%\t0.300\t0.300\t0.700" \
+                     "\t0.67\t0.67\t1.30\t估算偏高\t1"
+    assert out[3].startswith("ocr_augment\tprompt-a-clauses.md\tdeepseek-flash\t1\t")
+    assert out[4].startswith("（全部）\t（全部）\tqwen-test\t1\t") and out[4].endswith("\t1.67\t1.67\t1.67\t估算偏低\t0")
+
+
+def test_calibration_old_log_only_shows_count_without_ratio():
+    out = render_calibration(summarize_calibration([_cal_line("extract", "deepseek-flash", 500)], None))
+    assert out.splitlines()[1] == "（全部）\t（全部）\tdeepseek-flash\t0" + "\t—" * 11 + "\t1"
+
+
+def test_script_prints_calibration_table(tmp_path):
+    log = tmp_path / "run.jsonl"
+    log.write_text("\n".join(_CAL_LINES) + "\n", encoding="utf-8")
+    out = subprocess.run([sys.executable, "-I", str(_SCRIPT), str(log), "--days", "0"],
+                         capture_output=True, text=True, check=True).stdout
+    assert "token ÷ 字符数校准" in out and "中文字符 × 0.6 + 其他字符 × 0.3" in out
+    assert "extract\tprompt-a-extract.md\tqwen-test\t1\t1000" in out

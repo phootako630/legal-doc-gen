@@ -15,7 +15,7 @@
 - OCR / LLM 返回按请求内容哈希录制到案件的 `cache/`：改规则后 `--strict` 只回放、零费用；换模型或改提示词后 `--mode live` 重建
 - 每次运行写 `_runs/<时间>/report.md`，并与上次逐字段对比；落实律师答复、改抽取规则后跑一遍，看有没有改坏别的案件
 - 真实案卷与标准字段放服务器 `/srv/eval-cases`（见 `deploy/README.md`「案件 eval」），不进仓库；新案卷核对完（`case-review`）就补一份 `expected.json` 加进去
-- LLM 输入长度（`case_eval/context_length.py`）：每次 eval 自动记下每次 LLM 调用送进去多长（字符数、估算 token、拼入的文件 / 页数），按「条款字段 ↔ 条款抽取」「其余抽取字段 ↔ 字段抽取」与逐字段打分关联，报告「LLM 输入长度与准确率」一节按长度分档列准确率（近似归因，局限写在报告里）；线上真实输入 token 的分布用 `python scripts/prompt_length_report.py --days 30`（读运行日志，按节点 / 提示词列 P50 / P90 / 最大）
+- LLM 输入长度（`case_eval/context_length.py`）：每次 eval 自动记下每次 LLM 调用送进去多长（字符数、估算 token、拼入的文件 / 页数），按「条款字段 ↔ 条款抽取」「其余抽取字段 ↔ 字段抽取」与逐字段打分关联，报告「LLM 输入长度与准确率」一节按长度分档列准确率（近似归因，局限写在报告里）；线上真实输入 token 的分布用 `python scripts/prompt_length_report.py --days 30`（读运行日志，按节点 / 提示词列 P50 / P90 / 最大；并按模型给出真实 token ÷ 字符数的比值，对照上面的估算口径看偏高还是偏低）
 - 错误 / 缺失的字段另做归因（#108，`case_eval/attribution.py`）：在扫描件 OCR 文本里找标准值，分抽取错误 / 其他页有标准值 / 疑似 OCR 错误 / 可能未读到 / 非 OCR 字段 / 规则推导，报告分类计数，用来判断该投入改 OCR 还是改抽取
 - 两套案卷各有用途：**虚构案卷集** `backend/eval_fixtures/`（进仓库、当事人金额地址全虚构，缓存已录制）在 CI 的 eval job 里严格回放，与 `baseline.json` 比较，任一字段变差（正确 → 错误 / 缺失、缺失 → 错误、来源变错、新静默错误）或缓存未命中即失败（`case_eval/baseline.py`，`--baseline` / `--update-baseline`）；LLM 裁判结论也存进基线，变化与裁判缓存未命中只提示（报告「LLM 裁判提示」，CI 里是黄色 warning），不算失败；**真实案卷集**放服务器、手动跑，看真实材料上的准确率。报告单列「错误字段」（看起来正常的错值，比缺失危险）
 - 提醒类校验（`needs_review`，不改字段值）字段打分看不到：在 `expected.json` 用 `reminders` 列出应出现的提醒 key，没出现时基线门槛失败（#171）
