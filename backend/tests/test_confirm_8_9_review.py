@@ -30,6 +30,15 @@ def test_lpr_fallback_keeps_contract_cap_and_page():
     assert basis.get("page") == 7 and basis["src"].startswith("《虚构合同.pdf》")
     cap = f["penalty_cap"]
     assert cap["value"] == "，最高不超过合同总价的10%" and "待核实" in cap["src"]
+    assert "约定费率未识别" in cap["src"] and "请按条款原文核对" in cap["src"]
+
+
+def test_per_day_penalty_without_rate_number_falls_back_to_lpr_with_cap():
+    # 九-4：按日计违约金但没写费率数字，同样算写了计付标准 → 先按 LPR、标待核实；上限照写（八-3）
+    f = _breach("甲方逾期付款的，按日支付违约金，最高不超过合同总价的10%。")
+    basis = f["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS and "待核实" in basis["src"] and basis.get("page") == 7
+    assert f["penalty_cap"]["value"] == "，最高不超过合同总价的10%" and "待核实" in f["penalty_cap"]["src"]
 
 
 def test_plain_lpr_still_has_no_cap():
@@ -263,10 +272,3 @@ def test_interest_term_rate_part_found_without_extracted_rate(clause):
 def test_payee_after_marker_is_not_payer(mark):
     src = _breach(f"{_LATE}；逾期超过30日的，甲方另应{mark}乙方支付违约金5000元。")["interest_term"]["src"]
     assert "另约定了违约金" in src and "待核实" in src
-
-
-def test_cap_source_flags_unrecognized_rate():
-    # 九-4 先按 LPR 写时照写的上限：出处注明约定费率未识别、请按条款原文核对
-    f = _breach("甲方逾期付款的，每日按未付款的万分之五支付违约金，最高不超过合同总价的10%。")
-    src = f["penalty_cap"]["src"]
-    assert "约定费率未识别" in src and "请按条款原文核对" in src and "待核实" in src
