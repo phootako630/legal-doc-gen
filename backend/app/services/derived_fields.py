@@ -145,7 +145,8 @@ def derive_court_district(address: str | None) -> str | None:
     第 3 题）、「江苏省徐州市沛县某镇」→「沛县」（补充答复 Q5）；市辖区写「市 + 区」。
     地址省了「市」字的「苏州吴江区……」按「苏州市吴江区」推定；只写县级市名的「昆山中骏某项目」
     按「昆山市」推定（县级市法院不分区，确认单（六）B）。
-    推不出返回 None。
+    推不出返回 None。省「市」字只认两字城市 + 两字区名（#43 复审）；同名区县与路名不当县级市（#65 评审）；
+    小区、校区等不是行政区（律师校准）、「矿区」照常推（#167 评审）——见上方各常量注释。
     """
     if not address:
         return None
@@ -698,6 +699,7 @@ def loan_rate_reference(fields: dict) -> str | None:
     """
     甲方逾期付款条款按贷款利率计付时返回 LOAN_RATE_PLAIN（直接按贷款利率）或
     LOAN_RATE_ADJUSTED（另有上浮 / 倍数 / 比率）；没有提到贷款利率返回 None。
+    确认单（七）第 1 题选 A：PLAIN 写逾期付款利息、按一年期 LPR；ADJUSTED 交律师填写。
     """
     return _loan_rate_hits(fields)[0]
 
@@ -762,6 +764,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
     """
     费率所在分句：先用抽出的费率（「万分之三」「1%」）在原文里定位；没抽出或原文里找不到时，
     取既有费率又有计算周期的分句，没有再取所在句有计算周期的费率分句。
+    句按分号 / 句号切、分句按逗号切（确认单（八）第 4 题按计付费率那部分的叫法；#183 第二、三轮评审）。
     """
     parts = [
         _RatePart(sentence, m.group(0))
@@ -780,7 +783,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
 def _rate_term(fields: dict) -> RateTerm:
     """
     叫法先看抽出的利率字段本身；再看费率所在分句，分句里没有叫法看所在句；几处费率叫法对不上、或同一处
-    两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实。
+    两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实（确认单（八）第 4 题；#183 评审）。
     """
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
@@ -1075,7 +1078,7 @@ _BRACKET_PAIRS = {")": "(", "）": "（", "】": "【", "]": "["}
 
 def _cut_unbalanced_close(text: str) -> str:
     """上限写在括号里（「(但逾期付款利息累积最高不超过合同总价的3%)」）：截到第一个没有配对的右括号之前，
-    不把合同的括号带进起诉状；上限自身成对的括号（「合同总价（含税）的10%」）保留。"""
+    不把合同的括号带进起诉状；上限自身成对的括号（「合同总价（含税）的10%」）保留（确认单（八）第 3 题落地）。"""
     opened: list[str] = []
     for i, ch in enumerate(text):
         if ch in _BRACKET_PAIRS.values():
@@ -1092,7 +1095,7 @@ def penalty_cap_field(fields: dict) -> dict:
     诉请括号「……计至实际付清之日止」后补写合同约定的上限（新案卷核对：律师诉状写
     「按每日万分之二的利率计算至实际付清之日止，最高不超过安装费总额的10%」）。
     只在按合同约定费率计付时写；一次性 / 按日固定金额、LPR 常规话术不写；律师已把上限写进
-    计算标准时不重复。
+    计算标准时不重复。确认单（八）第 3 题：照写上限比例，不换算成金额。
     """
     none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
@@ -1144,7 +1147,10 @@ def _ratio_base_key(base_word: str) -> str:
 
 
 def _penalty_ambiguity(text: str) -> str | None:
-    """违约金条款不是单一可确定标准时返回原因；单一固定金额或单一比例返回 None。"""
+    """
+    违约金条款不是单一可确定标准时返回原因；单一固定金额或单一比例返回 None。
+    确认单（四）第 1 题只覆盖单一金额 / 单一比例，其余交律师（#36 复审：按「基数 + 比例」比较是否分档）。
+    """
     if _PENALTY_LIMIT_RE.search(text):
         return "条款含上限 / 下限或分档等附加条件"
     # 按「基数 + 比例」比较完整标准：「欠款的5%」与「合同总价的5%」是两档，不能只按 5 去重；
@@ -1347,10 +1353,11 @@ def _daily_rate(fields: dict) -> float | None:
 def _penalty_start(fields: dict) -> tuple[date | None, str]:
     """
     违约金起算日 = 欠款付款期限届满的次日：
-      欠款是质保金 → 最晚验收合格日 + 质保期，再加一天（律师例：2023-11-19 验收、保修二年 →
-      2025-11-20 起算）；
+      欠款是质保金 → 最晚验收合格日 + 质保期 + 质保金返还期限，再加一天（律师例：2023-11-19 验收、
+      保修二年、质保期满后无息返还 → 2025-11-20 起算）；返还条件读不清时不推算，见 _retention_due；
       否则按付款条款「验收合格后 N 日 / N 个月内」→ 最晚验收合格日 + N，再加一天。
     按工作日计、条款里有多个不同期限、缺验收日期等推不出时返回 None 和原因。
+    （补充答复 Q6；多节点、前置条件的判断见 #37 复审。）
     """
     acc = parse_date(_str_value(fields, "acceptance_latest_date"))
     if acc is None:
@@ -2012,7 +2019,7 @@ def _dispute_selection(fields: dict) -> tuple[str, bool]:
     写明了选项时只返回选中的那一项：前言「双方可诉讼或仲裁」、附文「仲裁裁决为终局」里的「仲裁」
     都不能把选中的诉讼改成仲裁；抽取出来的仲裁机构也可能来自没选的那一项，不能直接采用（#167 评审）。
     列了诉讼、仲裁而明确没选的，判管辖时按诉讼那项（确认单（八）第 1 题）——只用于判断，起诉状引用的
-    条款原文仍照抄全文（dispute_choice.selected_dispute_option 不替律师删选项）。
+    条款原文仍照抄全文（dispute_clause_text 不改，不替律师删选项）。
     """
     raw = _dispute_raw(fields)
     _, span = _dispute_choice_of(fields)  # 只有 picked / default 带选中项
@@ -2037,6 +2044,12 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
 
 
 def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
+    """
+    按顺序取第一个命中的方式：战略合同转引（#126）→ 仲裁（条款含「仲裁」，或仲裁机构只在附录、条款没写法院；
+    补充确认单第 6 题）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
+    按工程所在地）→ 没有条款（读完才按未约定，否则交律师；#176 评审）→ 工程所在地 / 交货地点（确认单（三）
+    第 9 题）→ 其余按未约定地点（第二十四条）。
+    """
     dispute, picked = _dispute_selection(fields)
     # 主合同把争议解决交给战略 / 框架合同，又没读到战略合同的争议条款（没上传或没识别出）：
     # 管辖、文书类型都定不了，不按「未约定」去套被告住所地法院（#126）；先于「仲裁」判断：
@@ -2179,7 +2192,10 @@ def _place_desc(label: str, place: str | None) -> str:
 
 
 def dispute_not_agreed(fields: dict) -> bool:
-    """合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句。"""
+    """
+    合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句
+    （新案件核对：系统原来按工程所在地推成了别的法院；只认 DISPUTE_ABSENT_NOTE 标记，#176 评审）。
+    """
     return not _str_value(fields, "dispute_clause_text") and _jurisdiction(fields)[0] == "general"
 
 

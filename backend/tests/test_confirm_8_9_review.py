@@ -30,6 +30,15 @@ def test_lpr_fallback_keeps_contract_cap_and_page():
     assert basis.get("page") == 7 and basis["src"].startswith("《虚构合同.pdf》")
     cap = f["penalty_cap"]
     assert cap["value"] == "，最高不超过合同总价的10%" and "待核实" in cap["src"]
+    assert "约定费率未识别" in cap["src"] and "请按条款原文核对" in cap["src"]
+
+
+def test_per_day_penalty_without_rate_number_falls_back_to_lpr_with_cap():
+    # 九-4：按日计违约金但没写费率数字，同样算写了计付标准 → 先按 LPR、标待核实；上限照写（八-3）
+    f = _breach("甲方逾期付款的，按日支付违约金，最高不超过合同总价的10%。")
+    basis = f["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS and "待核实" in basis["src"] and basis.get("page") == 7
+    assert f["penalty_cap"]["value"] == "，最高不超过合同总价的10%" and "待核实" in f["penalty_cap"]["src"]
 
 
 def test_plain_lpr_still_has_no_cap():
@@ -223,3 +232,43 @@ def test_never_says_not_agreed_when_clause_mentions_penalty(clause):
     for key in ("interest_term", "breach_clause_sentence"):
         src = f[key]["src"]
         assert "未约定" not in src and "另约定了违约金" not in src, key
+
+
+# ── 费率没识别时的 LPR 兜底、叫法定位与违约金支付方 ──
+# 九-4：条款写了具体计付标准（分数、百分比，或按日 / 年计的违约金）但费率没抽出 → 先按 LPR 写、标待核实，出处带页码
+@pytest.mark.parametrize(
+    ("clause", "term", "reason"),
+    [
+        ("甲方逾期付款的，按每日万分之三支付利息。", "逾期付款利息", "具体计付标准"),
+        ("甲方逾期付款的，按欠款的5%支付利息。", "逾期付款利息", "具体计付标准"),
+        ("甲方逾期付款的，按年利率6%支付违约金。", "违约金", "按日 / 年计违约金"),
+    ],
+)
+def test_unrecognized_standard_falls_back_to_lpr_for_review(clause, term, reason):
+    f = _breach(clause)
+    basis = f["interest_rate_basis"]
+    assert f["interest_term"]["value"] == term
+    assert basis["value"] == LPR_INTEREST_BASIS and reason in basis["src"]
+    assert "待核实" in basis["src"] and "确认单（九）第 4 题" in basis["src"] and basis.get("page") == 7
+
+
+# 八-4：费率没抽出时定位费率分句——先取既有费率又有计算周期的分句；没有再取所在句有计算周期的费率分句
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，按每日万分之三支付逾期付款利息；逾期超过90日的，另应支付合同总价10%的违约金。",
+        # 周期「每逾期一日」单独成分句：取同句里的费率分句，不因后一句另有违约金就按整条写违约金
+        "甲方逾期付款的，每逾期一日，应按未付款的万分之五支付逾期付款利息；逾期超过90日的，另应支付合同总价10%的违约金。",
+    ],
+)
+def test_interest_term_rate_part_found_without_extracted_rate(clause):
+    f = _breach(clause)
+    assert f["interest_term"]["value"] == "逾期付款利息"
+    assert "核对叫法" not in f["interest_term"]["src"]
+
+
+# 另约定违约金谁支付：「给 / 予 / 对」后面的一方是收款方，不是支付方（「向」见 test_additional_penalty_not_claimed_is_reported_not_called_absent）
+@pytest.mark.parametrize("mark", ["给", "予", "对"])
+def test_payee_after_marker_is_not_payer(mark):
+    src = _breach(f"{_LATE}；逾期超过30日的，甲方另应{mark}乙方支付违约金5000元。")["interest_term"]["src"]
+    assert "另约定了违约金" in src and "待核实" in src

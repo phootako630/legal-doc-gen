@@ -16,6 +16,11 @@ from app.services.derived_fields import apply_derived_fields, derive_court_distr
         ("青岛市黄岛区某某社区", "青岛市黄岛区"),
         ("某某市某某花园小区", None),  # 推不出就不推，交律师填
         ("某某市某某校区", None),
+        ("某某市某某厂区", None),
+        ("某某市某某景区", None),
+        ("某某市某某片区", None),
+        ("某某市某某街区", None),
+        ("某某市某某营区", None),
         # 「矿区」有真实的市辖区，照常推定（#167 评审）
         ("河北省石家庄市井陉矿区某某路", "石家庄市井陉矿区"),
         ("邯郸市峰峰矿区某某镇", "邯郸市峰峰矿区"),
@@ -23,6 +28,31 @@ from app.services.derived_fields import apply_derived_fields, derive_court_distr
 )
 def test_residential_compound_is_not_district(address, court):
     assert derive_court_district(address) == court
+
+
+# 只写县级市名也能推定的名单（确认单（六）B）：收江苏、湖南、山东。山东 26 个，依据山东省民政厅公布的行政区划
+# （截至 2024-12-31）；章丘、即墨、蓬莱已撤市设区，不在其列；别省的县级市须写全「XX市」
+_SHANDONG_COUNTY_CITIES = (
+    "胶州 平度 莱西 滕州 龙口 莱阳 莱州 招远 栖霞 海阳 青州 诸城 寿光 安丘 高密 昌邑 曲阜 邹城 新泰 肥城 "
+    "荣成 乳山 乐陵 禹城 临清 邹平"
+).split()
+
+
+def test_shandong_county_level_cities_by_bare_name():
+    assert len(set(_SHANDONG_COUNTY_CITIES)) == 26
+    for name in _SHANDONG_COUNTY_CITIES:
+        assert derive_court_district(f"{name}某某项目") == f"{name}市", name
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "章丘某某项目", "即墨某某项目", "蓬莱某某项目",  # 已撤市设区
+        "义乌某某项目",  # 名单外省份的县级市，没写「市」不推
+    ],
+)
+def test_bare_name_outside_county_city_list_not_inferred(address):
+    assert derive_court_district(address) is None
 
 
 def _with_institution(clause, extracted):
@@ -58,6 +88,7 @@ def test_picked_arbitration_without_name_does_not_borrow_unpicked():
     )
     assert f["document_kind"]["value"] == "仲裁申请书"
     assert "甲仲裁委员会" not in f["jurisdiction_text"]["value"]
+    assert f["addressee"]["value"] == "【待补充】"
 
 
 @pytest.mark.parametrize("body", ["乙仲裁院", "乙国际仲裁中心"])

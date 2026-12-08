@@ -1,7 +1,9 @@
 # 争议条款选项识别：只看争议条款原文，判断列了诉讼、仲裁几种方式时选的是哪一项（选中 / 明确没选先按诉讼 /
 # 写了选择但定位不到 / 判断不了 / 不涉及），给出判管辖用的选中项范围与提示律师核对的说明。
 # 不读字段字典：derived_fields 读出 dispute_clause_text 后调用这里，再据此判文书类型、管辖与仲裁机构。
-# 规则见 docs/agents/complaint-rules.md「争议条款」两条（确认单（八）第 1 题；#167、#183 评审）。
+# 律师定的结论见 docs/agents/complaint-rules.md「争议条款列了几种解决方式……」「争议条款列了诉讼、仲裁几种方式而明确没选」
+# 两条（确认单（八）第 1 题）；认哪些写法（编号、选择、勾选、空格、套话白名单）在本文件，写法表见 tests/test_dispute_choice.py
+# （新案卷核对；#167、#183 评审）。
 from __future__ import annotations
 
 import re
@@ -188,8 +190,9 @@ def choice_note(choice: DisputeChoice) -> str | None:
 
 def selected_dispute_option(dispute: str) -> str:
     """
-    争议条款写明「按以下第 N 种方式」时，去掉没选中的选项，返回只含选中项的条款（前后文保留，供展示）；
+    争议条款写明「按以下第 N 种方式」时，去掉没选中的选项，返回只含选中项的条款（前后文保留）；
     没写选哪项、选项编号对不上，原样返回（不猜）。传入的是去掉空白后的条款。
+    目前只有测试调用：起诉状引用的争议条款照抄原文全文，不经这里删选项。
     """
     spans = _option_spans(dispute)
     if not spans:
