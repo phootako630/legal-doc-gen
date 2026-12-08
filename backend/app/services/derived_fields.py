@@ -698,6 +698,7 @@ def loan_rate_reference(fields: dict) -> str | None:
     """
     甲方逾期付款条款按贷款利率计付时返回 LOAN_RATE_PLAIN（直接按贷款利率）或
     LOAN_RATE_ADJUSTED（另有上浮 / 倍数 / 比率）；没有提到贷款利率返回 None。
+    确认单（七）第 1 题选 A：PLAIN 写逾期付款利息、按一年期 LPR；ADJUSTED 交律师填写。
     """
     return _loan_rate_hits(fields)[0]
 
@@ -762,6 +763,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
     """
     费率所在分句：先用抽出的费率（「万分之三」「1%」）在原文里定位；没抽出或原文里找不到时，
     取既有费率又有计算周期的分句，没有再取所在句有计算周期的费率分句。
+    句按分号 / 句号切、分句按逗号切（确认单（八）第 4 题按计付费率那部分的叫法；#183 第二、三轮评审）。
     """
     parts = [
         _RatePart(sentence, m.group(0))
@@ -780,7 +782,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
 def _rate_term(fields: dict) -> RateTerm:
     """
     叫法先看抽出的利率字段本身；再看费率所在分句，分句里没有叫法看所在句；几处费率叫法对不上、或同一处
-    两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实。
+    两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实（确认单（八）第 4 题；#183 评审）。
     """
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
@@ -817,6 +819,7 @@ def _penalty_payer(sentence: str, part_start: int, part: str) -> Literal["plaint
     分句前面最近的条件分句（「乙方逾期交货的」）是原告侧违约的 → 原告侧；否则取付款动词（支付 / 承担 / 赔偿……）
     之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的收款方——「乙方有权要求甲方支付」→ 被告侧，
     「甲方另应向乙方支付」→ 被告侧；这一方后面跟着「有权 / 可 / 要求 / 主张 / 收取」的是权利人，判断不了。找不到返回 None。
+    （#183 第五、六轮评审：只有被告侧支付的才提示律师「合同另约定了违约金」。）
     """
     for cond in reversed(re.findall(r"[^，,]+", sentence[:part_start])):
         if _CONDITION_RE.search(cond):
@@ -1075,7 +1078,7 @@ _BRACKET_PAIRS = {")": "(", "）": "（", "】": "【", "]": "["}
 
 def _cut_unbalanced_close(text: str) -> str:
     """上限写在括号里（「(但逾期付款利息累积最高不超过合同总价的3%)」）：截到第一个没有配对的右括号之前，
-    不把合同的括号带进起诉状；上限自身成对的括号（「合同总价（含税）的10%」）保留。"""
+    不把合同的括号带进起诉状；上限自身成对的括号（「合同总价（含税）的10%」）保留（确认单（八）第 3 题落地）。"""
     opened: list[str] = []
     for i, ch in enumerate(text):
         if ch in _BRACKET_PAIRS.values():
@@ -1092,7 +1095,7 @@ def penalty_cap_field(fields: dict) -> dict:
     诉请括号「……计至实际付清之日止」后补写合同约定的上限（新案卷核对：律师诉状写
     「按每日万分之二的利率计算至实际付清之日止，最高不超过安装费总额的10%」）。
     只在按合同约定费率计付时写；一次性 / 按日固定金额、LPR 常规话术不写；律师已把上限写进
-    计算标准时不重复。
+    计算标准时不重复。确认单（八）第 3 题：照写上限比例，不换算成金额。
     """
     none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
@@ -1144,7 +1147,10 @@ def _ratio_base_key(base_word: str) -> str:
 
 
 def _penalty_ambiguity(text: str) -> str | None:
-    """违约金条款不是单一可确定标准时返回原因；单一固定金额或单一比例返回 None。"""
+    """
+    违约金条款不是单一可确定标准时返回原因；单一固定金额或单一比例返回 None。
+    确认单（四）第 1 题只覆盖单一金额 / 单一比例，其余交律师（#36 复审：按「基数 + 比例」比较是否分档）。
+    """
     if _PENALTY_LIMIT_RE.search(text):
         return "条款含上限 / 下限或分档等附加条件"
     # 按「基数 + 比例」比较完整标准：「欠款的5%」与「合同总价的5%」是两档，不能只按 5 去重；
@@ -1351,6 +1357,7 @@ def _penalty_start(fields: dict) -> tuple[date | None, str]:
       2025-11-20 起算）；
       否则按付款条款「验收合格后 N 日 / N 个月内」→ 最晚验收合格日 + N，再加一天。
     按工作日计、条款里有多个不同期限、缺验收日期等推不出时返回 None 和原因。
+    （补充答复 Q6；多节点、前置条件的判断见 #37 复审。）
     """
     acc = parse_date(_str_value(fields, "acceptance_latest_date"))
     if acc is None:

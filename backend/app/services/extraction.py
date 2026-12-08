@@ -885,6 +885,7 @@ def _guard_breach_rate(fields: dict, kept: str, dropped: str) -> None:
     """
     违约条款裁掉乙方句子后，违约利率若只在裁掉的部分出现（或本身是乙方延迟交货的写法）就去掉，
     原值留在 raw_value。dropped 是裁剪前的整条条款，命中留下部分的不算出自裁掉部分。
+    （#130 评审：否则「违约金」仍留在利率字段里，甲方的逾期付款利息会被认成违约金。）
     """
     node = fields.get("breach_interest_rate_text")
     if not isinstance(node, dict) or not isinstance(node.get("value"), str) or not node["value"].strip():
