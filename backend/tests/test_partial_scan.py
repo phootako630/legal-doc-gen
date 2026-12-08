@@ -5,6 +5,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import fitz
+import pytest
 
 from app.agent import nodes as nodes_mod
 from app.services import file_parser, file_store
@@ -311,3 +312,15 @@ def test_dual_approval_keeps_ocr_warning_for_scanned_form():
     apply_dual_contract_amounts(fields, files)
     for key in ("total_amount", "paid_amount", "unpaid_amount", "contract_type"):
         assert "OCR" in fields[key]["src"] and fields[key]["channel"] == "ocr"
+
+
+@pytest.mark.parametrize("name", ["某项目电梯买卖合同.pdf", "某项目电梯采购合同.pdf", "某项目电梯购销合同.pdf",
+                                  "某项目电梯设备合同.pdf"])
+def test_dual_approval_sale_title_words(name):
+    # 文件名写买卖 / 采购 / 购销 / 设备（不含「安装」）都按买卖合同取买卖栏
+    from app.services.extraction import apply_dual_contract_amounts
+
+    fields: dict = {}
+    apply_dual_contract_amounts(fields, _dual_files(name))
+    assert fields["unpaid_amount"]["value"] == 400000
+    assert fields["contract_type"]["value"] == "买卖合同"

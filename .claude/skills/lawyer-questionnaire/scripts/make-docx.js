@@ -50,6 +50,7 @@ function replyBox(hasOpts) {
     columnWidths: [CONTENT_W],
     rows: [
       new TableRow({
+        cantSplit: true, // 回复框不跨页断开
         children: [
           new TableCell({
             width: { size: CONTENT_W, type: WidthType.DXA },
@@ -85,7 +86,7 @@ children.push(
   ...(FIRST_NOS.length === 0 ? [] : [para([
     t("标有"),
     t("【建议先答】", { bold: true, color: SEAL }),
-    t(`的第 ${FIRST_NOS.join("、")} 题影响大多数案件，请优先回复。`),
+    t(`的第 ${FIRST_NOS.join("、")} 题影响较大，请优先回复。`),
   ], { spacing: { after: 240, line: 360 } })]),
 );
 
@@ -93,12 +94,13 @@ for (const g of GROUPS) {
   children.push(
     new Paragraph({
       heading: HeadingLevel.HEADING_1,
+      keepNext: true,
       spacing: { before: 360, after: 80 },
       border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: RULE, space: 4 } },
       children: [new TextRun({ text: g.title, font: HEAD_FONT, size: 28, bold: true, color: INK })],
     }),
   );
-  if (g.note) children.push(para([t(g.note, { size: 20, color: SOFT })], { spacing: { after: 160 } }));
+  if (g.note) children.push(para([t(g.note, { size: 20, color: SOFT })], { keepNext: true, spacing: { after: 160 } }));
 
   for (const q of Q.filter((x) => x.g === g.id)) {
     const head = [new TextRun({ text: `第 ${q.n} 题　`, font: HEAD_FONT, size: 23, bold: true, color: SOFT })];

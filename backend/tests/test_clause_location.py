@@ -177,3 +177,30 @@ def test_strategic_combo_locked_to_single_reference_contract():
         loc = fields["dispute_clause_location"]
         assert loc["value"] == "第二条及战略合同第10条", order
         assert "请律师核对" in loc["src"]
+
+
+def test_chinese_article_to_arabic_when_body_cites_arabic_article():
+    # 合同没有「6.1」这类行首子项，只在正文写「第6条」：也算用阿拉伯数字编条款 →「第6条」
+    page = "第六条 付款方式\n甲方按本合同第6条约定，于验收合格后30日内支付至合同总价的95%。"
+    fields = _fields("第六条", key="payment", clause="于验收合格后30日内支付至合同总价的95%。")
+    refine_clause_locations(fields, _files(page))
+    assert fields["payment_clause_location"]["value"] == "第6条"
+
+
+def test_line_start_sub_item_alone_counts_as_arabic():
+    # 正文没写「第6条」，只有行首「6.1」子项：也算合同用阿拉伯数字编条款 →「第6条」
+    page = "第六条 付款方式\n6.1 甲方于验收合格后30日内支付至合同总价的95%。"
+    fields = _fields("第六条", key="payment", clause="于验收合格后30日内支付至合同总价的95%。")
+    refine_clause_locations(fields, _files(page))
+    assert fields["payment_clause_location"]["value"] == "第6条"
+
+
+def test_sub_item_on_other_page_not_used():
+    # 出处写第3页，原文只在第5页「12.1」后出现：不按别页的子项细化
+    files = [{"filename": "虚构合同.pdf", "identified_type": "合同", "is_scanned": True, "pages": [
+        {"page": 3, "text": "第十二条 争议解决"},
+        {"page": 5, "text": "12.1 所有因本合同引起的争议，双方协商不成的，提交虚构仲裁委员会仲裁。"},
+    ]}]
+    fields = _fields("第十二条")
+    refine_clause_locations(fields, files)
+    assert fields["dispute_clause_location"]["value"] == "第12条"
