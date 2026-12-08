@@ -2,7 +2,8 @@
 # 1. 争议条款写明选哪一种方式时，仲裁机构以选中项为准（条款写法 → 选中 / 未选等情况的测试在 test_dispute_choice.py，#184）；
 # 2. 「XX市某某小区」里的「小区」不是行政区，不推成「XX市某某小区人民法院」；
 # 3. 合同没有争议条款按未约定、没读到交律师；
-# 4. 仲裁机构只写在合同附录里、争议条款没写法院，也算约定仲裁。全部虚构数据。
+# 4. 仲裁机构只写在合同附录里、争议条款没写法院，也算约定仲裁（含仲裁委员会的分会）；条款指向附录而附录没读到的，
+#    暂按民事起诉状并交律师核实。全部虚构数据。
 import pytest
 
 from app.services.derived_fields import apply_derived_fields, derive_court_district
@@ -111,13 +112,103 @@ def test_picked_institution_not_swallow_leading_words(extracted):
 
 # ── 仲裁机构只写在合同附录里、争议条款没写法院也没出现「仲裁」：也算约定仲裁，整篇改为仲裁申请书 ──────────
 # （补充确认单第 6 题；律师新案例：徐州九里苏宁安装，专用条件第 19 条 + 附录一）
-@pytest.mark.parametrize("body", ["虚构国际经济贸易仲裁委员会", "虚构仲裁院", "虚构国际仲裁中心"])
+_APPENDIX_CLAUSE = "如果在雇主和承包商之间产生任何争端，应按附录一所列机构解决。"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "虚构国际经济贸易仲裁委员会", "虚构仲裁院", "虚构国际仲裁中心",
+        # 仲裁委员会的分会（形如「……仲裁委员会上海分会」）同样是仲裁机构
+        "虚构国际经济贸易仲裁委员会上海分会", "虚构海事仲裁委员会某某分会",
+    ],
+)
 def test_institution_only_in_appendix_is_arbitration(body):
-    f = _with_institution("如果在雇主和承包商之间产生任何争端，应按附录一所列机构解决。", body)
-    assert f["document_kind"]["value"] == "仲裁申请书"
-    assert "待核实" in f["document_kind"]["src"]
+    f = _with_institution(_APPENDIX_CLAUSE, body)
+    kind = f["document_kind"]
+    assert (kind["value"], kind["src"]) == ("仲裁申请书", "争议条款约定仲裁，待核实")
+    assert f["court_district"]["src"] == f"合同约定仲裁机构「{body}」，改为仲裁申请书，待核实"
     assert f["addressee"]["value"] == body
     assert f"故申请人向{body}提请仲裁" in f["jurisdiction_text"]["value"]
+
+
+def _assert_appendix_unresolved(f):
+    """条款指向附录、却没拿到仲裁机构：暂按民事起诉状并待核实，不说「约定诉讼」，也不推法院。"""
+    kind = f["document_kind"]
+    assert kind["value"] == "民事起诉状"
+    assert "附录" in kind["src"] and "待核实" in kind["src"] and "约定诉讼" not in kind["src"]
+    assert f["court_district"]["value"] is None
+    assert "附录" in f["court_district"]["src"]
+    assert f["jurisdiction_text"]["value"] == "故原告向【待补充】人民法院提起诉讼。"
+    assert f["addressee"]["value"] == "【待补充】人民法院"
+
+
+# 名称不含「仲裁」的「××分会」、或「仲裁协会」这类不受理仲裁的组织，不当仲裁机构
+@pytest.mark.parametrize("body", ["虚构行业协会分会", "虚构仲裁协会分会", "虚构工程分会"])
+def test_non_arbitration_branch_in_appendix_not_arbitration(body):
+    _assert_appendix_unresolved(_with_institution(_APPENDIX_CLAUSE, body))
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        _APPENDIX_CLAUSE,
+        "争议解决方式见附件3。",
+        "双方发生争议的，按专用条件附录约定的争议解决方式处理。",
+        "争议解决机构：详见附录一。",
+        "因本合同引起的争议，依照合同附件二确定的机构解决。",
+    ],
+)
+def test_appendix_referred_but_unread_is_left_to_lawyer(clause):
+    """争议条款指向附录 / 附件、附录没读到（没有仲裁机构抽取值）：不凭空认定仲裁，也不说约定诉讼、不推被告住所地法院。"""
+    f = apply_derived_fields({
+        "dispute_clause_text": {"value": clause, "src": "《合同.pdf》第19条"},
+        "arbitration_institution": {"value": None, "src": ""},
+        "project_site": {"value": "上海市杨浦区虚构路1号", "src": "《合同.pdf》第1条"},
+        "defendant_address": {"value": "广州市海珠区虚构中路1号", "src": "企查查"},
+    })
+    _assert_appendix_unresolved(f)
+
+
+@pytest.mark.parametrize(
+    ("clause", "kind_src", "court"),
+    [
+        # 只是提到合同附件，没有把争议解决交给附件：照原规则
+        ("因履行本合同及其附件发生的争议，双方协商解决；协商不成的，可依法起诉。", "争议条款约定诉讼", "广州市海珠区"),
+        ("本合同附件为合同组成部分。因本合同发生的争议，双方协商解决。", "争议条款约定诉讼", "广州市海珠区"),
+        ("按附件供货清单发生的争议，向工程所在地人民法院起诉。", "争议条款约定诉讼", "上海市杨浦区"),
+        # 指向了附件、但条款自己写了法院：照原规则按法院约定
+        ("争议解决方式见附件3；协商不成的，向工程所在地人民法院起诉。", "争议条款约定诉讼", "上海市杨浦区"),
+    ],
+)
+def test_ordinary_attachment_mention_unaffected(clause, kind_src, court):
+    f = apply_derived_fields({
+        "dispute_clause_text": {"value": clause, "src": "《合同.pdf》第19条"},
+        "project_site": {"value": "上海市杨浦区虚构路1号", "src": "《合同.pdf》第1条"},
+        "defendant_address": {"value": "广州市海珠区虚构中路1号", "src": "企查查"},
+    })
+    assert (f["document_kind"]["value"], f["document_kind"]["src"]) == ("民事起诉状", kind_src)
+    assert f["court_district"]["value"] == court
+
+
+# 致送机构（「此致」下一行）与管辖句：没有抽取值、从条款原文截机构名时，带出完整的分会名
+@pytest.mark.parametrize(
+    ("clause", "body"),
+    [
+        ("争议提交虚构国际经济贸易仲裁委员会上海分会仲裁。", "虚构国际经济贸易仲裁委员会上海分会"),
+        (
+            "按以下方式2解决：(1)向工程所在地人民法院起诉；(2)向虚构国际经济贸易仲裁委员会华南分会申请仲裁。",
+            "虚构国际经济贸易仲裁委员会华南分会",
+        ),
+        # 「分会」前面是「申请仲裁并由其」这类叙述，不是分会名：只取仲裁委员会
+        ("争议向甲仲裁委员会申请仲裁并由其分会审理。", "甲仲裁委员会"),
+    ],
+)
+def test_branch_name_cut_from_clause(clause, body):
+    f = _with_institution(clause, None)
+    assert f["document_kind"]["value"] == "仲裁申请书"
+    assert f["addressee"]["value"] == body
+    assert f"故申请人向{body}提请仲裁。" == f["jurisdiction_text"]["value"]
 
 
 # ── 合同没有争议条款：按未约定，依民诉法第二十四条向被告住所地法院起诉（新案件核对）─────────────────
