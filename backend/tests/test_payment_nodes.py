@@ -569,3 +569,51 @@ def test_concatenation_parent_from_heading_when_location_is_chapter():
     assert _concat_case(CONCAT_CLAUSE, "第3条")["payment_cite_location"]["value"] == "第3.14条"
     # 父标题不属于该章：不认
     assert _concat_case(with_heading, "第4条")["payment_cite_location"]["value"] == "第3.14条"
+
+
+def test_unmatched_section_amounts_follow_contract_type():
+    # 审批表合同总额与设备款、安装款都对不上：安装合同取安装段、买卖合同取设备段（核对表 Q18 / Q22）
+    from app.services.payment_nodes import case_payment_section
+
+    assert case_payment_section(_TWO_SECTION_CLAUSE, "安装合同", 90000, 200000, 100000)[1] == "安装"
+    assert case_payment_section(_TWO_SECTION_CLAUSE, "买卖合同", 90000, 200000, 100000)[1] == "设备"
+    assert case_payment_section(_TWO_SECTION_CLAUSE, None, 90000, 200000, 100000) == (None, None)
+
+
+def test_concatenation_up_to_nine_items():
+    # 「3.1」下印成 3.11 … 3.19（九项）仍按父编号连写：引成「第3.1.9条」
+    items = "".join(f"3.1{i} 第{i}期：甲方支付合同总价的10%；" for i in range(1, 9))
+    clause = items + "3.19 第9期：结算完成后甲方支付至合同总价的100%。"
+    fields = _concat_case(clause, "第3.1条")
+    assert fields["payment_cite_location"]["value"] == "第3.1.9条"
+
+
+def test_unmatched_ratio_falls_back_to_original_text_without_summary():
+    # 节点对不上、又没有 AI 归纳句：引用退回付款条款原文（确认单第 8 题）
+    clause = "1、支付合同总价的70%；2、验收后支付至95%；3、质保期满后支付合同总价的5%。"
+    fields = _case(clause, 1000000, 600000, 250000)
+    fields.pop("payment_clause_summary")
+    assert apply_derived_fields(fields)["payment_cite_text"]["value"] == clause
+
+
+def test_location_note_bracket_dropped_from_item_citation():
+    # 条款位置末尾的附注括号不写进引用：「第七条（付款方式）」下的一级编号引成「第七条第4项」
+    clause = (
+        "1、预付款：支付合同总价的5%；2、排产款：支付合同总价的5%；3、发货款：支付合同总价的60%；"
+        "4、验收款：验收合格后支付合同总价的25%；5、质保金：质保期满后支付合同总价的5%。"
+    )
+    fields = _case(clause, 1000000, 700000, 250000)
+    fields["payment_clause_location"]["value"] = "第七条（付款方式）"
+    assert apply_derived_fields(fields)["payment_cite_location"]["value"] == "第七条第4项"
+
+
+def test_deduction_condition_with_cumulative_wording_is_not_a_stage():
+    # 「预付款在货款支付至85%时抵扣」是抵扣条件，不是累计付至 85% 的节点
+    clause = "1、合同签订后支付合同总价的30%作为预付款，预付款在货款支付至85%时抵扣；2、验收合格后支付至100%。"
+    assert [s.end for s in parse_payment_stages(clause)] == [30, 100]
+
+
+def test_penalty_percentage_next_to_pay_verb_is_not_a_stage():
+    # 「逾期付款按欠款每日0.5%计付违约金」紧挨着「付款」二字，也不算付款节点
+    clause = "1、验收前支付合同总价的90%；2、结算后支付至100%；甲方逾期付款按欠款每日0.5%计付违约金。"
+    assert [s.end for s in parse_payment_stages(clause)] == [90, 100]

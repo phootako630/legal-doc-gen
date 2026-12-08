@@ -166,3 +166,14 @@ def test_no_stages_deducts_undue_retention(monkeypatch):
     claim = apply_derived_fields(_case(ratio=None))["claim_amount"]
     assert claim["value"] == "50000"
     assert "未付质保金 50000" in claim["src"] and "质保期至 2101年1月10日 才届满" in claim["src"]
+
+
+def test_start_also_mentions_handover_still_counts_from_acceptance(monkeypatch):
+    # 质保期起算点写「检验合格证并正式移交」：除验收外还含移交，仍按最晚验收合格日推算，出处写明
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2099, 6, 1))
+    fields = _case(warranty_period={
+        "value": "24个月", "src": "《虚构合同》质保期自取得电梯检验合格证并正式移交甲方之日起计算",
+    })
+    claim = apply_derived_fields(fields)["claim_amount"]
+    assert claim["value"] == "50000"
+    assert "合同起算点还含移交等条件，按验收日推算" in claim["src"]
