@@ -100,31 +100,53 @@ _SITE_RE = re.compile(r"工程所在地|项目所在地|合同履行地|履行�
 # 点名的基层法院：「提交肥城市人民法院诉讼」→ 肥城市。前面须有提交 / 向 / 由等动词，防止把前文吞进法院名；
 # 「中级人民法院」不匹配（不考虑中级法院，仍交律师）
 _NAMED_BASIC_COURT_RE = re.compile(f"(?:提交|提请|向|由|至|在)([{_CJK}]{{2,12}}?[市区县])人民法院")
-# 仲裁委员会 / 仲裁院 / 仲裁中心之后的分会名（「……仲裁委员会上海分会」）。分会名里不出现「仲裁」「申请」、
-# 介词动词与「的」，「申请仲裁并由其分会审理」「……仲裁委员会规定的分会」不并进机构名
-_ARB_BRANCH = f"(?:(?:(?!仲裁|申请|提交|提请|交由|[按依在由向至到报给其的或及和与])[{_CJK}]){{1,8}}?分会)"
+# 仲裁机构名前常见的动词 / 介词：从条款截机构名时按它们切开取最后一段（_BODY_LEAD_RE），分会名里也不能出现它们
+# （_ARB_BRANCH_NAME），两处共用这一份。「申请人 / 被申请人 / 申请方所在地仲裁委员会」里的「申请」不是动词（#183 评审）
+_BODY_LEAD = r"提交|提请|交由|申请(?![人方])|向|由|至|到|报|给"
+# 分会名（「……仲裁委员会上海分会」「……仲裁委员会（上海分会）」）里不出现的字词：上面的动词介词、「仲裁」「申请」、
+# 「按 / 依 / 在 / 的」、连词与叙述用词（「申请仲裁并由其分会审理」「……规定的分会」），以及「任一 / 所属 / 下设 / 各 /
+# 其 / 该 / 指定 / 有关」等泛称——「任一分会」「所属分会」不是具体的分会，并进机构名就成了不存在的机构（宁缺勿造）
+_ARB_BRANCH_EXCLUDED = (
+    rf"{_BODY_LEAD}|申请|仲裁|争议|纠纷|解决|选择|审理|受理|管辖|约定|规定|"
+    r"任一|任何|所属|下设|指定|有关|相关|当地|[按依在其各该的或及和与并]"
+)
+_ARB_BRANCH_CORE = f"(?:(?!{_ARB_BRANCH_EXCLUDED})[{_CJK}]){{1,12}}?分会"
+# 分会后紧跟「或 / 及 / 和 / 与 / 、」再接一个分会（「上海分会或北京分会」）：条款列了几个分会，不替律师选
+_MULTI_BRANCH_TAIL = r"[或及和与、/][^，。；,;]{0,20}?分会"
+_MULTI_BRANCH_RE = re.compile(rf"分会[）)]?{_MULTI_BRANCH_TAIL}")
+# 仲裁委员会 / 仲裁院 / 仲裁中心之后的分会名；括号写法照原文保留
+_ARB_BRANCH_NAME = f"(?:{_ARB_BRANCH_CORE}|[（(]{_ARB_BRANCH_CORE}[）)])(?!{_MULTI_BRANCH_TAIL})"
+_ARB_BRANCH_NAME_RE = re.compile(_ARB_BRANCH_NAME)
+_ARB_BODY_SUFFIX = "(?:仲裁委员会|仲裁院|仲裁中心)"
+_ARB_BODY_SUFFIX_RE = re.compile(f"{_ARB_BODY_SUFFIX}$")
 # 仲裁机构名（合同附录里写「仲裁机构：上海国际经济贸易仲裁委员会」，正文争议条款只写「按附录」）；
 # 分会只认挂在仲裁委员会 / 仲裁院 / 仲裁中心之后的，「××协会分会」「××仲裁协会分会」不算
-_ARBITRATION_BODY_NAME_RE = re.compile(f"(?:仲裁委员会|仲裁院|仲裁中心){_ARB_BRANCH}?$")
-# 争议条款把争议解决方式 / 机构交给合同附录、附件（「应按附录一所列机构解决」「争议解决方式见附件3」）：
-# 「按 / 见 / 依照……附录 / 附件」紧接编号与「所列 / 约定」等后就是机构、方式、解决、管辖，或「争议解决方式 / 机构」
-# 后紧接「见 / 按……附录 / 附件」。「因本合同及其附件发生的争议」「按附件供货清单发生的争议」这类普通提到附件的不算
-_APPENDIX_HEAD = r"(?:本合同|合同)?(?:专用条件|通用条件)?的?(?:附录|附件)"
-_APPENDIX_REF_RE = re.compile(
-    rf"(?:按照|依照|根据|详见|参见|参照|按|依|见){_APPENDIX_HEAD}[一二三四五六七八九十\d]*"
-    r"(?:所列|所载|所示|约定|规定|确定|载明|列明|指定|中)?的?(?:争议解决)?(?:机构|方式|办法|解决|处理|管辖)"
-    rf"|(?:争议解决|解决争议)的?(?:方式|机构|办法)?[:：]?(?:按照|依照|详见|参见|按|依|见|适用|执行){_APPENDIX_HEAD}"
+_ARBITRATION_BODY_NAME_RE = re.compile(f"{_ARB_BODY_SUFFIX}(?:{_ARB_BRANCH_NAME})?$")
+# 争议条款把争议解决方式 / 机构交给合同附录、附件。只认关于争议解决本身的写法（_refers_dispute_to_appendix）：
+# ①「争议（的）解决方式 / 机构 见 / 按……附录」；②「按……附录……约定的争议解决方式」；
+# ③「按……附录……所列机构 / 约定解决 / 管辖」，且同一分句或前一分句里有「争议 / 纠纷 / 协商不成」等。
+# 「付款按附件一约定的方式办理」「验收按附件二规定的方式处理」「因本合同及其附件发生的争议」都不算
+_APPENDIX_HEAD = r"(?:本合同|合同)?(?:专用条件|通用条件)?的?(?:附录|附件)[一二三四五六七八九十\d]*"
+_APPENDIX_LEAD = r"(?:按照|依照|根据|详见|参见|参照|按|依|见)"
+_APPENDIX_VIA = r"(?:所列|所载|所示|约定|规定|确定|载明|列明|指定|中)*的?"
+_DISPUTE_WORD = r"(?:争议|纠纷|争端)"
+_APPENDIX_DISPUTE_REF_RE = re.compile(
+    rf"(?:{_DISPUTE_WORD}的?解决|解决{_DISPUTE_WORD})的?(?:方式|机构|办法|途径)?(?:为|是)?[:：]?"
+    rf"(?:{_APPENDIX_LEAD}|适用|执行){_APPENDIX_HEAD}"
+    rf"|{_APPENDIX_LEAD}{_APPENDIX_HEAD}{_APPENDIX_VIA}{_DISPUTE_WORD}的?解决"
 )
+_APPENDIX_BODY_REF_RE = re.compile(rf"{_APPENDIX_LEAD}{_APPENDIX_HEAD}{_APPENDIX_VIA}(?:机构|解决|管辖)")
+_DISPUTE_CONTEXT_RE = re.compile(rf"{_DISPUTE_WORD}|协商不成|协商未果|协商无果|协商不能")
+_CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
 _DELIVERY_RE = re.compile(r"交货地")
 _SIGN_PLACE_RE = re.compile(r"合同签订地|签订地")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 # 争议条款里的仲裁机构名（LLM 未抽出时的兜底）；去掉前面的动词
-_ARBITRATION_BODY_RE = re.compile(f"([{_CJK}]{{2,20}}?仲裁委员会{_ARB_BRANCH}?)")
-# 争议条款写明选项时，从选中项截机构：支持仲裁委员会 / 仲裁院 / 仲裁中心（及其分会），截到的串按这些介词 / 动词
-# 切开取最后一段
-_PICKED_BODY_RE = re.compile(f"([{_CJK}]{{2,30}}?(?:仲裁委员会|仲裁院|仲裁中心){_ARB_BRANCH}?)")
-# 「申请人 / 被申请人 / 申请方所在地仲裁委员会」里的「申请」不是动词（#183 评审）
-_BODY_LEAD_RE = re.compile(r"(?:提交|提请|交由|申请(?![人方])|向|由|至|到|报|给)")
+# 仲裁委员会 / 仲裁院 / 仲裁中心（及其分会）都截
+_ARBITRATION_BODY_RE = re.compile(f"([{_CJK}]{{2,20}}?{_ARB_BODY_SUFFIX}(?:{_ARB_BRANCH_NAME})?)")
+# 争议条款写明选项时，从选中项截机构；截到的串按这些介词 / 动词切开取最后一段
+_PICKED_BODY_RE = re.compile(f"([{_CJK}]{{2,30}}?{_ARB_BODY_SUFFIX}(?:{_ARB_BRANCH_NAME})?)")
+_BODY_LEAD_RE = re.compile(f"(?:{_BODY_LEAD})")
 
 
 def _node(fields: dict, key: str) -> dict:
@@ -2080,7 +2102,11 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     if refers_to_strategic(dispute) or (not dispute and node.get("strategic_ref")):
         return "strategic", None, STRATEGIC_UNRESOLVED_NOTE
     if "仲裁" in dispute:
-        return "arbitration", None, "合同约定仲裁，改为仲裁申请书，待核实"
+        note = "合同约定仲裁，改为仲裁申请书，待核实"
+        if _MULTI_BRANCH_RE.search(dispute):
+            # 「上海分会或北京分会」：致送写总会名，分会由律师定
+            note += "；条款列了多个分会，请律师确定"
+        return "arbitration", None, note
     # 仲裁机构只写在合同附录里、争议条款正文没出现「仲裁」二字（律师新案例：徐州九里苏宁安装，
     # 分包合同专用条件第 19 条 + 附录一「仲裁机构」）
     # 条款写明了选哪一项而选中的不是仲裁：抽取的机构来自没选的那一项，不拿来兜底（#167 评审）
@@ -2089,10 +2115,8 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         return "arbitration", None, f"合同约定仲裁机构「{body}」，改为仲裁申请书，待核实"
     # 条款把争议解决交给附录 / 附件，却没拿到可用的仲裁机构（附录没读到，或机构名认不出）：看不出约定的是诉讼
     # 还是仲裁，不按「未约定地点」去推被告住所地法院，管辖交律师；文书类型暂按民事起诉状（document_kind_field）
-    if "法院" not in dispute and _APPENDIX_REF_RE.search(dispute):
-        return "appendix", None, (
-            f"{_appendix_basis(body)}，不能认定约定诉讼，请律师查看合同原件确定文书类型与管辖法院，待核实"
-        )
+    if "法院" not in dispute and _refers_dispute_to_appendix(dispute):
+        return "appendix", None, _appendix_unresolved_note(body)
     if _NAMED_COURT_RE.search(dispute) and not (
         _PLAINTIFF_SEAT_RE.search(dispute) or _DEFENDANT_SEAT_RE.search(dispute)
     ):
@@ -2135,11 +2159,32 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))
 
 
-def _appendix_basis(body: str) -> str:
-    """争议条款指向附录 / 附件、却没拿到可用仲裁机构时，出处开头的说明：没有抽取值 = 附录没读到；有值但用不上的照写原值。"""
+def _refers_dispute_to_appendix(dispute: str) -> bool:
+    """
+    争议条款把争议解决本身交给附录 / 附件：「争议解决方式详见附件二」「按附录约定的争议解决方式处理」，或
+    「按附录一所列机构解决」「按附件二中约定解决」且同一分句或前一分句在讲争议（「发生争议，……」「协商不成的，……」）。
+    只是别的事项按附件办（「付款按附件一约定的方式办理，争议协商解决」）不算。
+    """
+    if _APPENDIX_DISPUTE_REF_RE.search(dispute):
+        return True
+    parts = _CLAUSE_SPLIT_RE.split(dispute)
+    return any(
+        _APPENDIX_BODY_REF_RE.search(part) and any(_DISPUTE_CONTEXT_RE.search(p) for p in parts[max(i - 1, 0):i + 1])
+        for i, part in enumerate(parts)
+    )
+
+
+def _appendix_unresolved_note(body: str) -> str:
+    """
+    appendix 方式的说明（管辖法院、文书类型、致送共用）：没有抽取值 = 附录没读到；有值但认不出是仲裁机构的照写原值。
+    """
     if not body:
-        return "争议条款按附录 / 附件约定，附录 / 附件未读到"
-    return f"争议条款按附录 / 附件约定，未能确认附录 / 附件所列机构「{body}」是否为约定的仲裁机构"
+        basis = "争议条款按附录 / 附件约定，附录 / 附件未读到"
+    else:
+        basis = f"争议条款按附录 / 附件约定，未能确认附录 / 附件所列机构「{body}」是否为约定的仲裁机构"
+    return (
+        f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同原件确定，待核实"
+    )
 
 
 # 动词后常见的介词 / 修饰语：「提交至」「向有管辖权的」
@@ -2253,12 +2298,26 @@ def arbitration_institution(fields: dict) -> str | None:
         # 抽取值在选中项里出现，名称边界最可靠；否则从选中项截（仲裁委员会 / 仲裁院 / 仲裁中心），
         # 截到的串里取最后一个「由 / 向 / 提交」等之后的部分，不把「争议应由」吞进机构名（#167 评审）
         if name and name in dispute:
-            return name
+            return _with_clause_branch(name, dispute)
         m = _PICKED_BODY_RE.search(dispute)
         return _BODY_LEAD_RE.split(m.group(1))[-1] if m else None
+    if name:
+        return _with_clause_branch(name, dispute)
     m = _ARBITRATION_BODY_RE.search(dispute)
     # 按介词 / 动词切开取最后一段：「也可向工程所在地仲裁委员会」不把「也可向」带进机构名（#183 评审）
-    return name or (_BODY_LEAD_RE.split(m.group(1))[-1] if m else None)
+    return _BODY_LEAD_RE.split(m.group(1))[-1] if m else None
+
+
+def _with_clause_branch(name: str, dispute: str) -> str:
+    """
+    抽取值只有总会名（「虚构仲裁委员会」）、条款原文里它后面紧跟一个具体的分会（「虚构仲裁委员会上海分会」）时，
+    带上分会名；泛称（「任一分会」）、列了几个分会的不带，仍用抽取值。
+    """
+    i = dispute.find(name)
+    if i < 0 or not _ARB_BODY_SUFFIX_RE.search(name):
+        return name
+    m = _ARB_BRANCH_NAME_RE.match(dispute, i + len(name))
+    return name + m.group(0) if m else name
 
 
 def document_kind_field(fields: dict) -> dict:
@@ -2274,8 +2333,7 @@ def document_kind_field(fields: dict) -> dict:
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
     if mode == "appendix":
         # 条款按附录 / 附件约定、附录没读到：不凭空认定仲裁（宁缺勿造），也不能说「约定诉讼」
-        body = _compact(_str_value(fields, "arbitration_institution")) or ""
-        return {"value": "民事起诉状", "src": f"{_appendix_basis(body)}，暂按民事起诉状，待核实"}
+        return {"value": "民事起诉状", "src": note}
     if not _str_value(fields, "dispute_clause_text"):
         # 没读到争议条款时不能说「约定诉讼」（#126）
         if mode == "general":
