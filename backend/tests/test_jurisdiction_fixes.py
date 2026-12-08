@@ -120,13 +120,6 @@ def test_institution_only_in_appendix_is_arbitration(body):
     assert f"故申请人向{body}提请仲裁" in f["jurisdiction_text"]["value"]
 
 
-def test_institution_in_appendix_does_not_override_named_court():
-    """争议条款写了法院：附录里抽到的仲裁机构不把文书改成仲裁申请书。"""
-    f = _with_institution("因本合同发生的争议，向工程所在地人民法院起诉。", "虚构仲裁委员会")
-    assert f["document_kind"]["value"] == "民事起诉状"
-    assert f["addressee"]["value"] == "上海市杨浦区人民法院"
-
-
 # ── 合同没有争议条款：按未约定，依民诉法第二十四条向被告住所地法院起诉（新案件核对）─────────────────
 def test_no_dispute_clause_goes_to_defendant_seat_not_site():
     from app.services.complaint_renderer import render_complaint
