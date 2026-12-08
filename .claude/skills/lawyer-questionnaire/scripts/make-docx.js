@@ -94,12 +94,13 @@ for (const g of GROUPS) {
   children.push(
     new Paragraph({
       heading: HeadingLevel.HEADING_1,
+      keepNext: true,
       spacing: { before: 360, after: 80 },
       border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: RULE, space: 4 } },
       children: [new TextRun({ text: g.title, font: HEAD_FONT, size: 28, bold: true, color: INK })],
     }),
   );
-  if (g.note) children.push(para([t(g.note, { size: 20, color: SOFT })], { spacing: { after: 160 } }));
+  if (g.note) children.push(para([t(g.note, { size: 20, color: SOFT })], { keepNext: true, spacing: { after: 160 } }));
 
   for (const q of Q.filter((x) => x.g === g.id)) {
     const head = [new TextRun({ text: `第 ${q.n} 题　`, font: HEAD_FONT, size: 23, bold: true, color: SOFT })];
