@@ -1505,9 +1505,12 @@ def case_dispute_pick_after_list() -> None:
 
 def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
-    breach: str, dispute: str,
+    breach: str, dispute: str, extra_pages: list[str] | None = None,
 ) -> None:
-    """文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。"""
+    """
+    文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
+    extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
+    """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
     _approval(case, f"AH90000{n}{buyer}诉讼审批表.pdf", {
@@ -1543,6 +1546,7 @@ def _sales_case(
 甲方（盖章）：{buyer}
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
 签订日期：{dates["sign_cn"]}""",
+        *(extra_pages or []),
     ])
     for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
@@ -1643,6 +1647,38 @@ def case_dispute_space_blank() -> None:
     )
 
 
+def case_appendix_branch_arbitration() -> None:
+    """争议条款按合同附录约定、附录写的是仲裁委员会的分会（待确认单（十一）第 3 题）：第十五条「因本合同发生的争议，
+    按本合同附录约定的争议解决方式处理」，合同末页附录「仲裁机构：虚构国际经济贸易仲裁委员会苏州分会」→ 仲裁申请书、
+    致送分会全称。分会不认作仲裁机构时会按未约定地点写成民事起诉状，门槛失败。"""
+    _sales_case(
+        "虚构附录分会案AF", "32", "苏州虚构置业有限公司", "姑苏区", "苏州市", "虚构苑", "虚构丑",
+        {"buyer_address": "苏州市吴中区虚构路32号", "sign_iso": "2024-05-14", "sign_cn": "2024年5月14日",
+         "accept_iso": "2024-11-19", "accept_cn": "2024年11月19日", "inspect_cn": "2024年11月12日", "last_pay": "2024-12-16"},
+        {"total": "240,000.00", "paid": "216,000.00", "unpaid": "24,000.00"},
+        _BREACH_PENALTY,
+        "因本合同发生的争议，按本合同附录约定的争议解决方式处理。",
+        extra_pages=["""附录 争议解决
+
+因本合同发生的争议，双方协商不成的，提交下列仲裁机构仲裁：
+仲裁机构：虚构国际经济贸易仲裁委员会苏州分会"""],
+    )
+
+
+def case_appendix_not_uploaded() -> None:
+    """争议条款写「争议的解决方式详见附件二」、附件二没有上传（附录没读到）：看不出约定诉讼还是仲裁，文书类型暂按
+    民事起诉状并标待核实（不写「争议条款约定诉讼」），管辖法院、致送留给律师（宁缺勿造）。照原规则按「未约定地点」
+    写成「争议条款约定诉讼」、不标待核实时，文书类型成静默错误，门槛失败。"""
+    _sales_case(
+        "虚构附录未读案AG", "33", "无锡虚构置业有限公司", "梁溪区", "无锡市", "虚构里", "虚构寅",
+        {"buyer_address": "无锡市新吴区虚构路33号", "sign_iso": "2024-06-18", "sign_cn": "2024年6月18日",
+         "accept_iso": "2024-12-17", "accept_cn": "2024年12月17日", "inspect_cn": "2024年12月10日", "last_pay": "2025-01-13"},
+        {"total": "230,000.00", "paid": "207,000.00", "unpaid": "23,000.00"},
+        _BREACH_PENALTY,
+        "因本合同发生的争议，双方协商解决；协商不成的，本合同争议的解决方式详见附件二。",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1674,4 +1710,6 @@ if __name__ == "__main__":
     case_dispute_either_unlisted()
     case_dispute_letter_options()
     case_dispute_space_blank()
+    case_appendix_branch_arbitration()
+    case_appendix_not_uploaded()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

@@ -1,0 +1,26 @@
+{
+  "title": "虚构附录分会案 AF（争议条款按合同附录约定，附录写仲裁委员会的分会 → 仲裁申请书、致送分会全称）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "苏州虚构置业有限公司",
+    "contract_sign_date": "2024年5月14日",
+    "total_amount": 240000,
+    "paid_amount": 216000,
+    "unpaid_amount": 24000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年11月19日",
+    "document_kind": {
+      "value": "仲裁申请书",
+      "review": "待核实",
+      "note": "补充确认单第 6 题：仲裁机构写在合同附录里也算约定仲裁；分会也认（待确认单（十一）第 3 题）"
+    },
+    "arbitration_institution": {
+      "value": "虚构国际经济贸易仲裁委员会苏州分会",
+      "match": "contains"
+    },
+    "addressee": {
+      "value": "虚构国际经济贸易仲裁委员会苏州分会",
+      "note": "致送分会全称，不丢「苏州分会」"
+    }
+  }
+}

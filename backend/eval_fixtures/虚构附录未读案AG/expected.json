@@ -1,0 +1,26 @@
+{
+  "title": "虚构附录未读案 AG（争议条款按附件二约定、附件二没有上传 → 暂按民事起诉状并待核实，法院与致送留给律师）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "无锡虚构置业有限公司",
+    "contract_sign_date": "2024年6月18日",
+    "total_amount": 230000,
+    "paid_amount": 207000,
+    "unpaid_amount": 23000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月17日",
+    "document_kind": {
+      "value": "民事起诉状",
+      "review": "待核实",
+      "note": "附件没读到，不能认定约定诉讼：暂按民事起诉状、交律师核实（宁缺勿造，AGENTS.md 核心原则）"
+    },
+    "court_district": {
+      "value": null,
+      "note": "争议解决方式在附件二，附件没读到：管辖法院留给律师，不按未约定地点推被告住所地法院"
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district"
+    }
+  }
+}
