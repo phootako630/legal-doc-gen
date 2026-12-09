@@ -388,7 +388,8 @@ async def validate_node(state: GraphState) -> dict:
 def _clause_ocr_targets(files: list[dict]) -> list[dict]:
     """
     按需读条款的文件：扫描主合同在前，战略 / 框架合同（扫描件或文字版）排在后面——主合同找不全条款，
-    或争议条款只写「按战略合同执行」时才读到它（律师反馈：徐州苏宁）。
+    或争议条款只写「按战略合同执行」时才读到它（律师反馈：徐州苏宁）。战略合作合同原文排在其补充协议前
+    （确认单（六）第 5 题）。补充协议、审批表等不在内：补充协议不当合同读（确认单（五）第 8 题）。
     """
     scanned = [f for f in files if f.get("is_scanned") and f.get("file_id")]
     # 文字版战略合同不用 OCR，但主合同转引它时也要定向读一遍条款
@@ -398,7 +399,6 @@ def _clause_ocr_targets(files: list[dict]) -> list[dict]:
         if f.get("identified_type") == "战略合同"
         and ((f.get("is_scanned") and f.get("file_id")) or (not f.get("is_scanned") and f.get("text")))
     ]
-    # 战略合作合同原文排在其补充协议前：引用以原文条款为准（#141）
     return [f for f in scanned if f.get("identified_type") == "合同"] + sorted(strategic, key=is_strategic_supplement)
 
 

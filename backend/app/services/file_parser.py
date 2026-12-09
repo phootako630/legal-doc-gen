@@ -78,6 +78,10 @@ def _title_lines(text: str) -> str:
 
 
 def _identify_type(filename: str, text: str = "") -> DocType:
+    """
+    先按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
+    写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
+    """
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return doc_type

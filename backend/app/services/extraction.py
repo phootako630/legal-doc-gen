@@ -583,6 +583,9 @@ def apply_strategic_dispute_ref(fields: dict, files: list[dict]) -> None:
     由代码补上这句及其条款位置（#126）。
     这句常写在「合同的组成及解释」列表里，不在争议解决章节，模型容易漏。条款原文照抄；
     战略合同已上传时，随后的 apply_strategic_guards 会清空内容、转去战略合同里读。
+    条款号的认法（`_strategic_ref_in`）：句首「2.」「2、」「第二条」照原写法取；只写数字、后接空格或换行的
+    「2 本合同……」须有条款结构佐证（`_bare_article_heading`），佐证不足不当条款号、原文不删；OCR 丢了列表编号时
+    按同一缩进的列表项数（`_clause_no`），出处标「推算，待核实」。认不出条款号时不补位置，不猜。
     """
     node = fields.get("dispute_clause_text")
     text = node.get("value") if isinstance(node, dict) else None
@@ -733,9 +736,13 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
     """
     战略 / 框架合同的把关（确定性代码）：
     - 取自战略合同的当事人、签约日期、合同名称、台数、地点、金额等本案字段一律清空（它不是本案合同）；
-    - 争议条款取自战略合同时，位置写成「战略合同第X条」，起诉状不会误写成「案涉合同第X条」；
+    - 争议条款取自战略合同时，位置写成「战略合同第X条」，起诉状不会误写成「案涉合同第X条」（按需读取从战略合同
+      读到时，位置另写成「主合同第X条及战略合同第Y条」）；
     - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
       交给按需读取去战略合同里找（律师反馈：徐州苏宁）。
+    白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有。现状：初次抽取时文字版战略合同的
+    正文与其他材料一起交给模型，主合同已有付款 / 违约 / 质保条款时，模型仍可能取战略合同里的这些条款，这里不拦；
+    只有按需读取才保证「只补主合同缺的」。这与律师规则「只补缺的」不完全一致，已登记待修。
     """
     names = [f.get("filename", "") for f in files if f.get("identified_type") == "战略合同"]
     if not names:

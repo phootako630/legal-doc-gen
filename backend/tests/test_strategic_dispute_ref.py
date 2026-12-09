@@ -1,5 +1,7 @@
 # 争议条款只写「按战略合同执行」、战略合同没上传（#126）：抽出转引句与条款位置，文书类型 / 管辖留待补充并提醒。
 # 虚构条款。
+import pytest
+
 from app.services.derived_fields import STRATEGIC_UNRESOLVED_NOTE, apply_derived_fields
 from app.services.doc_search import locate_clause_bodies
 from app.services.extraction import apply_strategic_dispute_ref, apply_strategic_guards
@@ -38,6 +40,33 @@ def test_reference_in_numbered_list_item_extracted():
     assert fields["dispute_clause_text"]["value"] == _REF
     assert fields["dispute_clause_location"]["value"] == "第2条"
     assert "推算" not in fields["dispute_clause_location"]["src"]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected"),
+    [("2、", "第2条"), ("第二条 ", "第二条")],
+)
+def test_reference_clause_number_written_forms(prefix, expected):
+    # 转引句所在条款写作「2、」「第二条」：条款号照原写法取，正文不带编号
+    page = f"1、以下文件为本合同的组成部分。\n{prefix}{_REF}\n3、合同附件：合同清单。"
+    fields = _missing()
+    apply_strategic_dispute_ref(fields, _files(page))
+    assert fields["dispute_clause_location"]["value"] == expected
+    assert fields["dispute_clause_text"]["value"] == _REF
+
+
+def test_ocr_list_counts_only_items_at_same_indent():
+    # OCR 丢了编号：缩进更深的子项（「（1）本合同书」）不计入，转引句仍是第 2 条（推算，待核实）
+    page = (
+        '<ol><li data-bbox="137 100 300 110">以下文件为本合同的组成部分:</li></ol>\n'
+        '<ol><li data-bbox="180 120 300 130">本合同书;</li></ol>\n'
+        '<ol><li data-bbox="180 140 300 150">虚构集团战略合作合同文件;</li></ol>\n'
+        f'<ol><li data-bbox="137 160 770 180">{_REF}</li></ol>'
+    )
+    fields = _missing()
+    apply_strategic_dispute_ref(fields, _files(page, scanned=True))
+    loc = fields["dispute_clause_location"]
+    assert loc["value"] == "第2条" and "推算" in loc["src"]
 
 
 def test_ocr_list_without_numbers_counts_items_and_flags_guess():
