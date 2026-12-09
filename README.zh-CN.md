@@ -201,7 +201,7 @@ legal-doc-gen/
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
 │       ├── hooks/{useAuth,useComplaintFlow,useAdminToken,useLeaveWarning}.ts
-│       └── lib/{api,auth-api,branch-api,buildReviewFields,case-session,field-groups,field-map,
+│       └── lib/{api,auth-api,branch-api,build-review-fields,case-session,field-groups,field-map,
 │               html-doc-generator,materials,request-key,types,upload-limits}.ts
 │
 ├── backend/                         # Python FastAPI 后端

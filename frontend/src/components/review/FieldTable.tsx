@@ -1,7 +1,7 @@
 // 字段审核表格：管理 ReviewField[] 状态，按组渲染 FieldRow，斑马纹 + 摘要行 +「只看需处理的」筛选
 import { useState, useCallback, useImperativeHandle, forwardRef } from 'react';
 import { FieldRow } from './FieldRow';
-import { buildReviewFields, applyEdits } from '@/lib/buildReviewFields';
+import { buildReviewFields, applyEdits } from '@/lib/build-review-fields';
 import { groupReviewFields, needsAttention } from '@/lib/field-groups';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
