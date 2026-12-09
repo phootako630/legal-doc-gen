@@ -253,6 +253,12 @@ sudo sh -c 'cat "$(ls -d /srv/eval-cases/_runs/*/ | tail -1)report.md"'   # 看�
 docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/payment_phrasing_stats.py /srv/eval-cases
 ```
 
+扫描文字层诊断（#202，只读 PDF，不调接口）：列出现行判成文字版、其实带扫描文字层或乱码文字层的材料。输出含真实文件名，发给开发时只在私聊里发，不贴到 GitHub：
+
+```bash
+docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/text_layer_diagnose.py /srv/eval-cases
+```
+
 ---
 
 ### 6.2 备份与恢复
