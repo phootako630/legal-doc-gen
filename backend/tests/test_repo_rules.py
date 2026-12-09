@@ -1,10 +1,12 @@
 # 仓库规则测试：把编码规范与 AGENTS.md 里能机器检查的约定写成测试（原先只是文字，代码已悄悄违背过）
-# 只做静态检查（AST / 文件扫描），不导入业务模块、不联网。失败信息说明规则与理由，改代码而不是改白名单。
+# 以静态检查为主（AST / 文件扫描 / git 查询），不联网、不跑业务流程；前后端字段契约两条导入
+# scripts.case_eval.scoring 与 complaint_renderer 只读其中的常量。失败信息说明规则与理由，改代码而不是改白名单。
 from __future__ import annotations
 
 import ast
 import json
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,13 +16,29 @@ BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
 APP = BACKEND / "app"
 FRONTEND_SRC = REPO / "frontend" / "src"
+# 遍历目录时一律跳过：依赖、构建产物、缓存，以及 Claude Code 在 .claude/worktrees 下建的整份仓库副本
+_SKIP_DIRS = frozenset({".git", "node_modules", "dist", "__pycache__", "worktrees"})
+
+
+def _source_files(root: Path, pattern: str) -> Iterator[Path]:
+    for path in sorted(root.rglob(pattern)):
+        if not _SKIP_DIRS & set(path.relative_to(root).parts):
+            yield path
 
 
 def _py_files(*roots: Path) -> Iterator[Path]:
     for root in roots:
-        for path in sorted(root.rglob("*.py")):
-            if "__pycache__" not in path.parts:
-                yield path
+        yield from _source_files(root, "*.py")
+
+
+def _git(command: str, *args: str, stdin: list[str] | None = None) -> list[str]:
+    """跑 git 子命令，返回路径列表。一律 -z：路径原样进出，中文文件名不会被加引号转义。"""
+    out = subprocess.run(
+        ["git", command, "-z", *args], cwd=REPO, capture_output=True, text=True, check=False,
+        input=None if stdin is None else "\0".join(stdin),
+    )
+    assert out.returncode in (0, 1), f"git {command} 失败：{out.stderr}"  # check-ignore 无命中时返回 1
+    return [p for p in out.stdout.split("\0") if p]
 
 
 def _tree(path: Path) -> ast.Module:
@@ -113,21 +131,43 @@ def test_deterministic_services_do_not_call_models(module: str):
     assert not bad, f"{module}.py 应是确定性代码，不能导入 {sorted(bad)}"
 
 
+def _dashscope_uses(tree: ast.Module) -> set[str]:
+    """导入 dashscope SDK、导入或读取 DASHSCOPE_* 配置（key / 接口地址）：要发 DashScope 请求才会这么写。"""
+    uses = {m for m in _imported_modules(tree) if m.split(".")[0] == "dashscope" or ".DASHSCOPE_" in m}
+    uses |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr.startswith("DASHSCOPE_")}
+    return uses
+
+
 def test_model_vendors_are_only_called_from_the_engines():
-    """LLM 一律经 llm_client，OCR 一律经 ocr_engine：别的模块不直接拼 DashScope 请求。"""
+    """
+    LLM 一律经 llm_client，OCR 一律经 ocr_engine：别的模块不直接拼 DashScope 请求。
+    与上一条一样看代码（import / 属性），不搜全文：注释、日志文字、事件名里提到 DashScope 不算。
+    （openai SDK 的导入由 ruff TID251 管，见 backend/ruff.toml。）
+    """
     allowed = {
         "app/services/llm_client.py", "app/services/ocr_engine.py", "app/config.py",
-        # 只读配置 / 统计计数，不发请求
-        "app/main.py", "app/services/daily_summary.py", "app/services/cost_summary.py",
+        "app/main.py",  # 启动自检：只看 key 配了没有
+        "app/services/daily_summary.py",  # 每日 key 巡检：请求一次免费的模型列表
     }
     offenders = [
-        _rel(p) for p in _py_files(APP)
-        if re.search(r"dashscope", p.read_text(encoding="utf-8"), re.I) and _rel(p) not in allowed
+        f"{_rel(p)}: {sorted(uses)}" for p in _py_files(APP)
+        if _rel(p) not in allowed and (uses := _dashscope_uses(_tree(p)))
     ]
     assert not offenders, f"不要绕过 llm_client / ocr_engine 直接调用 DashScope：{offenders}"
 
 
 # ── 线程池 ─────────────────────────────────────────────────────────────────────
+
+
+def _executor_arg(call: ast.Call) -> ast.expr | None:
+    """loop.run_in_executor 的 executor 参数：第一个位置参数，或写成关键字 executor=…。"""
+    if call.args:
+        return call.args[0]
+    return next((k.value for k in call.keywords if k.arg == "executor"), None)
+
+
+def _is_none(node: ast.expr | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 def test_services_never_use_the_default_thread_pool():
@@ -143,8 +183,7 @@ def test_services_never_use_the_default_thread_pool():
             if not isinstance(node, ast.Call):
                 continue
             name = _call_name(node)
-            if name == "run_in_executor" and node.args and isinstance(node.args[0], ast.Constant) \
-                    and node.args[0].value is None:
+            if name == "run_in_executor" and _is_none(_executor_arg(node)):
                 offenders.append(f"{_rel(path)}:{node.lineno} run_in_executor(None, …)")
             elif name == "to_thread" and in_services:
                 offenders.append(f"{_rel(path)}:{node.lineno} asyncio.to_thread")
@@ -242,12 +281,10 @@ _CASE_FILE_ALLOWED = (
 
 def test_no_case_documents_outside_fixtures():
     """仓库里的 PDF / Word / 图片 / 压缩包只能在虚构案卷集或前端静态资源里。"""
-    tracked = [p for p in REPO.rglob("*") if p.is_file() and _CASE_FILE_RE.search(p.name)]
-    ignored_dirs = {"node_modules", ".git", "data", "dist", "__pycache__"}
+    # 已跟踪的文件 + 未跟踪也未被 .gitignore 忽略的（下次 git add 就会进仓库）；依赖、运行数据等已忽略的不看
+    committable = _git("ls-files", "--cached", "--others", "--exclude-standard")
     offenders = [
-        p.relative_to(REPO).as_posix() for p in tracked
-        if not ignored_dirs & set(p.relative_to(REPO).parts)
-        and not p.relative_to(REPO).as_posix().startswith(_CASE_FILE_ALLOWED)
+        f for f in committable if _CASE_FILE_RE.search(f) and not f.startswith(_CASE_FILE_ALLOWED)
     ]
     assert not offenders, f"案卷类文件不能放在这些位置（真实案卷绝不进仓库）：{offenders}"
 
@@ -315,16 +352,35 @@ def test_every_template_placeholder_is_reviewable_or_wording():
 # ── 文档里的引用不能失效 ───────────────────────────────────────────────────────
 
 # 留下的说明文字只要还引用路径 / 模块，就必须指向真实存在的东西：文档与代码不一致时以代码为准，这里尽早报出
-_DOC_FILES = [REPO / "AGENTS.md", REPO / "CLAUDE.md", REPO / "CODING_STANDARDS.md"]
-_DOC_FILES += sorted((REPO / "docs").rglob("*.md")) if (REPO / "docs").exists() else []
-for _skill in ("case-review", "lawyer-questionnaire", "run-app"):
-    _DOC_FILES += sorted((REPO / ".claude" / "skills" / _skill).rglob("*.md"))
-_DOC_FILES = [p for p in _DOC_FILES if p.exists()]
+_SKILLS_DIR = REPO / ".claude" / "skills"
+
+
+def _locked_skills() -> set[str]:
+    """skills-lock.json 记录的、从外部仓库安装的通用 skill。"""
+    return set(json.loads((REPO / "skills-lock.json").read_text(encoding="utf-8"))["skills"])
+
+
+def _project_skills() -> list[Path]:
+    """
+    本项目自己写的 skill：.claude/skills/*/SKILL.md 里不在 skills-lock.json 的。锁定的是从外部仓库装的
+    通用 skill，文中的路径（词汇表、NOTES.md、ADR 编号文件、示例项目的 src/…）指使用它的项目里该有的
+    文件或举例，不是本仓库的，按本仓库核对只会大量误报；它们随上游更新，不在这里改。
+    """
+    return [p.parent for p in sorted(_SKILLS_DIR.glob("*/SKILL.md")) if p.parent.name not in _locked_skills()]
+
+
+_DOC_FILES = [
+    *sorted(REPO.glob("*.md")),  # AGENTS / CLAUDE / CODING_STANDARDS / README*
+    *_source_files(REPO / "docs", "*.md"),
+    *_source_files(REPO / "deploy", "*.md"),
+    *sorted((BACKEND / "eval_fixtures").glob("*.md")),
+    *(p for skill in _project_skills() for p in _source_files(skill, "*.md")),
+]
 
 _PATH_BASES = [REPO, BACKEND, APP, REPO / "frontend", FRONTEND_SRC]
 _PATH_RE = re.compile(r"`([\w./-]+\.(?:py|ts|tsx|md|json|sh|yml|toml|txt))`")
 _LINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
-_SYMBOL_RE = re.compile(r"`(?:services/|agent/)?(\w+)\.(\w+)`")
+_SYMBOL_RE = re.compile(r"`((?:\w+/)*)(\w+)\.(\w+)`")
 _EXTENSIONS = {"py", "md", "json", "txt", "ts", "tsx", "sh", "yml", "toml", "png", "xlsx", "docx", "pdf"}
 
 
@@ -342,8 +398,30 @@ def _module_names(path: Path) -> set[str]:
     return names
 
 
-def _python_modules() -> dict[str, Path]:
-    return {p.stem: p for p in _py_files(APP, BACKEND / "scripts") if p.stem != "__init__"}
+def _python_modules(*roots: Path) -> dict[str, Path]:
+    """后端模块按相对路径建表（app/services/daily_summary、scripts/daily_summary）：同名模块不互相覆盖。"""
+    roots = roots or (APP, BACKEND / "scripts")
+    return {
+        p.relative_to(root.parent).with_suffix("").as_posix(): p
+        for root in roots for p in _py_files(root) if p.stem != "__init__"
+    }
+
+
+def _broken_symbols(
+    text: str, modules: dict[str, Path], skip: frozenset[str] | set[str] = frozenset()
+) -> list[str]:
+    """
+    文档里 `模块.名字` 形式的引用（可带目录前缀，如 `services/daily_summary.deliver`）：带前缀的只核对
+    路径以该前缀结尾的模块；只写模块名的，同名模块里任一有这个名字即可（文档没说是哪个）。
+    """
+    broken = []
+    for prefix, mod, attr in _SYMBOL_RE.findall(text):
+        if attr in _EXTENSIONS or f"{prefix}{mod}.{attr}" in skip:
+            continue
+        candidates = [p for key, p in modules.items() if f"/{key}".endswith(f"/{prefix}{mod}")]
+        if candidates and not any(attr in _module_names(p) for p in candidates):
+            broken.append(f"{prefix}{mod}.{attr}")
+    return broken
 
 
 def _path_exists(doc: Path, ref: str) -> bool:
@@ -352,9 +430,7 @@ def _path_exists(doc: Path, ref: str) -> bool:
         return any((base / ref).exists() for base in bases)
     # 只写文件名的（`derived_fields.py`、`start.sh`）：在仓库源码与该文档所在目录里找同名文件
     roots = [doc.parent, BACKEND, FRONTEND_SRC, REPO / "prompts", REPO / ".claude", REPO / "deploy"]
-    return (REPO / ref).exists() or any(
-        p for root in roots for p in root.rglob(ref) if "node_modules" not in p.parts
-    )
+    return (REPO / ref).exists() or any(True for root in roots for _ in _source_files(root, ref))
 
 
 # 文档里提到的运行产物（脚本输出、会话临时目录、backend/data/ 运行数据），不是仓库文件
@@ -362,15 +438,22 @@ _OUTPUT_SUFFIXES = (".json", ".txt")
 _RUNTIME_OUTPUTS = {"summary.md"}
 
 
+def _runtime_data_names() -> set[str]:
+    """config.py 落在 _DATA_DIR（部署时是数据卷）下的文件 / 目录名：部署文档写「数据卷里的 `auth.sqlite`」指的是它们。"""
+    return {rel for _, rel in _data_dir_settings()}
+
+
 @pytest.mark.parametrize("doc", _DOC_FILES, ids=lambda p: p.relative_to(REPO).as_posix())
 def test_doc_references_resolve(doc: Path):
     text = doc.read_text(encoding="utf-8")
+    runtime_data = _runtime_data_names()
     broken = []
     for ref in _PATH_RE.findall(text):
         if "*" in ref or ref.startswith(("http", ".env")):
             continue
         if ref.endswith(_OUTPUT_SUFFIXES) and not ref.startswith(("backend/", "frontend/")) \
-                or ref.startswith("backend/data/") or ref in _RUNTIME_OUTPUTS:
+                or ref.startswith("backend/data/") or ref in _RUNTIME_OUTPUTS \
+                or ref.split("/")[0] in runtime_data:
             continue
         if not _path_exists(doc, ref):
             broken.append(ref)
@@ -379,22 +462,38 @@ def test_doc_references_resolve(doc: Path):
             continue
         if not (doc.parent / link).exists():
             broken.append(link)
-    modules = _python_modules()
-    for mod, attr in _SYMBOL_RE.findall(text):
-        if mod in modules and attr not in _EXTENSIONS and attr not in _module_names(modules[mod]):
-            broken.append(f"{mod}.{attr}")
+    # `auth.sqlite`、`run_log.jsonl` 这类运行时数据文件名不是「模块.名字」
+    broken += _broken_symbols(text, _python_modules(), skip=runtime_data)
     assert not broken, f"{doc.relative_to(REPO)} 引用了不存在的路径 / 符号：{sorted(set(broken))}"
 
 
+def test_symbol_check_tells_same_named_modules_apart(tmp_path: Path):
+    """app 与 scripts 下有同名模块（daily_summary、runner…）：带目录前缀的引用只拿对应那个模块核对。"""
+    (tmp_path / "app" / "services").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "app" / "services" / "daily_summary.py").write_text("def deliver(): ...\n", encoding="utf-8")
+    (tmp_path / "scripts" / "daily_summary.py").write_text("def main(): ...\n", encoding="utf-8")
+    modules = _python_modules(tmp_path / "app", tmp_path / "scripts")
+    assert set(modules) == {"app/services/daily_summary", "scripts/daily_summary"}
+
+    def broken(ref: str) -> list[str]:
+        return _broken_symbols(f"见 `{ref}`。", modules)
+
+    assert broken("services/daily_summary.deliver") == []
+    assert broken("scripts/daily_summary.main") == []
+    # 名字只在另一个同名模块里：按前缀核对就是失效引用（按文件名建表时会被另一个模块放过或误报）
+    assert broken("services/daily_summary.main") == ["services/daily_summary.main"]
+    assert broken("scripts/daily_summary.deliver") == ["scripts/daily_summary.deliver"]
+    # 不带前缀、文档没说是哪个：任一同名模块里有就算
+    assert broken("daily_summary.main") == []
+    assert broken("daily_summary.gone") == ["daily_summary.gone"]
+
+
 def test_skills_lock_matches_installed_skills():
-    """skills-lock.json 记录的外部 skill 与 .claude/skills 一一对应（删 skill 时一并删锁定项）。"""
-    lock = REPO / "skills-lock.json"
-    skills_dir = REPO / ".claude" / "skills"
-    if not lock.exists():
-        return
-    locked = set(json.loads(lock.read_text(encoding="utf-8"))["skills"])
-    installed = {p.name for p in skills_dir.iterdir() if p.is_dir()} if skills_dir.exists() else set()
-    assert locked <= installed, f"锁定了但未安装：{sorted(locked - installed)}"
+    """skills-lock.json 记录的外部 skill 都装在 .claude/skills 下（删 skill 时一并删锁定项）。"""
+    installed = {p.parent.name for p in _SKILLS_DIR.glob("*/SKILL.md")}
+    missing = _locked_skills() - installed
+    assert not missing, f"锁定了但未安装：{sorted(missing)}"
 
 
 # 代码注释、配置里指向说明文档的引用（「见 docs/…md」「CODING_STANDARDS.md「…」」）：文档删了或改名，引用就成了死链
@@ -412,8 +511,8 @@ def _code_files() -> Iterator[Path]:
             yield root
             continue
         for pattern in _CODE_GLOBS:
-            for p in sorted(root.rglob(pattern)):
-                if not {"node_modules", "__pycache__"} & set(p.parts) and p.name != Path(__file__).name:
+            for p in _source_files(root, pattern):
+                if p.name != Path(__file__).name:
                     yield p
 
 
@@ -452,7 +551,9 @@ def test_local_run_script_isolates_every_data_path():
 
 
 def test_data_paths_are_gitignored():
-    ignore = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
-    missing = [rel for _, rel in _data_dir_settings()
-               if not any(line.rstrip("/*").startswith(f"backend/data/{rel}".split(".")[0]) for line in ignore)]
+    # 交给 git 自己判断（取反、通配、只认目录等规则都照 git 的来）；不带扩展名的是目录，加 / 让 git 按目录匹配。
+    # --no-index：已被跟踪的文件也按 .gitignore 规则判断
+    paths = [f"backend/data/{rel}" + ("" if Path(rel).suffix else "/") for _, rel in _data_dir_settings()]
+    ignored = set(_git("check-ignore", "--no-index", "--stdin", stdin=paths))
+    missing = [p for p in paths if p not in ignored]
     assert not missing, f".gitignore 没忽略这些运行时数据：{missing}"

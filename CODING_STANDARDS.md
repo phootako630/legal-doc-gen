@@ -6,7 +6,7 @@
 
 - 业务逻辑放 `frontend/src/lib/`（前端）与 `backend/app/services/`（后端）；组件只管展示与交互，路由只管收发请求。
 - **工具逻辑放 `services/`，编排逻辑放 `agent/`**：解析、OCR、校验、查询、渲染写成不依赖 LangGraph 的纯 Python 函数 / service，可单独单测，换编排器不用改。
-- 每个文件单一职责，组件不超过 200 行。前端组件 PascalCase（`FieldTable.tsx`），工具模块 kebab-case（`field-map.ts`）。
+- 每个文件单一职责，组件不超过 200 行（不计空行与注释，ESLint `max-lines` 按此检查）。前端组件 PascalCase（`FieldTable.tsx`），工具模块 kebab-case（`field-map.ts`）。
 - 每个文件顶部一行注释说明职责；复杂业务逻辑注释意图。
 - `frontend/src/components/ui/` 是 shadcn/ui 生成代码：用 shadcn CLI 增改，源码保持生成时原样（ESLint 也跳过此目录）。
 

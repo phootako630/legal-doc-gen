@@ -4,7 +4,8 @@ import { basename, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SRC = join(__dirname);
-// shadcn/ui 生成代码保持生成时原样（用 shadcn CLI 增改），不套项目约定
+// shadcn/ui 生成代码保持生成时原样（用 shadcn CLI 增改），不套项目约定。lib/utils.ts（cn 函数）也是
+// shadcn init 生成的（components.json 的 aliases.utils 指向它），没有文件头注释；补上就改了生成代码
 const GENERATED = ['components/ui/', 'lib/utils.ts'];
 
 function walk(dir: string): string[] {
