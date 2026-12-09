@@ -1,6 +1,11 @@
-# 虚构案卷集（eval fixtures）
+# 案件 eval 与虚构案卷集（eval fixtures）
 
-CI 里跑的案件 eval 案卷集（#82）。**所有当事人、金额、地址、编号都是虚构的**，可以进仓库；真实案卷仍只放服务器 `/srv/eval-cases`，不进仓库。
+跑或改案件 eval（`scripts/eval_cases.py`、`scripts/case_eval/`）、补虚构案卷、更新基线，或落实律师答复 / 改抽取规则后回归时读本文件。
+
+两套案卷各有用途：
+
+- **虚构案卷集**（本目录，#82）：**所有当事人、金额、地址、编号都是虚构的**，可以进仓库；缓存已录制，CI 的 eval job 严格回放并与 `baseline.json` 比较（门槛见下）。
+- **真实案卷集**：律师已写好诉状的真实案卷与标准字段，**只放服务器 `/srv/eval-cases`，绝不进仓库**（部署见 `deploy/README.md`「案件 eval」）；手动跑，看真实材料上的准确率。新案卷核对完（`case-review` skill）就补一份 `expected.json` 加进去。
 
 | 案件 | 覆盖的业务路径 |
 |---|---|
@@ -50,6 +55,14 @@ eval_fixtures/
   <案件>/cache/           录制的 OCR / LLM 返回
 ```
 
+## 打分口径
+
+- 与网页同一条链路跑系统（不经浏览器），按 `expected.json` 的标准字段逐项打分：正确 / 错误 / 缺失 / 待定（待律师确认，不计分）。按字段比，不逐句比诉状（律师措辞本就不统一）
+- 填了 `source` 的字段按值回原文重新锚定、看实际命中的文件判来源（不信模型自述）；**静默错误** = 审核页显示「正常」却值错 / 应标待核实 / 回原文未命中。两项单独计数、不影响准确率；报告另单列「错误字段」（看起来正常的错值，比缺失危险）
+- `match: "contains"` 的字段默认把含【待补充】的系统值算缺失；只断言关键句、句子别处允许留【待补充】的（如管辖句里法院待律师填写，虚构未约定管辖案R），写 `allow_placeholder: true`（只用于 contains）
+- `match: "judge"` 交给 LLM 裁判（#90）：只限规则拼接的整句、且在白名单里的字段（`scripts/case_eval/judge_rubrics.py`），其余配成 judge 也退回逐字比对并在报告里警告；结论单列，校准前不计入准确率（约束见 `scripts/case_eval/judge.py` 文件头）
+- 提醒类校验（`needs_review`，不改字段值）字段打分看不到：在 `expected.json` 用 `reminders` 列出应出现的提醒 key（#171）
+
 ## 常用命令（在 backend/ 下）
 
 ```bash
@@ -64,9 +77,11 @@ python scripts/eval_cases.py eval_fixtures --case 虚构安装案A --mode live
 python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/baseline.json --update-baseline
 ```
 
-报告的「错误归因」一节把错误 / 缺失字段分成：抽取错误（OCR 文本里引用页就有标准值）、其他页有标准值、疑似 OCR 错误（扫描件全部页都识别过仍找不到）、可能未读到（还有页没识别）、非 OCR 字段、规则推导（`scripts/case_eval/attribution.py`）。只用已录制的 OCR 结果，不发请求。
+每次运行写 `_runs/<时间>/report.md`，并与上次运行逐字段对比；落实律师答复、改抽取规则后跑一遍，看有没有改坏别的案件。
 
-门槛规则（`scripts/case_eval/baseline.py`）：任一字段比基线变差即失败（正确 → 错误 / 缺失，缺失 → 错误，来源由对变错，新出现静默错误）；案件运行出错、严格回放缓存未命中、基线里没有的案件也失败。变好不失败，只提示更新基线。LLM 裁判（`match: judge` 的字段）的结论变化和裁判缓存未命中只提示（报告「LLM 裁判提示」与 PR 检查里的黄色提示），不让 CI 失败：裁判校准前不计分。
+报告的「错误归因」一节把错误 / 缺失字段分成：抽取错误（OCR 文本里引用页就有标准值）、其他页有标准值、疑似 OCR 错误（扫描件全部页都识别过仍找不到）、可能未读到（还有页没识别）、非 OCR 字段、规则推导（`scripts/case_eval/attribution.py`），用来判断该投入改 OCR 还是改抽取。只用已录制的 OCR 结果，不发请求。
+
+门槛规则（`scripts/case_eval/baseline.py`）：任一字段比基线变差即失败（正确 → 错误 / 缺失，缺失 → 错误，来源由对变错，新出现静默错误）；`reminders` 列出的提醒没出现、案件运行出错、严格回放缓存未命中、基线里没有的案件也失败。变好不失败，只提示更新基线。LLM 裁判（`match: judge` 的字段）的结论变化和裁判缓存未命中只提示（报告「LLM 裁判提示」与 PR 检查里的黄色提示），不让 CI 失败：裁判校准前不计分。
 
 ## 缓存怎么来的
 
@@ -75,3 +90,13 @@ python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/bas
 ## 加新案件
 
 新规则落地时，先在 `_build/build_fixtures.py` 里补一个能体现该规则的虚构案件（或在已有案件上改材料），写好 `expected.json`（标准答案按律师规则写，不是照抄系统输出），录制缓存，确认结论后 `--update-baseline`。
+
+## 相关工具
+
+用法与细节见各脚本文件头；涉及真实案卷的产物（导出的案卷，裁判校准的配对、标注表与报告）同样**只放服务器 / 会话临时目录，不进仓库**。
+
+- 线上案件导出（#157）：`scripts/export_snapshots.py` 把律师导出过起诉状的线上案件从快照库导出成与真实案卷集同样的目录（标准答案 = 律师最终字段），严格回放即零费用复现律师当时看到的结果，律师改过的字段判「错误」就是系统出错的地方
+- 抽取质量信号（#74）：`scripts/snapshot_quality.py` 不导出、不回放，直接从快照库统计律师改得最多的字段、静默错误、断点选择、就绪度；报告只有字段 key 与计数，不含取值
+- 裁判校准（#90 第 3 步）：`scripts/judge_calibrate.py` 用人工标注的「律师句 / 系统句」配对算裁判的一致率、Cohen's kappa 与混淆矩阵
+- 链路追踪（`eval_cases.py --langfuse`，`scripts/case_eval/tracing.py`）：每个案件一条 Langfuse trace；trace 含案卷内容，只许发自托管实例（部署见 `deploy/langfuse/README.md`）
+- LLM 输入长度：每次 eval 自动按长度分档列准确率（`scripts/case_eval/context_length.py`）；线上真实输入 token 分布用 `scripts/prompt_length_report.py`

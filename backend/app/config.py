@@ -93,7 +93,7 @@ AGENT_MAX_TOTAL_OCR_PAGES = 110
 
 # ── 企业信息联网查询（预留）────────────────────────────────────────────────────
 # 企查查 / 天眼查 / 国家企业信用信息公示系统查询 API 的密钥（暂未接入）。
-# 未配置时 lookup_company 恒返回 None，agent 走 HITL 让律师自行查询键入法人全称。
+# 未配置时 lookup_company 恒返回 None（agent 目前也没有调用它，见 services/company_lookup.py）。
 COMPANY_LOOKUP_API_KEY = os.getenv("COMPANY_LOOKUP_API_KEY")
 
 # ── 原告（律师确认的固定规则）────────────────────────────────────────────────

@@ -1,11 +1,10 @@
 # 企业信息联网查询（预留）：按统一社会信用代码补全法人全称，替代 LLM 猜名称。
 #
-# 现状（对应 docs/agents/agent-pipeline.md「工具清单」lookup_company）：
+# 现状：
 #   查询 API（企查查 / 天眼查 / 国家企业信用信息公示系统）暂未接入——本模块只
-#   定义好接口与数据结构，lookup_company 恒返回 None；agent 据此走 HITL（human-in-
-#   the-loop）：暂停问律师，由律师自行查询后键入法人全称。
-#   将来接入时，只需在 lookup_company 内实现 HTTP 调用并解析为 CompanyInfo，
-#   agent 会自动改为“有结果则填、无结果才问律师”，无需改编排层。
+#   定义好接口与数据结构，lookup_company 恒返回 None。agent 目前没有调用它：被告名称以合同为准，
+#   拿不准的标待核实交律师。将来接入时在 lookup_company 内实现 HTTP 调用并解析为 CompanyInfo，
+#   再由 agent 节点调用（有结果则填、无结果才问律师）。
 from __future__ import annotations
 
 from dataclasses import dataclass
