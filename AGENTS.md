@@ -55,4 +55,4 @@
 
 - **Issue tracker**：需求规格与任务使用 `phootako630/legal-doc-gen` 的 GitHub Issues；读写 tracker 前查看 `docs/agents/issue-tracker.md`。
 - **Triage labels**：使用 Matt 默认五种 triage 标签；分配角色标签前查看 `docs/agents/triage-labels.md`。
-- **Domain docs**：采用 single-context（根目录词汇表 + `docs/adr/`，目前都还没有建立）；探索代码前遵循 `docs/agents/domain.md`。
+- **Domain docs**：采用 single-context（根目录 [GLOSSARY.md](GLOSSARY.md) + `docs/adr/`，ADR 目前还没有建立）；探索代码前遵循 `docs/agents/domain.md`。

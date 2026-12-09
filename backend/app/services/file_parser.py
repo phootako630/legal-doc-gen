@@ -135,6 +135,24 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
     return result
 
 
+PdfLayout = Literal["text", "scanned", "partial"]
+
+
+def pdf_layout(per_page: list[str]) -> PdfLayout:
+    """
+    按逐页文字层字数判断 PDF 形态：
+      scanned —— 全文字数不到扫描件阈值，整份按扫描件按需 OCR
+      partial —— 半数以上页是扫描页（单页字数不到阈值），按扫描件处理、有文字层的页照用
+      text    —— 文字版
+    """
+    if len("".join(per_page).strip()) < SCANNED_PDF_TEXT_THRESHOLD:
+        return "scanned"
+    blank_pages = sum(1 for t in per_page if len(t.strip()) < SCANNED_PAGE_TEXT_THRESHOLD)
+    if len(per_page) >= 2 and blank_pages * 2 >= len(per_page):
+        return "partial"
+    return "text"
+
+
 def _pdf_page_texts(content: bytes) -> list[str]:
     """逐页取文字层（同步，在 _PARSE_POOL 里跑）。"""
     import fitz  # PyMuPDF
@@ -159,9 +177,8 @@ async def _parse_pdf(
     text = "".join(per_page)
     pages = [{"page": i + 1, "text": t} for i, t in enumerate(per_page)]
 
-    is_scanned = len(text.strip()) < SCANNED_PDF_TEXT_THRESHOLD
-    blank_pages = sum(1 for t in per_page if len(t.strip()) < SCANNED_PAGE_TEXT_THRESHOLD)
-    if not is_scanned and page_count >= 2 and blank_pages * 2 >= page_count:
+    layout = pdf_layout(per_page)
+    if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
         if identified_type == "未知":
@@ -175,7 +192,7 @@ async def _parse_pdf(
             "pages": [p for p in pages if len(p["text"].strip()) >= SCANNED_PAGE_TEXT_THRESHOLD],
             "file_id": file_store.put(content),
         }
-    if is_scanned:
+    if layout == "scanned":
         # 扫描件不再在上传时整份 OCR（成本高、且多数条款字段可由审批表/验收报告补全）。
         # 只暂存原始字节并返回 file_id，交给 agent 在缺条款字段时按需逐页 OCR。
         file_id = file_store.put(content)
