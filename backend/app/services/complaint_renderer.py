@@ -266,6 +266,19 @@ FILL_OPEN, FILL_CLOSE = "⟦", "⟧"
 _MISSING_MARK = "【待补充】"
 
 
+# 以「，」开头的质保期句：待核实标记放在逗号之后（不夹在上一句与逗号之间）；句中有【待补充】时
+# 每段前都带标记，预览高亮（遇「【」截止）才覆盖整句（#199 评审）。导出 Word 时标记一律去掉
+_SEGMENT_MARKED_KEYS = {"warranty_expiry_sentence"}
+
+
+def _mark_uncertain(key: str, base: str) -> str:
+    if key not in _SEGMENT_MARKED_KEYS:
+        return f"⚠️ 待核实：{base}"
+    lead = "，" if base.startswith("，") else ""
+    parts = base[len(lead) :].split(_MISSING_MARK)
+    return lead + _MISSING_MARK.join(f"⚠️ 待核实：{part}" if part else "" for part in parts)
+
+
 def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     """对单个占位符按字段状态返回带标注的显示串。"""
     if key == "contacts":
@@ -292,7 +305,7 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     if key in conflict_keys:
         return f"【高亮冲突：{base}】"
     if any(hint in src for hint in _OCR_HINTS):
-        return f"⚠️ 待核实：{base}"
+        return _mark_uncertain(key, base)
     return base
 
 

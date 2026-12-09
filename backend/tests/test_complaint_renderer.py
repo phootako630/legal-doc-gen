@@ -214,6 +214,8 @@ _SAMPLE = {
     "total_amount": {"value": 894934, "src": "《审批表》合同总额"},
     "paid_amount": {"value": 638667.2, "src": "《审批表》已付款"},
     "unpaid_amount": {"value": 256266.8, "src": "《审批表》未付款金额"},
+    # 律师样例没写质保期句：欠款不含质保金（读不到时质保期句会写出并留【待补充】，用户决定 2026-12-09）
+    "retention_unpaid_amount": {"value": "0.00元", "src": "《审批表》未付款项构成-质保金"},
     "acceptance_latest_date": {"value": "2024年10月25日", "src": "《验收报告》"},
     "payment_clause_location": {"value": "第二十八章", "src": "《合同》"},
     "payment_clause_text": {

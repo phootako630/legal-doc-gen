@@ -175,15 +175,21 @@ def test_warranty_sentence_clause_location(monkeypatch, src, expected):
     assert node["value"] == f"，根据合同{expected}约定，案涉电梯质保期已经届满"
 
 
+# 应写但定不下来（用户决定 2026-12-09）：正文照写这句，届满情形写【待补充】，不断言已届满
+_PENDING = "，根据合同第13.1条约定，案涉电梯质保期【待补充】"
+
+
 @pytest.mark.parametrize(
-    ("drop", "src"),
+    ("drop", "src", "expected"),
     [
-        ("acceptance_latest_date", None),  # 验收日期缺失
-        (None, "《合同》第7.8条（自交付使用之日起计算）"),  # 不自验收起算
+        ("acceptance_latest_date", None, _PENDING),  # 验收日期缺失
+        ("warranty_period", None, "，根据合同【待补充】约定，案涉电梯质保期【待补充】"),  # 质保期没读到
+        # 不自验收起算
+        (None, "《合同》第7.8条（自交付使用之日起计算）", "，根据合同第7.8条约定，案涉电梯质保期【待补充】"),
     ],
 )
-def test_warranty_sentence_undeterminable_left_to_lawyer(monkeypatch, drop, src):
-    # 推不出质保期是否届满：不能断言「已经届满」，留【待补充】（宁缺勿造，#170 评审）
+def test_warranty_sentence_undeterminable_left_to_lawyer(monkeypatch, drop, src, expected):
+    # 推不出质保期是否届满：不能断言「已经届满」，正文写出这句、届满处留【待补充】（宁缺勿造）
     monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
     fields = _retention_fields()
     if drop:
@@ -191,7 +197,8 @@ def test_warranty_sentence_undeterminable_left_to_lawyer(monkeypatch, drop, src)
     if src:
         fields["warranty_period"] = {"value": "24个月", "src": src}
     node = apply_derived_fields(fields)["warranty_expiry_sentence"]
-    assert node["value"] is None and "无法判断" in node["src"]
+    assert node["value"] == expected
+    assert "无法判断" in node["src"] and "待核实" in node["src"]
 
 
 def test_warranty_sentence_location_missing_left_blank(monkeypatch):
@@ -217,7 +224,7 @@ def test_stage_period_labels_with_words_between():
     [
         ("98%", "，根据合同第13.1条约定，案涉电梯质保期已经满一年"),  # 只诉第一期质保金
         ("100%", "，根据合同第13.1条约定，案涉电梯质保期已经届满"),  # 两期都诉
-        ("96%", None),  # 对不上任何一期：交律师
+        ("96%", _PENDING),  # 对不上任何一期：写出这句，届满处留【待补充】交律师
         ("95%", ""),  # 不诉质保金：不写
     ],
 )
@@ -478,7 +485,8 @@ def test_warranty_sentence_one_time_ratio_mismatch(monkeypatch):
     fields = _retention_fields(retention_ratio="5%")
     fields["payable_ratio"] = {"value": "98%", "src": "律师确认"}
     node = apply_derived_fields(fields)["warranty_expiry_sentence"]
-    assert node["value"] is None and "对不上" in node["src"]
+    assert node["value"] == _PENDING
+    assert "对不上" in node["src"] and "待核实" in node["src"]
 
 
 def test_warranty_sentence_src_traces_all_inputs(monkeypatch):
@@ -492,3 +500,308 @@ def test_warranty_sentence_src_traces_all_inputs(monkeypatch):
     assert node["value"] == "，根据合同第13.1条约定，案涉电梯质保期已经满一年"
     for src in ("第8页第13.1条", "第9页第6条f款", "《验收报告.pdf》第3页"):
         assert src in node["src"]
+
+
+# ── 质保期句定不下来时正文写出并留【待补充】（用户决定 2026-12-09，宁缺勿造）────────
+_STAGED_NO_PERIOD = "质量保留金5%分二次支付，第一次支付3%，第二次支付2%"
+
+
+@pytest.mark.parametrize(
+    "ratio",
+    [
+        # 律师在质保金断点留空：比例为 None、出处以「律师」开头，派生不覆盖
+        {"value": None, "src": "律师确认：暂不确定，待补充"},
+        # 已付 + 欠款对不上付款节点、断点前派生留空
+        {"value": None, "src": "已付 + 欠款与付款条款各节点对不上，待核实"},
+    ],
+)
+def test_warranty_sentence_ratio_undecided_writes_pending(monkeypatch, ratio):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["payable_ratio"] = ratio
+    node = derived_fields.warranty_expiry_field(fields)
+    assert node["value"] == _PENDING
+    assert "支付至比例未定" in node["src"] and "待核实" in node["src"]
+
+
+def test_warranty_sentence_ratio_undecided_first_stage_due_writes_pending(monkeypatch):
+    # 比例未定、分期返还：第一期（满一年）已到、质保期（24个月）未到，可能已诉第一期，不能当作未届满不写
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2024, 6, 1))
+    fields = _retention_fields(retention_ratio="5%", retention_clause_text=_STAGED)
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+
+
+def test_warranty_sentence_stage_periods_unreadable_writes_pending(monkeypatch):
+    # 分期返还只诉第一期，但条款没写各期期限：写不出「满几年」，留【待补充】
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%", retention_clause_text=_STAGED_NO_PERIOD)
+    fields["payable_ratio"] = {"value": "98%", "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+    assert "对不上" in node["src"] and "待核实" in node["src"]
+
+
+def test_warranty_sentence_full_staged_last_period_unreadable_writes_pending(monkeypatch):
+    # 全诉分期质保金，末期返还期限读不出：无法判断是否已全部届满，留【待补充】
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%", retention_clause_text=_STAGED_NO_PERIOD)
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+    assert "末期返还期限读不出" in node["src"] and "待核实" in node["src"]
+
+
+def test_warranty_sentence_stage_period_not_convertible_writes_pending(monkeypatch):
+    # 分期期限换算不出月数（防御分支）：留【待补充】
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    monkeypatch.setattr(derived_fields, "_stage_period_labels", lambda f: ["满几年", "满二年"])
+    fields = _retention_fields(retention_ratio="5%", retention_clause_text=_STAGED)
+    fields["payable_ratio"] = {"value": "98%", "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+    assert "无法换算" in node["src"] and "待核实" in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("clause", "today"),
+    [
+        (None, date(2024, 6, 1)),  # 一次性返还：质保期（2024-12-26）未到
+        (_STAGED, date(2023, 6, 1)),  # 分期返还：第一期（满一年，2023-12-26）都还没到
+    ],
+)
+def test_warranty_sentence_ratio_undecided_but_nothing_due_writes_nothing(monkeypatch, clause, today):
+    # 比例未定，但核对后质保金最早一期都还没到期：仍按「未届满不写、提醒律师核对诉请」
+    monkeypatch.setattr(derived_fields, "_today", lambda: today)
+    extra = {"retention_clause_text": clause} if clause else {}
+    fields = _retention_fields(retention_ratio="5%", **extra)
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    # 比例本身没定 / 对不上，审核页仍标待核实
+    assert node["value"] == "" and "核对诉请" in node["src"] and "待核实" in node["src"]
+
+
+def test_warranty_sentence_one_time_not_claimed_writes_nothing(monkeypatch):
+    # 一次性返还，支付至 95% 扣掉了全部 5% 质保金（不诉质保金）：不写
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["payable_ratio"] = {"value": "95%", "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "" and "不含质保金" in node["src"]
+
+
+_FACT_LINE = "案涉电梯{{handover_text}}{{warranty_expiry_sentence}}，被告应按合同约定支付至{{payable_ratio}}合同款"
+
+
+def test_warranty_sentence_pending_visible_in_complaint(monkeypatch):
+    # 律师在质保金断点留空：起诉状正文写出质保期句，律师看得见两处【待补充】
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    # 「⚠️ 待核实：」是审核期标记（放在句首逗号之后，与「已经届满」句相同），导出 Word 时去掉
+    assert text == (
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期【待补充】，"
+        "被告应按合同约定支付至【待补充】合同款"
+    )
+
+
+@pytest.mark.parametrize(
+    ("retention", "ratio", "today"),
+    [
+        ("0.00元", "100%", date(2026, 1, 1)),  # 欠款不含质保金
+        ("164,630.70元", "95%", date(2026, 1, 1)),  # 不诉质保金
+        ("164,630.70元", "100%", date(2024, 6, 1)),  # 核对后未届满
+    ],
+)
+def test_warranty_sentence_not_needed_stays_out_of_complaint(monkeypatch, retention, ratio, today):
+    monkeypatch.setattr(derived_fields, "_today", lambda: today)
+    fields = _retention_fields(retention_ratio="5%")
+    fields["retention_unpaid_amount"] = {"value": retention, "src": "《审批表》"}
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    assert text == f"案涉电梯已全部移交被告，被告应按合同约定支付至{ratio}合同款"
+
+
+# ── 审批表未付质保金读不到：按「定不下来」写出并留【待补充】（用户决定 2026-12-09）──────
+# 审批表同时列买卖、安装两栏、本栏没写质保金时，extraction 记 value=None 并注明（#80 评审）
+_RETENTION_UNREAD = {"value": None, "src": "《审批表》安装合同栏未列质保金，请律师核实"}
+_GUARANTEE_CLAUSE = "同时乙方向甲方开具安装结算金额5%，有效期至质保期满的银行质保保函"
+
+
+@pytest.mark.parametrize(
+    ("retention", "extra"),
+    [
+        (_RETENTION_UNREAD, {"retention_ratio": "5%"}),  # 本栏未列质保金
+        ({"value": "", "src": ""}, {"retention_ratio": "5%"}),  # 没抽到
+        ({"value": "见附表", "src": "《审批表》"}, {"retention_ratio": "5%"}),  # 读不出金额
+        # 合同质保金比例也没读到：没有可靠的「合同无质保金」依据，仍写出交律师
+        (_RETENTION_UNREAD, {}),
+        # 分期返还、全诉、两期都已到：也不断言「已经届满」
+        (_RETENTION_UNREAD, {"retention_ratio": "5%", "retention_clause_text": _STAGED}),
+    ],
+)
+def test_warranty_sentence_retention_unread_writes_pending(monkeypatch, retention, extra):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["retention_unpaid_amount"] = retention
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+    assert "审批表未付质保金没读到" in node["src"] and "无法判断欠款是否含质保金" in node["src"]
+    assert "待核实" in node["src"]
+
+
+def test_warranty_sentence_retention_key_absent_writes_pending(monkeypatch):
+    # 审批表字段整个缺失（不是 0）：同样按读不到处理
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    del fields["retention_unpaid_amount"]
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING and "审批表未付质保金没读到" in node["src"]
+
+
+def test_warranty_sentence_retention_unread_and_ratio_undecided_keeps_both_reasons(monkeypatch):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["retention_unpaid_amount"] = _RETENTION_UNREAD
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == _PENDING
+    assert "审批表未付质保金没读到" in node["src"] and "支付至比例未定" in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("retention", "extra", "ratio", "hint"),
+    [
+        # 明确为 0：欠款不含质保金
+        ({"value": "0.00元", "src": "《审批表》"}, {"retention_ratio": "5%"}, "100%", "欠款不含质保金"),
+        # 读不到，但合同明确没有质保金（retention_ratio 填「无」/ 0%）
+        (_RETENTION_UNREAD, {"retention_ratio": "无"}, "100%", "合同无质保金"),
+        (_RETENTION_UNREAD, {"retention_ratio": "0%"}, "100%", "合同无质保金"),
+        # 读不到，但合同的「质保金」只是乙方另开银行保函，合同款里没扣留
+        (
+            _RETENTION_UNREAD,
+            {"retention_ratio": "5%", "retention_clause_text": _GUARANTEE_CLAUSE},
+            "100%",
+            "银行质保保函",
+        ),
+        # 读不到，支付至比例扣掉了全部质保金（不诉质保金）
+        (_RETENTION_UNREAD, {"retention_ratio": "5%"}, "95%", "本次诉请不含质保金"),
+        (_RETENTION_UNREAD, {"retention_ratio": "5%", "retention_clause_text": _STAGED}, "95%", "本次诉请不含质保金"),
+    ],
+)
+def test_warranty_sentence_retention_unread_but_not_needed_writes_nothing(monkeypatch, retention, extra, ratio, hint):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["retention_unpaid_amount"] = retention
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "" and hint in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("clause", "ratio", "today"),
+    [
+        (None, {"value": "100%", "src": "律师确认"}, date(2024, 6, 1)),  # 一次性返还，质保期未到
+        (_STAGED, {"value": "98%", "src": "律师确认"}, date(2023, 6, 1)),  # 只诉第一期，第一期未到
+        # 比例未定，质保金最早一期（满一年）都还没到
+        (_STAGED, {"value": None, "src": "律师确认：暂不确定，待补充"}, date(2023, 6, 1)),
+    ],
+)
+def test_warranty_sentence_retention_unread_not_yet_due_writes_nothing(monkeypatch, clause, ratio, today):
+    # 读不到未付质保金，但质保金（或本次对应的那期）还没到期：不论欠款含不含质保金都写不了这句，
+    # 不写，提醒律师核对诉请（标待核实）
+    monkeypatch.setattr(derived_fields, "_today", lambda: today)
+    extra = {"retention_clause_text": clause} if clause else {}
+    fields = _retention_fields(retention_ratio="5%", **extra)
+    fields["retention_unpaid_amount"] = _RETENTION_UNREAD
+    fields["payable_ratio"] = ratio
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "" and "核对诉请" in node["src"]
+    assert "审批表未付质保金没读到" in node["src"] and "待核实" in node["src"]
+
+
+def test_warranty_sentence_retention_unread_visible_in_complaint(monkeypatch):
+    # 审批表未付质保金读不到：起诉状正文写出质保期句，届满处【待补充】
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["retention_unpaid_amount"] = _RETENTION_UNREAD
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    assert text == (
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期【待补充】，"
+        "被告应按合同约定支付至100%合同款"
+    )
+
+
+# ── PR #199 评审修正 ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("extra", "ratio"),
+    [
+        ({"retention_ratio": "5%"}, "90%"),  # 一次性返还 5%，支付至 90%：低于 95%
+        ({"retention_ratio": "5%"}, "60%"),  # 只诉到进度款节点
+        ({"retention_ratio": "5%", "retention_clause_text": _STAGED}, "90%"),  # 分期返还
+    ],
+)
+@pytest.mark.parametrize("retention", [{"value": "164,630.70元", "src": "《审批表》"}, _RETENTION_UNREAD])
+def test_warranty_sentence_ratio_below_retention_base_writes_nothing(monkeypatch, extra, ratio, retention):
+    # 评审 1：支付至比例低于「100% − 质保金比例合计」，本次诉请不含质保金，与恰好相等一样整句不写
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["retention_unpaid_amount"] = retention
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "" and "本次诉请不含质保金" in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "ratio", "expected"),
+    [
+        ({"retention_ratio": "5%"}, "95%", ""),  # 恰好扣掉全部质保金：不写（不变）
+        ({"retention_ratio": "5%"}, "98%", _PENDING),  # 介于两者之间：对不上，仍交律师
+        ({"retention_ratio": "5%", "retention_clause_text": _STAGED}, "96%", _PENDING),
+    ],
+)
+def test_warranty_sentence_ratio_boundaries_unchanged(monkeypatch, extra, ratio, expected):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    assert apply_derived_fields(fields)["warranty_expiry_sentence"]["value"] == expected
+
+
+def test_warranty_sentence_ratio_undecided_keeps_start_point_note(monkeypatch):
+    # 评审 2：比例未定、质保期又不自验收合格起算：出处写明起算点的问题
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["warranty_period"] = {"value": "24个月", "src": "《合同》第7.8条（自交付使用之日起计算）"}
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "，根据合同第7.8条约定，案涉电梯质保期【待补充】"
+    assert "支付至比例未定" in node["src"] and "质保期不是自验收合格之日起算" in node["src"]
+
+
+def test_warranty_sentence_expired_marker_after_leading_comma(monkeypatch):
+    # 评审 4：待核实标记放在句首逗号之后，不夹在移交句与逗号之间
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    assert text == (
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期已经届满，"
+        "被告应按合同约定支付至100%合同款"
+    )
+
+
+def test_warranty_sentence_all_pending_marked_per_segment(monkeypatch):
+    # 评审 4：条款号与届满处都【待补充】时，每段前都带待核实标记，预览高亮（遇「【」截止）覆盖整句；
+    # 去掉标记后正文与值一致（导出 Word 时前端去掉标记）
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["warranty_period"] = {"value": "24个月", "src": "《合同》（自交付使用之日起计算）"}
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    sentence = "，⚠️ 待核实：根据合同【待补充】⚠️ 待核实：约定，案涉电梯质保期【待补充】"
+    assert text == f"案涉电梯已全部移交被告{sentence}，被告应按合同约定支付至100%合同款"
+    assert sentence.replace("⚠️ 待核实：", "") == "，根据合同【待补充】约定，案涉电梯质保期【待补充】"
