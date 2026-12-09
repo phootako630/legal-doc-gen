@@ -189,7 +189,7 @@ legal-doc-gen/
 ├── AGENTS.md                        # AI 编码助手项目指令（总纲与索引）
 ├── CLAUDE.md                        # 供 Claude Code 导入 AGENTS.md
 ├── CODING_STANDARDS.md              # 编码规范（写、改或评审代码前读）
-├── docs/agents/                     # 按需阅读的分支文档（律师规则、agent 流程、API、eval 等）
+├── docs/agents/                     # 律师确认的起诉状规则、issue tracker 与 triage 说明
 ├── README.md / README.zh-CN.md      # 本文件（英 / 中）
 ├── prompts/                         # LLM Prompt 与起诉状模板
 │   ├── prompt-a-extract.md          # 字段抽取（结构化）

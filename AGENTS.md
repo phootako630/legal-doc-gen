@@ -28,7 +28,7 @@
 
 ## 安全红线
 
-- **真实案卷**：律师发来的真实案卷只放会话临时目录（scratchpad），**绝不提交到仓库**（eval 用的真实案卷集放服务器，见 [case-eval.md](docs/agents/case-eval.md)）
+- **真实案卷**：律师发来的真实案卷只放会话临时目录（scratchpad），**绝不提交到仓库**（eval 用的真实案卷集放服务器，见 [eval_fixtures/README.md](backend/eval_fixtures/README.md)）
 
 ## 技术选择
 
@@ -39,15 +39,13 @@
 - LLM：OpenAI SDK 调 DeepSeek，DeepSeek 不可用时改用 DashScope 的 qwen；OCR：DashScope Qwen 多模态（RapidOCR 备用方案只在 `ocr_engine.py` 注释里）
 - 后端 uvicorn 单进程：登录锁定、限流等状态在进程内存；案件状态（checkpoint、上传文件）落盘 `backend/data/`（SQLite + 文件），不引入业务数据库
 
-## 按需阅读（`docs/agents/`）
+## 按需阅读
 
-- 改派生字段、起诉状模板 / 渲染、原告信息表，或落实律师答复 → [complaint-rules.md](docs/agents/complaint-rules.md)：起诉状生成、律师确认的填写规则、改动清单、原告信息表
-- 改上传解析、agent 节点 / 图、按需 OCR 或抽取流程 → [agent-pipeline.md](docs/agents/agent-pipeline.md)：材料可靠性分级、工具清单、断点、OCR 预算、数据流
-- 改交叉校验、可信度、来源锚定或就绪度 → [validation.md](docs/agents/validation.md)：校验项、硬 / 软信号、状态映射
-- 改后端路由、前后端接口、登录或案件数据保留 → [api.md](docs/agents/api.md)：全部路由、登录与会话隔离、案件过期清除、原告信息表接口
-- 改前端页面或审核页交互 → [app-flow.md](docs/agents/app-flow.md)：律师视角的四步流程
-- 跑或改案件 eval、补虚构案卷 → [case-eval.md](docs/agents/case-eval.md)：打分、录制回放、baseline、归因
-- 本地启动、看 UI、改 `.claude/` 的 hook / skill → [local-dev.md](docs/agents/local-dev.md)：启动命令与 Claude Code 辅助
+接口、节点、校验项、页面流程不另写文档：以代码、docstring 和测试为准。只有代码里读不出的写在这里：
+
+- 改派生字段、起诉状模板 / 渲染、原告信息表，或落实律师答复 → [complaint-rules.md](docs/agents/complaint-rules.md)：律师确认的填写规则与题号、改动清单、原告信息表
+- 跑或改案件 eval、补虚构案卷 → [backend/eval_fixtures/README.md](backend/eval_fixtures/README.md)：打分、录制回放、baseline、归因
+- 本地启动 → [README.md](README.md)「Local development」；看 UI、端到端走一遍 → `run-app` skill；律师发来新案卷 → `case-review` skill；要问律师 → `lawyer-questionnaire` skill
 
 ## 不在范围内（后续迭代）
 
