@@ -2021,7 +2021,7 @@ def supplement_sentence_field(fields: dict) -> dict:
     """
     有补充协议时：「后双方签订补充协议，确认合同总价变更为¥X元。」X 为审批表合同总额（没读到时写【待补充】）。
     补充协议可能改单价、数量、规格、税率，表述一律标待核实，由律师确认（确认单（五）第 8 题）。
-    补充协议本身不读（不当合同按需读取），只按文件名 / 标题认出它（`file_parser._TYPE_KEYWORDS`）。
+    补充协议本身不读（不当合同按需读取）。
     """
     files = _str_value(fields, "supplement_agreement")
     total = parse_amount(_node(fields, "total_amount").get("value"))
