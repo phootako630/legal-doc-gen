@@ -24,7 +24,7 @@ class PartyInfo:
     version: str | None = None  # 表的更新日期（YYYY-MM-DD），写进字段来源便于追溯
 
 
-# 按 (路径, 修改时间) 缓存：管理员上传新表后文件 mtime 变化，下次查询自动读新版
+# 按 (路径, 修改时间) 缓存：管理员上传新表后文件 mtime 变化，下次查询自动读新版，无需重启服务
 _cache: dict[str, tuple[float, BranchTable | None]] = {}
 
 

@@ -54,6 +54,22 @@ def test_sales_plaintiff_still_head_office():
     assert apply_derived_fields(fields)["plaintiff_name_final"]["value"] == HQ
 
 
+def test_sales_plaintiff_follows_contract_party_b_for_review():
+    # 补充确认单第 1 题：买卖合同盖章页乙方不是总公司时以乙方为准，标待核实
+    fields = _f(contract_type="买卖合同", contract_party_b=HQ + "江苏分公司")
+    node = apply_derived_fields(fields)["plaintiff_name_final"]
+    assert node["value"] == HQ + "江苏分公司"
+    assert "以合同盖章页乙方名称为准" in node["src"] and "待核实" in node["src"]
+
+
+def test_install_plaintiff_from_approval_path_is_marked_for_review():
+    # 合同乙方读不到时才按审批表「合同分公司」推出：分公司前拼总公司全称，标待核实
+    fields = _f(contract_type="安装合同", plaintiff_branch_raw="集团/营销网络/江苏分公司")
+    node = apply_derived_fields(fields)["plaintiff_name_final"]
+    assert node["value"] == HQ + "江苏分公司"
+    assert "合同乙方未识别" in node["src"] and "待核实" in node["src"]
+
+
 # ── 律师反馈：被告名称以合同盖章页甲方为准 ───────────────────────────────────
 def test_defendant_takes_contract_party_a_and_explains_bracket_note():
     fields = _f(defendant_name="某某置业有限公司（某某项目）", contract_party_a="某某置业有限公司")

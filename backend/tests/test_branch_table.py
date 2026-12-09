@@ -1,5 +1,6 @@
 # 原告信息表：Excel 解析、括号规范化、校验、变更比对、存档回退与按名称查询（数据均为虚构）
 import io
+import os
 from datetime import datetime, timedelta, timezone
 
 from openpyxl import Workbook
@@ -96,6 +97,17 @@ def test_check_entries_errors_and_warnings():
     assert any("乙公司" in w and "校验位不符" in w for w in check.warnings)
     assert any("乙公司" in w and "住所地" in w for w in check.warnings)
     assert bt.check_entries([]).errors
+
+
+def test_missing_representative_only_warns_and_identical_rows_merge_with_notice():
+    # 缺负责人只提醒、不阻止保存；完全相同的重复行合并为一行并提醒
+    row = bt.normalize_entry({"name": "甲公司", "credit_code": GOOD_A, "address": "地"})
+    check = bt.check_entries([row])
+    assert check.errors == []
+    assert check.warnings == ["「甲公司」缺少法定代表人\\负责人"]
+    kept, notes = bt.dedupe_entries([row, dict(row)])
+    assert kept == [row]
+    assert notes == ["「甲公司」重复出现且内容完全相同，已自动合并为一行"]
 
 
 def test_diff_entries():
@@ -201,6 +213,28 @@ def test_lookup_matches_half_width_brackets_and_reads_new_version(tmp_path):
         "2026-09-29",
     )
     assert lookup_plaintiff("示例电梯（中国）有限公司另一分公司", path=path) is None
+    # 查询名称同样去空白、半角括号转全角
+    assert lookup_plaintiff(" 示例电梯(中国)有限公司 某某分公司", path=path) == info
+
+    # 管理员上传新版本后下一次查询即读到新值，无需重启（按文件修改时间缓存）
+    bt.save_table(
+        [
+            {
+                "name": "示例电梯（中国）有限公司某某分公司",
+                "credit_code": GOOD_B,
+                "address": "南京某地址",
+                "representative": "丙某",
+            },
+        ],
+        "b.xls",
+        path,
+        hist,
+        now=datetime(2026, 10, 9, 10, 0, tzinfo=CN),
+    )
+    stamp = os.path.getmtime(path) + 5  # 同一时刻内连写两版时 mtime 可能不变，显式推后
+    os.utime(path, (stamp, stamp))
+    info = lookup_plaintiff("示例电梯（中国）有限公司某某分公司", path=path)
+    assert (info.person_in_charge, info.version) == ("丙某", "2026-10-09")
 
 
 def test_load_legacy_format(tmp_path):

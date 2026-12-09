@@ -3,7 +3,11 @@
 # 更新分两步，防止传错文件把整张表覆盖：
 #   1. POST /branches/preview 上传 Excel → 返回解析结果、校验问题、与当前版本的变更；
 #   2. 管理员确认后 POST /branches 提交条目 → 服务端重新规范化与校验后保存（旧版存档）。
-# 管理员身份凭请求头 X-Admin-Token 与服务器 ADMIN_TOKEN 比对（系统暂无账号体系）。
+# 回退：GET /branches/history 列出历史版本，POST /branches/restore 把某一版恢复为当前表（恢复也先存档）。
+# 校验：完全相同的重复行合并并提醒；缺名称、同名但内容不同阻止保存；信用代码校验位不符、
+# 缺负责人或住址只提醒（branch_table.dedupe_entries / check_entries）。
+# 管理员身份凭请求头 X-Admin-Token（前端 encodeURIComponent 编码）与服务器 ADMIN_TOKEN 比对；
+# 未配置 ADMIN_TOKEN 时任何人都不能更新。登录账号权限相同，想只让某位律师更新就只把口令告诉他。
 # 上传人：取当前登录账号（routers/auth.py 的中间件校验会话后放进 request.state.user），
 # 保存 / 回退时记入该版本，历史列表里能看到每一版是谁传的。未开启登录时（本地开发）记为空。
 import hmac
