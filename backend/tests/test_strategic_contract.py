@@ -1,10 +1,12 @@
-# 战略 / 框架合同：主合同争议条款只转引战略合同时，去战略合同里找；战略合同不提供本案字段。虚构数据。
+# 战略 / 框架合同：按需读取排在主合同之后（补充协议不读）、只差签章页时不读战略合同；主合同争议条款只转引战略合同时，
+# 去战略合同里找；战略合同不提供本案字段。虚构数据。
 import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.agent import nodes as nodes_mod
+from app.agent.nodes import _clause_ocr_targets
 from app.services import file_store
 from app.services.extraction import apply_strategic_guards, refers_to_strategic
 
@@ -24,6 +26,38 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
 )
 def test_refers_to_strategic(text, expected):
     assert refers_to_strategic(text) is expected
+
+
+def test_strategic_contract_read_after_main_contract():
+    files = [
+        {"filename": "战略.pdf", "identified_type": "战略合同", "is_scanned": True, "file_id": "a"},
+        {"filename": "主合同.pdf", "identified_type": "合同", "is_scanned": True, "file_id": "b"},
+        {"filename": "审批表.pdf", "identified_type": "审批表", "is_scanned": True, "file_id": "c"},
+        {"filename": "文字合同.pdf", "identified_type": "合同", "is_scanned": False, "file_id": None},
+        # 补充协议不当合同去按需读取（确认单（五）第 8 题）
+        {"filename": "设备补协.pdf", "identified_type": "补充协议", "is_scanned": True, "file_id": "d"},
+    ]
+    assert [f["filename"] for f in _clause_ocr_targets(files)] == ["主合同.pdf", "战略.pdf"]
+
+
+def test_strategic_contract_not_read_for_signature_page_only(monkeypatch):
+    # 条款都齐、只差签章页（签约日期还是审批表的）：战略合同的签章页不是本案的，不去读它
+    ocr = AsyncMock(return_value="甲方（盖章）：虚构集团有限公司\n签订日期：2020年1月1日")
+    chat = AsyncMock(return_value={"contract_sign_date": {"value": "2020年1月1日", "src": "《虚构战略合同.pdf》"}})
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    monkeypatch.setattr(nodes_mod, "chat", chat)
+    strategic = {"filename": "虚构战略合同.pdf", "identified_type": "战略合同", "is_scanned": True, "text": "",
+                 "pages": [], "page_count": 2, "file_id": file_store.put(b"%PDF-strategic")}
+    fields = {
+        "contract_sign_date": {"value": "2024年3月1日", "src": "《审批表.pdf》签约时间"},
+        "payment_clause_text": {"value": "验收后支付95%", "src": "《虚构主合同.pdf》"},
+        "breach_interest_rate_text": {"value": "每日万分之五", "src": "《虚构主合同.pdf》"},
+        "dispute_clause_text": {"value": "向工程所在地人民法院起诉", "src": "《虚构主合同.pdf》"},
+    }
+    out = asyncio.run(nodes_mod.ocr_augment_node({"extracted_fields": fields, "files": [strategic]}))
+    assert out == {}
+    ocr.assert_not_awaited()
+    chat.assert_not_awaited()
 
 
 _FILES = [

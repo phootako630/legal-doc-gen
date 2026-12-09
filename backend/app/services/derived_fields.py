@@ -1991,8 +1991,9 @@ def contract_total_breakdown_field(fields: dict) -> dict:
 
 def contract_total_stated_field(fields: dict) -> dict | None:
     """
-    「合同总价为¥X元」：一般就是审批表合同总额；有补充协议时写合同正文的原价
-    （确认单（五）第 8 题：再加一句「双方签订补充协议，确认合同总价变更为…」）。
+    「合同总价为¥X元」：一般就是审批表合同总额；有补充协议时写合同正文的原价、标待核实
+    （确认单（五）第 8 题：再加一句「双方签订补充协议，确认合同总价变更为…」）。原价没读到时留空请律师填写，
+    不拿审批表合同总额顶替（那是补充协议变更后的价）。
     """
     total = _node(fields, "total_amount")
     if not _str_value(fields, "supplement_agreement"):
@@ -2018,8 +2019,9 @@ def contract_total_stated_field(fields: dict) -> dict | None:
 
 def supplement_sentence_field(fields: dict) -> dict:
     """
-    有补充协议时：「后双方签订补充协议，确认合同总价变更为¥X元。」X 为审批表合同总额。
+    有补充协议时：「后双方签订补充协议，确认合同总价变更为¥X元。」X 为审批表合同总额（没读到时写【待补充】）。
     补充协议可能改单价、数量、规格、税率，表述一律标待核实，由律师确认（确认单（五）第 8 题）。
+    补充协议本身不读（不当合同按需读取）。
     """
     files = _str_value(fields, "supplement_agreement")
     total = parse_amount(_node(fields, "total_amount").get("value"))
