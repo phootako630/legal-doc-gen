@@ -1,4 +1,4 @@
-# POST /api/upload：接收上传文件，调度解析（PDF/Word/OCR），返回每份文件的文本和元信息
+# POST /api/upload：接收上传文件，调度解析（PDF / Word；扫描件只暂存，交给 agent 按需 OCR），返回每份文件的文本和元信息
 # GET /api/upload/progress?progress_id=<id>：该次上传的实时进度，供前端轮询渲染进度条
 import logging
 
@@ -6,6 +6,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.services import upload_progress
+from app.services.error_category import UnsupportedFileError
 from app.services.file_names import renamed_notes, unique_filenames
 from app.services.file_parser import DocType, parse_file
 from app.services.materials import material_status
@@ -13,6 +14,9 @@ from app.services.materials import material_status
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# 不是文件本身的问题（服务器故障等）时给律师看的提示：异常原文是英文、律师也处理不了，只写日志
+_SERVER_ERROR_HINT = "服务器处理该文件时出错，请稍后重试或联系管理员"
 
 
 class PageText(BaseModel):
@@ -48,7 +52,7 @@ class UploadProgress(BaseModel):
     filename: str | None
     file_index: int
     total_files: int
-    stage: str  # '解析中' | 'OCR识别中' | ''
+    stage: str  # '解析中' | ''（上传时不做 OCR，done_pages / total_pages 恒为 0，见 upload_progress）
     done_pages: int
     total_pages: int
 
@@ -72,12 +76,17 @@ async def upload(
             try:
                 result = await parse_file(upload_file)
                 parsed.append(ParsedFile(**result))
-            except Exception as e:
-                # 解析失败（含 OCR 失败）在旧版本里只进了 warnings、从不打印，
-                # 排查时后端日志完全看不出原因——必须打印，否则只能靠猜
-                # 不记文件名与异常原文：案卷名常含当事人名称，异常里可能带原文（#84 评审）
+            except UnsupportedFileError as e:
+                # 文件本身的问题（格式不支持、损坏、内容为空）：报错是写给律师看的中文说明，原样给出
                 logger.warning("第 %d 份文件解析失败：%s", idx, type(e).__name__)
                 warnings.append(f"{upload_file.filename}：解析失败 — {e}")
+            except Exception as e:
+                # 服务器这边的故障（磁盘写满 OSError、内存不足 MemoryError 等）或代码问题：异常原文是英文、
+                # 也不是律师能处理的，给中文通用提示；排查信息写日志。必须打印，否则只能靠猜。
+                # 不记文件名与异常消息全文：案卷名常含当事人名称，OSError 消息里还带路径（#84 评审）
+                detail = f"（errno={e.errno} {e.strerror}）" if isinstance(e, OSError) else ""
+                logger.warning("第 %d 份文件解析失败：%s%s", idx, type(e).__name__, detail)
+                warnings.append(f"{upload_file.filename}：解析失败 — {_SERVER_ERROR_HINT}")
 
     # 同名材料自动编号：出处、查看原件按文件名认文件，一次会话内须唯一（#121）
     names, renamed = unique_filenames([f.filename for f in parsed])

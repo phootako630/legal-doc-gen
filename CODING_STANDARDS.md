@@ -6,7 +6,7 @@
 
 - 业务逻辑放 `frontend/src/lib/`（前端）与 `backend/app/services/`（后端）；组件只管展示与交互，路由只管收发请求。
 - **工具逻辑放 `services/`，编排逻辑放 `agent/`**：解析、OCR、校验、查询、渲染写成不依赖 LangGraph 的纯 Python 函数 / service，可单独单测，换编排器不用改。
-- 每个文件单一职责，组件不超过 200 行。前端组件 PascalCase（`FieldTable.tsx`），工具模块 kebab-case（`field-map.ts`）。
+- 每个文件单一职责，组件不超过 200 行（不计空行与注释，ESLint `max-lines` 按此检查）。前端组件 PascalCase（`FieldTable.tsx`），工具模块 kebab-case（`field-map.ts`）。
 - 每个文件顶部一行注释说明职责；复杂业务逻辑注释意图。
 - `frontend/src/components/ui/` 是 shadcn/ui 生成代码：用 shadcn CLI 增改，源码保持生成时原样（ESLint 也跳过此目录）。
 
@@ -35,8 +35,8 @@
 ## LLM、OCR 与解析出错
 
 - LLM 一律经 `services/llm_client.chat`；JSON 输出用 `json_mode=True`（`response_format=json_object`，并兜底剥掉 markdown 代码块与 `{"type":"json_object"}` 外壳后解析）。超时、重试、备用模型的取值与理由在 `config.py` 与 `llm_client.py` 注释里；改这块时守住：SDK 自带重试关闭（`max_retries=0`），失败只重试 1 次；DeepSeek 超时（含总时限）/ 连不上 / 5xx / 429 / 402 直接改用 `LLM_FALLBACK_MODEL` 并冷却 `LLM_FALLBACK_COOLDOWN_S`；key 无效（401）属配置错误，不切换；报错信息用中文。
-- OCR 超时：单页 `OCR_PAGE_TIMEOUT`、整份 `OCR_TIMEOUT`（`config.py`）；失败抛中文 `RuntimeError`（「OCR 处理失败：具体原因」「第 N 页 OCR 超时」），由调用方写进字段出处提醒律师。
-- 文件解析：不支持的格式抛 `UnsupportedFileError` 并给出中文说明。
+- OCR 超时：单页 `OCR_PAGE_TIMEOUT`（`config.py`）；失败抛中文 `RuntimeError`（「OCR 处理失败：具体原因」「第 N 页 OCR 超时」），由调用方写进字段出处提醒律师。
+- 文件解析：不支持的格式（含旧版 .doc）、文件损坏读不了，抛 `UnsupportedFileError` 并给出中文说明；磁盘写满、内存不足等服务器故障照常抛出，不说成文件有问题，上传接口给律师中文通用提示、原因写日志。
 - OCR 页数预算用完（`AGENT_MAX_TOTAL_OCR_PAGES` 及各子上限）→ 停止 OCR，在相关字段出处与起诉状里注明「扫描识别页数已达上限」（`derived_fields.OCR_BUDGET_HINT`）：违约金 / 利息不按「合同未约定」套 LPR（例外：按合同目录已读完条款部分仍没有违约条款的，按未约定写并标待核实，见 `docs/agents/agent-pipeline.md`），验收报告没读到时日期 / 台数注明可能不全。成本超限必须让律师看见，不静默降级。
 
 ## 安全与保密
@@ -54,4 +54,4 @@
 
 ## Prompt
 
-- 提示词在 `prompts/`，经 `services/prompt_loader.load_prompt` 读取（grep 文件名即见加载处）。`prompt-b-generate.md` 是 v1 遗留，代码不再加载，改它不影响运行。
+- 提示词在 `prompts/`，经 `services/prompt_loader.load_prompt` 读取（grep 文件名即见加载处）。

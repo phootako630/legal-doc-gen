@@ -60,17 +60,6 @@ class ProgressTable:
             if state is not None:
                 state.update(fields, _updated=time.monotonic())
 
-    def increment(self, key: str, task_id: str | None = None) -> None:
-        """对某个计数字段 +1（并发安全）。"""
-        tid = task_id or self._current.get()
-        if not tid:
-            return
-        with self._lock:
-            state = self._tasks.get(tid)
-            if state is not None:
-                state[key] = state.get(key, 0) + 1
-                state["_updated"] = time.monotonic()
-
     def finish(self, task_id: str) -> None:
         """任务结束（无论成败）：回到 idle 默认值并标记非活跃，保留一段时间供轮询读取。"""
         with self._lock:

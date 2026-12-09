@@ -21,4 +21,13 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
     },
   },
+  {
+    // 项目规范：组件只管展示与交互，单文件不超过 200 行（业务逻辑放 src/lib/）。
+    // 口径：不计空行与注释（CODING_STANDARDS.md「分层与文件」同此）。按物理行算，UploadStep（203 行）、
+    // ReviewStep（223 行）超出，多出的是空行与说明业务意图的注释；按物理行卡会逼人删注释，与「复杂业务逻辑注释意图」相冲
+    files: ['src/components/**/*.tsx'],
+    rules: {
+      'max-lines': ['error', { max: 200, skipBlankLines: true, skipComments: true }],
+    },
+  },
 );

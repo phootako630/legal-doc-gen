@@ -265,6 +265,19 @@ def test_supplement_sentence_and_original_price():
     assert "合同总价为¥⚠️ 待核实：3772458元。⚠️ 待核实：后双方签订补充协议" in text
 
 
+def test_supplement_with_unread_amounts_left_for_lawyer():
+    # 有补充协议但合同正文原价没读到：合同总价留【待补充】，不拿审批表合同总额顶替；
+    # 审批表合同总额也没读到：补充协议句里的金额留【待补充】，标待核实
+    fields = _f(total_amount=None)
+    mark_supplement_agreements(fields, [{"filename": "设备补协.pdf", "identified_type": "补充协议"}])
+    apply_derived_fields(fields)
+    assert fields["contract_total_stated"]["value"] is None
+    assert "请律师填写" in fields["contract_total_stated"]["src"]
+    sentence = fields["supplement_sentence"]
+    assert sentence["value"] == "后双方签订补充协议，确认合同总价变更为¥【待补充】元。"
+    assert "待核实" in sentence["src"]
+
+
 def test_without_supplement_total_is_approval_total_and_no_sentence():
     fields = apply_derived_fields(_f(total_amount="841,534.00"))
     assert fields["contract_total_stated"]["value"] == "841,534.00"
