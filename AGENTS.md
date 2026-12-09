@@ -53,8 +53,6 @@
 
 业务数据库（PostgreSQL）、账号权限分级（目前所有登录账号权限相同，各自只能访问自己发起的案件；原告信息表更新另凭管理员口令）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
 
-## Agent skills
+## Issue tracker
 
-- **Issue tracker**：需求规格与任务使用 `phootako630/legal-doc-gen` 的 GitHub Issues；读写 tracker 前查看 `docs/agents/issue-tracker.md`。
-- **Triage labels**：使用 Matt 默认五种 triage 标签；分配角色标签前查看 `docs/agents/triage-labels.md`。
-- **Domain docs**：采用 single-context：`GLOSSARY.md` + `docs/adr/`；探索代码前遵循 `docs/agents/domain.md`。
+需求规格与任务记在 `phootako630/legal-doc-gen` 的 GitHub Issues，用 `gh` CLI 读写。
