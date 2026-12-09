@@ -473,6 +473,7 @@ STRATEGIC_CLAUSE_KEYS = frozenset({
     "retention_clause_text",
 })
 STRATEGIC_LABEL = "战略合同"
+STRATEGIC_NO_CLAUSE_NO_NOTE = "（主合同转引条款号与战略合同条款号都未读到，待核实）"
 # 战略合作合同的补充协议只是到期后对条款的再确认，引用以原文条款为准（确认单（六）第 5 题，#141）
 _STRATEGIC_SUPPLEMENT_RE = re.compile(r"补充协议|补充合同")
 STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，请上传原文"
@@ -736,7 +737,8 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
     战略 / 框架合同的把关（确定性代码）：
     - 取自战略合同的当事人、签约日期、合同名称、台数、地点、金额等本案字段一律清空（它不是本案合同）；
     - 争议条款取自战略合同时，位置写成「战略合同第X条」，起诉状不会误写成「案涉合同第X条」（按需读取从战略合同
-      读到时，位置另写成「主合同第X条及战略合同第Y条」）；
+      读到时，位置另写成「主合同第X条及战略合同第Y条」）；位置只剩「战略合同」、没有条款号时标待核实
+      （`mark_label_only_dispute_location`）；
     - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
       交给按需读取去战略合同里找（律师反馈：徐州苏宁）。
     白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有。现状：初次抽取时文字版战略合同的
@@ -760,6 +762,23 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
             "src": f"主合同约定争议解决按战略 / 框架合同执行（原文：{text.get('value')}），待从战略合同中读取",
             "strategic_ref": True,
         }
+    mark_label_only_dispute_location(fields)
+
+
+def mark_label_only_dispute_location(fields: dict) -> None:
+    """
+    争议条款位置只剩「战略合同」、不带任何条款号（主合同转引条款号与战略合同条款号都没读到）时，
+    出处写明并标待核实（#189）。这几个字常在战略合同标题或主合同转引句里出现，回原文锚定会命中、
+    不追加「原文未找到」；锚定还可能把出处改写成命中的那份文件、丢掉这句说明，所以每次锚定后的
+    战略合同把关都再补一次。重复调用结果不变。
+    引用写法待确认（待确认单（十一）第 8 题）：起诉状仍写「依据案涉合同战略合同约定」，只加待核实标记。
+    """
+    loc = fields.get("dispute_clause_location")
+    if not (isinstance(loc, dict) and str(loc.get("value") or "").strip() == STRATEGIC_LABEL):
+        return
+    src = str(loc.get("src") or "")
+    if STRATEGIC_NO_CLAUSE_NO_NOTE not in src:
+        loc["src"] = f"{src}{STRATEGIC_NO_CLAUSE_NO_NOTE}"
 
 
 # 条款位置的取值里不该带文件名：模型有时写成「《某合同.pdf》第五条5.2」，拼进起诉状就成了

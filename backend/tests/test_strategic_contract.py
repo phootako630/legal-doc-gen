@@ -8,6 +8,7 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.agent.nodes import _clause_ocr_targets
 from app.services import file_store
+from app.services.complaint_renderer import rendered_paragraph
 from app.services.extraction import apply_strategic_guards, refers_to_strategic
 
 _REFERRAL = "本合同的货款结算和支付、违约责任、争议的解决、解除合同与其他约定按“战略合同”内相关条款执行。"
@@ -231,3 +232,58 @@ def test_guard_catches_strategic_source_when_llm_omits_filename(monkeypatch):
     assert f["contract_sign_date"]["value"] is None
     assert f["contract_party_a"]["value"] == "虚构置业有限公司"
     assert f["contract_party_a"]["src"] == "《主合同.pdf》合同首页"
+
+
+# 主合同转引条款号、战略合同条款号都没读到：位置只剩「战略合同」。这几个字在战略合同标题或主合同转引句里能命中，
+# 回原文锚定不会标「原文未找到」，须另写明待核实；起诉状照写「依据案涉合同战略合同约定」，只加待核实标记（#189）
+_NO_NUMBER_RESULT = {
+    "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+}
+
+
+def _text_file(name: str, dtype: str, text: str) -> dict:
+    return {"filename": name, "identified_type": dtype, "is_scanned": False, "text": text,
+            "pages": [{"page": 1, "text": text}], "file_id": None}
+
+
+def _assert_label_only_pending(f: dict) -> None:
+    loc = f["dispute_clause_location"]
+    assert loc["value"] == "战略合同"
+    assert "条款号都未读到" in loc["src"] and "待核实" in loc["src"]
+    assert "依据案涉合同⚠️ 待核实：战略合同约定" in rendered_paragraph(f, "dispute_clause_location")
+
+
+@pytest.mark.parametrize(
+    "strategic_text",
+    [
+        # 战略合同标题含「战略合同」：锚定命中战略合同本身
+        "电梯采购战略合同\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。",
+        # 战略合同正文没有这几个字、主合同转引句里有：锚定把出处改写成主合同
+        "电梯采购框架协议\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。",
+    ],
+    ids=["label_in_strategic_title", "label_only_in_main_referral"],
+)
+def test_on_demand_location_without_any_clause_number_is_pending(monkeypatch, strategic_text):
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_NO_NUMBER_RESULT))
+    main = _text_file("主合同.pdf", "合同", "电梯安装合同\n" + _REFERRAL)
+    strategic = _text_file("集团战略合同.pdf", "战略合同", strategic_text)
+    fields = _case_fields()
+    fields.pop("dispute_clause_location")  # 主合同的转引条款号没读到
+    state = {"extracted_fields": fields, "files": [main, strategic]}
+    _assert_label_only_pending(asyncio.run(nodes_mod.ocr_augment_node(state))["extracted_fields"])
+
+
+def test_initial_extraction_location_only_label_is_pending(monkeypatch):
+    # 初次抽取：模型给的位置就只有「战略合同」，把关不会再加前缀，也须标待核实
+    strategic_text = "电梯采购战略合同\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。"
+    files = [
+        _text_file("主合同.pdf", "合同", "电梯安装合同\n甲方：虚构置业有限公司"),
+        _text_file("集团战略合同.pdf", "战略合同", strategic_text),
+    ]
+    llm_fields = {
+        "dispute_clause_location": {"value": "战略合同", "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=llm_fields))
+    f = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    _assert_label_only_pending(f)

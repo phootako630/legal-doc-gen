@@ -53,6 +53,7 @@ from app.services.extraction import (
     approval_sign_date,
     approval_unpaid_total,
     is_strategic_supplement,
+    mark_label_only_dispute_location,
     mark_strategic_supplement,
     prefer_strategic_original,
     build_combined_text,
@@ -588,6 +589,8 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     fields["dispute_clause_location"] = (
         _mark_ocr_src(node, filename) if "OCR" in str(text.get("src") or "") else node
     )
+    # 两个条款号都没读到、只剩「战略合同」：出处写明并标待核实（#189）；引用写法待确认（待确认单（十一）第 8 题）
+    mark_label_only_dispute_location(fields)
 
 
 async def ocr_augment_node(state: GraphState) -> dict:
