@@ -582,6 +582,16 @@ def test_blank_retention_answer_leaves_ratio_pending(monkeypatch, blank):
     assert asked_again == []
 
 
+@pytest.mark.parametrize("decisions", [{}, None, {"other_field": "x"}])
+def test_retention_resume_without_ratio_key_leaves_field_untouched(monkeypatch, decisions):
+    # 恢复请求里根本没有 payable_ratio 键（重复提交、两个标签页各提交一次）≠ 律师留空：不记，断点照常再问
+    fields, asked = _answer_retention(monkeypatch, _retention_case(), decisions)
+    assert len(asked) == 1
+    assert "payable_ratio" not in fields
+    _, asked_again = _answer_retention(monkeypatch, fields, {"payable_ratio": "95%"})
+    assert len(asked_again) == 1
+
+
 def test_blank_retention_answer_complaint_writes_pending(monkeypatch):
     # 质保期已届满（2020-01-10 验收 + 24 个月）：诉请金额照审批表未付款，应付金额 = 已付 + 欠款，不出现编造的比例
     from datetime import date
@@ -593,14 +603,17 @@ def test_blank_retention_answer_complaint_writes_pending(monkeypatch):
     fields, _ = _answer_retention(monkeypatch, _retention_case(), {"payable_ratio": ""})
     text = render_complaint(fields)
     assert "支付至【待补充】合同款¥1000000元" in text  # 应付金额 = 已付 90 万 + 欠款 10 万
-    assert "100%" not in text
+    assert "支付至100%" not in text  # 不按「有质保金」兜底填支付至 100%
+    assert "已经届满" not in text
     fields = apply_derived_fields(fields)
     assert fields["claim_amount"]["value"] == "100000"  # 审批表未付款全额
     assert "全额起诉" in fields["claim_amount"]["src"]
     assert fields["payable_amount"]["value"] == "1000000"
-    # 质保期句按「支付至比例未定」留【待补充】，不断言已届满
-    assert fields["warranty_expiry_sentence"]["value"] is None
-    assert "支付至比例未定" in fields["warranty_expiry_sentence"]["src"]
+    assert fields["payable_ratio"]["value"] is None
+    # 质保期句按「支付至比例未定」交律师补写，不断言已届满（不绑定这句的具体写法：整句留空或届满处留【待补充】都可）
+    sentence = fields["warranty_expiry_sentence"]
+    assert "支付至比例未定" in sentence["src"]
+    assert "已经届满" not in (sentence["value"] or "")
 
 
 def test_blank_retention_answer_before_warranty_expiry_uses_unpaid_minus_retention(monkeypatch):
