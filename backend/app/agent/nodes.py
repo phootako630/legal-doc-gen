@@ -1396,9 +1396,16 @@ async def retention_node(state: GraphState) -> dict:
             }
         }
     )
-    answer = (decisions or {}).get("payable_ratio")
-    if answer in (None, ""):
+    decisions = decisions or {}
+    if "payable_ratio" not in decisions:
+        # 请求里根本没有这个键（重复提交、两个标签页各提交一次等）≠ 律师留空：不记，下次断点照常追问（#198 评审）
         return {}
+    answer = decisions["payable_ratio"]
     fields = copy.deepcopy(fields)
-    fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
+    if answer is None or not str(answer).strip():
+        # 律师留空（输入框写明「留空表示该字段缺失」）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
+        # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围（宁缺勿造，用户决定 2026-12-09）
+        fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    else:
+        fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
     return {"extracted_fields": fields}
