@@ -533,6 +533,111 @@ def test_retention_node_skips_guarantee_only():
     assert asyncio.run(retention_node(state)) == {}
 
 
+# ── 质保金断点律师留空（用户决定 2026-12-09）：宁缺勿造，断点输入框写明「留空表示该字段缺失」 ──
+def _retention_case(**extra):
+    """虚构：合同质保金 5%，审批表未付款 10 万（含未付质保金 5 万），付款条款未读到（断点照常暂停）。"""
+    fields = {
+        "total_amount": {"value": "1,000,000.00", "src": "《虚构审批表》"},
+        "paid_amount": {"value": "900,000.00", "src": "《虚构审批表》"},
+        "unpaid_amount": {"value": "100,000.00", "src": "《虚构审批表》未付款金额"},
+        "retention_unpaid_amount": {"value": "50,000.00", "src": "《虚构审批表》"},
+        "retention_ratio": {"value": "5%", "src": "《虚构合同》第8条"},
+        "retention_clause_text": {"value": "质保金为合同总价的5%，质保期满后无息返还", "src": "《虚构合同》第8条"},
+        "acceptance_latest_date": {"value": "2020年1月10日", "src": "《虚构验收报告》"},
+        "warranty_period": {"value": "24个月", "src": "《虚构合同》第9条 质保期自验收合格之日起24个月"},
+    }
+    fields.update(extra)
+    return fields
+
+
+def _answer_retention(monkeypatch, fields, answer):
+    """跑质保金断点，律师按 answer 作答；返回 (断点后的字段, 断点问过的问题)。"""
+    import asyncio
+
+    from app.agent import nodes
+
+    asked = []
+
+    def fake_interrupt(payload):
+        asked.append(payload)
+        return answer
+
+    monkeypatch.setattr(nodes, "interrupt", fake_interrupt)
+    out = asyncio.run(nodes.retention_node({"extracted_fields": fields}))
+    return out.get("extracted_fields", fields), asked
+
+
+@pytest.mark.parametrize("blank", ["", None, "  "])
+def test_blank_retention_answer_leaves_ratio_pending(monkeypatch, blank):
+    fields, asked = _answer_retention(monkeypatch, _retention_case(), {"payable_ratio": blank})
+    assert len(asked) == 1  # 断点确实问过
+    node = fields["payable_ratio"]
+    assert node["value"] is None
+    assert node["src"].startswith("律师") and "暂不确定" in node["src"] and "待补充" in node["src"]
+    # 派生规则不再兜底填 100%，出处保留「律师留空」
+    derived = apply_derived_fields(fields)["payable_ratio"]
+    assert derived["value"] is None and derived["src"] == node["src"]
+    # 律师已作答（留空）：断点重跑时不再追问
+    _, asked_again = _answer_retention(monkeypatch, fields, {"payable_ratio": "95%"})
+    assert asked_again == []
+
+
+def test_blank_retention_answer_complaint_writes_pending(monkeypatch):
+    # 质保期已届满（2020-01-10 验收 + 24 个月）：诉请金额照审批表未付款，应付金额 = 已付 + 欠款，不出现编造的比例
+    from datetime import date
+
+    from app.services import derived_fields
+    from app.services.complaint_renderer import render_complaint
+
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 12, 9))
+    fields, _ = _answer_retention(monkeypatch, _retention_case(), {"payable_ratio": ""})
+    text = render_complaint(fields)
+    assert "支付至【待补充】合同款¥1000000元" in text  # 应付金额 = 已付 90 万 + 欠款 10 万
+    assert "100%" not in text
+    fields = apply_derived_fields(fields)
+    assert fields["claim_amount"]["value"] == "100000"  # 审批表未付款全额
+    assert "全额起诉" in fields["claim_amount"]["src"]
+    assert fields["payable_amount"]["value"] == "1000000"
+    # 质保期句按「支付至比例未定」留【待补充】，不断言已届满
+    assert fields["warranty_expiry_sentence"]["value"] is None
+    assert "支付至比例未定" in fields["warranty_expiry_sentence"]["src"]
+
+
+def test_blank_retention_answer_before_warranty_expiry_uses_unpaid_minus_retention(monkeypatch):
+    # 质保期未届满：比例缺失时诉请金额走「未付款 − 未付质保金」，标待核实；应付金额随之按已付 + 欠款
+    from datetime import date
+
+    from app.services import derived_fields
+
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2021, 6, 1))
+    fields, _ = _answer_retention(monkeypatch, _retention_case(), {"payable_ratio": ""})
+    fields = apply_derived_fields(fields)
+    assert fields["payable_ratio"]["value"] is None
+    claim = fields["claim_amount"]
+    assert claim["value"] == "50000"
+    assert "未付质保金 50000" in claim["src"] and "待核实" in claim["src"]
+    assert fields["payable_amount"]["value"] == "950000"
+    assert "100%" not in fields["payable_amount"]["src"]
+
+
+def test_lawyer_chosen_retention_ratio_unchanged(monkeypatch):
+    fields, asked = _answer_retention(monkeypatch, _retention_case(), {"payable_ratio": "95%"})
+    assert len(asked) == 1
+    assert fields["payable_ratio"] == {"value": "95%", "src": "律师确认"}
+    assert apply_derived_fields(fields)["payable_ratio"]["value"] == "95%"
+
+
+def test_no_retention_does_not_ask_and_pays_full(monkeypatch):
+    raw = _retention_case(
+        retention_ratio={"value": "0%", "src": "《虚构合同》第8条"},
+        retention_unpaid_amount={"value": "0", "src": "《虚构审批表》"},
+    )
+    fields, asked = _answer_retention(monkeypatch, raw, {"payable_ratio": ""})
+    assert asked == [] and "payable_ratio" not in fields
+    node = apply_derived_fields(fields)["payable_ratio"]
+    assert node["value"] == "100%" and node["src"] == "合同无质保金"
+
+
 # 被告住所地管辖、工商登记住址还没填：法院留空，不拿审批表买方地址 / 合同甲方地址推断（确认单（九）第 2 题选 C）
 @pytest.mark.parametrize(
     "dispute",

@@ -2588,6 +2588,7 @@ def payable_ratio_field(fields: dict) -> dict | None:
     先用「已付 + 欠款」占合同总价的比例匹配付款条款的累计节点，对上即取该比例；
     都对不上交律师核对（留空；合同有质保金时 retention 断点照样请律师选，律师选的值不被覆盖）。
     付款条款解析不出时按质保金：无质保金 100%，有质保金由 retention 断点问律师。
+    律师在断点留空的记为律师已答、值为空（起诉状写【待补充】），这里不再兜底；末尾的 100% 只在没经过断点时出现。
     """
     progress = _payment_progress(fields)
     if progress is not None:
