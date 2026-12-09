@@ -473,7 +473,9 @@ STRATEGIC_CLAUSE_KEYS = frozenset({
     "retention_clause_text",
 })
 STRATEGIC_LABEL = "战略合同"
+# 争议条款位置只剩「战略合同」、没有条款号时出处里的说明（#189）：按有没有主合同转引句分两种措辞（#201 评审）
 STRATEGIC_NO_CLAUSE_NO_NOTE = "（主合同转引条款号与战略合同条款号都未读到，待核实）"
+STRATEGIC_CLAUSE_NO_UNREAD_NOTE = "（战略合同条款号未读到，待核实）"
 # 战略合作合同的补充协议只是到期后对条款的再确认，引用以原文条款为准（确认单（六）第 5 题，#141）
 _STRATEGIC_SUPPLEMENT_RE = re.compile(r"补充协议|补充合同")
 STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，请上传原文"
@@ -762,23 +764,75 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
             "src": f"主合同约定争议解决按战略 / 框架合同执行（原文：{text.get('value')}），待从战略合同中读取",
             "strategic_ref": True,
         }
-    mark_label_only_dispute_location(fields)
+    mark_label_only_dispute_location(fields, files)
 
 
-def mark_label_only_dispute_location(fields: dict) -> None:
+# 条款号：阿拉伯数字（含全角，「第10条」「12.1」）、「第」+ 中文数字（第三条 / 第二款 / 第一项 / 第十二章）、
+# 「十二、」「三.」这样的中文数字编号、「（三）」括号编号
+_CLAUSE_NO_RE = re.compile(
+    r"\d|第\s*[一二三四五六七八九十百零〇两]+|[一二三四五六七八九十百]+\s*[、.．]|[（(]\s*[一二三四五六七八九十百]+\s*[)）]"
+)
+
+
+def is_label_only_location(value: object) -> bool:
     """
-    争议条款位置只剩「战略合同」、不带任何条款号（主合同转引条款号与战略合同条款号都没读到）时，
-    出处写明并标待核实（#189）。这几个字常在战略合同标题或主合同转引句里出现，回原文锚定会命中、
-    不追加「原文未找到」；锚定还可能把出处改写成命中的那份文件、丢掉这句说明，所以每次锚定后的
-    战略合同把关都再补一次。重复调用结果不变。
+    争议条款位置只剩「战略合同」字样：取值里含「战略合同」，且整个取值（去掉《文件名》后）没有任何条款号
+    （`_CLAUSE_NO_RE`）。「战略合同」「战略合同约定」「《战略合同》」「战略合同相关条款」（模型写「相关条款」时
+    `apply_strategic_guards` 自己加前缀生成）都算；「战略合同第三条」不算；「第X条及战略合同」主合同有条款号、
+    只缺战略合同条款号，也不算（complaint-rules：不专门标，一般随出处「原文未找到」标上）。#201 评审
+    """
+    text = _FILE_IN_LOCATION_RE.sub("", str(value or ""))
+    return STRATEGIC_LABEL in text and not _CLAUSE_NO_RE.search(text)
+
+
+def _merged_note(note: str) -> str:
+    """「（……未读到，待核实）」与「原文未找到」合成一句：「（……未读到、原文未找到，待核实）」。"""
+    return note.replace("，待核实）", "、原文未找到，待核实）")
+
+
+# (只说条款号未读到, 与「原文未找到」合成的一句)
+_LABEL_NOTES = tuple(
+    (note, _merged_note(note)) for note in (STRATEGIC_NO_CLAUSE_NO_NOTE, STRATEGIC_CLAUSE_NO_UNREAD_NOTE)
+)
+
+
+def _add_unanchored_note(src: str) -> str:
+    """追加「原文未找到」：出处已有「条款号未读到，待核实」时合成一句，不连写两段待核实（#201 评审）。"""
+    for plain, merged in _LABEL_NOTES:
+        if plain in src:
+            return src.replace(plain, merged)
+    return f"{src}{UNANCHORED_NOTE}"
+
+
+def _drop_unanchored_note(src: str) -> str:
+    """去掉「原文未找到」，含与「条款号未读到」合成的那一句（还原成只说条款号未读到）。"""
+    src = src.replace(UNANCHORED_NOTE, "")
+    for plain, merged in _LABEL_NOTES:
+        src = src.replace(merged, plain)
+    return src
+
+
+def mark_label_only_dispute_location(fields: dict, files: list[dict]) -> None:
+    """
+    争议条款位置只剩「战略合同」字样、不带任何条款号（`is_label_only_location`）时，出处写明并标待核实（#189）。
+    这几个字常在战略合同标题或主合同转引句里出现，回原文锚定会命中、不追加「原文未找到」；锚定还可能把出处
+    改写成命中的那份文件、丢掉这句说明，所以每次锚定后的战略合同把关都再补一次。重复调用结果不变。
+    措辞按路径分（#201 评审）：主合同原文里有「争议……按战略合同执行」转引句（`strategic_ref_numbers`）时写
+    「主合同转引条款号与战略合同条款号都未读到」；没有转引句（初次抽取、位置直接取自战略合同）时只写
+    「战略合同条款号未读到」，不让律师去找不存在的转引条款。出处已有「原文未找到，待核实」时合成一句
+    「（……未读到、原文未找到，待核实）」，不连写两段待核实。
     引用写法待确认（待确认单（十一）第 8 题）：起诉状仍写「依据案涉合同战略合同约定」，只加待核实标记。
     """
     loc = fields.get("dispute_clause_location")
-    if not (isinstance(loc, dict) and str(loc.get("value") or "").strip() == STRATEGIC_LABEL):
+    if not (isinstance(loc, dict) and is_label_only_location(loc.get("value"))):
         return
     src = str(loc.get("src") or "")
-    if STRATEGIC_NO_CLAUSE_NO_NOTE not in src:
-        loc["src"] = f"{src}{STRATEGIC_NO_CLAUSE_NO_NOTE}"
+    unanchored = UNANCHORED_NOTE in src or any(merged in src for _, merged in _LABEL_NOTES)
+    src = _drop_unanchored_note(src)
+    for plain, _ in _LABEL_NOTES:
+        src = src.replace(plain, "")
+    note = STRATEGIC_NO_CLAUSE_NO_NOTE if strategic_ref_numbers(files) else STRATEGIC_CLAUSE_NO_UNREAD_NOTE
+    loc["src"] = f"{src}{_merged_note(note) if unanchored else note}"
 
 
 # 条款位置的取值里不该带文件名：模型有时写成「《某合同.pdf》第五条5.2」，拼进起诉状就成了
@@ -936,10 +990,11 @@ def _with_verified_source(src: str, prov) -> str:
     """
     让 src 与实际命中的出处一致，并按是否命中加 / 去「原文未找到」标记。
     每次重算：抽取后与 OCR 补读后各锚定一次，第二次可能才在 OCR 文本里找到原值。
+    出处已写「战略合同条款号未读到，待核实」时与它合成一句，不连写两段待核实（#201 评审）。
     """
-    src = src.replace(UNANCHORED_NOTE, "")
+    src = _drop_unanchored_note(src)
     if prov.filename is None:
-        return f"{src}{UNANCHORED_NOTE}"
+        return _add_unanchored_note(src)
     cited = _src_filename(src)
     if cited is not None and cited != prov.filename:
         # 模型写的是 A 文件，实际在 B 文件命中：来源改成 B，避免出现「审批表第 2 页」这种
