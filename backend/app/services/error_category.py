@@ -30,7 +30,7 @@ class LLMEmptyResponse(RuntimeError):
 
 
 class UnsupportedFileError(ValueError):
-    """上传的文件格式不支持，或内容为空、提取不出文本。"""
+    """上传的文件格式不支持（含旧版 .doc），文件损坏 / 读不了（截断、扩展名与内容不符），或内容为空、提取不出文本。"""
 
 
 def _chain(exc: BaseException) -> list[BaseException]:

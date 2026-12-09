@@ -83,13 +83,21 @@ def _zip_without_parts() -> bytes:
     return out.getvalue()
 
 
+# 旧版 .doc 的文件头（OLE 复合文档，不是 zip）
+_LEGACY_DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600
+
+
 def _blank_pdf() -> bytes:
     doc = fitz.open()
     doc.new_page()
     return doc.tobytes()
 
 
-# 上传页把解析异常原文给律师看：损坏 / 扩展名不符的文件要给中文说明，不能透出解析库的英文报错
+# 解析库异常类名（BadZipFile、FileDataError、KeyError…）：律师不看英文，报错文字里不能出现
+_ASCII_EXC_NAME = re.compile(r"[A-Za-z]+(Error|Exception|File)\b")
+
+
+# 上传页把解析异常原文给律师看：损坏 / 扩展名不符的文件要给中文说明，不能透出解析库的英文报错或异常类名
 @pytest.mark.parametrize(
     ("filename", "content"),
     [
@@ -98,8 +106,8 @@ def _blank_pdf() -> bytes:
         pytest.param("合同.pdf", _docx(), id="docx_renamed_pdf"),
         pytest.param("合同.pdf", _blank_pdf()[:200], id="pdf_truncated"),
         pytest.param("合同.docx", b"not a real file", id="docx_garbage"),  # BadZipFile
-        # 旧版 .doc（OLE 复合文档，不是 zip）
-        pytest.param("合同.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600, id="legacy_doc"),
+        # 旧版 .doc（OLE 复合文档，不是 zip）改成了 .docx 扩展名
+        pytest.param("合同.docx", _LEGACY_DOC, id="legacy_doc_renamed_docx"),
         pytest.param("合同.docx", _zip_without_parts(), id="zip_not_office"),  # KeyError
         pytest.param("合同.docx", _not_word_docx(), id="xlsx_renamed_docx"),  # ValueError
         # XMLSyntaxError（lxml，SyntaxError 子类）
@@ -109,26 +117,31 @@ def _blank_pdf() -> bytes:
 def test_corrupt_file_error_is_chinese(filename, content):
     with pytest.raises(UnsupportedFileError) as exc:
         _upload(filename, content)
-    assert re.search(r"[一-鿿]", str(exc.value))
-    assert "无法读取" in str(exc.value)
+    message = str(exc.value)
+    assert "无法读取" in message
+    assert not _ASCII_EXC_NAME.search(message), f"报错里不能有英文异常类名：{message}"
 
 
-def _fail_fitz_open(monkeypatch, exc):
+@pytest.mark.parametrize(
+    "content",
+    [_LEGACY_DOC, _docx()],  # 真的旧版 .doc，或其实是 .docx 内容：都按扩展名说明，不去读
+    ids=["real_legacy_doc", "docx_content"],
+)
+def test_legacy_doc_asks_to_save_as_docx(monkeypatch, content):
+    """旧版 .doc python-docx 读不了：按扩展名直接让律师另存为 .docx，不说成「文件可能已损坏」。"""
+    _fail(monkeypatch, docx, "Document", AssertionError("不应去读 .doc 文件"))
+    with pytest.raises(UnsupportedFileError) as exc:
+        _upload("合同.DOC", content)
+    message = str(exc.value)
+    assert "旧版" in message and "另存为" in message and ".docx" in message
+    assert "损坏" not in message
+
+
+def _fail(monkeypatch, target, attr: str, exc: BaseException) -> None:
+    """把 target.attr 换成一调用就抛 exc 的函数（模拟解析库 / 写盘在服务器上出故障）。"""
     def boom(*args, **kwargs):
         raise exc
-    monkeypatch.setattr(fitz, "open", boom)
-
-
-def _fail_docx_open(monkeypatch, exc):
-    def boom(*args, **kwargs):
-        raise exc
-    monkeypatch.setattr(docx, "Document", boom)
-
-
-def _fail_file_store(monkeypatch, exc):
-    def boom(*args, **kwargs):
-        raise exc
-    monkeypatch.setattr(file_parser.file_store, "put", boom)
+    monkeypatch.setattr(target, attr, boom)
 
 
 # 磁盘写满、内存不足是服务器的问题，不是律师的文件坏了：照原样抛出，不能说成「文件可能已损坏」
@@ -138,17 +151,41 @@ def _fail_file_store(monkeypatch, exc):
     ids=["disk_full", "out_of_memory"],
 )
 @pytest.mark.parametrize(
-    ("filename", "content", "fail"),
+    ("filename", "content", "target", "attr"),
     [
-        pytest.param("合同.pdf", b"%PDF-1.7", _fail_fitz_open, id="pdf_open"),
-        pytest.param("合同.docx", b"PK", _fail_docx_open, id="docx_open"),
+        pytest.param("合同.pdf", b"%PDF-1.7", fitz, "open", id="pdf_open"),
+        pytest.param("合同.docx", b"PK", docx, "Document", id="docx_open"),
         # 扫描件暂存原件时写盘失败
-        pytest.param("合同.pdf", _blank_pdf(), _fail_file_store, id="scanned_store"),
+        pytest.param("合同.pdf", _blank_pdf(), file_parser.file_store, "put", id="scanned_store"),
     ],
 )
-def test_environment_error_is_not_called_corrupt_file(monkeypatch, filename, content, fail, env_error):
-    fail(monkeypatch, env_error)
+def test_environment_error_is_not_called_corrupt_file(monkeypatch, filename, content, target, attr, env_error):
+    _fail(monkeypatch, target, attr, env_error)
     with pytest.raises(type(env_error)) as exc:
         _upload(filename, content)
     assert exc.value is env_error
     assert not isinstance(exc.value, UnsupportedFileError)
+
+
+@pytest.mark.parametrize(
+    "env_error",
+    [OSError(errno.ENOSPC, "No space left on device"), MemoryError()],
+    ids=["disk_full", "out_of_memory"],
+)
+def test_upload_shows_chinese_hint_for_server_errors(monkeypatch, env_error):
+    """上传接口：服务器故障不把英文异常原文给律师看，给中文通用提示；文件本身的问题照旧显示具体中文说明。"""
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.main import app
+
+    monkeypatch.setattr(config, "AUTH_ENABLED", False)
+    _fail(monkeypatch, file_parser.file_store, "put", env_error)
+    res = TestClient(app).post("/api/upload", files=[
+        ("files", ("虚构扫描合同.pdf", io.BytesIO(_blank_pdf()), "application/pdf")),
+        ("files", ("虚构旧合同.doc", io.BytesIO(_LEGACY_DOC), "application/msword")),
+    ])
+    assert res.status_code == 200
+    server, legacy = res.json()["warnings"]
+    assert server == "虚构扫描合同.pdf：解析失败 — 服务器处理该文件时出错，请稍后重试或联系管理员"
+    assert "另存为" in legacy

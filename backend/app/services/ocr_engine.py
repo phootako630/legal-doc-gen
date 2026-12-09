@@ -1,11 +1,11 @@
-# OCR 引擎封装：对扫描件 PDF 执行文字识别，返回按页结构化结果
+# OCR 引擎封装：对扫描件 PDF 的指定页做文字识别（按需逐页），返回该页文本
 #
 # 当前实现：Qwen-VL-OCR API（阿里云 DashScope，OpenAI 兼容接口）
 #   - 无需本地模型，无安装依赖，识别质量高
 #   - 需要在 .env 中配置 DASHSCOPE_API_KEY
 #
 # ── BENCHMARK 备用：RapidOCR（本地 ONNX）────────────────────────────────────
-# 若需对比测试，注释掉下方"当前实现"区块，取消注释"RapidOCR 实现"区块
+# 若需对比测试，注释掉下方"当前实现"区块的 _ocr_image_b64，取消注释文件末尾"RapidOCR 实现"区块
 # 依赖：pip install rapidocr-onnxruntime onnxruntime
 # ─────────────────────────────────────────────────────────────────────────────
 from __future__ import annotations
@@ -227,3 +227,43 @@ def _release_after(fut: asyncio.Future, slot: asyncio.Semaphore) -> None:
     if not fut.cancelled():
         fut.exception()
     slot.release()
+
+
+# ── BENCHMARK 备用：RapidOCR 实现（本地 ONNX）────────────────────────────────
+# 取消注释以下代码并注释上方"当前实现"区块的 _ocr_image_b64，即可切换回本地 OCR：只换单页识别这一步，
+# ocr_page 的页面渲染、专用线程池、全局名额与单页超时照旧。另需去掉 ocr_page 开头的 DashScope key 检查
+# （本地识别不用 key）。RapidOCR 不认提示词：签署栏专用识别（ocr_signature_page）在此实现下只识别全部文字。
+
+# # RapidOCR 实例（懒加载，避免启动时初始化耗时）
+# _ocr_instance = None
+#
+#
+# def _get_ocr():
+#     """懒加载 RapidOCR 单例，首次调用时才初始化模型。"""
+#     global _ocr_instance
+#     if _ocr_instance is None:
+#         logger.info("初始化 RapidOCR ...")
+#         from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-untyped]
+#         _ocr_instance = RapidOCR()
+#         logger.info("RapidOCR 初始化完成")
+#     return _ocr_instance
+#
+#
+# def _ocr_image_b64(img_b64: str, prompt: str | None = None) -> str:
+#     """对单页 PNG（base64）做本地识别，返回识别文本（行间用 \n 分隔）；prompt 在此实现下不生效。"""
+#     import io
+#
+#     import numpy as np
+#     from PIL import Image
+#
+#     img = Image.open(io.BytesIO(base64.b64decode(img_b64))).convert("RGB")
+#     result, _ = _get_ocr()(np.array(img))
+#
+#     lines: list[str] = []
+#     if result:
+#         for item in result:
+#             if len(item) >= 2:
+#                 text_str = str(item[1]).strip()
+#                 if text_str:
+#                     lines.append(text_str)
+#     return "\n".join(lines)
