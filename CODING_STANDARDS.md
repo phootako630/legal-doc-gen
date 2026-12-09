@@ -50,7 +50,7 @@
 - 后端命令一律用 `python -m pip` / `python -m ruff` / `python -m pytest`：云端镜像的 `pip` 可能属于另一个 Python，镜像预装的 ruff / pytest 版本也不同、在 PATH 里排在前面。
 - 测试材料一律用虚构、合成或脱敏数据。
 - 改解析、OCR、抽取、来源锚定、金额日期处理或文书渲染时，用与改动相关的中文样例验证；重点覆盖中文标点、全角字符、换行、扫描识别错误及金额单位。
-- 新规则或改抽取：补单测（如 `backend/tests/test_derived_fields.py`），再往虚构案卷集补一个能体现该规则的案件并跑案件 eval 回归，步骤见 [docs/agents/case-eval.md](docs/agents/case-eval.md)。
+- 新规则或改抽取：补单测（如 `backend/tests/test_derived_fields.py`），再往虚构案卷集补一个能体现该规则的案件并跑案件 eval 回归，步骤见 [backend/eval_fixtures/README.md](backend/eval_fixtures/README.md)。
 
 ## Prompt
 
