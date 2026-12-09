@@ -583,7 +583,8 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     main_loc = str(main.get("value") or "") if isinstance(main, dict) and filename not in main_src else ""
     if main_loc.startswith(STRATEGIC_LABEL):
         main_loc = ""
-    part = f"{STRATEGIC_LABEL}{strategic_loc}" if strategic_loc else STRATEGIC_LABEL
+    # 战略合同里读到的位置本身已含「战略合同」（小标题「关于本战略合同争议的解决」）时不再加前缀，同 apply_strategic_guards
+    part = strategic_loc if STRATEGIC_LABEL in strategic_loc else f"{STRATEGIC_LABEL}{strategic_loc}"
     # 条款读自扫描件时位置同样带 OCR 标记
     strategic_src = f"《{filename}》"
     if "OCR" in str(text.get("src") or ""):

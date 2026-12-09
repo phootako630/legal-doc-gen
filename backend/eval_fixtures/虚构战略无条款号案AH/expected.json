@@ -1,0 +1,28 @@
+{
+  "title": "虚构战略无条款号案 AH（争议条款转引战略合同、两边都没有条款号 → 位置只剩「战略合同」字样，标待核实；战略合同约定仲裁 → 仲裁申请书）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "常州虚构置业有限公司",
+    "contract_sign_date": "2024年3月12日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月20日",
+    "dispute_clause_location": {
+      "value": "战略合同",
+      "match": "contains",
+      "review": "待核实",
+      "note": "主合同转引条款号与战略合同条款号都没有，位置只剩「战略合同」字样：出处写明、标待核实（#189）；引用写法待确认单（十一）第 8 题"
+    },
+    "document_kind": "仲裁申请书",
+    "arbitration_institution": {
+      "value": "常州虚构仲裁委员会",
+      "match": "contains"
+    },
+    "addressee": {
+      "value": "常州虚构仲裁委员会",
+      "match": "contains"
+    }
+  }
+}

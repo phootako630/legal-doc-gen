@@ -421,3 +421,23 @@ def test_label_note_drops_unanchored_once_found():
     mark_label_only_dispute_location(fields, files)
     src = fields["dispute_clause_location"]["src"]
     assert "原文未找到" not in src and "战略合同条款号未读到" in src and src.count("待核实") == 1
+
+
+def test_on_demand_location_already_labelled_not_prefixed_twice(monkeypatch):
+    # 战略合同小标题「关于本战略合同争议的解决」不编号：读到的位置本身含「战略合同」，不再加前缀；
+    # 回原文能命中，靠「只剩战略合同字样」把关标待核实（#201 评审第 5 项虚构案卷的情形）
+    heading = "关于本战略合同争议的解决"
+    strategic_text = f"电梯采购战略合同\n{heading}：因本合同引起的争议，提交常州虚构仲裁委员会仲裁。"
+    result = {
+        "dispute_clause_location": {"value": heading, "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "提交常州虚构仲裁委员会仲裁", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=result))
+    main = _text_file("主合同.pdf", "合同", "电梯安装合同\n" + _REFERRAL)
+    strategic = _text_file("集团战略合同.pdf", "战略合同", strategic_text)
+    fields = _case_fields()
+    fields.pop("dispute_clause_location")
+    state = {"extracted_fields": fields, "files": [main, strategic]}
+    f = asyncio.run(nodes_mod.ocr_augment_node(state))["extracted_fields"]
+    _assert_label_only_pending(f, _BOTH_UNREAD, heading)
+    assert "原文未找到" not in f["dispute_clause_location"]["src"]
