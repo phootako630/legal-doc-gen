@@ -51,7 +51,7 @@ def test_missing_model_answer_defaults_to_unknown(tmp_path):
 
 
 def _skill_layout(tmp_path, summary: str | None = None):
-    """按 SKILL.md 的真实布局：inspect.py 的 out/text 里同时有律师诉状和材料文本，旁边是 summary.md。"""
+    """按 .claude/skills/case-review/SKILL.md 的真实布局：inspect.py 的 out/text 里同时有律师诉状和材料文本，旁边是 summary.md。"""
     out = tmp_path / "out"
     text = out / "text"
     text.mkdir(parents=True)

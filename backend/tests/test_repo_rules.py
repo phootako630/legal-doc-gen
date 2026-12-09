@@ -391,3 +391,39 @@ def test_skills_lock_matches_installed_skills():
     locked = set(json.loads(lock.read_text(encoding="utf-8"))["skills"])
     installed = {p.name for p in skills_dir.iterdir() if p.is_dir()} if skills_dir.exists() else set()
     assert locked <= installed, f"锁定了但未安装：{sorted(locked - installed)}"
+
+
+# 代码注释、配置里指向说明文档的引用（「见 docs/…md」「CODING_STANDARDS.md「…」」）：文档删了或改名，引用就成了死链
+_CODE_DOC_REF_RE = re.compile(
+    r"(?<![\w/{$-])((?:\.claude|docs|deploy|backend|frontend|prompts|tools)/[\w./-]+\.md|[A-Z][A-Z_]+\.md)\b"
+)
+_CODE_GLOBS = ("*.py", "*.ts", "*.tsx", "*.js", "*.cjs", "*.sh", "*.yml", "*.yaml")
+_CODE_ROOTS = [APP, BACKEND / "scripts", BACKEND / "tests", FRONTEND_SRC, REPO / "deploy",
+               REPO / ".github", REPO / ".claude", REPO / "docker-compose.yml"]
+
+
+def _code_files() -> Iterator[Path]:
+    for root in _CODE_ROOTS:
+        if root.is_file():
+            yield root
+            continue
+        for pattern in _CODE_GLOBS:
+            for p in sorted(root.rglob(pattern)):
+                if not {"node_modules", "__pycache__"} & set(p.parts) and p.name != Path(__file__).name:
+                    yield p
+
+
+def _doc_ref_exists(path: Path, ref: str) -> bool:
+    if "/" in ref:
+        return (REPO / ref).exists()
+    # 只写文件名的（脚本注释里的「SKILL.md 第 7 步」）：在引用者所在目录及其上级目录里找，最远到仓库根
+    return any((d / ref).exists() for d in path.parents if d == REPO or d.is_relative_to(REPO))
+
+
+def test_code_comments_reference_existing_docs():
+    broken = []
+    for path in _code_files():
+        for ref in _CODE_DOC_REF_RE.findall(path.read_text(encoding="utf-8", errors="ignore")):
+            if not _doc_ref_exists(path, ref):
+                broken.append(f"{path.relative_to(REPO).as_posix()} → {ref}")
+    assert not broken, f"代码 / 配置引用了不存在的说明文档：{sorted(set(broken))}"
