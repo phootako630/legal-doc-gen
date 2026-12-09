@@ -1878,6 +1878,22 @@ def _target_stage(fields: dict) -> tuple[str | None, str | None]:
     return None, f"质保金分期返还，支付至 {payable:g}% 对不上各期返还比例或期限"
 
 
+def _earliest_retention_due(fields: dict, accepted: tuple | None, expiry: date | None) -> date | None:
+    """
+    质保金最早可能到期的日子：一次性返还为质保期满日；分期返还取各期期限与质保期中最早的。
+    验收日期、质保期或各期期限读不全时 None（判断不了，不能据此认定未到期）。
+    """
+    if expiry is None or not accepted:
+        return None
+    stages = retention_stages(fields)
+    if len(stages) <= 1:
+        return expiry
+    months = [_stage_months(label) for label in _stage_period_labels(fields)]
+    if len(months) != len(stages) or not all(months):
+        return None
+    return min([expiry] + [_add_months(date(*accepted), m) for m in months if m])
+
+
 def warranty_expiry_field(fields: dict) -> dict:
     """
     欠款含质保金时，在移交句后写「，根据合同第X条约定，案涉电梯质保期已经届满」（核对表 Q42 / Q43
@@ -1885,9 +1901,14 @@ def warranty_expiry_field(fields: dict) -> dict:
     - 质保金到期后一次性返还 →「已经届满」；
     - 分期返还（满一年返还部分、满二年返还剩余）→ 按本次诉请的「支付至 X%」对应到哪一期：
       全部质保金 →「已经届满」，只含前几期 →「已经满一年」等。
-    写之前核对该期确已届满（最晚验收合格日 + 该期期限 / 质保期，不晚于今天）：未届满不写、提醒律师核对诉请；
-    验收日期、质保期或起算点读不出而无法判断的，留【待补充】交律师（宁缺勿造，#170 评审）。
+    写之前核对该期确已届满（最晚验收合格日 + 该期期限 / 质保期，不晚于今天）：未届满不写、提醒律师核对诉请。
     第 X 条为质保期条款（取自 warranty_period 的出处），标待核实。
+
+    整句不写（值为空串）：欠款不含质保金；支付至比例扣掉了全部质保金（不诉质保金）；核对后未届满
+    （比例未定或对不上时，质保金最早一期都还没到也算）。
+    应写但定不下来（比例未定、对不上任何一期、各期期限读不全、验收日期 / 质保期 / 起算点读不出，#170 评审）：
+    正文照写这句，届满情形写【待补充】——「，根据合同第X条约定，案涉电梯质保期【待补充】」，不断言已届满，
+    标待核实，出处写明定不下来的原因（宁缺勿造；用户决定 2026-12-09：律师在正文里看得见、去补）。
     """
     if not _retention_in_debt(fields):
         return {"value": "", "src": "欠款不含质保金，不写质保期句"}
@@ -1902,19 +1923,31 @@ def warranty_expiry_field(fields: dict) -> dict:
     basis = "；".join(parts)
     if not location:
         basis += "；质保期条款位置未识别，请律师补写"
+
+    def pending(reason: str) -> dict:
+        return {
+            "value": f"，根据合同{loc_text}约定，案涉电梯质保期{_MISSING}",
+            "src": f"{reason}，质保期是否届满（或已满几年）请律师核实后补写（{basis}），待核实",
+        }
+
     state, why = _target_stage(fields)
     if state == "":
         return {"value": "", "src": f"{why}，不写质保期句"}
-    if state is None:
-        return {"value": None, "src": f"{why}，质保期句请律师补写（{basis}）"}
     expiry, note = _warranty_expiry(fields)
     accepted = parse_date(_str_value(fields, "acceptance_latest_date"))
+    if state is None:
+        earliest = _earliest_retention_due(fields, accepted, expiry)
+        if earliest and earliest > _today():
+            return {
+                "value": "",
+                "src": f"{why}；按最晚验收合格日推算，质保金最早到 {_cn_date(earliest)} 才到期，"
+                f"不写质保期句，请律师核对诉请（{basis}），待核实",
+            }
+        return pending(why)
     if expiry is None or not accepted:
-        return {
-            "value": None,
-            "src": f"{note or '验收日期或质保期未识别'}，无法判断质保期是否{'届满' if state == '届满' else '已' + state}，"
-            f"请律师核实后补写（{basis}）",
-        }
+        return pending(
+            f"{note or '验收日期或质保期未识别'}，无法判断质保期是否{'届满' if state == '届满' else '已' + state}"
+        )
     if state == "届满":
         due = expiry
         if len(retention_stages(fields)) > 1:
@@ -1922,12 +1955,12 @@ def warranty_expiry_field(fields: dict) -> dict:
             labels = _stage_period_labels(fields)
             last = _stage_months(labels[-1]) if len(labels) == len(retention_stages(fields)) else None
             if not last:
-                return {"value": None, "src": f"质保金分期返还，末期返还期限读不出，无法判断是否已全部届满，请律师补写（{basis}）"}
+                return pending("质保金分期返还，末期返还期限读不出，无法判断是否已全部届满")
             due = max(due, _add_months(date(*accepted), last))
     else:
         months = _stage_months(state)
         if not months:
-            return {"value": None, "src": f"质保金分期期限「{state}」无法换算，请律师补写（{basis}）"}
+            return pending(f"质保金分期期限「{state}」无法换算")
         due = _add_months(date(*accepted), months)
     if due > _today():
         return {
