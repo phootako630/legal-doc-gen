@@ -10,14 +10,17 @@ export LC_ALL=C.UTF-8 LANG=C.UTF-8
 # 已在运行就先停掉，保证用的是当前代码
 "$(dirname "$0")/stop.sh" >/dev/null 2>&1 || true
 
-# 测试数据全部指向 $DATA：原告信息表、历史版本、checkpoint、上传文件、运行日志
+# 运行时数据全部指向 $DATA（config.py 里每个默认落在 backend/data/ 的路径都要在这里改掉，test_repo_rules 会查）
 (
   cd "$ROOT/backend"
   BRANCH_INFO_PATH="$DATA/branch_info.json" \
   BRANCH_HISTORY_DIR="$DATA/branch_history" \
   CHECKPOINT_DB_PATH="$DATA/checkpoints.sqlite" \
   UPLOAD_DIR="$DATA/uploads" \
+  SNAPSHOT_DIR="$DATA/snapshots" \
   RUN_LOG_PATH="$DATA/run_log.jsonl" \
+  DAILY_SUMMARY_DIR="$DATA/daily_summary" \
+  AUTH_DB_PATH="$DATA/auth.sqlite" \
   ADMIN_TOKEN="${ADMIN_TOKEN:-test-admin}" \
   nohup uvicorn app.main:app --port 8000 >"$DATA/backend.log" 2>&1 &
 )

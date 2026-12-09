@@ -14,7 +14,7 @@ import { PendingResolver } from './PendingResolver';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { generateComplaint, resumeCase } from '@/lib/api';
-import { isAllFieldsMissing } from '@/lib/buildReviewFields';
+import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import type { CaseState } from '@/lib/types';
 
 interface ReviewStepProps {
