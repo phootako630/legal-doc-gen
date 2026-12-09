@@ -8,7 +8,14 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.agent.nodes import _clause_ocr_targets
 from app.services import file_store
-from app.services.extraction import apply_strategic_guards, refers_to_strategic
+from app.services.complaint_renderer import rendered_paragraph
+from app.services.extraction import (
+    apply_strategic_guards,
+    enrich_provenance,
+    is_label_only_location,
+    mark_label_only_dispute_location,
+    refers_to_strategic,
+)
 
 _REFERRAL = "本合同的货款结算和支付、违约责任、争议的解决、解除合同与其他约定按“战略合同”内相关条款执行。"
 _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合同引起的争议，提交南京仲裁委员会仲裁。"
@@ -231,3 +238,206 @@ def test_guard_catches_strategic_source_when_llm_omits_filename(monkeypatch):
     assert f["contract_sign_date"]["value"] is None
     assert f["contract_party_a"]["value"] == "虚构置业有限公司"
     assert f["contract_party_a"]["src"] == "《主合同.pdf》合同首页"
+
+
+# 主合同转引条款号、战略合同条款号都没读到：位置只剩「战略合同」。这几个字在战略合同标题或主合同转引句里能命中，
+# 回原文锚定不会标「原文未找到」，须另写明待核实；起诉状照写「依据案涉合同战略合同约定」，只加待核实标记（#189）
+_NO_NUMBER_RESULT = {
+    "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+}
+
+
+def _text_file(name: str, dtype: str, text: str) -> dict:
+    return {"filename": name, "identified_type": dtype, "is_scanned": False, "text": text,
+            "pages": [{"page": 1, "text": text}], "file_id": None}
+
+
+_BOTH_UNREAD = "主合同转引条款号与战略合同条款号都未读到"
+_STRATEGIC_UNREAD = "（战略合同条款号未读到"
+
+
+def _assert_label_only_pending(f: dict, phrase: str = _BOTH_UNREAD, value: str = "战略合同") -> None:
+    loc = f["dispute_clause_location"]
+    assert loc["value"] == value
+    assert phrase in loc["src"] and "待核实" in loc["src"]
+    assert loc["src"].count("待核实") == 1  # 不重复写两段待核实（#201 评审第 4 项）
+    assert f"依据案涉合同⚠️ 待核实：{value}约定" in rendered_paragraph(f, "dispute_clause_location")
+
+
+@pytest.mark.parametrize(
+    "strategic_text",
+    [
+        # 战略合同标题含「战略合同」：锚定命中战略合同本身
+        "电梯采购战略合同\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。",
+        # 战略合同正文没有这几个字、主合同转引句里有：锚定把出处改写成主合同
+        "电梯采购框架协议\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。",
+    ],
+    ids=["label_in_strategic_title", "label_only_in_main_referral"],
+)
+def test_on_demand_location_without_any_clause_number_is_pending(monkeypatch, strategic_text):
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_NO_NUMBER_RESULT))
+    main = _text_file("主合同.pdf", "合同", "电梯安装合同\n" + _REFERRAL)
+    strategic = _text_file("集团战略合同.pdf", "战略合同", strategic_text)
+    fields = _case_fields()
+    fields.pop("dispute_clause_location")  # 主合同的转引条款号没读到
+    state = {"extracted_fields": fields, "files": [main, strategic]}
+    _assert_label_only_pending(asyncio.run(nodes_mod.ocr_augment_node(state))["extracted_fields"])
+
+
+def test_initial_extraction_location_only_label_is_pending(monkeypatch):
+    # 初次抽取：模型给的位置就只有「战略合同」，把关不会再加前缀，也须标待核实
+    strategic_text = "电梯采购战略合同\n争议解决：因本合同引起的争议，向甲方所在地人民法院提起诉讼。"
+    files = [
+        _text_file("主合同.pdf", "合同", "电梯安装合同\n甲方：虚构置业有限公司"),
+        _text_file("集团战略合同.pdf", "战略合同", strategic_text),
+    ]
+    llm_fields = {
+        "dispute_clause_location": {"value": "战略合同", "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=llm_fields))
+    f = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    # 主合同没有转引句：只说战略合同条款号没读到，不让律师去找不存在的转引条款（#201 评审第 3 项）
+    _assert_label_only_pending(f, _STRATEGIC_UNREAD)
+    assert "转引" not in f["dispute_clause_location"]["src"]
+
+
+# 位置里有「战略合同」、整个取值没有任何条款号的写法都算「只剩战略合同」（#201 评审第 1 项）
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("战略合同", True),
+        ("战略合同约定", True),
+        ("《战略合同》", True),
+        ("战略合同相关条款", True),
+        (" 战略合同的约定 ", True),
+        ("战略合同第三条", False),
+        ("战略合同第10条", False),
+        ("战略合同１２.１", False),
+        ("战略合同十二、争议解决", False),
+        ("战略合同（三）", False),
+        ("战略合同第二章", False),
+        ("第2条及战略合同", False),  # 主合同有条款号：按 complaint-rules 不专门标
+        ("第二条及战略合同", False),
+        ("第十条", False),
+        ("框架协议约定", False),
+        (None, False),
+    ],
+)
+def test_is_label_only_location(value, expected):
+    assert is_label_only_location(value) is expected
+
+
+@pytest.mark.parametrize("value", ["战略合同约定", "《战略合同》", "战略合同相关条款"])
+def test_label_only_variants_are_pending(value):
+    fields = {
+        "dispute_clause_location": {"value": value, "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    apply_strategic_guards(fields, _FILES)
+    _assert_label_only_pending(fields, _STRATEGIC_UNREAD, value)
+
+
+def test_guard_generated_related_clauses_is_pending():
+    # 模型写「相关条款」：把关自己加前缀成「战略合同相关条款」，同样没有条款号
+    fields = {
+        "dispute_clause_location": {"value": "相关条款", "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    apply_strategic_guards(fields, _FILES)
+    _assert_label_only_pending(fields, _STRATEGIC_UNREAD, "战略合同相关条款")
+
+
+def test_main_number_and_label_not_specially_marked():
+    fields = {"dispute_clause_location": {"value": "第2条及战略合同", "src": "《主合同.pdf》第1页"}}
+    mark_label_only_dispute_location(fields, _FILES)
+    assert fields["dispute_clause_location"]["src"] == "《主合同.pdf》第1页"
+
+
+def test_initial_extraction_label_with_suffix_is_pending(monkeypatch):
+    # 评审场景：模型从战略合同取出「战略合同约定」，主合同转引句「争议的解决按战略合同约定执行」。
+    # 回原文能命中、不加「原文未找到」，值又不恰好是「战略合同」，以前不标
+    files = [
+        _text_file("主合同.pdf", "合同", "电梯安装合同\n争议的解决按战略合同约定执行。"),
+        _text_file("集团战略合同.pdf", "战略合同", "电梯采购战略合同\n争议解决：向甲方所在地人民法院提起诉讼。"),
+    ]
+    llm_fields = {
+        "dispute_clause_location": {"value": "战略合同约定", "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=llm_fields))
+    f = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    # 主合同有转引句、条款号没读到：保留「两个条款号都没读到」的说法（#201 评审第 3 项）
+    _assert_label_only_pending(f, _BOTH_UNREAD, "战略合同约定")
+
+
+def test_on_demand_keeps_main_location_notes(monkeypatch):
+    # 主合同扫描件列表编号丢失，转引条款号推算为「第2条」、出处带「推算，待核实」；补读战略合同读到第三条后
+    # 位置变成「第2条及战略合同第三条」，原出处里的推算说明不能丢（#201 评审第 2 项）
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_STRATEGIC_RESULT))
+    strategic = _text_file("集团战略合同.pdf", "战略合同", _STRATEGIC_TEXT)
+    fields = _case_fields()
+    main_src = "《主合同.pdf》第1页（OCR识别，请核实）（条款号按扫描页列表顺序推算，待核实）"
+    fields["dispute_clause_location"] = {"value": "第2条", "src": main_src}
+    f = asyncio.run(nodes_mod.ocr_augment_node({"extracted_fields": fields, "files": [strategic]}))["extracted_fields"]
+    loc = f["dispute_clause_location"]
+    assert loc["value"] == "第2条及战略合同第三条"
+    assert "条款号按扫描页列表顺序推算，待核实" in loc["src"]
+    assert "《集团战略合同.pdf》" in loc["src"]
+
+
+def test_unanchored_label_only_has_single_pending_note(monkeypatch):
+    # 扫描的战略合同标题是「框架协议」、文字里没有「战略合同」四个字：位置回原文未命中。
+    # 「原文未找到」与「条款号未读到」合成一句，不连写两段待核实（#201 评审第 4 项）
+    files = [
+        _text_file("主合同.pdf", "合同", "电梯安装合同\n争议解决按框架协议执行。"),
+        _text_file("集团战略合同.pdf", "战略合同", "电梯采购框架协议\n争议解决：向甲方所在地人民法院提起诉讼。"),
+    ]
+    llm_fields = {
+        "dispute_clause_location": {"value": "战略合同", "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "向甲方所在地人民法院提起诉讼", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=llm_fields))
+    f = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    _assert_label_only_pending(f, _BOTH_UNREAD)
+    assert "原文未找到" in f["dispute_clause_location"]["src"]
+    # 再锚定一次（按需读取后会重锚）：锚定步骤自己也不再连写一段待核实
+    enrich_provenance(f, files)
+    assert f["dispute_clause_location"]["src"].count("待核实") == 1
+    assert "原文未找到" in f["dispute_clause_location"]["src"]
+    apply_strategic_guards(f, files)
+    _assert_label_only_pending(f, _BOTH_UNREAD)
+    assert "原文未找到" in f["dispute_clause_location"]["src"]
+
+
+def test_label_note_drops_unanchored_once_found():
+    # 先前未命中、合成了一句；之后原文里找到了这几个字：去掉「原文未找到」，条款号说明仍在
+    files = [_text_file("集团战略合同.pdf", "战略合同", "电梯采购战略合同\n争议解决：向甲方所在地人民法院提起诉讼。")]
+    fields = {"dispute_clause_location": {"value": "战略合同", "src": "《集团战略合同.pdf》（原文未找到，待核实）"}}
+    mark_label_only_dispute_location(fields, files)
+    assert fields["dispute_clause_location"]["src"].count("待核实") == 1
+    assert "原文未找到" in fields["dispute_clause_location"]["src"]
+    enrich_provenance(fields, files)
+    mark_label_only_dispute_location(fields, files)
+    src = fields["dispute_clause_location"]["src"]
+    assert "原文未找到" not in src and "战略合同条款号未读到" in src and src.count("待核实") == 1
+
+
+def test_on_demand_location_already_labelled_not_prefixed_twice(monkeypatch):
+    # 战略合同小标题「关于本战略合同争议的解决」不编号：读到的位置本身含「战略合同」，不再加前缀；
+    # 回原文能命中，靠「只剩战略合同字样」把关标待核实（#201 评审第 5 项虚构案卷的情形）
+    heading = "关于本战略合同争议的解决"
+    strategic_text = f"电梯采购战略合同\n{heading}：因本合同引起的争议，提交常州虚构仲裁委员会仲裁。"
+    result = {
+        "dispute_clause_location": {"value": heading, "src": "《集团战略合同.pdf》"},
+        "dispute_clause_text": {"value": "提交常州虚构仲裁委员会仲裁", "src": "《集团战略合同.pdf》"},
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=result))
+    main = _text_file("主合同.pdf", "合同", "电梯安装合同\n" + _REFERRAL)
+    strategic = _text_file("集团战略合同.pdf", "战略合同", strategic_text)
+    fields = _case_fields()
+    fields.pop("dispute_clause_location")
+    state = {"extracted_fields": fields, "files": [main, strategic]}
+    f = asyncio.run(nodes_mod.ocr_augment_node(state))["extracted_fields"]
+    _assert_label_only_pending(f, _BOTH_UNREAD, heading)
+    assert "原文未找到" not in f["dispute_clause_location"]["src"]

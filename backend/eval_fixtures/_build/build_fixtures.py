@@ -1679,6 +1679,62 @@ def case_appendix_not_uploaded() -> None:
     )
 
 
+def case_strategic_no_clause_numbers() -> None:
+    """争议条款转引战略合同，两边都没有条款号（#189，#201 评审第 5 项）：文字版主合同各段不编号，转引句「本合同争议的
+    解决按“战略合同”执行」；文字版战略合同的争议条款也只有小标题「关于本战略合同争议的解决：」、不编号，约定仲裁 →
+    仲裁申请书、致虚构的常州虚构仲裁委员会。争议条款位置只剩「战略合同」字样、没有条款号（如「战略合同争议的解决」），
+    这几个字就在战略合同小标题里，回原文能命中、不会标「原文未找到」：须另标待核实。只认恰好「战略合同」或去掉这条
+    把关时位置显示正常（静默错误），门槛失败。"""
+    case = "虚构战略无条款号案AH"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "常州虚构置业有限公司", "常州市新北区虚构路34号虚构府"
+    _approval(case, f"AH9000034{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000134", "title": f"AH9000034{buyer}虚构府项目",
+        "contract_no": "AH9000034", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构卯", "contact_phone": "13800000034",
+        "buyer_address": "常州市天宁区虚构路34号", "site": site,
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-03-12", "qty": "2", "qty_actual": "2",
+        "total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00",
+        "gov_accept": "2024-09-20", "last_pay_date": "2024-10-15", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "常州虚构府项目电梯买卖合同.pdf"), [
+        f"""电梯买卖合同
+
+合同编号：AH9000034
+买方（甲方）：{buyer}
+卖方（乙方）：日立电梯（中国）有限公司
+
+经双方协商一致，就常州虚构府项目电梯供货事宜约定如下：
+乙方向甲方供应电梯2台，工程地点：{site}。合同总价为人民币260,000元（大写：贰拾陆万元整）。
+付款方式：电梯到货后15日内，甲方支付合同总价的90%；电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+乙方逾期交货的，按迟交部分货款的万分之三按日向甲方支付违约金。
+本合同争议的解决按“战略合同”执行。
+本合同自双方盖章之日起生效。
+（以下无正文）
+
+买方（盖章）：{buyer}
+卖方（盖章）：日立电梯（中国）有限公司
+签订日期：2024年3月12日""",
+    ])
+    _text_pdf(os.path.join(ROOT, case, "materials", "常州虚构集团电梯采购战略合同.pdf"), [
+        """电梯采购战略合同
+
+甲方：常州虚构集团有限公司（含其下属项目公司）
+乙方：日立电梯（中国）有限公司
+
+合作范围：甲方及其下属项目公司在合作期内采购电梯，按本合同约定的条件与乙方签订具体合同。
+关于本战略合同争议的解决：因本合同及各项目具体合同引起的争议，提交常州虚构仲裁委员会仲裁。仲裁裁决是终局的。
+其他：本合同有效期三年，自双方盖章之日起生效。""",
+    ])
+    for i, code in enumerate(["31103204202400000341", "31103204202400000342"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-934{i}", "user": buyer,
+            "installer": "虚构电梯工程有限公司", "device_code": code,
+            "inspect_date": "2024年9月13日", "approve_date": "2024年9月20日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1712,4 +1768,5 @@ if __name__ == "__main__":
     case_dispute_space_blank()
     case_appendix_branch_arbitration()
     case_appendix_not_uploaded()
+    case_strategic_no_clause_numbers()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

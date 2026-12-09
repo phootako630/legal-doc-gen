@@ -568,6 +568,9 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     """
     争议条款从战略合同读到时，位置写「主合同第X条及战略合同第Y条」：起诉状「依据案涉合同…约定」
     同时引用主合同的转引条款与战略合同的约定，不会把战略合同的条款号当成本案合同的。
+    保留主合同条款号时，出处拼成「主合同位置原出处；《战略合同》」：原出处里的说明（如「条款号按扫描页列表
+    顺序推算，待核实」）不能丢（#201 评审）。
+    位置只剩「战略合同」、没有条款号时由随后的 `apply_strategic_guards` 写明并标待核实（#189）。
     """
     text = fields.get("dispute_clause_text")
     if not (isinstance(text, dict) and filename in str(text.get("src") or "")):
@@ -575,18 +578,21 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     loc = extracted.get("dispute_clause_location")
     strategic_loc = str(loc.get("value") or "") if isinstance(loc, dict) else ""
     main = fields.get("dispute_clause_location")
+    main_src = str(main.get("src") or "") if isinstance(main, dict) else ""
     # 主合同位置须真取自主合同：缺失时合并循环可能已把战略合同的条款号填进来，不能当成主合同的
-    main_loc = (
-        str(main.get("value") or "")
-        if isinstance(main, dict) and filename not in str(main.get("src") or "")
-        else ""
-    )
-    part = f"{STRATEGIC_LABEL}{strategic_loc}" if strategic_loc else STRATEGIC_LABEL
-    value = f"{main_loc}及{part}" if main_loc and not main_loc.startswith(STRATEGIC_LABEL) else part
-    node = {"value": value, "src": f"《{filename}》"}
+    main_loc = str(main.get("value") or "") if isinstance(main, dict) and filename not in main_src else ""
+    if main_loc.startswith(STRATEGIC_LABEL):
+        main_loc = ""
+    # 战略合同里读到的位置本身已含「战略合同」（小标题「关于本战略合同争议的解决」）时不再加前缀，同 apply_strategic_guards
+    part = strategic_loc if STRATEGIC_LABEL in strategic_loc else f"{STRATEGIC_LABEL}{strategic_loc}"
     # 条款读自扫描件时位置同样带 OCR 标记
+    strategic_src = f"《{filename}》"
+    if "OCR" in str(text.get("src") or ""):
+        strategic_src = _mark_ocr_src({"src": strategic_src}, filename)["src"]
     fields["dispute_clause_location"] = (
-        _mark_ocr_src(node, filename) if "OCR" in str(text.get("src") or "") else node
+        {"value": f"{main_loc}及{part}", "src": f"{main_src}；{strategic_src}" if main_src else strategic_src}
+        if main_loc
+        else {"value": part, "src": strategic_src}
     )
 
 
