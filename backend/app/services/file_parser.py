@@ -15,7 +15,17 @@ from app.services.error_category import UnsupportedFileError
 
 logger = logging.getLogger(__name__)
 
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+def _unreadable(filename: str, exc: BaseException) -> UnsupportedFileError:
+    """
+    文件本身读不了（损坏、截断、扩展名与内容不符）：上传页把异常原文给律师看，解析库的英文报错
+    （「File is not a zip file」「Failed to open stream」）换成中文说明。只给下面两处按解析库列出的
+    格式异常用；磁盘写满（OSError）、内存不足（MemoryError）等环境故障照常抛出，不说成文件损坏误导律师。
+    """
+    return UnsupportedFileError(
+        f"文件《{filename}》无法读取：文件可能已损坏，或内容与扩展名不符（{type(exc).__name__}）"
+    )
+
 
 # PDF / Word 解析是同步的 CPU 活（上百页的合同要几秒）：放进专用线程，不卡住事件循环，
 # 一位律师上传大文件时其他律师的页面照常响应；2 核服务器给 2 个线程
@@ -101,23 +111,15 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
     content = await upload_file.read()
     identified_type = _identify_type(filename)
 
-    try:
-        if filename.lower().endswith(".pdf"):
-            result = await _parse_pdf(filename, content, identified_type)
-        elif filename.lower().endswith((".docx", ".doc")):
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                _PARSE_POOL, _parse_docx, filename, content, identified_type
-            )
-        else:
-            raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 .pdf / .docx")
-    except Exception as exc:
-        # 上传页把异常原文给律师看：解析库的英文报错（「File is not a zip file」）换成中文说明
-        if isinstance(exc, UnsupportedFileError) or _CJK_RE.search(str(exc)):
-            raise
-        raise UnsupportedFileError(
-            f"文件《{filename}》无法读取：文件可能已损坏，或内容与扩展名不符（{type(exc).__name__}）"
-        ) from exc
+    if filename.lower().endswith(".pdf"):
+        result = await _parse_pdf(filename, content, identified_type)
+    elif filename.lower().endswith((".docx", ".doc")):
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            _PARSE_POOL, _parse_docx, filename, content, identified_type
+        )
+    else:
+        raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 .pdf / .docx")
     # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None
     result["source_id"] = case_snapshot.put_material(content)
     return result
@@ -133,10 +135,16 @@ def _pdf_page_texts(content: bytes) -> list[str]:
 async def _parse_pdf(
     filename: str, content: bytes, identified_type: str
 ) -> dict[str, Any]:
+    import fitz  # PyMuPDF
+
     loop = asyncio.get_running_loop()
     # 逐页文本单独保留（pages），用于抽取值回原文定位到具体页码（出处可追溯）；
     # text 仍按原方式拼接，保持与既有抽取链路的输入字节一致。
-    per_page = await loop.run_in_executor(_PARSE_POOL, _pdf_page_texts, content)
+    try:
+        per_page = await loop.run_in_executor(_PARSE_POOL, _pdf_page_texts, content)
+    except fitz.FileDataError as exc:
+        # PyMuPDF 打不开的文件（不是 PDF、截断、空文件 EmptyFileError）；页面内部的小损坏 MuPDF 自行修复、不抛
+        raise _unreadable(filename, exc) from exc
     page_count = len(per_page)
     text = "".join(per_page)
     pages = [{"page": i + 1, "text": t} for i, t in enumerate(per_page)]
@@ -209,9 +217,17 @@ async def _identify_scanned_by_title(filename: str, content: bytes) -> DocType:
 
 def _parse_docx(filename: str, content: bytes, identified_type: str) -> dict[str, Any]:
     import io
+    import zipfile
+
     from docx import Document
 
-    doc = Document(io.BytesIO(content))
+    try:
+        doc = Document(io.BytesIO(content))
+    except (zipfile.BadZipFile, KeyError, ValueError, SyntaxError) as exc:
+        # 只包住打开文档这一步，以下都是 python-docx 读到坏文件时的报错：BadZipFile —— 不是 zip
+        # （旧版 .doc、截断、乱码）；KeyError —— zip 里缺 [Content_Types].xml 等部件；ValueError ——
+        # 别的 Office 文件改了扩展名（如 .xlsx）；SyntaxError —— lxml 的 XMLSyntaxError，内部 XML 损坏
+        raise _unreadable(filename, exc) from exc
     text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
 
     if not text.strip():
