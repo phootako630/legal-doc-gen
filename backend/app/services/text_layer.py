@@ -13,17 +13,19 @@ from typing import Any, Literal
 
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD
 
-# 图片画过的面积占页面 ≥ 此比例 → 整页图（扫描仪有时把一页切成几条图片，按面积加总）
+# 图片画过的面积占页面 ≥ 此比例 → 整页图（扫描仪有时把一页切成几条图片：按各图矩形的并集算，重叠处只算一次）
 FULL_PAGE_IMAGE_COVERAGE = 0.8
 # 隐形 + 被图片盖住的字占全部字数 ≥ 此比例 → 扫描文字层
 SCAN_LAYER_SHARE = 0.5
 # 私有区字符 / 替换符 / 控制字符占全部字数 ≥ 此比例 → 乱码文字层
 GARBLED_SHARE = 0.05
-# 文字 bbox 有这么大比例落在后画的图片里，就算被盖住
+# 文字 bbox 有这么大比例落在后画的不透明图片里，就算被盖住
 _COVERED_OVERLAP = 0.8
 
 # texttrace 的 type：3 是隐形文字（PDF 文字渲染模式 3，扫描仪 OCR 层的常见写法）
 _INVISIBLE_TEXT_TYPE = 3
+# bboxlog 里画图片的两种记录：普通图片、模板蒙版（黑白扫描有时这样画）。两种都算覆盖面积
+_IMAGE_KINDS = ("fill-image", "fill-imgmask")
 
 PageKind = Literal["no_text", "scan_layer", "garbled", "text"]
 
@@ -33,9 +35,9 @@ class PageTextLayer:
     """一页文字层的来源特征。字数都不计空白。"""
 
     chars: int  # 文字层字数（get_text 的结果，与解析链路用的文字一致）
-    image_coverage: float  # 图片画过的面积占页面比例（0–1，多张图按面积加总后截到 1）
+    image_coverage: float  # 图片画过的面积占页面比例（0–1，各图矩形取并集）
     invisible_chars: int  # 隐形文字字数
-    covered_chars: int  # 可见、但被后画的图片盖住的字数
+    covered_chars: int  # 可见、但被后画的不透明图片盖住的字数
     garbled_chars: int  # 私有区字符、替换符、控制字符的个数
 
     @property
@@ -77,6 +79,45 @@ def _area(rect: Any) -> float:
     return max(0.0, rect.width) * max(0.0, rect.height)
 
 
+def _union_area(rects: list[Any]) -> float:
+    """矩形并集的面积：按横条扫描，每条里把横向区间合并后再量长度（重叠处只算一次）。"""
+    ys = sorted({y for r in rects for y in (r.y0, r.y1)})
+    area = 0.0
+    for top, bottom in zip(ys, ys[1:]):
+        spans = sorted((r.x0, r.x1) for r in rects if r.y0 <= top and r.y1 >= bottom)
+        width = 0.0
+        left = right = None
+        for x0, x1 in spans:
+            if right is None or x0 > right:
+                if right is not None:
+                    width += right - left
+                left, right = x0, x1
+            else:
+                right = max(right, x1)
+        if right is not None:
+            width += right - left
+        area += width * (bottom - top)
+    return area
+
+
+def _opaque_flags(
+    page: Any, image_boxes: list[tuple[float, float, float, float]]
+) -> list[bool]:
+    """
+    bboxlog 里每次画图是不是不透明（没有透明蒙版）。半透明的整页水印叠在电子版文字上，字照常可见，
+    不能算盖住。get_image_info 也按绘制顺序列图、带 has-mask；两边条数对不上时按图框对应。
+    """
+    infos = page.get_image_info()
+    if len(infos) == len(image_boxes):
+        return [not info.get("has-mask") for info in infos]
+    masked = {
+        tuple(round(v, 1) for v in info["bbox"])
+        for info in infos
+        if info.get("has-mask")
+    }
+    return [tuple(round(v, 1) for v in box) not in masked for box in image_boxes]
+
+
 def page_text_layer(page: Any) -> PageTextLayer:
     """读一页 PyMuPDF Page 的文字层来源特征（同步：调用方放自己的专用线程池里跑）。"""
     import fitz  # PyMuPDF
@@ -84,12 +125,20 @@ def page_text_layer(page: Any) -> PageTextLayer:
     page_rect = page.rect
     page_area = _area(page_rect) or 1.0
     # bboxlog 按绘制顺序列出每次绘制；texttrace 每段文字的 seqno 就是它在 bboxlog 里的下标
-    images = [
-        (seq, fitz.Rect(bbox) & page_rect)
+    drawn = [
+        (seq, kind, bbox)
         for seq, (kind, bbox) in enumerate(page.get_bboxlog())
-        if kind == "fill-image"
+        if kind in _IMAGE_KINDS
     ]
-    coverage = min(1.0, sum(_area(r) for _, r in images) / page_area)
+    opaque = _opaque_flags(page, [bbox for _, _, bbox in drawn])
+    rects = [fitz.Rect(bbox) & page_rect for _, _, bbox in drawn]
+    coverage = min(1.0, _union_area([r for r in rects if not r.is_empty]) / page_area)
+    # 能盖住文字的只有不透明的普通图片：模板蒙版只涂黑像素、透明图片透出底下的字
+    covering = [
+        (seq, r)
+        for (seq, kind, _), r, solid in zip(drawn, rects, opaque)
+        if kind == "fill-image" and solid
+    ]
 
     invisible = covered = 0
     for span in page.get_texttrace():
@@ -101,7 +150,7 @@ def page_text_layer(page: Any) -> PageTextLayer:
         box_area = _area(box)
         if box_area and any(
             seq > span["seqno"] and _area(box & r) >= _COVERED_OVERLAP * box_area
-            for seq, r in images
+            for seq, r in covering
         ):
             covered += n
 

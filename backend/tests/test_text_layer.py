@@ -81,6 +81,46 @@ def test_visible_text_on_background_image_is_original_text():
     assert classify_page(layer) == "text"
 
 
+def test_translucent_watermark_over_original_text_is_not_scan_layer():
+    # 电子版正文上叠一张整页半透明水印（版权水印、电子签平台水印）：字照常可见，不算被盖住（PR #200 评审 B1）
+    def build(page):
+        _text(page)
+        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), True)
+        pix.clear_with(200)
+        pix.set_alpha(bytes([40]) * (60 * 80))
+        page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
+
+    layer = _layer(build)
+    assert layer.full_page_image
+    assert layer.covered_chars == 0
+    assert classify_page(layer) == "text"
+
+
+def test_overlapping_images_are_not_double_counted():
+    # 同一块区域画了十几次（只占页面顶部一成）：覆盖率按并集算，不能加到 100%（PR #200 评审 B2）
+    def build(page):
+        for _ in range(12):
+            _scan_image(page, fitz.Rect(0, 0, page.rect.width, page.rect.height / 10))
+        _text(page, render_mode=3)
+
+    layer = _layer(build)
+    assert layer.image_coverage == pytest.approx(0.1, abs=0.01)
+    assert classify_page(layer) == "text"
+
+
+def test_full_page_stencil_mask_counts_as_full_page_image():
+    # 黑白扫描有时画成模板蒙版（ImageMask），也算整页图
+    doc = fitz.open()
+    page = doc.new_page()
+    _text(page, render_mode=3)
+    xref = page.get_contents()[0]
+    stencil = b"q 595 0 0 842 0 0 cm BI /IM true /W 8 /H 1 /BPC 1 ID \xaa EI Q\n"
+    doc.update_stream(xref, stencil + doc.xref_stream(xref))
+    layer = page_text_layer(fitz.open(stream=doc.tobytes(), filetype="pdf")[0])
+    assert layer.full_page_image
+    assert classify_page(layer) == "scan_layer"
+
+
 def test_invisible_text_without_full_page_image_is_not_scan_layer():
     # 只有一张小图（如公章）：隐形文字不是扫描仪叠的，不改判
     def build(page):
