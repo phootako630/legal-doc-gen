@@ -86,6 +86,7 @@ def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
     """
     「第二条及战略合同第10条」：前半是主合同转引句所在条款。锁定写有转引句的那份主合同（只认一份；
     不止一份时不改、提示核对，#178 评审），它的转引句条款号原文就写作阿拉伯数字「2」时改为「第2条」。
+    条款号是按扫描页列表顺序推算的（原文没有编号）、或原文写的是「第二条」时不改。
     """
     m = _STRATEGIC_COMBO_RE.match(raw)
     n = _cn_int(m.group(1)) if m else None

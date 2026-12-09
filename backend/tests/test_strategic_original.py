@@ -29,6 +29,9 @@ def test_supplement_detected_by_title():
     assert is_strategic_supplement(SUPPLEMENT)
     assert not is_strategic_supplement(ORIGINAL)
     assert is_strategic_supplement({**ORIGINAL, "filename": "a.pdf", "text": "战略合作协议补充协议\n…"})
+    assert is_strategic_supplement({**ORIGINAL, "filename": "虚构战略合作合同补充合同.pdf"})
+    # 只有类型为战略合同的才算：本案合同的补充协议另按补充协议规则
+    assert not is_strategic_supplement({**SUPPLEMENT, "identified_type": "补充协议"})
 
 
 def test_original_read_before_supplement():

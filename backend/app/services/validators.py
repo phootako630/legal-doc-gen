@@ -308,7 +308,10 @@ def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationC
 
 
 def check_strategic_original(from_supplement: bool) -> ValidationCheck:
-    """争议条款取自战略合作协议的补充协议（#141）：琥珀色提醒上传战略合作合同原文，不算冲突。"""
+    """
+    争议条款取自战略合作协议的补充协议（原文没上传或原文里没读到）：琥珀色提醒上传战略合作合同原文，不算冲突
+    （确认单（六）第 5 题：律师要求引用原文条款，补充协议只是到期后对条款的再确认）。
+    """
     key = "strategic_original"
     related = ["dispute_clause_location", "dispute_clause_text"]
     if not from_supplement:

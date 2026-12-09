@@ -153,6 +153,15 @@ def test_strategic_combo_left_alone_when_main_contract_uses_chinese_numbering():
     assert _combo("第二条及战略合同第10条", "2 本合同的供货范围按附件执行。")["value"] == "第二条及战略合同第10条"
 
 
+def test_strategic_combo_left_alone_when_main_number_was_guessed():
+    # 主合同转引条款号是按扫描页列表顺序推算的（OCR 丢了编号）：不据此改写，保留原值
+    main = (
+        '<ol><li data-bbox="137 100 300 110">以下文件为本合同的组成部分。</li></ol>\n'
+        '<ol><li data-bbox="137 120 770 130">争议的解决按“战略合同”内相关条款执行。</li></ol>'
+    )
+    assert _combo("第二条及战略合同第10条", main)["value"] == "第二条及战略合同第10条"
+
+
 def test_quantity_line_is_not_arabic_article_heading():
     # 「2 台电梯」是数量，不算阿拉伯数字条款标题
     main = "第二条 争议的解决按“战略合同”内相关条款执行。\n2 台电梯于验收后移交。"
