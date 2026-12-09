@@ -587,9 +587,9 @@ def test_warranty_sentence_pending_visible_in_complaint(monkeypatch):
     fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
     fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
     text = render_complaint(fields, template=_FACT_LINE)
-    # 「⚠️ 待核实：」是审核期标记（与「已经届满」句相同），导出 Word 时去掉
+    # 「⚠️ 待核实：」是审核期标记（放在句首逗号之后，与「已经届满」句相同），导出 Word 时去掉
     assert text == (
-        "案涉电梯已全部移交被告⚠️ 待核实：，根据合同第13.1条约定，案涉电梯质保期【待补充】，"
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期【待补充】，"
         "被告应按合同约定支付至【待补充】合同款"
     )
 
@@ -718,6 +718,77 @@ def test_warranty_sentence_retention_unread_visible_in_complaint(monkeypatch):
     fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
     text = render_complaint(fields, template=_FACT_LINE)
     assert text == (
-        "案涉电梯已全部移交被告⚠️ 待核实：，根据合同第13.1条约定，案涉电梯质保期【待补充】，"
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期【待补充】，"
         "被告应按合同约定支付至100%合同款"
     )
+
+
+# ── PR #199 评审修正 ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("extra", "ratio"),
+    [
+        ({"retention_ratio": "5%"}, "90%"),  # 一次性返还 5%，支付至 90%：低于 95%
+        ({"retention_ratio": "5%"}, "60%"),  # 只诉到进度款节点
+        ({"retention_ratio": "5%", "retention_clause_text": _STAGED}, "90%"),  # 分期返还
+    ],
+)
+@pytest.mark.parametrize("retention", [{"value": "164,630.70元", "src": "《审批表》"}, _RETENTION_UNREAD])
+def test_warranty_sentence_ratio_below_retention_base_writes_nothing(monkeypatch, extra, ratio, retention):
+    # 评审 1：支付至比例低于「100% − 质保金比例合计」，本次诉请不含质保金，与恰好相等一样整句不写
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["retention_unpaid_amount"] = retention
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "" and "本次诉请不含质保金" in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "ratio", "expected"),
+    [
+        ({"retention_ratio": "5%"}, "95%", ""),  # 恰好扣掉全部质保金：不写（不变）
+        ({"retention_ratio": "5%"}, "98%", _PENDING),  # 介于两者之间：对不上，仍交律师
+        ({"retention_ratio": "5%", "retention_clause_text": _STAGED}, "96%", _PENDING),
+    ],
+)
+def test_warranty_sentence_ratio_boundaries_unchanged(monkeypatch, extra, ratio, expected):
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(**extra)
+    fields["payable_ratio"] = {"value": ratio, "src": "律师确认"}
+    assert apply_derived_fields(fields)["warranty_expiry_sentence"]["value"] == expected
+
+
+def test_warranty_sentence_ratio_undecided_keeps_start_point_note(monkeypatch):
+    # 评审 2：比例未定、质保期又不自验收合格起算：出处写明起算点的问题
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["warranty_period"] = {"value": "24个月", "src": "《合同》第7.8条（自交付使用之日起计算）"}
+    fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "，根据合同第7.8条约定，案涉电梯质保期【待补充】"
+    assert "支付至比例未定" in node["src"] and "质保期不是自验收合格之日起算" in node["src"]
+
+
+def test_warranty_sentence_expired_marker_after_leading_comma(monkeypatch):
+    # 评审 4：待核实标记放在句首逗号之后，不夹在移交句与逗号之间
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    assert text == (
+        "案涉电梯已全部移交被告，⚠️ 待核实：根据合同第13.1条约定，案涉电梯质保期已经届满，"
+        "被告应按合同约定支付至100%合同款"
+    )
+
+
+def test_warranty_sentence_all_pending_marked_per_segment(monkeypatch):
+    # 评审 4：条款号与届满处都【待补充】时，每段前都带待核实标记，预览高亮（遇「【」截止）覆盖整句；
+    # 去掉标记后正文与值一致（导出 Word 时前端去掉标记）
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields(retention_ratio="5%")
+    fields["warranty_period"] = {"value": "24个月", "src": "《合同》（自交付使用之日起计算）"}
+    fields["handover_text"] = {"value": "已全部移交被告", "src": "《合同》"}
+    text = render_complaint(fields, template=_FACT_LINE)
+    sentence = "，⚠️ 待核实：根据合同【待补充】⚠️ 待核实：约定，案涉电梯质保期【待补充】"
+    assert text == f"案涉电梯已全部移交被告{sentence}，被告应按合同约定支付至100%合同款"
+    assert sentence.replace("⚠️ 待核实：", "") == "，根据合同【待补充】约定，案涉电梯质保期【待补充】"

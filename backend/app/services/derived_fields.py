@@ -1876,14 +1876,20 @@ def _stage_months(label: str) -> int | None:
 def _target_stage(fields: dict) -> tuple[str | None, str | None]:
     """
     本次诉请对应的质保期状态：一次性返还或诉全部质保金 →「届满」；分期返还只诉前几期 → 该期期限
-    （如「满一年」）；支付至比例扣掉了全部质保金（不诉质保金）→ 空串。返回 (状态, 说明)，对不上时状态为 None。
+    （如「满一年」）；支付至比例不高于「100% − 质保金比例合计」（扣掉了全部质保金，不诉质保金）→ 空串。
+    返回 (状态, 说明)，对不上时状态为 None。
     """
     stages = retention_stages(fields)
     payable = parse_percent(_str_value(fields, "payable_ratio"))
     if payable is None:
         return None, "支付至比例未定，不知本次诉请含哪部分质保金"
-    if stages and abs(payable - (100 - sum(stages))) < 1e-6:
-        return "", f"本次诉请不含质保金（支付至 {payable:g}%）"
+    if stages:
+        base = 100 - sum(stages)
+        if abs(payable - base) < 1e-6:
+            return "", f"本次诉请不含质保金（支付至 {payable:g}%）"
+        if payable < base:
+            # 只诉到质保金之前的节点（如进度款）：同样不含质保金（#199 评审）
+            return "", f"本次诉请不含质保金（支付至 {payable:g}%，低于扣除全部质保金后的 {base:g}%）"
     if abs(payable - 100) < 1e-6:
         return "届满", None
     if len(stages) <= 1:
@@ -1970,7 +1976,8 @@ def warranty_expiry_field(fields: dict) -> dict:
                 "src": f"{lead}{why}；按最晚验收合格日推算，质保金最早到 {_cn_date(earliest)} 才到期，"
                 f"不写质保期句，请律师核对诉请（{basis}），待核实",
             }
-        return pending(why)
+        # 起算点等推不出到期日的原因一并写明（#199 评审）
+        return pending(f"{why}；{note}" if expiry is None and note else why)
     if expiry is None or not accepted:
         return pending(
             f"{note or '验收日期或质保期未识别'}，无法判断质保期是否{'届满' if state == '届满' else '已' + state}"
