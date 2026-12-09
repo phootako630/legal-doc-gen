@@ -1782,6 +1782,27 @@ def _retention_in_debt(fields: dict) -> bool:
     return amount is not None and amount > 0.005
 
 
+def _retention_unread(fields: dict) -> bool:
+    """审批表「未付款项构成」里的质保金读不到（缺失或读不出金额；明确写 0 的不算）。"""
+    return parse_amount(_str_value(fields, "retention_unpaid_amount")) is None
+
+
+def _contract_without_retention(fields: dict) -> str | None:
+    """
+    合同明确没有从合同款里扣留质保金时返回说明，否则 None：质保金比例抽为「无」/ 0（prompt 约定合同明确
+    没有质保金填「无」，找不到填 null——null 不算），或条款只是乙方另开银行质保保函（retention_is_guarantee）。
+    """
+    if parse_percent(_str_value(fields, "retention_ratio")) == 0:
+        return "合同无质保金"
+    if retention_is_guarantee(fields):
+        return "合同约定的质保金为乙方开具的银行质保保函，未扣留合同款，待核实"
+    return None
+
+
+# 审批表未付质保金读不到时质保期句按「定不下来」处理的原因（用户决定 2026-12-09）
+_RETENTION_UNREAD_WHY = "审批表未付质保金没读到，无法判断欠款是否含质保金"
+
+
 def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     """
     质保期到期日 = 最晚验收合格日 + 质保期（确认单（五）第 7 题），诉请金额（#138）与到期句共用。
@@ -1904,14 +1925,20 @@ def warranty_expiry_field(fields: dict) -> dict:
     写之前核对该期确已届满（最晚验收合格日 + 该期期限 / 质保期，不晚于今天）：未届满不写、提醒律师核对诉请。
     第 X 条为质保期条款（取自 warranty_period 的出处），标待核实。
 
-    整句不写（值为空串）：欠款不含质保金；支付至比例扣掉了全部质保金（不诉质保金）；核对后未届满
-    （比例未定或对不上时，质保金最早一期都还没到也算）。
-    应写但定不下来（比例未定、对不上任何一期、各期期限读不全、验收日期 / 质保期 / 起算点读不出，#170 评审）：
+    整句不写（值为空串）：欠款不含质保金（审批表未付质保金为 0；读不到但合同明确没有质保金）；支付至比例
+    扣掉了全部质保金（不诉质保金）；核对后未届满（比例未定或对不上时，质保金最早一期都还没到也算）。
+    应写但定不下来（审批表未付质保金读不到、比例未定、对不上任何一期、各期期限读不全、验收日期 / 质保期 /
+    起算点读不出，#170 评审）：
     正文照写这句，届满情形写【待补充】——「，根据合同第X条约定，案涉电梯质保期【待补充】」，不断言已届满，
     标待核实，出处写明定不下来的原因（宁缺勿造；用户决定 2026-12-09：律师在正文里看得见、去补）。
     """
-    if not _retention_in_debt(fields):
+    unread = _retention_unread(fields)
+    if not unread and not _retention_in_debt(fields):
         return {"value": "", "src": "欠款不含质保金，不写质保期句"}
+    if unread and (no_retention := _contract_without_retention(fields)):
+        return {"value": "", "src": f"审批表未付质保金没读到；{no_retention}，欠款不含质保金，不写质保期句"}
+    # 未付质保金读不到：下面各分支的出处都先写明这条原因，且不断言「已经届满」（用户决定 2026-12-09）
+    lead = f"{_RETENTION_UNREAD_WHY}；" if unread else ""
     location = _warranty_clause_location(fields)
     loc_text = location or _MISSING
     # 出处：质保期条款、质保金（分期）条款、验收日期，各自的文件与位置（#170 复审）
@@ -1927,12 +1954,12 @@ def warranty_expiry_field(fields: dict) -> dict:
     def pending(reason: str) -> dict:
         return {
             "value": f"，根据合同{loc_text}约定，案涉电梯质保期{_MISSING}",
-            "src": f"{reason}，质保期是否届满（或已满几年）请律师核实后补写（{basis}），待核实",
+            "src": f"{lead}{reason}，质保期是否届满（或已满几年）请律师核实后补写（{basis}），待核实",
         }
 
     state, why = _target_stage(fields)
     if state == "":
-        return {"value": "", "src": f"{why}，不写质保期句"}
+        return {"value": "", "src": f"{lead}{why}，不写质保期句"}
     expiry, note = _warranty_expiry(fields)
     accepted = parse_date(_str_value(fields, "acceptance_latest_date"))
     if state is None:
@@ -1940,7 +1967,7 @@ def warranty_expiry_field(fields: dict) -> dict:
         if earliest and earliest > _today():
             return {
                 "value": "",
-                "src": f"{why}；按最晚验收合格日推算，质保金最早到 {_cn_date(earliest)} 才到期，"
+                "src": f"{lead}{why}；按最晚验收合格日推算，质保金最早到 {_cn_date(earliest)} 才到期，"
                 f"不写质保期句，请律师核对诉请（{basis}），待核实",
             }
         return pending(why)
@@ -1965,10 +1992,12 @@ def warranty_expiry_field(fields: dict) -> dict:
     if due > _today():
         return {
             "value": "",
-            "src": f"按最晚验收合格日推算，质保期到 {_cn_date(due)} 才{'届满' if state == '届满' else state}，"
-            f"不写质保期句，请律师核对诉请（{basis}）",
+            "src": f"{lead}按最晚验收合格日推算，质保期到 {_cn_date(due)} 才{'届满' if state == '届满' else state}，"
+            f"不写质保期句，请律师核对诉请（{basis}）" + ("，待核实" if unread else ""),
         }
     word = "届满" if state == "届满" else state
+    if unread:
+        return pending(f"若欠款含质保金，按最晚验收合格日推算质保期已于 {_cn_date(due)} {word}{note}")
     return {
         "value": f"，根据合同{loc_text}约定，案涉电梯质保期已经{word}",
         "src": f"按律师规则：本次诉请对应质保期{word}，按最晚验收合格日推算已于 {_cn_date(due)} {word}{note}"
