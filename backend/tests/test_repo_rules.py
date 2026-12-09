@@ -208,7 +208,11 @@ def test_environment_is_read_only_in_config():
 
 
 def test_frontend_never_references_backend_secrets():
-    pattern = re.compile(r"(DEEPSEEK|DASHSCOPE|ADMIN)_[A-Z_]*(KEY|TOKEN)|sk-[A-Za-z0-9]{16,}")
+    """config.py 里读的密钥类环境变量（*_KEY / *_TOKEN 等），名字和取值都不能出现在前端代码里。"""
+    config = (APP / "config.py").read_text(encoding="utf-8")
+    names = re.findall(r'getenv\(\s*"(\w*(?:KEY|TOKEN|SECRET|PASSWORD)\w*)"', config)
+    assert names, "没从 config.py 读到任何密钥类环境变量，检查正则"
+    pattern = re.compile("|".join(map(re.escape, names)) + r"|sk-[A-Za-z0-9]{16,}")
     offenders = [
         p.relative_to(REPO).as_posix()
         for p in sorted(FRONTEND_SRC.rglob("*.ts*"))
