@@ -244,7 +244,7 @@ legal-doc-gen/
 ├── AGENTS.md                        # Instructions for AI coding assistants
 ├── CLAUDE.md                        # Imports AGENTS.md for Claude Code
 ├── CODING_STANDARDS.md              # Coding standards (read before writing or reviewing code)
-├── docs/agents/                     # Lawyer-confirmed complaint rules, issue tracker and triage notes
+├── docs/agents/                     # Lawyer-confirmed complaint rules, plus issue-tracker, triage and domain-docs notes
 ├── README.md / README.zh-CN.md      # This file (English / Chinese)
 ├── prompts/                         # LLM prompts and the complaint template
 │   ├── prompt-a-extract.md          # Field extraction (structured)
