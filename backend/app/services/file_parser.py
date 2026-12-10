@@ -244,7 +244,8 @@ async def _parse_pdf(
         identified_type = _identify_type(filename, title_text)
 
     # 文字版材料里零星的扫描文字层 / 乱码文字层页已在 per_page 里清空：和没有文字层的扫描页一样不识别，
-    # 上面的值宁缺勿造，不再以「正常」写进起诉状（#202，真实案卷里尚未见到这种文件）
+    # 上面的值宁缺勿造，不再以「正常」写进起诉状（#202，真实案卷里尚未见到这种文件）。
+    # unread_pages 交给上传接口提醒律师这几页要对照原件核对（PR #204 评审），不进 ParsedFile
     return {
         "filename": filename,
         "identified_type": identified_type,
@@ -253,6 +254,9 @@ async def _parse_pdf(
         "page_count": page_count,
         "pages": pages,
         "file_id": None,
+        "unread_pages": [
+            i + 1 for i, (_, kind) in enumerate(traced) if kind in ("scan_layer", "garbled")
+        ],
     }
 
 

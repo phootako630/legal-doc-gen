@@ -82,6 +82,34 @@ def test_scan_layer_page_inside_text_pdf_is_dropped():
     assert out["pages"][2]["text"] == ""
     assert "300000" not in out["text"]
     assert "scan_layer_pages" not in out
+    assert out["unread_pages"] == [3]  # 上传时提醒律师这一页要对照原件核对
+
+
+def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
+    import io
+
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.main import app
+    from app.routers import files as files_router
+
+    monkeypatch.setattr(config, "AUTH_ENABLED", False)
+
+    async def fake_parse(upload):
+        return {"filename": upload.filename, "identified_type": "合同", "text": "虚构",
+                "is_scanned": False, "page_count": 3, "unread_pages": [2, 3]}
+
+    monkeypatch.setattr(files_router, "parse_file", fake_parse)
+    res = TestClient(app).post(
+        "/api/upload", files=[("files", ("虚构合同.pdf", io.BytesIO(b"a"), "application/pdf"))]
+    )
+    body = res.json()
+    assert len(body["files"]) == 1 and "unread_pages" not in body["files"][0]
+    assert body["warnings"] == [
+        "《虚构合同.pdf》第 2、3 页的文字是扫描时机器识别的或是乱码，系统没有采用，"
+        "这几页上的内容不会抽取，请对照原件核对"
+    ]
 
 
 def test_garbled_page_is_ocred_without_fallback(monkeypatch):
@@ -211,3 +239,133 @@ def test_reading_rest_of_contract_replaces_fallback_pages(monkeypatch):
     assert did and spent == 2
     assert [p.get("scan_layer", False) for p in f["pages"]] == [False, False, False]
     assert nodes_mod._fully_read(f)
+
+
+def _failing_ocr(monkeypatch) -> AsyncMock:
+    ocr = AsyncMock(side_effect=RuntimeError("OCR 服务不可用"))
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    return ocr
+
+
+def test_approval_form_falls_back_when_ocr_fails(monkeypatch):
+    # 页数没超上限、但识别全部失败：审批表是主数据源，照样退回去用扫描文字层（PR #204 评审）
+    _failing_ocr(monkeypatch)
+    approval = {**_contract(3), "filename": "审批表.pdf", "identified_type": "审批表"}
+    out = asyncio.run(
+        nodes_mod.approval_ocr_node({"files": [approval], "extracted_fields": {}})
+    )
+
+    pages = out["files"][0]["pages"]
+    assert [p["page"] for p in pages] == [1, 2, 3]
+    assert all(p["scan_layer"] for p in pages)
+
+
+def test_approval_form_falls_back_when_original_bytes_are_gone(monkeypatch):
+    ocr = _failing_ocr(monkeypatch)
+    approval = {**_contract(2), "filename": "审批表.pdf", "identified_type": "审批表", "file_id": "已淘汰"}
+    out = asyncio.run(
+        nodes_mod.approval_ocr_node({"files": [approval], "extracted_fields": {}})
+    )
+
+    ocr.assert_not_awaited()
+    assert [bool(p.get("scan_layer")) for p in out["files"][0]["pages"]] == [True, True]
+
+
+def test_contract_falls_back_when_ocr_fails(monkeypatch):
+    _failing_ocr(monkeypatch)
+    clauses = AsyncMock(return_value={})
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", clauses)
+    out = asyncio.run(
+        nodes_mod.ocr_augment_node({"files": [_contract(4)], "extracted_fields": {}})
+    )
+
+    assert len(clauses.await_args.args[0]["pages"]) == 4  # 条款抽取看得到兜底页
+    f = out["files"][0]
+    assert [p["page"] for p in f["pages"]] == [1, 2, 3, 4]
+    assert all(p["scan_layer"] for p in f["pages"])
+    assert not nodes_mod._fully_read(f)
+
+
+def test_second_contract_falls_back_when_total_budget_is_used_up(monkeypatch):
+    # 全案页数在第一份合同上用完（cap <= 0）：第二份不识别，但照样用扫描文字层抽条款（PR #204 评审）
+    ocr = AsyncMock(
+        side_effect=lambda _pdf, n: f"第{n}页重新识别的正文，与付款、争议条款无关，长度足够判定为已读"
+    )
+    clauses = AsyncMock(return_value={})
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", clauses)
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 3)
+    second = {**_contract(2), "filename": "补充合同.pdf"}
+    out = asyncio.run(
+        nodes_mod.ocr_augment_node({"files": [_contract(3), second], "extracted_fields": {}})
+    )
+
+    assert ocr.await_count == 3
+    assert clauses.await_count == 2
+    f = out["files"][1]
+    assert [p["page"] for p in f["pages"]] == [1, 2]
+    assert all(p["scan_layer"] for p in f["pages"])
+
+
+def test_fallback_pages_are_not_duplicated(monkeypatch):
+    # 兜底页已在 pages 里（上一轮放进去的）：再兜底不能重复给同一页（PR #204 评审）
+    _failing_ocr(monkeypatch)
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    f = _contract(3)
+    f["pages"] = [
+        {"page": n, "text": "扫描仪识别的文字", "scan_layer": True} for n in (1, 2)
+    ]
+    assert [p["page"] for p in nodes_mod._scan_layer_rest(f)] == [3]
+    out = asyncio.run(nodes_mod.ocr_augment_node({"files": [f], "extracted_fields": {}}))
+
+    assert [p["page"] for p in out["files"][0]["pages"]] == [1, 2, 3]
+
+
+def test_early_stop_keeps_fallback_out_of_clause_extraction(monkeypatch):
+    # 目标条款已在重新识别的页里找到：兜底页不给条款抽取看（免得取到扫描仪认错的那份），只并进 pages
+    monkeypatch.setattr(
+        nodes_mod,
+        "ocr_page",
+        AsyncMock(side_effect=lambda _pdf, n: f"第{n}页重新识别的条款正文，长度足够判定为已读"),
+    )
+    monkeypatch.setattr(
+        nodes_mod,
+        "locate_clause_bodies",
+        lambda pages: (
+            {"payment", "dispute", "breach", "warranty", "signature"}
+            if any("条款正文" in (p.get("text") or "") for p in pages)
+            else set()
+        ),
+    )
+    seen: list[dict] = []
+
+    async def clauses(f):
+        seen.extend(f["pages"])  # 调用当时的页：抽取后 pages 还会并进兜底页
+        return {}
+
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", clauses)
+    out = asyncio.run(
+        nodes_mod.ocr_augment_node({"files": [_contract(12)], "extracted_fields": {}})
+    )
+
+    assert seen and not any(p.get("scan_layer") for p in seen)
+    pages = out["files"][0]["pages"]
+    assert [p["page"] for p in pages] == list(range(1, 13))
+    assert any(p.get("scan_layer") for p in pages)
+
+
+def test_rest_of_contract_falls_back_when_truncated(monkeypatch):
+    # 台数核对补读合同剩余页时页数不够：没读到的页从扫描文字层补上，标 scan_layer（PR #204 评审）
+    monkeypatch.setattr(
+        nodes_mod,
+        "ocr_page",
+        AsyncMock(side_effect=lambda _pdf, n: f"第{n}页重新识别的正文，长度足够判定为已读"),
+    )
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_OCR_PAGES", 1)
+    f = _contract(3)
+    did, spent = asyncio.run(nodes_mod._ocr_rest_of_contracts([f], total_left=80))
+
+    assert did and spent == 1
+    assert [p["page"] for p in f["pages"]] == [1, 2, 3]
+    assert [bool(p.get("scan_layer")) for p in f["pages"]] == [False, True, True]
+    assert not nodes_mod._fully_read(f)
