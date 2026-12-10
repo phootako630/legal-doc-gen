@@ -317,8 +317,8 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     只作参考（确认单（五）第 1 题：有的地区诉讼由二级、三级分公司提起，合同却是一级分公司签的）。
     合同乙方读不到或不像原告（`_plausible_plaintiff`）时，才按审批表推出（`derive_plaintiff_name`），
     一律标待核实。
-    买卖合同：总公司（`PLAINTIFF_HQ_NAME`）；与合同盖章页乙方不一致时以合同乙方为准并标待核实
-    （补充确认单第 1 题）。
+    买卖合同：总公司（`PLAINTIFF_HQ_NAME`）；合同盖章页乙方像原告（总公司的分公司、或原告信息表里
+    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司。
     """
     kind = contract_kind(fields)
     branch_raw = _str_value(fields, "plaintiff_branch_raw")
@@ -360,11 +360,15 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     if kind == "安装" and uncertain:
         src += "；路径中有多个分公司 / 信息表中未找到"
     if party_b_rejected:
+        # 安装合同走到这里已标待核实；买卖合同乙方被忽略时原告照写总公司，
+        # 是否标待核实待确认（待确认单（十一）第 9 题），暂不标
         src += f"；合同乙方识别为「{party_b_rejected}」，不像原告，已忽略"
     if party_b and party_b != name:
+        # 安装合同乙方像原告时已在上面返回，走到这里的只有买卖合同（补充确认单第 1 题）：
+        # 总公司来自固定规则、没读审批表，出处不提审批表，免得律师去审批表里找依据
         return _with_cite({
             "value": party_b,
-            "src": f"按律师规则：以合同盖章页乙方名称为准；与审批表推出的「{name}」不一致，待核实"
+            "src": f"按律师规则：以合同盖章页乙方名称为准；与买卖合同默认原告（总公司）「{name}」不一致，待核实"
             + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")

@@ -231,10 +231,36 @@ def test_lookup_matches_half_width_brackets_and_reads_new_version(tmp_path):
         hist,
         now=datetime(2026, 10, 9, 10, 0, tzinfo=CN),
     )
-    stamp = os.path.getmtime(path) + 5  # 同一时刻内连写两版时 mtime 可能不变，显式推后
-    os.utime(path, (stamp, stamp))
     info = lookup_plaintiff("示例电梯（中国）有限公司某某分公司", path=path)
     assert (info.person_in_charge, info.version) == ("丙某", "2026-10-09")
+
+
+def test_lookup_reads_new_version_written_within_same_mtime(tmp_path):
+    # 两次写入落在同一 mtime 刻度内（如上传后马上回退，或 mtime 精度粗的挂载卷）时，
+    # 只按修改时间缓存会一直读到旧表（#203 评审第 4 项）
+    path, hist = str(tmp_path / "t.json"), str(tmp_path / "hist")
+    name = "示例电梯（中国）有限公司某某分公司"
+
+    def save(rep: str, day: int) -> None:
+        entry = {"name": name, "credit_code": GOOD_B, "address": "南京某地址", "representative": rep}
+        bt.save_table([entry], "a.xls", path, hist, now=datetime(2026, 10, day, 10, 0, tzinfo=CN))
+
+    save("乙某", 1)
+    stamp = os.stat(path).st_mtime_ns
+    assert lookup_plaintiff(name, path=path).person_in_charge == "乙某"
+
+    # 经保存接口写入新版（原子替换），修改时间钉回与旧版相同
+    save("丙某", 2)
+    os.utime(path, ns=(stamp, stamp))
+    assert lookup_plaintiff(name, path=path).person_in_charge == "丙某"
+
+    # 原地改写、内容长度不同（同一文件、同一 mtime）
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("丙某", "丁某某"))
+    os.utime(path, ns=(stamp, stamp))
+    assert lookup_plaintiff(name, path=path).person_in_charge == "丁某某"
 
 
 def test_load_legacy_format(tmp_path):

@@ -56,10 +56,14 @@ def test_sales_plaintiff_still_head_office():
 
 def test_sales_plaintiff_follows_contract_party_b_for_review():
     # 补充确认单第 1 题：买卖合同盖章页乙方不是总公司时以乙方为准，标待核实
-    fields = _f(contract_type="买卖合同", contract_party_b=HQ + "江苏分公司")
+    fields = _f(contract_type="买卖合同")
+    fields["contract_party_b"] = {"value": HQ + "江苏分公司", "src": "《买卖合同.pdf》第5页", "page": 5}
     node = apply_derived_fields(fields)["plaintiff_name_final"]
     assert node["value"] == HQ + "江苏分公司"
     assert "以合同盖章页乙方名称为准" in node["src"] and "待核实" in node["src"]
+    # 买卖合同的总公司来自固定规则，没读审批表：出处不能让律师去审批表里找依据（#203 评审第 3 项）
+    assert "审批表" not in node["src"]
+    assert f"与买卖合同默认原告（总公司）「{HQ}」不一致" in node["src"]
 
 
 def test_install_plaintiff_from_approval_path_is_marked_for_review():

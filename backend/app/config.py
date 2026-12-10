@@ -97,8 +97,8 @@ AGENT_MAX_TOTAL_OCR_PAGES = 110
 COMPANY_LOOKUP_API_KEY = os.getenv("COMPANY_LOOKUP_API_KEY")
 
 # ── 原告（律师确认的固定规则）────────────────────────────────────────────────
-# 总公司全称。买卖合同原告为总公司；安装合同以合同盖章页乙方为准，乙方读不到时才按审批表
-# 「合同分公司」在分公司名前拼总公司全称（规则见 derived_fields.plaintiff_name_field）
+# 总公司全称：买卖合同的默认原告，也用于在分公司名前拼全称。原告怎么取（买卖 / 安装合同、
+# 何时以合同盖章页乙方为准）规则见 derived_fields.plaintiff_name_field
 PLAINTIFF_HQ_NAME = "日立电梯（中国）有限公司"
 # 第三轮确认单第 13 题：只有总公司在法定代表人姓名后写职务（「张三，董事长」）
 PLAINTIFF_HQ_REP_TITLE = "董事长"
