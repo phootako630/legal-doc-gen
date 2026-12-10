@@ -52,6 +52,17 @@ def _scanned_pdf(path: str, pages: list[str | tuple[str, list[list[str]]]]) -> N
     out.save(path, garbage=4, deflate=True)
 
 
+def _scan_layer_pdf(path: str, pages: list[str], layer: list[str]) -> None:
+    """模拟扫描仪 OCR 过的 PDF（#202）：页面是扫描图（同 _scanned_pdf），上面叠一层扫描仪识别出的隐形文字（layer，
+    逐页对应，可以故意写错几处模拟扫描仪认错）。按字数看像文字版，现行解析以前会把这层文字当原文用。"""
+    _scanned_pdf(path, pages)
+    with fitz.open(path) as doc:
+        for page, text in zip(doc, layer):
+            page.insert_textbox(fitz.Rect(60, 60, 535, 790), text.strip(), fontname=_FONT, fontsize=12, render_mode=3)
+        doc.save(path + ".tmp", garbage=4, deflate=True)
+    os.replace(path + ".tmp", path)
+
+
 def _seal(page: fitz.Page, center: fitz.Point, opacity: float) -> None:
     """红色圆形公章（环 + 半透明填充 + 「合同专用章」），盖在页面上。"""
     page.draw_circle(center, 42, color=(0.85, 0.1, 0.1), fill=(0.9, 0.2, 0.2), width=3, fill_opacity=opacity)
@@ -1735,6 +1746,59 @@ def case_strategic_no_clause_numbers() -> None:
         })
 
 
+def case_scan_layer_misread() -> None:
+    """扫描仪 OCR 过的合同（#202）：合同是扫描图，叠着扫描仪识别出的隐形文字层，文字层里认错两处——付款条款号
+    「4.3」认成「4.8」、签章页日期「2024年6月16日」认成「2024年6月18日」（图片上都是对的）。系统认出扫描文字层、
+    按扫描件重新识别 → 欠款对应的付款节点引用「第4.3条」、签约日期 2024年6月16日（待核实）。认不出时按文字版用
+    这层文字：引用写成「第4.8条」、签约日期错成 18 日且审核页显示正常，门槛失败。"""
+    case = "虚构扫描文字层案AI"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "淮安虚构置业有限公司", "淮安市清江浦区虚构路35号虚构苑"
+    _approval(case, f"AH9000035{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000135", "title": f"AH9000035{buyer}虚构苑项目",
+        "contract_no": "AH9000035", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构辰", "contact_phone": "13800000035",
+        "buyer_address": "淮安市清江浦区虚构路35号", "site": site,
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-06-16", "qty": "2", "qty_actual": "2",
+        "total": "180,000.00", "paid": "108,000.00", "unpaid": "72,000.00",
+        "gov_accept": "2025-01-15", "last_pay_date": "2024-09-30", "reason": "电梯已验收，买方未付验收款。",
+    })
+    pages = [
+        f"""电梯买卖合同
+
+合同编号：AH9000035
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 标的
+乙方向甲方供应电梯2台，交货地点：{site}。合同总价为人民币180,000元。""",
+        """第四条 付款方式
+4.1 合同签订后十五日内，甲方支付合同总价的30%；
+4.2 电梯运达现场后十五日内，甲方支付合同总价的30%；
+4.3 电梯经政府验收合格后十五日内，甲方支付至合同总价的100%。""",
+        """第五条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+
+第六条 争议解决
+因本合同发生的争议，双方协商不成的，向交货地点所在地人民法院提起诉讼。""",
+        f"""（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年6月16日""",
+    ]
+    # 扫描仪认错的两处：条款号 3 → 8、日期 16 → 18
+    layer = [pages[0], pages[1].replace("4.3 电梯经政府验收", "4.8 电梯经政府验收"), pages[2],
+             pages[3].replace("2024年6月16日", "2024年6月18日")]
+    _scan_layer_pdf(os.path.join(ROOT, case, "materials", "淮安虚构苑项目电梯买卖合同.pdf"), pages, layer)
+    for i, code in enumerate(["31103208202500000351", "31103208202500000352"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2025-935{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2025年1月8日", "approve_date": "2025年1月15日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1769,4 +1833,5 @@ if __name__ == "__main__":
     case_appendix_branch_arbitration()
     case_appendix_not_uploaded()
     case_strategic_no_clause_numbers()
+    case_scan_layer_misread()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

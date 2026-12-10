@@ -205,8 +205,9 @@ async def approval_ocr_node(state: GraphState) -> dict:
         got = await _ocr_in_batches(pdf, todo)
         budget -= len(todo)
         used += len(todo)
-        if got:
-            _merge_pages(f, got)
+        rest = _scan_layer_rest(f, {p["page"] for p in got}) if len(todo) < len(unread) else []
+        if got or rest:
+            _merge_pages(f, [*rest, *got])
             did = True
     if did:
         return {"files": files, "ocr_pages_used": used}
@@ -218,12 +219,17 @@ def _total_left(used: int) -> int:
     return max(AGENT_MAX_TOTAL_OCR_PAGES - used, 0)
 
 
+def _is_read(p: dict) -> bool:
+    """这一页读到了：有文字，且不是退回去用的扫描文字层（那是扫描仪识别的，不算读过原件，#202）。"""
+    return bool((p.get("text") or "").strip()) and not p.get("scan_layer")
+
+
 def _known_pages(f: dict) -> dict[int, dict]:
-    """已有文字（文字层或已 OCR）的页：页码 → 页。"""
+    """已有文字（文字层或已 OCR）的页：页码 → 页。退回去用的扫描文字层页不算，仍要 OCR。"""
     return {
         p["page"]: p
         for p in f.get("pages") or []
-        if len((p.get("text") or "").strip()) >= SCANNED_PAGE_TEXT_THRESHOLD
+        if len((p.get("text") or "").strip()) >= SCANNED_PAGE_TEXT_THRESHOLD and not p.get("scan_layer")
     }
 
 
@@ -235,10 +241,25 @@ def _unread_pages(f: dict, pdf: bytes) -> list[int]:
 
 
 def _merge_pages(f: dict, new_pages: list[dict]) -> None:
-    """把新读到的页与已有文字页按页码合并，回填 pages / text。"""
-    merged = {**_known_pages(f), **{p["page"]: p for p in new_pages}}
+    """把新读到的页与已有文字页按页码合并，回填 pages / text。已退回去用的扫描文字层页保留，同页读到 OCR 就被替换。"""
+    fallback = {p["page"]: p for p in f.get("pages") or [] if p.get("scan_layer")}
+    merged = {**fallback, **_known_pages(f), **{p["page"]: p for p in new_pages}}
     f["pages"] = [merged[n] for n in sorted(merged)]
     f["text"] = "\n\n".join(p["text"] for p in f["pages"] if p["text"])
+
+
+def _scan_layer_rest(f: dict, read: set[int] | None = None) -> list[dict]:
+    """
+    OCR 页数上限用完、没能重新识别的扫描文字层页（#202 决定：退回去用扫描文字层，不留空）。带 scan_layer 标记：
+    不算读过原件（`_is_read`），之后还有预算时照样 OCR；文件是扫描件，出处照样标 OCR 待核实。
+    read 是调用方刚读到、还没并进 pages 的页码。
+    """
+    done = set(_known_pages(f)) | (read or set())
+    return [
+        {"page": p["page"], "text": p["text"], "scan_layer": True}
+        for p in f.get("scan_layer_pages") or []
+        if p["page"] not in done
+    ]
 
 
 async def _ocr_in_batches(pdf: bytes, page_nums: list[int]) -> list[dict]:
@@ -560,6 +581,8 @@ async def _ocr_for_targets(
     # 提前停止时，后面没遍历到的文字层页也一并返回：调用方用返回值覆盖 pages，不能丢掉已有文本（#79 评审）
     seen = {p["page"] for p in ocr_pages}
     ocr_pages.extend(p for n, p in sorted(known.items()) if n not in seen)
+    # 之前已退回去用的扫描文字层页同理（#202）：这次没重新识别到的照样带回去
+    ocr_pages.extend(p for p in f.get("pages") or [] if p.get("scan_layer") and p["page"] not in seen)
     ocr_pages.sort(key=lambda p: p["page"])
     return ocr_pages, budget, got
 
@@ -659,9 +682,13 @@ async def ocr_augment_node(state: GraphState) -> dict:
             did_ocr = did_ocr or got
             if left <= 0:
                 # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」
-                known = {p["page"] for p in ocr_pages if (p.get("text") or "").strip()}
+                known = {p["page"] for p in ocr_pages if _is_read(p)}
                 total = f.get("page_count") or pdf_page_count(pdf)
                 hit_limit = hit_limit or any(n not in known for n in range(1, total + 1))
+                # 没读到的扫描文字层页退回去用（标 scan_layer，仍不算读过）
+                rest = _scan_layer_rest(f, known)
+                if rest:
+                    ocr_pages = sorted(ocr_pages + rest, key=lambda p: p["page"])
 
         if not ocr_pages:
             continue
@@ -714,7 +741,7 @@ def _toc_clause_sections_read(f: dict) -> bool:
     if not f.get("is_scanned") or not total:
         return False
     priority = toc_priority_pages(pages, total, {"breach"})
-    known = {p["page"] for p in pages if (p.get("text") or "").strip()}
+    known = {p["page"] for p in pages if _is_read(p)}
     return bool(priority) and all(n in known for n in priority)
 
 
@@ -752,9 +779,9 @@ def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
 
 
 def _fully_read(f: dict) -> bool:
-    """扫描合同的每一页都已有文字。"""
+    """扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。"""
     total = f.get("page_count") or 0
-    known = {p["page"] for p in f.get("pages") or [] if (p.get("text") or "").strip()}
+    known = {p["page"] for p in f.get("pages") or [] if _is_read(p)}
     return bool(total) and all(n in known for n in range(1, total + 1))
 
 
@@ -1219,22 +1246,23 @@ async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bo
         pdf = file_store.get(f.get("file_id")) if f.get("file_id") else None
         if pdf is None:
             continue
-        done = {p.get("page") for p in f.get("pages") or []}
+        # 退回去用的扫描文字层页不算读过：照样补读，读到就替换（#202）
+        done = {p.get("page") for p in f.get("pages") or [] if not p.get("scan_layer")}
         budget -= len(done)
         total = f.get("page_count") or pdf_page_count(pdf)
         todo = [n for n in range(1, total + 1) if n not in done][
             : max(min(budget, total_left - spent), 0)
         ]
-        pages = list(f.get("pages") or [])
+        by_page = {p.get("page"): p for p in f.get("pages") or []}
         for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
             got = await _ocr_batch(pdf, todo[start : start + OCR_MAX_CONCURRENCY])
             if not got:
                 break
-            pages.extend(got)
+            by_page.update({p["page"]: p for p in got})
             did = True
         budget -= len(todo)
         spent += len(todo)
-        pages.sort(key=lambda p: p.get("page") or 0)
+        pages = sorted(by_page.values(), key=lambda p: p.get("page") or 0)
         f["pages"] = pages
         f["text"] = "\n\n".join(p["text"] for p in pages if p.get("text"))
     return did, spent

@@ -32,6 +32,8 @@ class ParsedFile(BaseModel):
     page_count: int
     # 逐页文本，供抽取值回原文定位到具体页码；旧客户端可不带，缺省空列表
     pages: list[PageText] = []
+    # 扫描文字层页（#202）：扫描仪识别的文字，按需 OCR 读不到时才退回去用；旧客户端可不带
+    scan_layer_pages: list[PageText] = []
     # 扫描件暂存字节的引用，供 agent 按需逐页 OCR；非扫描件为 None
     file_id: str | None = None
     # 线上案件快照（#157）：原件内容的 sha256，前端原样带回分析接口；未开启快照时为 None

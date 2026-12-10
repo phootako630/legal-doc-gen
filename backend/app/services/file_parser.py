@@ -12,6 +12,7 @@ from fastapi import UploadFile
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
 from app.services.error_category import UnsupportedFileError
+from app.services.text_layer import PageKind, classify_page, page_text_layer
 
 logger = logging.getLogger(__name__)
 
@@ -153,11 +154,17 @@ def pdf_layout(per_page: list[str]) -> PdfLayout:
     return "text"
 
 
-def _pdf_page_texts(content: bytes) -> list[str]:
-    """逐页取文字层（同步，在 _PARSE_POOL 里跑）。"""
+def _pdf_page_texts(content: bytes) -> list[tuple[str, PageKind]]:
+    """逐页取文字层，并判定文字层来源（同步，在 _PARSE_POOL 里跑）。字数不到扫描页阈值的页不必细看。"""
     import fitz  # PyMuPDF
 
-    return [page.get_text() for page in fitz.open(stream=content, filetype="pdf")]
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        out: list[tuple[str, PageKind]] = []
+        for page in doc:
+            text = page.get_text()
+            kind = "no_text" if len(text.strip()) < SCANNED_PAGE_TEXT_THRESHOLD else classify_page(page_text_layer(page))
+            out.append((text, kind))
+        return out
 
 
 async def _parse_pdf(
@@ -169,20 +176,35 @@ async def _parse_pdf(
     # 逐页文本单独保留（pages），用于抽取值回原文定位到具体页码（出处可追溯）；
     # text 仍按原方式拼接，保持与既有抽取链路的输入字节一致。
     try:
-        per_page = await loop.run_in_executor(_PARSE_POOL, _pdf_page_texts, content)
+        traced = await loop.run_in_executor(_PARSE_POOL, _pdf_page_texts, content)
     except fitz.FileDataError as exc:
         # PyMuPDF 打不开的文件（不是 PDF、截断、空文件 EmptyFileError）；页面内部的小损坏 MuPDF 自行修复、不抛
         raise _unreadable(filename, exc) from exc
+    # 扫描文字层、乱码文字层的页按扫描页处理（#202）：文字不当原文用，判形态时也按没有文字层算。
+    # 扫描文字层另存为 scan_layer_pages：按需 OCR 读不到（页数上限）的页才退回去用，出处照样标 OCR 待核实
+    per_page = [t if kind in ("text", "no_text") else "" for t, kind in traced]
+    scan_layer_pages = [
+        {"page": i + 1, "text": t} for i, (t, kind) in enumerate(traced) if kind == "scan_layer"
+    ]
+    if any(kind in ("scan_layer", "garbled") for _, kind in traced):
+        # 只记页数，不记文件名（文件名常含当事人名称）
+        logger.info(
+            "文字层不是原文的页按扫描页处理：扫描文字层 %d 页、乱码文字层 %d 页",
+            len(scan_layer_pages),
+            sum(1 for _, kind in traced if kind == "garbled"),
+        )
     page_count = len(per_page)
     text = "".join(per_page)
     pages = [{"page": i + 1, "text": t} for i, t in enumerate(per_page)]
+    # 认材料类型只看标题和关键词，扫描文字层够用（认错了律师在材料确认页改）；不为认类型多花一页 OCR
+    title_text = "".join(t for t, _ in traced)
 
     layout = pdf_layout(per_page)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
         if identified_type == "未知":
-            identified_type = _identify_type(filename, text)
+            identified_type = _identify_type(filename, title_text)
         return {
             "filename": filename,
             "identified_type": identified_type,
@@ -190,6 +212,7 @@ async def _parse_pdf(
             "is_scanned": True,
             "page_count": page_count,
             "pages": [p for p in pages if len(p["text"].strip()) >= SCANNED_PAGE_TEXT_THRESHOLD],
+            "scan_layer_pages": scan_layer_pages,
             "file_id": file_store.put(content),
         }
     if layout == "scanned":
@@ -197,7 +220,11 @@ async def _parse_pdf(
         # 只暂存原始字节并返回 file_id，交给 agent 在缺条款字段时按需逐页 OCR。
         file_id = file_store.put(content)
         if identified_type == "未知":
-            identified_type = await _identify_scanned_by_title(filename, content)
+            identified_type = (
+                _identify_type(filename, title_text)
+                if scan_layer_pages
+                else await _identify_scanned_by_title(filename, content)
+            )
         return {
             "filename": filename,
             "identified_type": identified_type,
@@ -205,6 +232,7 @@ async def _parse_pdf(
             "is_scanned": True,
             "page_count": page_count,
             "pages": [],  # 按需 OCR 后由 agent 回填
+            "scan_layer_pages": scan_layer_pages,
             "file_id": file_id,
         }
 
@@ -213,8 +241,10 @@ async def _parse_pdf(
             f"文件《{filename}》内容为空，无法提取有效文本（可能为空白页或图像质量过低）"
         )
     if identified_type == "未知":
-        identified_type = _identify_type(filename, text)
+        identified_type = _identify_type(filename, title_text)
 
+    # 文字版材料里零星的扫描文字层 / 乱码文字层页已在 per_page 里清空：和没有文字层的扫描页一样不识别，
+    # 上面的值宁缺勿造，不再以「正常」写进起诉状（#202，真实案卷里尚未见到这种文件）
     return {
         "filename": filename,
         "identified_type": identified_type,

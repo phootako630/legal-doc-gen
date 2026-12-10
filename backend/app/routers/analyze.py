@@ -38,6 +38,8 @@ class FileInput(BaseModel):
     page_count: int = 0
     # 逐页文本，供抽取后定位真实页码；旧客户端可不带
     pages: list[PageText] = []
+    # 扫描文字层页（#202）：扫描仪识别的文字，按需 OCR 读不到时才退回去用；旧客户端可不带
+    scan_layer_pages: list[PageText] = []
     # 扫描件暂存字节引用，供 agent 按需逐页 OCR
     file_id: str | None = None
     # 线上案件快照（#157）：上传时存下的原件（内容 sha256）；只进快照，不进分析流程
