@@ -66,6 +66,43 @@ def test_sales_plaintiff_follows_contract_party_b_for_review():
     assert f"与买卖合同默认原告（总公司）「{HQ}」不一致" in node["src"]
 
 
+def test_sales_party_b_that_is_not_plaintiff_is_ignored():
+    # 现状：买卖合同乙方不像原告时忽略，原告照写总公司，暂不标待核实。是否标待核实待确认
+    # （待确认单（十一）第 9 题），律师答复后再改断言
+    fields = _f(contract_type="买卖合同", contract_party_b="某某智慧楼宇设备有限公司")
+    node = apply_derived_fields(fields)["plaintiff_name_final"]
+    assert node["value"] == HQ
+    assert "不像原告，已忽略" in node["src"]
+
+
+# 合同里常写半角括号：只差括号写法的是同一家公司，原告写全角括号的规范全称，不提示不一致（#203 复审）
+HQ_HALF_WIDTH = HQ.replace("（", "(").replace("）", ")")
+
+
+def test_sales_party_b_with_half_width_brackets_is_head_office():
+    assert HQ_HALF_WIDTH != HQ
+    fields = _f(contract_type="买卖合同", contract_party_b=HQ_HALF_WIDTH)
+    node = apply_derived_fields(fields)["plaintiff_name_final"]
+    assert node["value"] == HQ
+    assert "不一致" not in node["src"]
+
+
+@pytest.mark.parametrize(
+    ("party_b", "branch_raw", "expected"),
+    [
+        (HQ_HALF_WIDTH, None, HQ),
+        (HQ_HALF_WIDTH + "苏州分公司", "集团/营销网络/苏州分公司", HQ + "苏州分公司"),
+    ],
+)
+def test_install_party_b_with_half_width_brackets_matches_canonical_name(party_b, branch_raw, expected):
+    fields = _f(contract_type="安装合同", contract_party_b=party_b)
+    if branch_raw:
+        fields["plaintiff_branch_raw"] = {"value": branch_raw, "src": "《审批表》"}
+    node = apply_derived_fields(fields)["plaintiff_name_final"]
+    assert node["value"] == expected
+    assert "不一致" not in node["src"] and "仅作参考" not in node["src"]
+
+
 def test_install_plaintiff_from_approval_path_is_marked_for_review():
     # 合同乙方读不到时才按审批表「合同分公司」推出：分公司前拼总公司全称，标待核实
     fields = _f(contract_type="安装合同", plaintiff_branch_raw="集团/营销网络/江苏分公司")

@@ -1,8 +1,9 @@
 # 派生字段：按律师确认的填写规则，由已抽取字段确定性推出起诉状里的若干取值与措辞。
 #
 # 规则来源：律师诉状模板的红字注释 + 两份《起诉状规则确认单》的答复（题号见各函数，「补」=补充单）。
-#   - 原告：买卖合同 = 总公司全称，与合同盖章页乙方不一致以乙方为准（补 1）；安装合同一律以合同盖章页
-#     乙方为准，乙方读不到时才按审批表「合同分公司」推出（第 6 题；确认单（五）第 1 题）；
+#   - 原告：买卖合同 = 总公司全称，合同盖章页乙方像原告（总公司的分公司，或原告信息表里查得到）且与
+#     总公司不一致时才以乙方为准（补 1）；安装合同一律以合同盖章页乙方为准，乙方读不到或不像原告时才按
+#     审批表「合同分公司」推出（第 6 题；确认单（五）第 1 题）；
 #     总公司写「法定代表人」（补 7）
 #   - 原告电话固定；信用代码 / 负责人 / 住址取原告信息表（第 7 题）
 #   - 买卖合同措辞：「安装」→「供货」，「安装价格」→「产品价格」（第 18 题）
@@ -268,6 +269,11 @@ def _plausible_plaintiff(name: str) -> bool:
     )
 
 
+def _same_name(a: str, b: str) -> bool:
+    """同一公司名：去空白、统一括号后相同（合同里常写半角括号，系统拼出的名称用全角括号）。"""
+    return normalize_name(a) == normalize_name(b)
+
+
 def _source_risk_note(fields: dict, key: str, label: str) -> str:
     """
     把上游字段的风险标记带到派生值上：原文未找到 / OCR 识别 / 其他待核实。
@@ -332,10 +338,14 @@ def plaintiff_name_field(fields: dict) -> dict | None:
 
     if kind == "安装" and party_b:
         src = "按律师规则：以合同盖章页乙方为准"
-        if derived and derived[0] != party_b:
+        # 只差括号全角 / 半角的视为同一家公司：写规范全称（全角括号），不提示两者不同（#203 复审）
+        value = next(
+            (n for n in (derived and derived[0], PLAINTIFF_HQ_NAME) if n and _same_name(n, party_b)), party_b
+        )
+        if derived and not _same_name(derived[0], party_b):
             src += f"（审批表「合同分公司」推出「{derived[0]}」，仅作参考）"
         return _with_cite({
-            "value": party_b,
+            "value": value,
             "src": src + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")
@@ -363,7 +373,7 @@ def plaintiff_name_field(fields: dict) -> dict | None:
         # 安装合同走到这里已标待核实；买卖合同乙方被忽略时原告照写总公司，
         # 是否标待核实待确认（待确认单（十一）第 9 题），暂不标
         src += f"；合同乙方识别为「{party_b_rejected}」，不像原告，已忽略"
-    if party_b and party_b != name:
+    if party_b and not _same_name(party_b, name):
         # 安装合同乙方像原告时已在上面返回，走到这里的只有买卖合同（补充确认单第 1 题）：
         # 总公司来自固定规则、没读审批表，出处不提审批表，免得律师去审批表里找依据
         return _with_cite({
