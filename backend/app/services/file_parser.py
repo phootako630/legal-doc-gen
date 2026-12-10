@@ -181,7 +181,7 @@ async def _parse_pdf(
         # PyMuPDF 打不开的文件（不是 PDF、截断、空文件 EmptyFileError）；页面内部的小损坏 MuPDF 自行修复、不抛
         raise _unreadable(filename, exc) from exc
     # 扫描文字层、乱码文字层的页按扫描页处理（#202）：文字不当原文用，判形态时也按没有文字层算。
-    # 扫描文字层另存为 scan_layer_pages：按需 OCR 读不到（页数上限）的页才退回去用，出处照样标 OCR 待核实
+    # 扫描文字层另存为 scan_layer_pages：按需 OCR 最终没读到（页数上限、识别失败）的页才退回去用，出处照样标 OCR 待核实
     per_page = [t if kind in ("text", "no_text") else "" for t, kind in traced]
     scan_layer_pages = [
         {"page": i + 1, "text": t} for i, (t, kind) in enumerate(traced) if kind == "scan_layer"
