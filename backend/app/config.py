@@ -97,7 +97,8 @@ AGENT_MAX_TOTAL_OCR_PAGES = 110
 COMPANY_LOOKUP_API_KEY = os.getenv("COMPANY_LOOKUP_API_KEY")
 
 # ── 原告（律师确认的固定规则）────────────────────────────────────────────────
-# 买卖合同原告为总公司；安装合同原告为「总公司全称 + 审批表『合同分公司』中的分公司名」
+# 总公司全称：买卖合同的默认原告，也用于在分公司名前拼全称。原告怎么取（买卖 / 安装合同、
+# 何时以合同盖章页乙方为准）规则见 derived_fields.plaintiff_name_field
 PLAINTIFF_HQ_NAME = "日立电梯（中国）有限公司"
 # 第三轮确认单第 13 题：只有总公司在法定代表人姓名后写职务（「张三，董事长」）
 PLAINTIFF_HQ_REP_TITLE = "董事长"
@@ -110,7 +111,7 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 BRANCH_INFO_PATH = os.getenv(
     "BRANCH_INFO_PATH", os.path.join(_DATA_DIR, "branch_info.json")
 )
-# 每次更新前把旧版本存到这里，可在页面上回退
+# 每次更新前把旧版本存到这里，可在页面上回退（POST /api/branches/restore）
 BRANCH_HISTORY_DIR = os.getenv(
     "BRANCH_HISTORY_DIR", os.path.join(_DATA_DIR, "branch_history")
 )

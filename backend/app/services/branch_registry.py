@@ -24,20 +24,27 @@ class PartyInfo:
     version: str | None = None  # 表的更新日期（YYYY-MM-DD），写进字段来源便于追溯
 
 
-# 按 (路径, 修改时间) 缓存：管理员上传新表后文件 mtime 变化，下次查询自动读新版
-_cache: dict[str, tuple[float, BranchTable | None]] = {}
+# 按路径缓存，文件的修改时间、大小、inode 任一变化即重读：管理员上传新表后下次查询自动读新版，
+# 无需重启服务。只比修改时间不够——两次保存（如上传后马上回退）落在同一 mtime 刻度内、或 mtime
+# 精度粗的挂载卷上会一直读到旧表；保存 / 回退经原子替换写入，新文件与紧邻的上一版 inode 不同。
+# 还剩一种情况：隔一版 inode 可能复用（ext4 上原子替换的 inode 常在两个号之间轮换），在修改时间
+# 精度粗的卷上，隔一版的新表与缓存中的旧表修改时间落在同一刻度、大小又相同时，仍可能读到旧表；
+# 典型顺序是上传后马上回退，回退后的内容与旧表基本相同，影响很小。
+_StatKey = tuple[int, int, int]
+_cache: dict[str, tuple[_StatKey, BranchTable | None]] = {}
 
 
 def _current(path: str) -> BranchTable | None:
     try:
-        mtime = os.path.getmtime(path)
+        st = os.stat(path)
     except OSError:
         return None
+    key = (st.st_mtime_ns, st.st_size, st.st_ino)
     cached = _cache.get(path)
-    if cached and cached[0] == mtime:
+    if cached and cached[0] == key:
         return cached[1]
     table = load_table(path)
-    _cache[path] = (mtime, table)
+    _cache[path] = (key, table)
     return table
 
 

@@ -1,9 +1,11 @@
 # 派生字段：按律师确认的填写规则，由已抽取字段确定性推出起诉状里的若干取值与措辞。
 #
 # 规则来源：律师诉状模板的红字注释 + 两份《起诉状规则确认单》的答复（题号见各函数，「补」=补充单）。
-#   - 原告：买卖合同 = 总公司全称；安装合同 = 总公司全称 + 审批表「合同分公司」中的第一个分公司；
-#     再与合同盖章页乙方核对，不一致以合同乙方为准（第 6 题、补 1）；总公司写「法定代表人」（补 7）
-#   - 原告电话固定；信用代码 / 负责人 / 住址取分公司信息表（第 7 题）
+#   - 原告：买卖合同 = 总公司全称，合同盖章页乙方像原告（总公司的分公司，或原告信息表里查得到）且与
+#     总公司不一致时才以乙方为准（补 1）；安装合同一律以合同盖章页乙方为准，乙方读不到或不像原告时才按
+#     审批表「合同分公司」推出（第 6 题；确认单（五）第 1 题）；
+#     总公司写「法定代表人」（补 7）
+#   - 原告电话固定；信用代码 / 负责人 / 住址取原告信息表（第 7 题）
 #   - 买卖合同措辞：「安装」→「供货」，「安装价格」→「产品价格」（第 18 题）
 #   - 台数：约定台数取合同，验收台数取验收报告；合同含 VGE 家用电梯时核对差额（第 3 题、补 2）
 #   - 逾期利息：合同有甲方逾期付款利率则用合同约定，否则用 LPR 常规话术（第 14 题、补 3）
@@ -257,13 +259,19 @@ def _compact(text: str | None) -> str | None:
 
 def _plausible_plaintiff(name: str) -> bool:
     """
-    合同乙方像原告：总公司或其分公司（名称含总公司全称），或原告信息表里查得到（独立工程公司）。
+    合同乙方像原告：总公司或其分公司（去空白、统一括号后名称含总公司全称），或原告信息表里查得到
+    （独立工程公司；全称精确匹配，或表中有且只有一个全称以它结尾，见 resolve_plaintiff_name）。
     施工单位、监检机构等别的公司不能当原告（律师反馈：系统曾把验收报告上的「施工单位」
     当成合同乙方）。
     """
     return normalize_name(PLAINTIFF_HQ_NAME) in normalize_name(name) or (
         resolve_plaintiff_name(name) is not None
     )
+
+
+def _same_name(a: str, b: str) -> bool:
+    """同一公司名：去空白、统一括号后相同（合同里常写半角括号，系统拼出的名称用全角括号）。"""
+    return normalize_name(a) == normalize_name(b)
 
 
 def _source_risk_note(fields: dict, key: str, label: str) -> str:
@@ -311,10 +319,12 @@ def _with_cite(result: dict, fields: dict, key: str) -> dict:
 def plaintiff_name_field(fields: dict) -> dict | None:
     """
     原告全称。
-    安装合同：以合同盖章页乙方 / 安装方 / 安装单位为准，审批表「合同分公司」只作参考
-    （确认单（五）第 1 题：有的地区诉讼由二级、三级分公司提起，合同却是一级分公司签的）。
-    合同乙方读不到或不像原告时，才按审批表推出。
-    买卖合同：总公司；与合同盖章页乙方不一致时以合同乙方为准并标待核实（补充确认单第 1 题）。
+    安装合同：以合同盖章页乙方 / 安装方 / 安装单位（`contract_party_b`）为准，审批表「合同分公司」
+    只作参考（确认单（五）第 1 题：有的地区诉讼由二级、三级分公司提起，合同却是一级分公司签的）。
+    合同乙方读不到或不像原告（`_plausible_plaintiff`）时，才按审批表推出（`derive_plaintiff_name`），
+    一律标待核实。
+    买卖合同：总公司（`PLAINTIFF_HQ_NAME`）；合同盖章页乙方像原告（总公司的分公司、或原告信息表里
+    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司。
     """
     kind = contract_kind(fields)
     branch_raw = _str_value(fields, "plaintiff_branch_raw")
@@ -328,10 +338,14 @@ def plaintiff_name_field(fields: dict) -> dict | None:
 
     if kind == "安装" and party_b:
         src = "按律师规则：以合同盖章页乙方为准"
-        if derived and derived[0] != party_b:
+        # 只差括号全角 / 半角的视为同一家公司：写规范全称（全角括号），不提示两者不同（#203 复审）
+        value = next(
+            (n for n in (derived and derived[0], PLAINTIFF_HQ_NAME) if n and _same_name(n, party_b)), party_b
+        )
+        if derived and not _same_name(derived[0], party_b):
             src += f"（审批表「合同分公司」推出「{derived[0]}」，仅作参考）"
         return _with_cite({
-            "value": party_b,
+            "value": value,
             "src": src + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")
@@ -356,11 +370,15 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     if kind == "安装" and uncertain:
         src += "；路径中有多个分公司 / 信息表中未找到"
     if party_b_rejected:
+        # 安装合同走到这里已标待核实；买卖合同乙方被忽略时原告照写总公司，
+        # 是否标待核实待确认（待确认单（十一）第 9 题），暂不标
         src += f"；合同乙方识别为「{party_b_rejected}」，不像原告，已忽略"
-    if party_b and party_b != name:
+    if party_b and not _same_name(party_b, name):
+        # 安装合同乙方像原告时已在上面返回，走到这里的只有买卖合同（补充确认单第 1 题）：
+        # 总公司来自固定规则、没读审批表，出处不提审批表，免得律师去审批表里找依据
         return _with_cite({
             "value": party_b,
-            "src": f"按律师规则：以合同盖章页乙方名称为准；与审批表推出的「{name}」不一致，待核实"
+            "src": f"按律师规则：以合同盖章页乙方名称为准；与买卖合同默认原告（总公司）「{name}」不一致，待核实"
             + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")
@@ -497,9 +515,11 @@ def _existing_title(person: str) -> str | None:
 
 def plaintiff_rep_field(fields: dict) -> dict | None:
     """
-    原告法定代表人 / 负责人：取原告信息表；总公司只有姓名时加默认职务（「张三，董事长」），
-    分公司和独立公司不写职务（第三轮确认单第 13 题）。
-    信息表已写了职务的保留原写法、不再追加；与默认职务不同的提醒律师核对（#31）。
+    原告法定代表人 / 负责人：取原告信息表；总公司只有姓名时加默认职务（`PLAINTIFF_HQ_REP_TITLE`，
+    「张三，董事长」），分公司和独立公司不写职务（第三轮确认单第 13 题）。
+    信息表已写了职务的保留原写法、不再追加；职务按全称与默认职务比较（「副董事长」≠「董事长」），
+    不同的标待核实（#31）。分不清是否已写职务的（如「網谷 憲晴」「张三 监事」）保留原文、不追加、
+    标待核实（#31 复审）。各种写法的认法见 _TITLE_FORMS 上方注释。
     """
     node = _registry_field("person_in_charge")(fields)
     if node is None:

@@ -8,7 +8,8 @@
 #   {"updated_at": "2026-09-29T10:00:00+08:00", "source_file": "原告信息表.xls",
 #    "uploaded_by": "lawyer-a",
 #    "entries": [{"name", "credit_code", "address", "representative", "phone"}]}
-# uploaded_by 是上传人的登录账号（部署时 nginx 账号，见 routers/branches.py），本地开发没有则为空。
+# uploaded_by 是上传人的登录账号（routers/auth.py 中间件放进 request.state.user，见 routers/branches.py），
+# 未开启登录（本地开发）时为空。
 # 兼容早期手写格式 {"headquarters": {...}, "branches": [...]}（读取时转换）。
 from __future__ import annotations
 

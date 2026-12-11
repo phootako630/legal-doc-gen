@@ -1,5 +1,6 @@
 # 原告信息表：Excel 解析、括号规范化、校验、变更比对、存档回退与按名称查询（数据均为虚构）
 import io
+import os
 from datetime import datetime, timedelta, timezone
 
 from openpyxl import Workbook
@@ -96,6 +97,17 @@ def test_check_entries_errors_and_warnings():
     assert any("乙公司" in w and "校验位不符" in w for w in check.warnings)
     assert any("乙公司" in w and "住所地" in w for w in check.warnings)
     assert bt.check_entries([]).errors
+
+
+def test_missing_representative_only_warns_and_identical_rows_merge_with_notice():
+    # 缺负责人只提醒、不阻止保存；完全相同的重复行合并为一行并提醒
+    row = bt.normalize_entry({"name": "甲公司", "credit_code": GOOD_A, "address": "地"})
+    check = bt.check_entries([row])
+    assert check.errors == []
+    assert check.warnings == ["「甲公司」缺少法定代表人\\负责人"]
+    kept, notes = bt.dedupe_entries([row, dict(row)])
+    assert kept == [row]
+    assert notes == ["「甲公司」重复出现且内容完全相同，已自动合并为一行"]
 
 
 def test_diff_entries():
@@ -201,6 +213,54 @@ def test_lookup_matches_half_width_brackets_and_reads_new_version(tmp_path):
         "2026-09-29",
     )
     assert lookup_plaintiff("示例电梯（中国）有限公司另一分公司", path=path) is None
+    # 查询名称同样去空白、半角括号转全角
+    assert lookup_plaintiff(" 示例电梯(中国)有限公司 某某分公司", path=path) == info
+
+    # 管理员上传新版本后下一次查询即读到新值，无需重启（按文件修改时间缓存）
+    bt.save_table(
+        [
+            {
+                "name": "示例电梯（中国）有限公司某某分公司",
+                "credit_code": GOOD_B,
+                "address": "南京某地址",
+                "representative": "丙某",
+            },
+        ],
+        "b.xls",
+        path,
+        hist,
+        now=datetime(2026, 10, 9, 10, 0, tzinfo=CN),
+    )
+    info = lookup_plaintiff("示例电梯（中国）有限公司某某分公司", path=path)
+    assert (info.person_in_charge, info.version) == ("丙某", "2026-10-09")
+
+
+def test_lookup_reads_new_version_written_within_same_mtime(tmp_path):
+    # 两次写入落在同一 mtime 刻度内（如上传后马上回退，或 mtime 精度粗的挂载卷）时，
+    # 只按修改时间缓存会一直读到旧表（#203 评审第 4 项）
+    path, hist = str(tmp_path / "t.json"), str(tmp_path / "hist")
+    name = "示例电梯（中国）有限公司某某分公司"
+
+    def save(rep: str, day: int) -> None:
+        entry = {"name": name, "credit_code": GOOD_B, "address": "南京某地址", "representative": rep}
+        bt.save_table([entry], "a.xls", path, hist, now=datetime(2026, 10, day, 10, 0, tzinfo=CN))
+
+    save("乙某", 1)
+    stamp = os.stat(path).st_mtime_ns
+    assert lookup_plaintiff(name, path=path).person_in_charge == "乙某"
+
+    # 经保存接口写入新版（原子替换），修改时间钉回与旧版相同
+    save("丙某", 2)
+    os.utime(path, ns=(stamp, stamp))
+    assert lookup_plaintiff(name, path=path).person_in_charge == "丙某"
+
+    # 原地改写、内容长度不同（同一文件、同一 mtime）
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("丙某", "丁某某"))
+    os.utime(path, ns=(stamp, stamp))
+    assert lookup_plaintiff(name, path=path).person_in_charge == "丁某某"
 
 
 def test_load_legacy_format(tmp_path):
