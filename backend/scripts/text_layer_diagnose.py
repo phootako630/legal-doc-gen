@@ -1,8 +1,9 @@
 """扫描文字层 / 乱码文字层诊断（#202）：逐份 PDF、逐页读文字层来源特征，看真实案卷里有没有会被误当成文字版材料的扫描件。
 
-现行解析（file_parser.pdf_layout）只看字数：扫描仪 OCR 后叠了扫描文字层的 PDF 字数够，就被当成文字版材料，
-不标 OCR、锚定照样命中，认错的值以「正常」状态写进起诉状。本脚本按 services/text_layer 的判定（阈值暂定）
-逐页归类，列出「现行判成文字版材料、却有扫描文字层或乱码文字层页」的文件，以及定阈值要看的逐页特征。
+#202 之前解析只看字数（file_parser.pdf_layout）：扫描仪 OCR 后叠了扫描文字层的 PDF 字数够，就被当成文字版材料，
+不标 OCR、锚定照样命中，认错的值以「正常」状态写进起诉状。现在解析按 services/text_layer 逐页判定，这些页按扫描页
+重新识别。本脚本列出「只看字数会判成文字版材料、却有扫描文字层或乱码文字层页」的文件（即受 #202 影响的材料），
+以及调阈值要看的逐页特征。
 
 只读 PDF，不发任何请求、不写任何文件（--csv 除外）。输出含真实文件名（#202 用户决定）：只在私聊里发，不贴到 GitHub。
 
@@ -46,7 +47,7 @@ _KIND_NAMES: dict[str, str] = {
     "garbled": "文字页（乱码文字层）",
     "no_text": "扫描页（无文字层）",
 }
-# 有问题的页：现行会把文字层当原文用
+# 有问题的页：只看字数时会把文字层当原文用
 _SUSPECT_KINDS = ("scan_layer", "garbled")
 # 每份文件默认最多列这么多页的逐页特征
 _DEFAULT_PAGE_ROWS = 20
@@ -116,7 +117,7 @@ def _file_line(r: FileReport) -> str:
         if r.background_pages
         else ""
     )
-    return f"{r.path}  {len(r.pages)} 页  现行：{_LAYOUT_NAMES[r.layout or 'text']}  {kinds}{bg}"
+    return f"{r.path}  {len(r.pages)} 页  只看字数：{_LAYOUT_NAMES[r.layout or 'text']}  {kinds}{bg}"
 
 
 def _detail(r: FileReport, max_rows: int | None) -> list[str]:
@@ -142,18 +143,18 @@ def render(reports: list[FileReport], root: Path, max_rows: int | None) -> str:
 
     out = [
         f"扫描文字层诊断（#202）：{root}，PDF 共 {len(reports)} 份",
-        f"判定阈值（暂定）：图片覆盖 ≥ {FULL_PAGE_IMAGE_COVERAGE:.0%} 算整页图；"
+        f"判定阈值：图片覆盖 ≥ {FULL_PAGE_IMAGE_COVERAGE:.0%} 算整页图；"
         f"整页图上隐形 + 被盖住的字 ≥ {SCAN_LAYER_SHARE:.0%} 算扫描文字层；乱码字符 ≥ {GARBLED_SHARE:.0%} 算乱码文字层",
         "",
-        f"== 会改判的文件：现行判成文字版材料，却有扫描文字层 / 乱码文字层页（{len(flipped)} 份）==",
-        "   这些页现在被当原文用：不标 OCR，审核页显示「正常」",
+        f"== 会改判的文件：只看字数判成文字版材料，却有扫描文字层 / 乱码文字层页（{len(flipped)} 份）==",
+        "   #202 之前这些页被当原文用（不标 OCR，审核页显示「正常」）；现在按扫描页重新识别",
     ]
     for r in flipped:
         out += [_file_line(r), *_detail(r, max_rows)]
     out += [
         "",
         f"== 已按扫描件处理、但有扫描文字层 / 乱码文字层页的文件（{len(other)} 份）==",
-        "   这些页现在直接用文字层、不重新识别，出处已标 OCR 待核实",
+        "   #202 之前这些页直接用文字层、不重新识别；现在按扫描页重新识别",
     ]
     for r in other:
         out += [_file_line(r), *_detail(r, max_rows)]
@@ -175,7 +176,7 @@ def render(reports: list[FileReport], root: Path, max_rows: int | None) -> str:
     out += [
         "",
         "== 汇总 ==",
-        "现行判定：" + "、".join(f"{k} {v} 份" for k, v in layouts.most_common()),
+        "只看字数的判定：" + "、".join(f"{k} {v} 份" for k, v in layouts.most_common()),
         "逐页归类：" + "、".join(f"{k} {v} 页" for k, v in kinds.most_common()),
         f"会改判：{len(flipped)} 份；已按扫描处理但含扫描文字层 / 乱码页：{len(other)} 份；"
         f"整页背景图文字页：{sum(r.background_pages for r in ok)} 页",
@@ -190,7 +191,7 @@ def write_csv(reports: list[FileReport], dest: str) -> None:
         w.writerow(
             [
                 "文件",
-                "现行判定",
+                "只看字数的判定",
                 "页",
                 "字数",
                 "图片覆盖",

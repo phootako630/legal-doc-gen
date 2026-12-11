@@ -1,0 +1,24 @@
+{
+  "title": "虚构扫描文字层案 AI（扫描仪 OCR 过的合同：隐形文字层把条款号 4.3 认成 4.8、签约日期 16 日认成 18 日 → 认出扫描文字层、按扫描件重新识别）",
+  "decisions": {"payable_ratio": "100%"},
+  "fields": {
+    "defendant_name": "淮安虚构置业有限公司",
+    "contract_type": "买卖合同",
+    "total_amount": 180000,
+    "paid_amount": 108000,
+    "unpaid_amount": 72000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2025年1月15日",
+    "contract_sign_date": {
+      "value": "2024年6月16日",
+      "review": "待核实",
+      "note": "#202：签章页图片上是 16 日，扫描文字层认成 18 日；重新识别后取图片上的日期，出自扫描件，待核实"
+    },
+    "payable_ratio": "100%",
+    "payment_cite_location": {
+      "value": "第4.3条",
+      "note": "#202：已付 60%、欠款对上 4.3（支付至 100%）；扫描文字层把条款号认成 4.8，按文字层用会引用成「第4.8条」"
+    },
+    "document_kind": "民事起诉状"
+  }
+}

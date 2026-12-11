@@ -32,6 +32,8 @@ class ParsedFile(BaseModel):
     page_count: int
     # 逐页文本，供抽取值回原文定位到具体页码；旧客户端可不带，缺省空列表
     pages: list[PageText] = []
+    # 扫描文字层页（#202）：扫描仪识别的文字，按需 OCR 读不到时才退回去用；旧客户端可不带
+    scan_layer_pages: list[PageText] = []
     # 扫描件暂存字节的引用，供 agent 按需逐页 OCR；非扫描件为 None
     file_id: str | None = None
     # 线上案件快照（#157）：原件内容的 sha256，前端原样带回分析接口；未开启快照时为 None
@@ -57,6 +59,15 @@ class UploadProgress(BaseModel):
     total_pages: int
 
 
+def unread_pages_warning(filename: str, pages: list[int]) -> str:
+    """文字版材料里文字层不是原文的页（扫描文字层、乱码文字层）系统不识别，上面的内容不会抽取（#202）。"""
+    nums = "、".join(str(n) for n in pages)
+    return (
+        f"《{filename}》第 {nums} 页的文字是扫描时机器识别的或是乱码，系统没有采用，"
+        "这几页上的内容不会抽取，请对照原件核对"
+    )
+
+
 @router.post("/upload", response_model=UploadResponse)
 async def upload(
     files: list[UploadFile] = File(...),
@@ -75,6 +86,8 @@ async def upload(
             upload_progress.start_file(upload_file.filename or "未知文件", idx)
             try:
                 result = await parse_file(upload_file)
+                if unread := result.pop("unread_pages", None):
+                    warnings.append(unread_pages_warning(upload_file.filename or "未知文件", unread))
                 parsed.append(ParsedFile(**result))
             except UnsupportedFileError as e:
                 # 文件本身的问题（格式不支持、损坏、内容为空）：报错是写给律师看的中文说明，原样给出
