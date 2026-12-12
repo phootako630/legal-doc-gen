@@ -12,12 +12,15 @@ import type { BranchEntry } from '@/lib/types';
 export function BranchList({ entries }: { entries: BranchEntry[] }) {
   return (
     <Table className="table-fixed">
-      <TableHeader>
+      {/* 列宽按内容定：「法定代表人 / 负责人」表头较长，给足宽度并允许换行，免得压到「住所地」 */}
+      <TableHeader className="bg-muted/60">
         <TableRow>
-          <TableHead className="w-[30%]">原告名称</TableHead>
-          <TableHead className="w-[20%]">统一社会信用代码</TableHead>
-          <TableHead className="w-[14%]">法定代表人 / 负责人</TableHead>
-          <TableHead>住所地</TableHead>
+          <TableHead className="w-[28%] text-xs font-semibold text-muted-foreground">原告名称</TableHead>
+          <TableHead className="w-[22%] text-xs font-semibold text-muted-foreground">统一社会信用代码</TableHead>
+          <TableHead className="w-[18%] whitespace-normal text-xs font-semibold text-muted-foreground">
+            法定代表人 / 负责人
+          </TableHead>
+          <TableHead className="text-xs font-semibold text-muted-foreground">住所地</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>

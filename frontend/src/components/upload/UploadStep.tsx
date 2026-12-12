@@ -109,7 +109,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
   return (
     <Card className="shadow-sm">
       <CardHeader className="border-b border-border pb-5">
-        <CardTitle className="text-base">上传案件材料</CardTitle>
+        <CardTitle className="text-base font-semibold">上传案件材料</CardTitle>
         <CardDescription>
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及

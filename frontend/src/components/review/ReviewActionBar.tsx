@@ -18,7 +18,7 @@ export function ReviewActionBar({
   onGenerate,
 }: ReviewActionBarProps) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
+    <div className="sticky bottom-0 z-10 flex items-center justify-between rounded-xl border border-border bg-white/95 px-5 py-3 shadow-sm backdrop-blur">
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={onBack} disabled={generating} className="gap-2">
           <ArrowLeft className="h-4 w-4" />
@@ -42,7 +42,7 @@ export function ReviewActionBar({
           </p>
         )}
         {generating && <p className="text-xs text-muted-foreground">正在按模板生成起诉状…</p>}
-        <Button onClick={onGenerate} disabled={generating} size="lg" className="min-w-44 gap-2 shadow-sm">
+        <Button onClick={onGenerate} disabled={generating} className="min-w-44 gap-2 shadow-sm">
           {generating ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />

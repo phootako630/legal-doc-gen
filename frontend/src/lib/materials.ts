@@ -29,6 +29,14 @@ export function docTypeLabel(type: DocType): string {
 const REQUIRED: DocType[] = ['审批表', '合同'];
 const EXPECTED: DocType[] = ['审批表', '合同', '验收报告'];
 
+export type MaterialRequirement = '必需' | '建议' | '如有';
+
+/** 上传页右侧材料清单的标注：审批表、合同缺了不能直接分析；验收报告缺了只提醒；其余有就传 */
+export function materialRequirement(type: DocType): MaterialRequirement {
+  if (REQUIRED.includes(type)) return '必需';
+  return EXPECTED.includes(type) ? '建议' : '如有';
+}
+
 export interface MaterialStatus {
   missing: DocType[]; // 缺少的材料类型（含验收报告）
   canProceed: boolean; // 审批表与合同都有
