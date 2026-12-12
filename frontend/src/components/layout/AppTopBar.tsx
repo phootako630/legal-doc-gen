@@ -10,17 +10,20 @@ interface AppTopBarProps {
   step?: FlowStep;
   /** 分析完成后才有：显示案件标题与就绪度 */
   caseState?: CaseState | null;
+  /** 律师在审核页的修改：案件标题按改后的值显示 */
+  edits?: Record<string, string>;
 }
 
 /**
  * 就绪度：只有全部填空齐备且无冲突（100%）才显示绿色；
- * 还有【待补充】时一律琥珀色起步，避免律师看到绿色误以为可以直接使用
+ * 还有【待补充】时一律琥珀色起步，避免律师看到绿色误以为可以直接使用。
+ * 它按分析结果计算、不含审核页的修改，所以只在审核页显示；预览页以右侧面板的标记计数为准
  */
 function Readiness({ value }: { value: number }) {
   const tone =
     value >= 100 ? 'bg-status-ok' : value >= 50 ? 'bg-amber-500' : 'bg-status-missing';
   return (
-    <div className="flex items-center gap-2" title="起诉状就绪度：填空齐备且无冲突为 100%">
+    <div className="flex items-center gap-2" title="起诉状就绪度：按分析结果计算，不含本页修改；填空齐备且无冲突为 100%">
       <span className="text-xs text-muted-foreground">就绪度</span>
       <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
         <span className={cn('block h-full rounded-full', tone)} style={{ width: `${value}%` }} />
@@ -30,8 +33,8 @@ function Readiness({ value }: { value: number }) {
   );
 }
 
-export function AppTopBar({ title, step, caseState }: AppTopBarProps) {
-  const ct = caseState ? caseTitle(caseState.extracted_fields) : null;
+export function AppTopBar({ title, step, caseState, edits }: AppTopBarProps) {
+  const ct = caseState ? caseTitle(caseState.extracted_fields, edits) : null;
   return (
     <header className="sticky top-0 z-20 flex h-header shrink-0 items-center gap-6 border-b border-border bg-white px-6">
       <div className="flex min-w-0 flex-1 items-baseline gap-3">
@@ -43,7 +46,7 @@ export function AppTopBar({ title, step, caseState }: AppTopBarProps) {
           </p>
         )}
       </div>
-      {caseState && step !== 'upload' && step !== 'processing' && (
+      {caseState && step === 'review' && (
         <Readiness value={caseState.readiness} />
       )}
       {step && <Stepper currentStep={step} />}

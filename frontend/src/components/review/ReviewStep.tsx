@@ -128,11 +128,12 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {/* 主体：左字段表、右校验面板，两栏都在卡片内滚动，整页高度固定在一屏内 */}
-      <div className="grid gap-4 lg:h-[calc(100vh-var(--spacing-header)-9rem)] lg:min-h-[520px] lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+      {/* 主体：字段表固定一屏高、在卡片内滚动；宽屏（≥1280）校验面板在右侧同高并排，
+          更窄时排到表格下方，把宽度留给值列 */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
         <section
           aria-label="字段审核"
-          className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10"
+          className="flex h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px] flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10"
         >
           <FieldTable
             ref={tableRef}
@@ -151,7 +152,7 @@ export function ReviewStep({
           />
         </section>
 
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10">
+        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 xl:h-[calc(100vh-var(--spacing-header)-9rem)] xl:min-h-[520px]">
           <Tabs defaultValue="report" className="flex min-h-0 flex-1 flex-col">
             <TabsList className="w-full">
               <TabsTrigger value="report" className="flex-1 text-xs">校验报告</TabsTrigger>

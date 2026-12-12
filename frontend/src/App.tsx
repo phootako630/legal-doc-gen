@@ -53,6 +53,7 @@ export default function App() {
           title={pageTitle}
           step={view === 'flow' ? flow.step : undefined}
           caseState={view === 'flow' ? flow.caseState : null}
+          edits={flow.reviewEdits}
         />
 
       {view === 'branches' ? (

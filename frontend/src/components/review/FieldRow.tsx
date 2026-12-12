@@ -147,7 +147,8 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
 
       {/* Badge */}
       <td className="py-2 pr-4 align-top">
-        <div className="flex items-center gap-2">
+        {/* 徽标与「反馈」上下排，状态列保持窄，把宽度留给值列 */}
+        <div className="flex flex-col items-start gap-1">
         <Badge variant="outline" className={cn('text-xs font-semibold px-1.5 py-0.5', cfg.className)}>
           {cfg.label}
         </Badge>

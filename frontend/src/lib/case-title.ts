@@ -1,4 +1,4 @@
-// 工作台顶栏的案件标题：「原告 与 被告」与合同编号，取自抽取结果（律师在审核页改过的值不回写这里）
+// 工作台顶栏的案件标题：「原告 与 被告」与合同编号；律师在审核页改过的值优先（口径同 applyEdits：改过就用改后的值）
 import type { ExtractedFields } from './types';
 
 export interface CaseTitle {
@@ -13,11 +13,13 @@ function text(v: string | number | null | undefined): string | null {
   return s ? s : null;
 }
 
-export function caseTitle(fields: ExtractedFields): CaseTitle {
-  const plaintiff = text(fields.plaintiff_name_final?.value);
-  const defendant = text(fields.defendant_name?.value);
+export function caseTitle(fields: ExtractedFields, edits: Record<string, string> = {}): CaseTitle {
+  const pick = (key: 'plaintiff_name_final' | 'defendant_name' | 'contract_no') =>
+    text(key in edits ? edits[key] : fields[key]?.value);
+  const plaintiff = pick('plaintiff_name_final');
+  const defendant = pick('defendant_name');
   return {
     parties: plaintiff && defendant ? `${plaintiff} 与 ${defendant}` : null,
-    contractNo: text(fields.contract_no?.value),
+    contractNo: pick('contract_no'),
   };
 }

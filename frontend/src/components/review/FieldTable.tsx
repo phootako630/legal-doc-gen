@@ -62,9 +62,18 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
     const [onlyAttention, setOnlyAttention] = useState(false);
     const groups = groupReviewFields(onlyAttention ? rows.filter(needsAttention) : rows);
 
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const theadRef = useRef<HTMLTableSectionElement>(null);
     const groupRefs = useRef<(HTMLTableSectionElement | null)[]>([]);
-    const jumpTo = (i: number) =>
-      groupRefs.current[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // 只滚表格容器：scrollIntoView 会连带滚动外层页面，把工具栏顶到吸顶的顶栏下面
+    const jumpTo = (i: number) => {
+      const box = scrollRef.current;
+      const target = groupRefs.current[i];
+      if (!box || !target) return;
+      const offset = target.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      const thead = theadRef.current?.offsetHeight ?? 0;
+      box.scrollTo({ top: box.scrollTop + offset - thead, behavior: 'smooth' });
+    };
 
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -79,15 +88,15 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
         />
 
         {/* 表格在卡片内滚动：表头与分组标题吸顶，律师滚到哪都知道在看哪一组、哪一列 */}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           <table className="w-full table-fixed text-sm">
             <colgroup>
               <col className="w-[160px]" />
               <col />
-              <col className="w-[200px] 2xl:w-[240px]" />
-              <col className="w-[128px]" />
+              <col className="w-[180px] 2xl:w-[240px]" />
+              <col className="w-[96px]" />
             </colgroup>
-            <thead className="sticky top-0 z-10">
+            <thead ref={theadRef} className="sticky top-0 z-10">
               <tr className="h-9 border-b border-border bg-muted">
                 <th className="py-2.5 pl-4 pr-3 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                   字段
@@ -107,7 +116,6 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
               <tbody
                 key={g.title}
                 ref={(el) => { groupRefs.current[gi] = el; }}
-                className="scroll-mt-9"
               >
                 <tr className="sticky top-9 z-[5] border-b border-border bg-secondary">
                   <th

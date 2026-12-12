@@ -62,7 +62,7 @@
   --tracking-tight: 0;
   --tracking-tighter: 0;
   /* 工作台骨架尺寸：左侧导航宽、顶栏高（顶栏、吸顶面板的 top 偏移都用它，改一处全站跟着变） */
-  --spacing-sidebar: 15rem;
+  --spacing-sidebar: 13rem;
   --spacing-header: 3.5rem;
 }
 

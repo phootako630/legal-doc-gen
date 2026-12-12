@@ -9,7 +9,7 @@ const ROWS: { key: keyof ComplaintMarks; label: string; hint: string; swatch: st
   {
     key: 'uncertain',
     label: '待核实',
-    hint: 'OCR 识别或系统推定',
+    hint: '带 ⚠️，OCR 识别或系统推定',
     swatch: 'bg-amber-100 ring-amber-200',
   },
 ];
@@ -43,7 +43,11 @@ export function PreviewMarksPanel({ marks }: { marks: ComplaintMarks }) {
           仍有 {marks.missing} 处未填写，请返回修改或在下载后手动补充。
         </p>
       )}
-      <p className="text-xs text-muted-foreground">浅黄底为系统填入的内容，请逐项核对。</p>
+      {/* 系统填入（无边框浅黄）与待核实（带边框、带 ⚠️）颜色相近，这里单独给色块对照 */}
+      <p className="flex items-center gap-2.5 text-xs text-muted-foreground">
+        <span className="h-3 w-3 shrink-0 rounded-sm bg-yellow-100" aria-hidden />
+        无边框浅黄底为系统填入的内容，请逐项核对。
+      </p>
     </div>
   );
 }

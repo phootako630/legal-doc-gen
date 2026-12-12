@@ -26,4 +26,16 @@ describe('caseTitle', () => {
     } as unknown as ExtractedFields;
     expect(caseTitle(fields)).toEqual({ parties: null, contractNo: null });
   });
+
+  it('审核页改过的值优先，改成空串按缺失处理', () => {
+    const fields = {
+      plaintiff_name_final: f('虚构电梯有限公司'),
+      defendant_name: f('虚构置业有限公司'),
+      contract_no: f('XG-2024-001'),
+    } as unknown as ExtractedFields;
+    expect(caseTitle(fields, { defendant_name: '虚构物业有限公司', contract_no: '' })).toEqual({
+      parties: '虚构电梯有限公司 与 虚构物业有限公司',
+      contractNo: null,
+    });
+  });
 });
