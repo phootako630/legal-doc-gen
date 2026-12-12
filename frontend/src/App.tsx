@@ -1,5 +1,5 @@
-// 根组件：单页面 Stepper 容器，管理 upload → processing → review → preview 四步流程；
-// 页头「原告信息表」切换到表格维护页（不打断正在进行的案件，返回后流程状态仍在）。
+// 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
+// 左侧导航「原告信息表」切换到表格维护页（不打断正在进行的案件，返回后流程状态仍在）。
 // 后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 import { useState } from 'react';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
@@ -8,23 +8,20 @@ import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAuth } from '@/hooks/useAuth';
 import { LoginPage } from '@/components/auth/LoginPage';
-import { UserMenu } from '@/components/auth/UserMenu';
-import { AppLogo } from '@/components/layout/AppLogo';
+import { AppSidebar } from '@/components/layout/AppSidebar';
+import { AppTopBar } from '@/components/layout/AppTopBar';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Stepper } from '@/components/layout/Stepper';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import { PreviewStep } from '@/components/preview/PreviewStep';
 import { BranchTablePage } from '@/components/branches/BranchTablePage';
-import { Building2 } from 'lucide-react';
+import { UploadGuide } from '@/components/upload/UploadGuide';
 
 export default function App() {
   const flow = useComplaintFlow();
   const auth = useAuth();
   const [view, setView] = useState<'flow' | 'branches'>('flow');
-  // 审核页字段多、列多，放宽到 1280px；其余步骤保持窄版便于阅读。页头 / 步骤条 / 页脚一起切，左右对齐
-  const container = view === 'flow' && flow.step === 'review' ? 'max-w-[1280px]' : 'max-w-5xl';
   // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
   const [savedCase, setSavedCase] = useState(loadCaseSession);
   useLeaveWarning(flow.step !== 'upload');
@@ -32,57 +29,38 @@ export default function App() {
   if (auth.phase === 'loading') return <div className="min-h-screen bg-background" />;
   if (auth.phase === 'login') return <LoginPage notice={auth.notice} onLogin={auth.login} />;
 
+  const pageTitle = view === 'branches' ? '原告信息表' : '起诉状生成';
+  // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
+  const contentWidth =
+    flow.step === 'review' || flow.step === 'preview'
+      ? 'max-w-[1600px]'
+      : flow.step === 'processing'
+        ? 'max-w-4xl'
+        : 'max-w-6xl';
+
   return (
     <TooltipProvider delay={300}>
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-border bg-white shadow-sm">
-        <div className={`mx-auto flex ${container} items-center justify-between px-8 py-3.5`}>
-          <div className="flex items-center gap-3">
-            <AppLogo />
-            <div>
-              <h1 className="text-[15px] font-semibold leading-tight tracking-tight text-foreground">起诉状助手</h1>
-              <p className="text-xs leading-tight text-muted-foreground">安装合同纠纷 · 自动化生成系统</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setView(view === 'branches' ? 'flow' : 'branches')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                view === 'branches'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <Building2 className="h-4 w-4" />
-              原告信息表
-            </button>
-            <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">
-              v1.0 内部版
-            </span>
-            {auth.authEnabled && auth.username && (
-              <UserMenu username={auth.username} onLogout={auth.logout} />
-            )}
-          </div>
-        </div>
-      </header>
+    <div className="flex min-h-screen bg-background">
+      <AppSidebar
+        view={view}
+        onNavigate={setView}
+        username={auth.authEnabled ? auth.username : null}
+        onLogout={auth.logout}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <AppTopBar
+          title={pageTitle}
+          step={view === 'flow' ? flow.step : undefined}
+          caseState={view === 'flow' ? flow.caseState : null}
+        />
 
       {view === 'branches' ? (
-        <main className="mx-auto max-w-5xl px-8 py-8">
+        <main className="w-full max-w-6xl px-6 py-6">
           <BranchTablePage onBack={() => setView('flow')} />
         </main>
       ) : (
-      <>
-      {/* 步骤条 */}
-      <div className="border-b border-border bg-white px-8 py-4">
-        <div className={`mx-auto ${container}`}>
-          <Stepper currentStep={flow.step} />
-        </div>
-      </div>
-
-      {/* 主内容区 */}
-      <main className={`mx-auto ${container} px-8 py-8`}>
+      <main className={`w-full ${contentWidth} px-6 py-6`}>
         {/* 错误提示 */}
         {flow.error && (
           <div className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -106,6 +84,7 @@ export default function App() {
         )}
 
         {flow.step === 'upload' && (
+          <div className="grid items-start gap-5 lg:grid-cols-[1fr_300px]">
           <UploadStep
             onDone={(result, internetAllowed) => {
               setSavedCase(null);
@@ -114,6 +93,10 @@ export default function App() {
             }}
             onOpenBranches={() => setView('branches')}
           />
+          <div className="lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
+            <UploadGuide />
+          </div>
+          </div>
         )}
 
         {flow.step === 'processing' && flow.uploadResult && flow.analyzeKey && (
@@ -152,15 +135,8 @@ export default function App() {
           />
         )}
       </main>
-      </>
       )}
-
-      {/* Footer */}
-      <footer className="mt-12 border-t border-border bg-white px-8 py-4">
-        <p className={`mx-auto ${container} text-center text-xs text-muted-foreground`}>
-          仅供内部律师团队使用 · 生成内容须经人工复核后方可使用 · 不构成法律意见
-        </p>
-      </footer>
+      </div>
     </div>
     </TooltipProvider>
   );
