@@ -1,0 +1,52 @@
+// 工作台顶栏：当前页标题、案件标题（原告 与 被告 · 合同编号）、起诉状就绪度与紧凑步骤条
+import { Stepper } from './Stepper';
+import { caseTitle } from '@/lib/case-title';
+import { cn } from '@/lib/utils';
+import type { CaseState, FlowStep } from '@/lib/types';
+
+interface AppTopBarProps {
+  title: string;
+  /** 流程页才有步骤条；原告信息表页不传 */
+  step?: FlowStep;
+  /** 分析完成后才有：显示案件标题与就绪度 */
+  caseState?: CaseState | null;
+}
+
+/**
+ * 就绪度：只有全部填空齐备且无冲突（100%）才显示绿色；
+ * 还有【待补充】时一律琥珀色起步，避免律师看到绿色误以为可以直接使用
+ */
+function Readiness({ value }: { value: number }) {
+  const tone =
+    value >= 100 ? 'bg-status-ok' : value >= 50 ? 'bg-amber-500' : 'bg-status-missing';
+  return (
+    <div className="flex items-center gap-2" title="起诉状就绪度：填空齐备且无冲突为 100%">
+      <span className="text-xs text-muted-foreground">就绪度</span>
+      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+        <span className={cn('block h-full rounded-full', tone)} style={{ width: `${value}%` }} />
+      </span>
+      <span className="text-sm font-semibold tabular-nums">{value}%</span>
+    </div>
+  );
+}
+
+export function AppTopBar({ title, step, caseState }: AppTopBarProps) {
+  const ct = caseState ? caseTitle(caseState.extracted_fields) : null;
+  return (
+    <header className="sticky top-0 z-20 flex h-header shrink-0 items-center gap-6 border-b border-border bg-white px-6">
+      <div className="flex min-w-0 flex-1 items-baseline gap-3">
+        <h1 className="shrink-0 text-base font-semibold">{title}</h1>
+        {ct?.parties && (
+          <p className="truncate text-sm text-muted-foreground" title={ct.parties}>
+            {ct.parties}
+            {ct.contractNo && <span className="ml-2 text-xs">合同 {ct.contractNo}</span>}
+          </p>
+        )}
+      </div>
+      {caseState && step !== 'upload' && step !== 'processing' && (
+        <Readiness value={caseState.readiness} />
+      )}
+      {step && <Stepper currentStep={step} />}
+    </header>
+  );
+}

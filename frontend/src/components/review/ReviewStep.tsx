@@ -1,9 +1,7 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
 import { useRef, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TriangleAlert, ArrowLeft } from 'lucide-react';
@@ -26,24 +24,6 @@ interface ReviewStepProps {
   onCaseStateChange: (next: CaseState) => void;
   onBack: () => void;
   onDone: (complaintText: string) => void;
-}
-
-/**
- * 就绪度徽标：只有全部填空齐备且无冲突（100%）才显示绿色；
- * 还有【待补充】时一律琥珀色起步，避免律师看到绿色误以为可以直接使用
- */
-function ReadinessBadge({ readiness }: { readiness: number }) {
-  const tone =
-    readiness >= 100
-      ? 'border-green-300 bg-green-50 text-green-700'
-      : readiness >= 50
-        ? 'border-amber-300 bg-amber-50 text-amber-700'
-        : 'border-red-300 bg-red-50 text-red-700';
-  return (
-    <Badge variant="outline" className={`font-normal ${tone}`}>
-      起诉状就绪度 {readiness}%
-    </Badge>
-  );
 }
 
 export function ReviewStep({
@@ -148,60 +128,46 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {/* 主体：左右分栏 */}
-      <div className="grid gap-4 md:grid-cols-[1fr_360px]">
-        {/* 左侧：字段审核表格 */}
-        <Card className="shadow-sm">
-          <CardHeader className="border-b border-border pb-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <CardTitle className="text-base">字段审核</CardTitle>
-                <CardDescription>点击任意值可直接编辑，修改后显示蓝色标记</CardDescription>
-              </div>
-              <ReadinessBadge readiness={current.readiness} />
-            </div>
-          </CardHeader>
-          <CardContent className="p-0">
-            <FieldTable
-              ref={tableRef}
-              extractedFields={current.extracted_fields}
-              validations={current.validations}
-              initialEdits={edits}
-              onEditsChange={onEditsChange}
-              runId={current.run_id}
-              onFeedback={(f) =>
-                openFeedback({
-                  key: f.key,
-                  label: f.label,
-                  value: f.editedValue !== undefined ? f.editedValue : f.value,
-                })
-              }
-            />
-          </CardContent>
-        </Card>
+      {/* 主体：左字段表、右校验面板，两栏都在卡片内滚动，整页高度固定在一屏内 */}
+      <div className="grid gap-4 lg:h-[calc(100vh-var(--spacing-header)-9rem)] lg:min-h-[520px] lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+        <section
+          aria-label="字段审核"
+          className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10"
+        >
+          <FieldTable
+            ref={tableRef}
+            extractedFields={current.extracted_fields}
+            validations={current.validations}
+            initialEdits={edits}
+            onEditsChange={onEditsChange}
+            runId={current.run_id}
+            onFeedback={(f) =>
+              openFeedback({
+                key: f.key,
+                label: f.label,
+                value: f.editedValue !== undefined ? f.editedValue : f.value,
+              })
+            }
+          />
+        </section>
 
-        {/* 右侧：校验报告 + 高亮列表 */}
-        <div className="md:sticky md:top-[112px] h-fit">
-          <Card className="shadow-sm">
-            <CardContent className="p-4">
-              <Tabs defaultValue="report">
-                <TabsList className="w-full">
-                  <TabsTrigger value="report" className="flex-1 text-xs">校验报告</TabsTrigger>
-                  <TabsTrigger value="highlight" className="flex-1 text-xs">高亮列表</TabsTrigger>
-                </TabsList>
-                <TabsContent value="report" className="mt-3 max-h-[65vh] overflow-y-auto">
-                  <ValidationReport
-                    report={current.validation_report}
-                    validations={current.validations}
-                  />
-                </TabsContent>
-                <TabsContent value="highlight" className="mt-3 max-h-[65vh] overflow-y-auto">
-                  <HighlightList highlightList={current.highlight_list} />
-                </TabsContent>
-              </Tabs>
-            </CardContent>
-          </Card>
-        </div>
+        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10">
+          <Tabs defaultValue="report" className="flex min-h-0 flex-1 flex-col">
+            <TabsList className="w-full">
+              <TabsTrigger value="report" className="flex-1 text-xs">校验报告</TabsTrigger>
+              <TabsTrigger value="highlight" className="flex-1 text-xs">高亮列表</TabsTrigger>
+            </TabsList>
+            <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">
+              <ValidationReport
+                report={current.validation_report}
+                validations={current.validations}
+              />
+            </TabsContent>
+            <TabsContent value="highlight" className="mt-3 min-h-0 flex-1 overflow-y-auto">
+              <HighlightList highlightList={current.highlight_list} />
+            </TabsContent>
+          </Tabs>
+        </aside>
       </div>
 
       <ReviewActionBar

@@ -30,7 +30,7 @@ export function BranchTablePage({ onBack }: { onBack: () => void }) {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>原告信息表</CardTitle>
+          <CardTitle className="text-base font-semibold">当前版本与维护</CardTitle>
           <CardDescription>
             生成起诉状时，原告的统一社会信用代码、法定代表人 / 负责人、住所地都从这张表自动填入。
             全所共用一份，由管理员维护。

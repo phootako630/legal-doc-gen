@@ -1,6 +1,7 @@
-// 字段审核表格：管理 ReviewField[] 状态，按组渲染 FieldRow，斑马纹 + 摘要行 +「只看需处理的」筛选
-import { useState, useCallback, useImperativeHandle, forwardRef } from 'react';
+// 字段审核表格：管理 ReviewField[] 状态，按组渲染 FieldRow；工具栏（计数、分组跳转、「只看需处理的」）+ 卡片内滚动、表头与分组标题吸顶
+import { useState, useCallback, useImperativeHandle, useRef, forwardRef } from 'react';
 import { FieldRow } from './FieldRow';
+import { FieldTableToolbar } from './FieldTableToolbar';
 import { buildReviewFields, applyEdits } from '@/lib/build-review-fields';
 import { groupReviewFields, needsAttention } from '@/lib/field-groups';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
@@ -61,53 +62,33 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
     const [onlyAttention, setOnlyAttention] = useState(false);
     const groups = groupReviewFields(onlyAttention ? rows.filter(needsAttention) : rows);
 
-    return (
-      <div className="flex flex-col gap-3">
-        {/* 摘要行 */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3 text-xs">
-          <span className="text-muted-foreground">共 {rows.length} 个字段</span>
-          {(counts.missing   ?? 0) > 0 && (
-            <span className="flex items-center gap-1 font-medium text-status-missing">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-status-missing" />
-              {counts.missing} 项缺失
-            </span>
-          )}
-          {(counts.conflict  ?? 0) > 0 && (
-            <span className="flex items-center gap-1 font-medium text-status-conflict">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-status-conflict" />
-              {counts.conflict} 项冲突
-            </span>
-          )}
-          {(counts.ocr_uncertain ?? 0) > 0 && (
-            <span className="flex items-center gap-1 font-medium text-status-review">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-status-review" />
-              {counts.ocr_uncertain} 项待核实
-            </span>
-          )}
-          {attentionCount > 0 && (
-            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-foreground">
-              <input
-                type="checkbox"
-                checked={onlyAttention}
-                onChange={(e) => setOnlyAttention(e.target.checked)}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-              只看需处理的（{attentionCount}）
-            </label>
-          )}
-        </div>
+    const groupRefs = useRef<(HTMLTableSectionElement | null)[]>([]);
+    const jumpTo = (i: number) =>
+      groupRefs.current[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-        {/* 表格 */}
-        <div className="overflow-auto border-t border-border">
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <FieldTableToolbar
+          total={rows.length}
+          counts={counts}
+          attentionCount={attentionCount}
+          onlyAttention={onlyAttention}
+          onOnlyAttentionChange={setOnlyAttention}
+          groups={groups.map((g) => ({ title: g.title, attention: g.rows.filter(needsAttention).length }))}
+          onJump={jumpTo}
+        />
+
+        {/* 表格在卡片内滚动：表头与分组标题吸顶，律师滚到哪都知道在看哪一组、哪一列 */}
+        <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full table-fixed text-sm">
             <colgroup>
               <col className="w-[160px]" />
               <col />
-              <col className="w-[200px]" />
-              <col className="w-[84px]" />
+              <col className="w-[200px] 2xl:w-[240px]" />
+              <col className="w-[128px]" />
             </colgroup>
-            <thead>
-              <tr className="border-b border-border bg-muted/60">
+            <thead className="sticky top-0 z-10">
+              <tr className="h-9 border-b border-border bg-muted">
                 <th className="py-2.5 pl-4 pr-3 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                   字段
                 </th>
@@ -122,13 +103,17 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
                 </th>
               </tr>
             </thead>
-            {groups.map((g) => (
-              <tbody key={g.title}>
-                <tr className="border-b border-border bg-secondary">
+            {groups.map((g, gi) => (
+              <tbody
+                key={g.title}
+                ref={(el) => { groupRefs.current[gi] = el; }}
+                className="scroll-mt-9"
+              >
+                <tr className="sticky top-9 z-[5] border-b border-border bg-secondary">
                   <th
                     colSpan={4}
                     scope="colgroup"
-                    className="py-2 pl-4 text-left text-sm font-semibold text-secondary-foreground"
+                    className="py-1.5 pl-4 text-left text-sm font-semibold text-secondary-foreground"
                   >
                     {g.title}
                     <span className="ml-2 font-normal text-muted-foreground">

@@ -1,13 +1,13 @@
-// 第四步：预览与下载——渲染起诉状全文、高亮标记、缺失字段警告，以及 Word 下载
+// 第四步：预览与下载——左侧 A4 预览起诉状全文（高亮标记着色），右侧吸顶面板：提醒计数、图例、下载 Word 与返回
 import { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Download, TriangleAlert, ArrowLeft, RotateCcw } from 'lucide-react';
+import { Loader2, Download, ArrowLeft, RotateCcw } from 'lucide-react';
 import { ComplaintPreview } from './ComplaintPreview';
+import { PreviewMarksPanel } from './PreviewMarksPanel';
 import { ResetConfirmDialog } from './ResetConfirmDialog';
 import { buildComplaintHtml, downloadAsWord } from '@/lib/html-doc-generator';
 import { complaintFileName } from '@/lib/complaint-filename';
+import { countComplaintMarks } from '@/lib/complaint-marks';
 
 interface PreviewStepProps {
   complaintText: string;
@@ -18,10 +18,7 @@ interface PreviewStepProps {
 export function PreviewStep({ complaintText, onBack, onReset }: PreviewStepProps) {
   const [downloading, setDownloading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-
-  // 缺失标记与 ComplaintPreview 的「缺失」着色口径一致：渲染器输出【待补充】，
-  // 【高亮缺失：…】为旧版标记（兼容保留）。旧实现数的是 v1 的 XXX，模板渲染后永远为 0
-  const missingCount = (complaintText.match(/【待补充】|【高亮缺失：[^】]*】/g) ?? []).length;
+  const marks = countComplaintMarks(complaintText);
 
   const handleDownload = () => {
     setDownloading(true);
@@ -38,72 +35,50 @@ export function PreviewStep({ complaintText, onBack, onReset }: PreviewStepProps
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* 缺失字段警告 */}
-      {missingCount > 0 && (
-        <Alert className="border-orange-200 bg-orange-50">
-          <TriangleAlert className="h-4 w-4 text-orange-500" />
-          <AlertDescription className="text-orange-800">
-            起诉状中仍有{' '}
-            <strong className="font-semibold text-orange-900">{missingCount}</strong>{' '}
-            处未填写内容（标记为【待补充】），请返回修改或在下载后手动补充。
-          </AlertDescription>
-        </Alert>
-      )}
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      {/* 灰色托盘衬托 A4 纸张 */}
+      <section
+        aria-label="起诉状预览"
+        className="overflow-hidden rounded-xl bg-muted/50 p-6 shadow-sm ring-1 ring-foreground/10"
+      >
+        <ComplaintPreview text={complaintText} />
+      </section>
 
-      {/* 预览卡片 */}
-      <Card className="shadow-sm">
-        <CardHeader className="border-b border-border pb-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <CardTitle className="text-base">预览起诉状</CardTitle>
-              <CardDescription className="mt-1">
-                请仔细核对内容后再下载 &nbsp;—&nbsp;
-                <span className="text-red-600 font-medium">红色</span>为缺失字段，
-                <span className="text-orange-600 font-medium">橙色</span>为冲突字段，
-                <span className="text-amber-600 font-medium">黄色</span>为待核实内容（OCR 识别或系统推定）
-              </CardDescription>
-            </div>
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
+        <div className="flex flex-col gap-2 rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10">
+          <Button onClick={handleDownload} disabled={downloading} className="w-full gap-2">
+            {downloading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                生成中…
+              </>
+            ) : (
+              <>
+                <Download className="h-4 w-4" />
+                下载 Word 文档
+              </>
+            )}
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" onClick={onBack} disabled={downloading} className="gap-1.5">
+              <ArrowLeft className="h-4 w-4" />
+              返回修改
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmReset(true)}
+              disabled={downloading}
+              className="gap-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              重新开始
+            </Button>
           </div>
-        </CardHeader>
-        {/* 灰色背景托盘，衬托出 A4 纸张效果 */}
-        <CardContent className="bg-muted/40 p-6">
-          <ComplaintPreview text={complaintText} />
-        </CardContent>
-      </Card>
-
-      {/* 底部操作栏 */}
-      <div className="flex items-center justify-between rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={onBack} disabled={downloading} className="gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            返回修改
-          </Button>
-          <Button variant="ghost" onClick={() => setConfirmReset(true)} disabled={downloading} className="gap-2 text-muted-foreground hover:text-foreground">
-            <RotateCcw className="h-3.5 w-3.5" />
-            重新开始
-          </Button>
         </div>
 
-        <Button
-          onClick={handleDownload}
-          disabled={downloading}
-          size="lg"
-          className="min-w-40 gap-2 shadow-sm"
-        >
-          {downloading ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              生成中…
-            </>
-          ) : (
-            <>
-              <Download className="h-4 w-4" />
-              下载 Word 文档
-            </>
-          )}
-        </Button>
-      </div>
+        <PreviewMarksPanel marks={marks} />
+      </aside>
+
       <ResetConfirmDialog open={confirmReset} onOpenChange={setConfirmReset} onConfirm={onReset} />
     </div>
   );

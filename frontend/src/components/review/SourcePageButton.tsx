@@ -55,7 +55,7 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
           setOpen(true);
         }}
         title={`查看《${target.file}》第 ${target.page} 页原件`}
-        className="flex w-fit items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0 text-xs text-sky-700 transition-colors hover:bg-sky-100"
+        className="flex w-fit shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0 text-xs text-sky-700 transition-colors hover:bg-sky-100"
       >
         <FileImage className="h-3 w-3" />
         原件第 {target.page} 页

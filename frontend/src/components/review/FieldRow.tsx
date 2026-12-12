@@ -1,4 +1,4 @@
-// 审核表格的单行：字段名 | 值（可点击编辑）| 来源 | 状态 Badge + 反馈按钮
+// 审核表格的单行（紧凑行高）：字段名 | 值（可点击编辑）| 来源（一行，悬停看全文）+ 页码 | 状态 Badge + 反馈按钮
 import { useState, useRef, useEffect } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -66,7 +66,7 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
       )}
     >
       {/* 字段名 */}
-      <td className="py-3 pl-4 pr-3 align-top">
+      <td className="py-2 pl-4 pr-3 align-top">
         {/* 字段名列定宽，长名称（如「引用的付款节点（写入起诉状）」）换行，不压到值列 */}
         <span className="block break-words text-sm font-medium leading-snug text-foreground/80">
           {field.label}
@@ -74,7 +74,7 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
       </td>
 
       {/* 值（可编辑） */}
-      <td className="px-3 py-2.5 align-top min-w-0">
+      <td className="px-3 py-1.5 align-top min-w-0">
         {editing ? (
           <textarea
             ref={inputRef}
@@ -91,7 +91,7 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
             type="button"
             onClick={startEdit}
             title="点击编辑"
-            className="group/val flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-white/80 hover:shadow-sm transition-all"
+            className="group/val flex w-full items-start gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-white/80 hover:shadow-sm transition-all"
           >
             <span
               className={cn(
@@ -108,12 +108,12 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
       </td>
 
       {/* 来源（hover 显示完整文本）；页码为后端逐页锚定验证所得 */}
-      <td className="px-3 py-3 align-top">
+      <td className="px-3 py-2 align-top">
         {field.src ? (
-          <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-1.5">
             <Tooltip>
               <TooltipTrigger
-                render={<span className="line-clamp-2 cursor-default text-xs text-muted-foreground" />}
+                render={<span className="min-w-0 flex-1 truncate cursor-default text-xs text-muted-foreground" />}
               >
                 {field.src}
               </TooltipTrigger>
@@ -134,7 +134,7 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
             ) : field.page != null && (
               <Badge
                 variant="outline"
-                className="w-fit border-sky-200 bg-sky-50 px-1.5 py-0 text-xs font-normal text-sky-700"
+                className="w-fit shrink-0 border-sky-200 bg-sky-50 px-1.5 py-0 text-xs font-normal text-sky-700"
               >
                 第 {field.page} 页
               </Badge>
@@ -146,7 +146,8 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
       </td>
 
       {/* Badge */}
-      <td className="py-3 pr-4 align-top">
+      <td className="py-2 pr-4 align-top">
+        <div className="flex items-center gap-2">
         <Badge variant="outline" className={cn('text-xs font-semibold px-1.5 py-0.5', cfg.className)}>
           {cfg.label}
         </Badge>
@@ -157,12 +158,13 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
             onClick={() => onFeedback(field)}
             title={`反馈「${field.label}」的问题`}
             aria-label={`反馈「${field.label}」的问题`}
-            className="mt-1.5 flex items-center gap-0.5 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
+            className="flex items-center gap-0.5 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
           >
             <MessageSquareWarning className="h-3 w-3" />
             反馈
           </button>
         )}
+        </div>
       </td>
     </tr>
   );

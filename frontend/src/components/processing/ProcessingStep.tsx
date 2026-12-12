@@ -138,7 +138,7 @@ export function ProcessingStep({
   return (
     <Card className="shadow-sm">
       <CardHeader className="border-b border-border pb-5">
-        <CardTitle className="text-base">AI 正在处理</CardTitle>
+        <CardTitle className="text-base font-semibold">AI 正在处理</CardTitle>
         <CardDescription>请稍候，正在自动分析上传的案件材料…</CardDescription>
       </CardHeader>
       <CardContent className="px-10 py-10">
