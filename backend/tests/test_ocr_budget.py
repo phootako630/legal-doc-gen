@@ -167,5 +167,8 @@ def test_no_report_page_read_marks_acceptance_incomplete(monkeypatch):
     # 写进起诉状的台数沿用提示，起诉状标待核实
     qty = derived_fields.elevator_qty_field(f)
     assert qty["value"] == 2 and "可能不全" in qty["src"]
+    # 台数只来自文字版报告：「扫描验收报告未识别」「扫描识别页数已达上限」不是 OCR 标记，不改成 OCR 通道（#211 评审）
+    assert qty["channel"] == "text" and "OCR识别" not in qty["src"]
     text = render_complaint(f)
     assert "⚠️ 待核实：2024年3月1日" in text
+    assert "⚠️ 待核实：2台" in render_complaint({**f, "elevator_qty": qty}, "{{elevator_qty}}台")

@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable
 
 from app.config import RUN_LOG_ENABLED, RUN_LOG_PATH, RUN_LOG_RETENTION_DAYS
 from app.services.error_category import categorize
-from app.services.ocr_source import is_ocr_src
+from app.services.ocr_source import has_ocr_mark
 
 # 当前协程所属的 run_id；runner 入口设置，节点/LLM 调用无需逐层传参
 _run_id: ContextVar[str | None] = ContextVar("run_id", default=None)
@@ -204,7 +204,7 @@ def _has_value(node: Any) -> bool:
 
 
 def field_summary(fields: dict[str, Any]) -> dict[str, Any]:
-    """字段概况：有值/缺失的 key 与出处标了 OCR / 扫描的 key（不看《文件名》），不含任何取值。"""
+    """字段概况：有值/缺失的 key 与出处带 OCR 标记的 key（不看《文件名》），不含任何取值。"""
     filled = [k for k, v in fields.items() if _has_value(v)]
     missing = [
         k for k, v in fields.items() if isinstance(v, dict) and not _has_value(v)
@@ -212,7 +212,7 @@ def field_summary(fields: dict[str, Any]) -> dict[str, Any]:
     ocr = [
         k
         for k, v in fields.items()
-        if isinstance(v, dict) and is_ocr_src(v.get("src"))
+        if isinstance(v, dict) and has_ocr_mark(v.get("src"))
     ]
     return {"filled": len(filled), "missing_keys": missing, "ocr_keys": ocr}
 

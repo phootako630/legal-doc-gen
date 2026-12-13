@@ -9,7 +9,7 @@ from typing import Any
 from app.services.acceptance_report import latest_approved_date
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
-from app.services.ocr_source import is_ocr_src
+from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
     _src_filename,
     replace_src_page,
@@ -48,14 +48,15 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
     递归遍历 extracted_fields，若某字段的 src 引用了扫描件文件名，
     代码层面确保 src 中带有 OCR 标记——不依赖模型是否记得主动声明，
     因为前端/渲染是靠 src 文本里的"OCR"/"扫描"关键词判定待核实状态的。
-    已有标记与否不看《文件名》（ocr_source.is_ocr_src）：扫描件文件名本身带「(OCR)」时照样补（#205）。
+    已有标记只认《文件名》之外的「OCR」（ocr_source.has_ocr_mark）：扫描件文件名本身带「(OCR)」时照样补（#205）；
+    出处只写了「扫描」的也照样补，同改动前（#211 评审）。
     """
     if not scanned_filenames:
         return
     if isinstance(data, dict):
         if "value" in data and "src" in data and isinstance(data.get("src"), str):
             src = data["src"]
-            if src and not is_ocr_src(src) and any(fn in src for fn in scanned_filenames):
+            if src and not has_ocr_mark(src) and any(fn in src for fn in scanned_filenames):
                 data["src"] = f"{src}（OCR识别，请核实）"
             return
         for v in data.values():

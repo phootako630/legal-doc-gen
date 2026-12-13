@@ -8,7 +8,8 @@ from app.services.derived_fields import (
     elevator_qty_field,
 )
 from app.services.extraction import mark_ocr_fields
-from app.services.ocr_source import is_ocr_src, strip_cited_filenames
+from app.services.derived_fields import OCR_BUDGET_HINT
+from app.services.ocr_source import has_ocr_mark, is_ocr_src, strip_cited_filenames
 from app.services.run_log import field_summary
 from app.services.validators import check_sign_date_ocr
 from scripts.case_eval.attribution import NOT_OCR, attribute
@@ -35,6 +36,15 @@ def test_is_ocr_src_ignores_cited_filenames():
     # 没闭合的书名号不当文件名
     assert is_ocr_src("《某合同扫描件.pdf 第2页")
     assert strip_cited_filenames("《甲(OCR).pdf》第2页；《乙.pdf》") == "第2页；"
+
+
+def test_has_ocr_mark_only_counts_ocr_outside_filenames():
+    # 「OCR」标记（区分大小写，同改动前）：系统写的「扫描验收报告未识别」「扫描识别页数已达上限」不算（#211 评审）
+    assert has_ocr_mark(SCANNED_OCR_NAME)
+    assert not has_ocr_mark(TEXT_OCR_NAME)
+    assert not has_ocr_mark("《监检报告1.pdf》设备代码计数（扫描验收报告未识别（可能不全），待核实）")
+    assert not has_ocr_mark(OCR_BUDGET_HINT)
+    assert not has_ocr_mark(None)
 
 
 # ── 起诉状渲染 ───────────────────────────────────────────────────────────────
@@ -94,6 +104,15 @@ def test_mark_ocr_fields_marks_scanned_file_named_ocr():
     assert data["c"]["src"].count("OCR识别") == 1
 
 
+def test_mark_ocr_fields_scanned_src_with_only_scan_word_still_marked():
+    # 扫描件的出处在文件名外只写了「扫描」：照改动前追加 OCR 标记（只认「OCR」算已标，#211 评审）
+    data = {"a": {"value": "第五条", "src": "《某合同.pdf》扫描件第2页"}}
+    mark_ocr_fields(data, {"某合同.pdf"})
+    assert data["a"]["src"] == "《某合同.pdf》扫描件第2页（OCR识别，请核实）"
+    node = nodes._mark_ocr_src({"value": "第九条", "src": "《某合同.pdf》扫描件第8页"}, "某合同.pdf")
+    assert node["src"] == "《某合同.pdf》扫描件第8页（OCR识别，请核实）"
+
+
 def test_mark_ocr_src_for_on_demand_ocr_file_named_ocr():
     node = nodes._mark_ocr_src({"value": "第九条", "src": "《某合同(OCR).pdf》第8页"}, "某合同(OCR).pdf")
     assert is_ocr_src(node["src"])
@@ -119,6 +138,14 @@ def test_acceptance_qty_from_text_report_named_ocr_not_ocr():
     assert node["channel"] == "text" and not is_ocr_src(node["src"])
     node = elevator_qty_field({"elevator_qty_by_acceptance": {**base, "src": "扫描验收报告（OCR识别，请核实）"}})
     assert node["channel"] == "ocr" and is_ocr_src(node["src"])
+
+
+def test_acceptance_qty_partial_scan_note_keeps_text_channel():
+    # 文字版报告数出台数、扫描报告没读到：走「可能不全」分支，不改成 OCR 通道（#211 评审）
+    base = {"value": 2, "src": "《监检报告1(OCR).pdf》设备代码计数；扫描验收报告未识别（可能不全），待核实"}
+    node = elevator_qty_field({"elevator_qty_by_acceptance": base})
+    assert node["channel"] == "text"
+    assert node["src"] == f"按验收报告台数（{base['src']}）"
 
 
 # ── 校验与签章页复核 ─────────────────────────────────────────────────────────
@@ -148,6 +175,9 @@ def test_run_log_ocr_keys_ignore_filename():
     summary = field_summary({
         "a": {"value": "x", "src": TEXT_OCR_NAME},
         "b": {"value": "y", "src": SCANNED_OCR_NAME},
+        # 系统写的「扫描件没读到」提示不是 OCR 识别（#211 评审）
+        "c": {"value": "2", "src": "《监检报告1.pdf》设备代码计数；扫描验收报告未识别（扫描识别页数已达上限，可能不全），待核实"},
+        "d": {"value": None, "src": OCR_BUDGET_HINT},
     })
     assert summary["ocr_keys"] == ["b"]
 
