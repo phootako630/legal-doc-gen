@@ -13,6 +13,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from app.services.doc_search import refers_to_strategic
+from app.services.ocr_source import is_ocr_src
 from app.services.payment_nodes import case_payment_section, match_cumulative, parse_payment_stages
 
 # ── 结果模型 ──────────────────────────────────────────────────────────────────
@@ -523,7 +524,7 @@ def check_sign_date_ocr(sign_date: object, sign_src: object, approval_date: str 
     contract = parse_date(sign_date)
     approval = parse_date(approval_date)
     src = str(sign_src or "")
-    if not contract or not approval or not ("OCR" in src or "扫描" in src):
+    if not contract or not approval or not is_ocr_src(src):
         return ValidationCheck(key, True, "签约日期不是扫描识别的，或审批表没有签约时间，不比对。", related, applicable=False)
     a, b = ("{:04d}{:02d}{:02d}".format(*d) for d in (contract, approval))
     diff = [(x, y) for x, y in zip(a, b) if x != y]

@@ -8,7 +8,15 @@ from typing import Any
 
 from scripts.case_eval import context_length
 from scripts.case_eval.attribution import CAUSES
-from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, SILENT, SOURCE_WRONG, WRONG
+from scripts.case_eval.scoring import (
+    CORRECT,
+    MISSING,
+    PENDING,
+    REVIEW_EXTRA,
+    SILENT,
+    SOURCE_WRONG,
+    WRONG,
+)
 
 _CELL_MAX = 60
 
@@ -58,6 +66,8 @@ def _label(r: dict[str, Any]) -> str:
         parts.append(SOURCE_WRONG)
     if r.get("silent"):
         parts.append(SILENT)
+    if r.get("review_ok") is False:
+        parts.append(REVIEW_EXTRA)
     return "，".join(parts)
 
 
@@ -204,6 +214,7 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
         bad = [
             r for r in c.get("results") or []
             if r["verdict"] in (WRONG, MISSING) or r.get("source_ok") is False or r.get("silent")
+            or r.get("review_ok") is False
         ]
         if bad:
             lines += [

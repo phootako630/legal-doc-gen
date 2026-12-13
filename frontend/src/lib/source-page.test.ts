@@ -18,6 +18,14 @@ describe('sourcePageTarget', () => {
     expect(sourcePageTarget({ src: '《虚构安装合同.pdf》（OCR识别，请核实）', page: null })).toBeNull();
     expect(sourcePageTarget({ src: '按律师规则：扫描件未识别', page: 1 })).toBeNull();
   });
+
+  it('文字版材料文件名含「扫描」「OCR」→ 不显示；扫描件照样显示（#205）', () => {
+    expect(sourcePageTarget({ src: '《某合同扫描件.pdf》第3页', page: 3 })).toBeNull();
+    expect(sourcePageTarget({ src: '《某合同(OCR).pdf》第3页', page: 3, channel: 'text' })).toBeNull();
+    expect(
+      sourcePageTarget({ src: '《某合同(OCR).pdf》第3页（OCR识别，请核实）', page: 3 }),
+    ).toEqual({ file: '某合同(OCR).pdf', page: 3 });
+  });
 });
 
 describe('loadSourcePageUrl', () => {

@@ -1439,6 +1439,85 @@
         "verdict": "正确"
       }
     },
+    "虚构文件名扫描字样案AJ": {
+      "acceptance_latest_date": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
+      "contract_type": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "court_district": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "defendant_name": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_term": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "paid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payable_ratio": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payment_cite_location": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "plaintiff_name_final": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      }
+    },
     "虚构日期戳案S": {
       "acceptance_latest_date": {
         "silent": false,
@@ -1873,7 +1952,7 @@
         "verdict": "正确"
       }
     },
-    "虚构设备代码未识别案AJ": {
+    "虚构设备代码未识别案AK": {
       "acceptance_latest_date": {
         "silent": false,
         "source_ok": null,

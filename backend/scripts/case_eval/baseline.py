@@ -1,7 +1,8 @@
 # eval 基线与回归门槛（#82）：把一次运行的逐字段结论存成 baseline.json，之后的运行与之比较。
 #
 # 变差（任一即失败）：正确 → 错误 / 缺失、缺失 → 错误（「错误」是看起来正常的错值，比【待补充】危险）、
-# 来源由对变错、新出现静默错误、案件运行出错（含严格回放缓存未命中）、基线里没有的案件。
+# 来源由对变错、新出现静默错误、review 写「正常」的字段新出现多余提醒（#205）、案件运行出错（含严格回放缓存未命中）、
+# 基线里没有的案件。
 # 变好不算失败，只提示用 --update-baseline 更新基线。待定字段不比较。
 #
 # LLM 裁判（#90 第 4 步）：judge 字段的裁判结论也存进基线，变化只提示、不算失败（裁判校准前不计分）；
@@ -13,7 +14,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, WRONG
+from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, REVIEW_EXTRA, WRONG
 
 JUDGE_MISS = "裁判"  # ReplayCache 记录的裁判缓存未命中（见 cache.wrap_judge）
 
@@ -35,6 +36,8 @@ def _snap(r: dict[str, Any]) -> dict[str, Any]:
     snap = {"verdict": r["verdict"], "source_ok": r.get("source_ok"), "silent": bool(r.get("silent"))}
     if r.get("match") == "judge":
         snap["judge"] = r.get("judge_verdict") or ""
+    if r.get("review_ok") is not None:  # 只有 review 写「正常」的字段才有，其他案件的基线不受影响
+        snap["review_ok"] = r["review_ok"]
     return snap
 
 
@@ -69,6 +72,8 @@ def _desc(r: dict[str, Any]) -> str:
         parts.append("来源错误")
     if r.get("silent"):
         parts.append("静默错误")
+    if r.get("review_ok") is False:
+        parts.append(REVIEW_EXTRA)
     return "，".join(parts)
 
 
@@ -114,11 +119,13 @@ def compare(baseline: dict[str, Any], cases: list[dict[str, Any]], root: str) ->
                 new_rank < old_rank
                 or (old.get("source_ok") is True and r.get("source_ok") is False)
                 or (not old.get("silent") and r.get("silent"))
+                or (old.get("review_ok") is True and r.get("review_ok") is False)
             )
             better = (
                 new_rank > old_rank
                 or (old.get("source_ok") is False and r.get("source_ok") is True)
                 or (old.get("silent") and not r.get("silent"))
+                or (old.get("review_ok") is False and r.get("review_ok") is True)
             )
             line = f"{name} / {r['key']}：{_desc(old)} → {_desc(r)}（标准值 {r['expected']}，系统值 {r['actual']}）"
             if worse:

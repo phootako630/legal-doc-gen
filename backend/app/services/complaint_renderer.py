@@ -22,6 +22,7 @@ from app.services.derived_fields import (
     is_daily_amount_penalty,
     is_lump_sum_penalty,
 )
+from app.services.ocr_source import is_ocr_src
 from app.services.prompt_loader import load_prompt
 from app.services.validators import parse_amount, parse_date, run_all_checks
 
@@ -171,7 +172,12 @@ def _base_display(key: str, value: object) -> str:
 
 
 # ── 状态标注（代码按 status 贴，非 LLM）──────────────────────────────────────
-_OCR_HINTS = ("OCR", "ocr", "扫描", "待核实")
+def _uncertain_src(src: object) -> bool:
+    """
+    出处标了待核实：OCR / 扫描识别（只看《文件名》之外的标记，文件名含「扫描件」「(OCR)」的文字版材料
+    不算，#205），或出处写了「待核实」（推定值等；照旧查整段出处）。
+    """
+    return is_ocr_src(src) or "待核实" in str(src or "")
 
 
 def _conflict_field_keys(fields: dict) -> set[str]:
@@ -197,7 +203,7 @@ def _contacts_display(contacts: object) -> str:
             node = c.get(sub)
             if isinstance(node, dict):
                 v = node.get("value")
-                if any(h in str(node.get("src") or "") for h in _OCR_HINTS):
+                if _uncertain_src(node.get("src")):
                     uncertain = uncertain or v is not None
             else:
                 v = node
@@ -304,7 +310,7 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     base = _base_display(key, value)
     if key in conflict_keys:
         return f"【高亮冲突：{base}】"
-    if any(hint in src for hint in _OCR_HINTS):
+    if _uncertain_src(src):
         return _mark_uncertain(key, base)
     return base
 

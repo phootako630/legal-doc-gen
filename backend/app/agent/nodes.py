@@ -78,6 +78,7 @@ from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
+from app.services.ocr_source import has_ocr_mark
 from app.services.prompt_loader import load_prompt
 from app.services.validators import (
     ValidationCheck,
@@ -445,7 +446,7 @@ def _mark_ocr_src(node: dict, filename: str) -> dict:
     """
     node = dict(node)
     src = (node.get("src") or "").strip() or f"《{filename}》"
-    if "OCR" not in src:
+    if not has_ocr_mark(src):  # 文件名本身带「(OCR)」不算已标（#205）
         src = f"{src}（OCR识别，请核实）"
     node["src"] = src
     return node
@@ -622,7 +623,7 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     part = strategic_loc if STRATEGIC_LABEL in strategic_loc else f"{STRATEGIC_LABEL}{strategic_loc}"
     # 条款读自扫描件时位置同样带 OCR 标记
     strategic_src = f"《{filename}》"
-    if "OCR" in str(text.get("src") or ""):
+    if has_ocr_mark(text.get("src")):
         strategic_src = _mark_ocr_src({"src": strategic_src}, filename)["src"]
     fields["dispute_clause_location"] = (
         {"value": f"{main_loc}及{part}", "src": f"{main_src}；{strategic_src}" if main_src else strategic_src}
@@ -957,7 +958,7 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
     # 暂取审批表日期（含扫描审批表 OCR 出来、也带页码与 OCR 通道的）：去合同签章页复核（#172 复审）
     from_approval = types.get(source) == "审批表" if source else "审批表" in src
     if not _is_missing(fields, "contract_sign_date") and not from_approval:
-        if isinstance(sign.get("page"), int) and (sign.get("channel") == "ocr" or "OCR" in src):
+        if isinstance(sign.get("page"), int) and (sign.get("channel") == "ocr" or has_ocr_mark(src)):
             for f in scanned:
                 if (source and f.get("filename") == source) or (not source and f"《{f.get('filename')}》" in src):
                     return f, sign["page"]
