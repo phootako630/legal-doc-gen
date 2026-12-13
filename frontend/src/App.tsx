@@ -117,7 +117,7 @@ export default function App() {
             caseState={flow.caseState}
             edits={flow.reviewEdits}
             onEditsChange={flow.setReviewEdits}
-            scannedFiles={flow.scannedFiles}
+            sourcePageFiles={flow.sourcePageFiles}
             onCaseStateChange={flow.setCaseState}
             // 按钮写的是「返回上传」：直接回上传页。若用 goBack 会退到处理页，
             // 同一请求编号的分析会立刻原样返回，又跳回审核页，看起来像按钮失灵

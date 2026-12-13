@@ -21,8 +21,8 @@ interface FieldTableProps {
   onEditsChange?: (edits: Record<string, string>) => void;
   /** 会话编号：出处是扫描件的字段据此「查看原件」 */
   runId?: string;
-  /** 可「查看原件」的扫描件文件名：判断字段能不能「查看原件」 */
-  scannedFiles?: ReadonlySet<string>;
+  /** 能「查看原件」的文件名：判断字段能不能「查看原件」 */
+  sourcePageFiles?: ReadonlySet<string>;
 }
 
 function collectEdits(rows: ReviewField[]): Record<string, string> {
@@ -40,7 +40,7 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
       initialEdits,
       onEditsChange,
       runId,
-      scannedFiles,
+      sourcePageFiles,
     },
     ref,
   ) {
@@ -150,7 +150,7 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
                     isEven={idx % 2 === 0}
                     onFeedback={onFeedback}
                     runId={runId}
-                    scannedFiles={scannedFiles}
+                    sourcePageFiles={sourcePageFiles}
                   />
                 ))}
               </tbody>

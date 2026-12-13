@@ -41,8 +41,8 @@ def _waited_s(snapshot) -> float | None:
     return round((datetime.now(timezone.utc) - paused).total_seconds(), 1)
 
 
-def _scanned_filenames(values: dict) -> list[str]:
-    """会话材料里有暂存原件的扫描件文件名：条件同查看原件接口（routers/source_page.py）。"""
+def _source_page_filenames(values: dict) -> list[str]:
+    """会话材料里能查看原件的文件名（扫描件且暂存了原件）：条件同查看原件接口（routers/source_page.py）。"""
     return [
         f["filename"]
         for f in values.get("files") or []
@@ -60,7 +60,7 @@ def _case_from_values(run_id: str, values: dict) -> CaseState:
         highlight_list=values.get("highlight_list") or "",
         readiness=values.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
-        scanned_filenames=_scanned_filenames(values),
+        source_page_filenames=_source_page_filenames(values),
     )
 
 
@@ -72,7 +72,7 @@ def _case_from_interrupt(run_id: str, values: dict, payload: dict) -> CaseState:
         validations=payload.get("validations") or [],
         readiness=payload.get("readiness") or 0,
         pending=PendingDecision(**payload["pending"]),
-        scanned_filenames=_scanned_filenames(values),
+        source_page_filenames=_source_page_filenames(values),
     )
 
 

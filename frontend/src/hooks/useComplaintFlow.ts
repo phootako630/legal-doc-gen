@@ -4,7 +4,7 @@ import type { FlowStep, UploadResponse, CaseState } from '@/lib/types';
 import { newRequestKey } from '@/lib/request-key';
 import { clearCaseSession, saveAnalyzeSession, saveCaseSession } from '@/lib/case-session';
 import { setErrorContext } from '@/lib/error-report';
-import { scannedFileNames } from '@/lib/source-page';
+import { sourcePageFileSet } from '@/lib/source-page';
 
 interface FlowState {
   step: FlowStep;
@@ -21,8 +21,8 @@ interface FlowState {
 }
 
 interface UseComplaintFlowReturn extends FlowState {
-  /** 审核页可「查看原件」的扫描件文件名：新分析取自上传文件列表，刷新后接回的案件取自 caseState */
-  scannedFiles: ReadonlySet<string>;
+  /** 审核页能「查看原件」的文件名：取自 caseState（后端与查看原件接口同一条件） */
+  sourcePageFiles: ReadonlySet<string>;
   goToStep: (step: FlowStep) => void;
   goBack: () => void;
   setUploadResult: (r: UploadResponse, internetAllowed: boolean) => void;
@@ -97,7 +97,7 @@ export function useComplaintFlow(): UseComplaintFlowReturn {
     setState((s) => ({ ...s, reviewEdits: edits }));
   const setComplaintText = (t: string) => setState((s) => ({ ...s, complaintText: t }));
   const setError = (msg: string | null) => setState((s) => ({ ...s, error: msg }));
-  // 接回的案件不沿用本页之前的上传结果：扫描件文件名改取自 caseState
+  // 接回的案件不沿用本页之前的上传结果
   const restoreCase = (cs: CaseState, edits: Record<string, string>) =>
     setState((s) => ({
       ...s,
@@ -112,14 +112,11 @@ export function useComplaintFlow(): UseComplaintFlowReturn {
     setState(initialState);
   };
 
-  const scannedFiles = useMemo(
-    () => scannedFileNames(state.uploadResult?.files, state.caseState),
-    [state.uploadResult, state.caseState],
-  );
+  const sourcePageFiles = useMemo(() => sourcePageFileSet(state.caseState), [state.caseState]);
 
   return {
     ...state,
-    scannedFiles,
+    sourcePageFiles,
     goToStep,
     goBack,
     setUploadResult,

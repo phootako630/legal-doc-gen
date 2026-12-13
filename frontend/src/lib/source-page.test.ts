@@ -1,6 +1,6 @@
-// 审核页「查看原件」（#111、#217）：出处点名的文件是扫描件（上传文件列表或取回的案件）、有页码，才显示原件按钮
+// 审核页「查看原件」（#111、#217）：出处点名的文件在后端「能查看原件」列表里、有页码，才显示原件按钮
 import { describe, expect, it, vi } from 'vitest';
-import { loadSourcePageUrl, scannedFileNames, sourcePageTarget } from './source-page';
+import { loadSourcePageUrl, sourcePageFileSet, sourcePageTarget } from './source-page';
 
 const SCANNED = new Set(['虚构安装合同.pdf', '某合同(OCR).pdf']);
 
@@ -52,31 +52,28 @@ describe('sourcePageTarget', () => {
   });
 });
 
-describe('scannedFileNames', () => {
-  const files = [
-    { filename: '虚构安装合同.pdf', is_scanned: true },
-    { filename: '虚构审批表.pdf', is_scanned: false },
-    { filename: '虚构安装合同(2).pdf', is_scanned: true },
-  ];
-
-  it('新分析：取上传文件列表里的扫描件', () => {
-    expect([...scannedFileNames(files, null)]).toEqual(['虚构安装合同.pdf', '虚构安装合同(2).pdf']);
-  });
-
-  it('刷新页面后恢复案件（没有上传文件列表）→ 取自 CaseState（#217）', () => {
-    const restored = { scanned_filenames: ['虚构安装合同.pdf'] };
-    expect([...scannedFileNames(undefined, restored)]).toEqual(['虚构安装合同.pdf']);
+describe('sourcePageFileSet', () => {
+  it('新分析与刷新后恢复的案件都取自 CaseState（后端与查看原件接口同一条件，#217）', () => {
+    const caseState = { source_page_filenames: ['虚构安装合同.pdf', '虚构安装合同(2).pdf'] };
+    expect([...sourcePageFileSet(caseState)]).toEqual(['虚构安装合同.pdf', '虚构安装合同(2).pdf']);
     expect(
       sourcePageTarget(
         { src: '《虚构安装合同.pdf》第三条（OCR识别，请核实）', page: 3 },
-        scannedFileNames(undefined, restored),
+        sourcePageFileSet(caseState),
       ),
     ).toEqual({ file: '虚构安装合同.pdf', page: 3 });
+    // 文字版材料不在后端列表里：出处带「扫描…未识别」也不显示
+    expect(
+      sourcePageTarget(
+        { src: '《虚构审批表.pdf》第1页；扫描验收报告未识别，待核实', page: 1 },
+        sourcePageFileSet(caseState),
+      ),
+    ).toBeNull();
   });
 
-  it('都没有（旧后端取回的案件）→ 空集合', () => {
-    expect(scannedFileNames(undefined, {}).size).toBe(0);
-    expect(scannedFileNames(undefined, null).size).toBe(0);
+  it('没有列表（旧后端）或没有案件 → 空集合', () => {
+    expect(sourcePageFileSet({}).size).toBe(0);
+    expect(sourcePageFileSet(null).size).toBe(0);
   });
 });
 
