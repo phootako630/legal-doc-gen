@@ -126,3 +126,20 @@ def test_missing_expected_reminder_fails():
     gate = baseline.compare(BASE, [case], "fx")
     assert gate.failed and gate.regressions == ["甲：应出现的提醒没有出现：unpaid_total_match"]
     assert not baseline.compare(BASE, [_case("甲", ok) | {"missing_reminders": []}], "fx").failed
+
+
+def test_review_normal_extra_flag_is_regression(tmp_path):
+    # review 写「正常」的字段（#205）：基线只给这些字段记 review_ok，正常 → 多余提醒算变差
+    r_ok = {**_r("e", CORRECT), "review_ok": True}
+    r_extra = {**_r("e", CORRECT), "review_ok": False}
+    path = tmp_path / "baseline.json"
+    baseline.save(str(path), [_case("乙", [r_ok, _r("a", CORRECT, True)])])
+    saved = baseline.load(str(path))
+    assert saved["cases"]["乙"]["e"]["review_ok"] is True
+    assert "review_ok" not in saved["cases"]["乙"]["a"]
+    gate = baseline.compare(saved, [_case("乙", [r_extra, _r("a", CORRECT, True)])], "fx")
+    assert gate.failed and gate.regressions[0].startswith("乙 / e：正确 → 正确，多余提醒")
+    gate = baseline.compare(
+        {"cases": {"乙": {"e": {**saved["cases"]["乙"]["e"], "review_ok": False}}}}, [_case("乙", [r_ok])], "fx"
+    )
+    assert not gate.failed and len(gate.improvements) == 1

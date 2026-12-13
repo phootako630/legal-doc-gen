@@ -90,6 +90,17 @@ def test_review_expectation():
     assert unflagged.verdict == CORRECT and unflagged.silent
 
 
+def test_review_normal_expectation():
+    # review 写「正常」（#205）：文字版材料文件名含「(OCR)」也应显示正常；标了待核实记多余提醒，不算静默错误
+    spec = {"value": "第5条", "review": "正常"}
+    ok = score_field("payment_clause_location", spec, _node("第5条", "《某合同(OCR).pdf》第3页"))
+    assert ok.verdict == CORRECT and ok.shown == SHOWN_NORMAL and ok.review_ok is True and not ok.silent
+    extra = score_field("payment_clause_location", spec, _node("第5条", "《某合同.pdf》（OCR识别，请核实）"))
+    assert extra.verdict == CORRECT and extra.shown == SHOWN_REVIEW and extra.review_ok is False
+    # 没写 review 的字段不检查
+    assert score_field("payment_clause_location", "第5条", _node("第5条", "《某合同.pdf》（OCR）")).review_ok is None
+
+
 def test_conflict_and_missing_are_not_silent():
     r = score_field("total_amount", 894934, _node(900000, "《虚构审批表.pdf》"), conflict_keys={"total_amount"})
     assert r.verdict == WRONG and r.shown == SHOWN_CONFLICT and not r.silent
@@ -105,7 +116,7 @@ def test_quality_summary_and_bad_spec():
     ]
     assert summarize_quality(results) == {SOURCE_WRONG: 1, "来源检查": 2, SILENT: 1}
     with pytest.raises(ValueError, match="review"):
-        parse_spec({"value": "x", "review": "正常"})
+        parse_spec({"value": "x", "review": "冲突"})
     with pytest.raises(ValueError, match="source"):
         parse_spec({"value": "x", "source": ""})
 

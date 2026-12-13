@@ -7,6 +7,7 @@ import type {
   ValidationCheck,
 } from './types';
 import { fieldNameMap, reviewFieldKeys } from './field-map';
+import { isOcrSource } from './ocr-source';
 
 // 用于绕过严格类型，按 key 动态访问 ExtractedFields
 type AnyFields = Record<string, unknown>;
@@ -15,8 +16,8 @@ function inferStatus(value: string | number | null, src: string): FieldStatus {
   if (value === null) return 'missing';
   const s = src.toLowerCase();
   if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
-  // OCR/扫描来源，或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
-  if (s.includes('ocr') || s.includes('扫描') || s.includes('待核实')) return 'ocr_uncertain';
+  // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
+  if (isOcrSource(src) || s.includes('待核实')) return 'ocr_uncertain';
   return 'normal';
 }
 
@@ -37,7 +38,7 @@ function collectConflictKeys(validations: ValidationCheck[]): Set<string> {
 /**
  * 将后端 ExtractedFields 转换为审核表格所需的 ReviewField[]。
  * validations 为确定性校验结论：命中冲突的字段状态直接置为 conflict（优先级最高，
- * 覆盖 src 文本启发式）；其余按值与出处判定：null → 缺失，出处含 OCR / 扫描 / 待核实 → 待核实。
+ * 覆盖 src 文本启发式）；其余按值与出处判定：null → 缺失，出处含 OCR / 扫描（《文件名》之外）/ 待核实 → 待核实。
  */
 export function buildReviewFields(
   fields: ExtractedFields,

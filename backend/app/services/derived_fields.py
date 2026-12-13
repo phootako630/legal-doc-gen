@@ -35,6 +35,7 @@ from app.services.branch_table import normalize_name
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
+from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.payment_nodes import (
     PaymentStage,
     case_payment_section,
@@ -284,7 +285,7 @@ def _source_risk_note(fields: dict, key: str, label: str) -> str:
     notes = []
     if "原文未找到" in src:
         notes.append(f"{label}原文未找到，待核实")
-    if "OCR" in src or "扫描" in src:
+    if is_ocr_src(src):
         notes.append("合同为扫描件，OCR识别，请核实")
     if not notes and "待核实" in src:
         notes.append(f"{label}待核实")
@@ -579,7 +580,7 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
             for k in ("page", "anchor", "channel", "confidence"):
                 if base.get(k) is not None:
                     node[k] = base[k]
-            if node["channel"] == "ocr" and "OCR" not in node["src"]:
+            if node["channel"] == "ocr" and not has_ocr_mark(node["src"]):
                 node["src"] += "（OCR识别，请核实）"
         return node
     # 合同台数读不到时暂取审批表签约台数、标待核实：律师未明确（待确认单（十一）第 10 题），答复不同时改这里
@@ -630,7 +631,7 @@ def elevator_qty_field(fields: dict) -> dict | None:
     # 验收台数来自扫描报告 OCR 计数时，沿用 OCR 通道并提示核实（审核页与起诉状都标待核实）
     base = fields.get("elevator_qty_by_acceptance")
     if isinstance(base, dict) and (
-        base.get("channel") == "ocr" or "OCR" in str(base.get("src") or "")
+        base.get("channel") == "ocr" or has_ocr_mark(base.get("src"))
     ):
         node["channel"] = "ocr"
         node["src"] = f"{src}（{base.get('src') or '扫描验收报告'}；OCR识别，请核实）"
