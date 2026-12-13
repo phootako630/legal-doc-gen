@@ -147,7 +147,7 @@ def test_qty_lawyer_confirmed_other_cases():
 
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
 def test_qty_no_acceptance_lawyer_confirmed_not_conflict(src):
-    # 没有验收报告、审批表与合同不一致：律师已定台数即不算冲突（维护者决定，#213），
+    # 没有验收报告、审批表与合同不一致：律师已定台数即不算冲突（维护者决定，#213；律师未明确，待确认单（十一）第 15 题），
     # 保留需律师留意（橙色）与各来源台数明细
     c = check_elevator_qty(6, 5, None, final_qty="5", final_src=src)
     assert c.passed is True and c.is_conflict is False and c.needs_review is True

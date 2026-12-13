@@ -324,7 +324,7 @@ def _qty_check_of(state) -> dict:
 
 
 def test_no_acceptance_lawyer_picks_qty_no_second_conflict_pause(monkeypatch):
-    # 没有验收报告、审批表 6 台 vs 合同 5 台：律师在台数断点选定后即不算冲突（维护者决定，#213），
+    # 没有验收报告、审批表 6 台 vs 合同 5 台：律师在台数断点选定后即不算冲突（维护者决定，#213；律师未明确，待确认单（十一）第 15 题），
     # validate 不再因台数冲突再停一次；面板写「律师已确认按 5 台」并保留各来源台数，起诉状不标高亮冲突
     files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
     state = _run(monkeypatch, _no_acceptance(6, 5), files)
