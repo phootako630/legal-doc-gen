@@ -6,6 +6,8 @@
 #     审批表「合同分公司」推出（第 6 题；确认单（五）第 1 题）；
 #     总公司写「法定代表人」（补 7）
 #   - 原告电话固定；信用代码 / 负责人 / 住址取原告信息表（第 7 题）
+#   - 被告名称：以合同盖章页甲方为准，审批表「合同买方名称」只在甲方读不到时用（律师反馈）；甲方是项目部时
+#     起诉所属公司（确认单（六）第 3 题）；被告是分公司时只起诉分公司（第 16 题）
 #   - 买卖合同措辞：「安装」→「供货」，「安装价格」→「产品价格」（第 18 题）
 #   - 台数：约定台数取合同（补 2；读不到暂取审批表、标待核实，待确认单（十一）第 10 题），验收台数取验收报告（第 3 题）；合同含 VGE 家用电梯时
 #     核对差额（补 2）；没有验收台数时不拿签约台数代替（#168 评审，宁缺勿造）
@@ -35,6 +37,7 @@ from app.services.branch_table import normalize_name
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.payment_nodes import (
     PaymentStage,
@@ -311,6 +314,11 @@ def _cite(fields: dict, key: str) -> dict:
 
 
 def _with_cite(result: dict, fields: dict, key: str) -> dict:
+    """
+    把上游字段 key 的「《文件名》第N页；」前缀与页码补到派生结果上（见 `_cite`）：被告 / 原告名称等「以合同为准」
+    的派生值据此在审核页显示出自哪份合同哪一页，回原文核对来源时也优先查该合同（#113，出处可追溯）。
+    上游出处没写文件名时不加前缀、不带页码。
+    """
     cite = _cite(fields, key)
     result["src"] = cite["prefix"] + result["src"]
     if "page" in cite:
@@ -401,8 +409,12 @@ _ENTITY_END_RE = re.compile(r"(?<!分)公司|集团(?!有限|股份|公司)")
 def _project_dept_owner(name: str, label: str = "合同甲方") -> tuple[str | None, str]:
     """
     名称是项目部时返回 (所属公司, 出处说明)；切不清公司名时所属公司为 None；不是项目部返回 (name, "")。
+    项目部 = 以「项目部 / 项目经理部 / 项目管理部 / 项目指挥部」结尾（确认单（六）第 3 题选 A：起诉所属公司，#139）；
+    所属公司切到最后一个「公司 / 集团」为止（「集团有限公司」算一处，「某某公司某某分公司」切到分公司）。
     截出的公司名里有两处以上企业边界（如「某某有限公司某某公司总部项目部」，项目名称里也有「公司」）
-    时，分不清哪段是所属公司，也算切不清（#144 评审）。label 是名称来源（合同甲方 / 审批表买方名称）。
+    时，分不清哪段是所属公司，也算切不清（#144 评审）。切不清时调用方照原名写、标待核实：律师未明确，
+    待确认单（十一）第【题号待定-被告-1】题，答复不同时改这里。说明一律带「请办案律师核实，待核实」。
+    label 是名称来源（合同甲方 / 审批表买方名称）。
     """
     if not _PROJECT_DEPT_RE.search(name):
         return name, ""
@@ -414,9 +426,12 @@ def _project_dept_owner(name: str, label: str = "合同甲方") -> tuple[str | N
 
 def defendant_name_field(fields: dict) -> dict | None:
     """
-    被告名称：以合同盖章页甲方 / 买方 / 需方 / 发包方为准（律师反馈：审批表「合同买方名称」
-    有时多写了括号备注）。合同甲方读不到时沿用抽取到的审批表名称。甲方是「某某公司某某项目经理部 /
-    项目部」时起诉所属公司，标待核实（确认单（六）第 3 题，#139）；`contract_party_a` 原文不改。
+    被告名称：以合同盖章页甲方 / 买方 / 需方 / 发包方（`contract_party_a`）为准（律师反馈：审批表「合同买方名称」
+    有时多写了括号备注）。审批表名称去掉末尾括号备注后与甲方相同的，出处注明「括号内为备注」、不标待核实；
+    其余不一致标待核实。合同甲方读不到时沿用抽取到的审批表名称（不另标待核实）；出处指向验收报告 / 审批表的
+    `contract_party_a` 已由 `extraction.apply_rule_guards` 清空，同样走这条退回路径。
+    甲方（或退回的审批表名称）是项目部时起诉所属公司，标待核实（见 `_project_dept_owner`）；`contract_party_a` 原文不改。
+    被告是分公司时照写分公司名、不补总公司、不暂停（确认单第 16 题，见 tests/test_company_lookup.py）。
     """
     node = _node(fields, "defendant_name")
     approval = node.get("approval_value") if node.get("derived") else node.get("value")
@@ -1046,7 +1061,7 @@ def is_lump_sum_penalty(fields: dict) -> bool:
     诉请改写为「支付违约金¥X元」、不写「以……为基数……计至实际付清之日止」
     （律师确认单（四）第 1 题）。律师改过计算标准时以律师为准，不切换。
     """
-    if _lawyer_edited(fields.get("interest_rate_basis")):
+    if is_lawyer_confirmed(fields.get("interest_rate_basis")):
         return False
     breach = _str_value(fields, "breach_interest_rate_text")
     clause = _str_value(fields, "breach_clause_text")
@@ -1380,7 +1395,7 @@ def _is_daily_amount(text: str | None) -> bool:
 
 def is_daily_amount_penalty(fields: dict) -> bool:
     """违约金按「每日 N 元」计付（不是比率），律师没改过计算标准。"""
-    if _lawyer_edited(fields.get("interest_rate_basis")) or not _breach_is_penalty(fields):
+    if is_lawyer_confirmed(fields.get("interest_rate_basis")) or not _breach_is_penalty(fields):
         return False
     breach = _str_value(fields, "breach_interest_rate_text")
     clause = _str_value(fields, "breach_clause_text")
@@ -1673,13 +1688,13 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
     其余情况就是审批表未付款，说明为 None。
     """
     node = fields.get("claim_amount")
-    if _lawyer_edited(node):
+    if is_lawyer_confirmed(node):
         return parse_amount(node.get("value")), None
     total, paid, unpaid = _amount_parts(fields)
     if unpaid is None:
         return None, None
     ratio = parse_percent(_str_value(fields, "payable_ratio"))
-    if ratio is not None and ratio >= 100 and _lawyer_edited(fields.get("payable_ratio")):
+    if ratio is not None and ratio >= 100 and is_lawyer_confirmed(fields.get("payable_ratio")):
         return unpaid, None  # 律师选定支付至 100%：全额诉请
     retention = parse_amount(_str_value(fields, "retention_unpaid_amount")) or 0
     expiry, why = _warranty_expiry(fields)
@@ -2460,7 +2475,7 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     让律师在文书里就看到这是系统推断、不是合同约定（#29 复审）。律师改过法院则不加。
     """
     court = fields.get("court_district")
-    if _lawyer_edited(court) or derive_court_district(place):
+    if is_lawyer_confirmed(court) or derive_court_district(place):
         return ""
     install = _str_value(fields, "install_address")
     if not (install and derive_court_district(install)):
@@ -2878,11 +2893,6 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
 ]
 
 
-def _lawyer_edited(node: object) -> bool:
-    """律师修改路径（审核页编辑「律师人工确认修改」/ 断点决定「律师确认修改」）改写过 src。"""
-    return isinstance(node, dict) and str(node.get("src") or "").startswith("律师")
-
-
 def _is_empty(node: object) -> bool:
     value = node.get("value") if isinstance(node, dict) else node
     return value is None or str(value).strip() == ""
@@ -2892,7 +2902,7 @@ def apply_derived_fields(fields: dict) -> dict:
     """就地补齐/刷新派生字段（律师修改过的值不覆盖），返回 fields 以便链式调用。"""
     for key, derive, override in _DERIVERS:
         node = fields.get(key)
-        if _lawyer_edited(node):
+        if is_lawyer_confirmed(node):
             continue
         was_derived = isinstance(node, dict) and bool(node.get("derived"))
         if not (_is_empty(node) or override or was_derived):

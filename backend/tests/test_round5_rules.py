@@ -144,6 +144,25 @@ def test_party_from_acceptance_report_is_dropped():
     assert fields["contract_party_a"]["value"] is None
 
 
+@pytest.mark.parametrize("src", ["《虚构诉讼审批表.pdf》买方名称", "《虚构诉讼流程.pdf》第1页"])
+def test_party_a_from_approval_form_is_dropped_and_defendant_falls_back(src):
+    # 审批表上的单位也不算合同甲方：清空后被告名称退回审批表「合同买方名称」，不标待核实
+    fields = {
+        "contract_party_a": {"value": "某某置业有限公司（一期）", "src": src},
+        "defendant_name": {"value": "某某置业有限公司（一期）", "src": "《虚构诉讼审批表.pdf》合同买方名称"},
+    }
+    apply_rule_guards(fields)
+    assert fields["contract_party_a"]["value"] is None
+    node = apply_derived_fields(fields)["defendant_name"]
+    assert node["value"] == "某某置业有限公司（一期）" and "待核实" not in node["src"]
+
+
+def test_party_a_from_contract_is_kept():
+    fields = {"contract_party_a": {"value": "某某置业有限公司", "src": "《虚构安装合同.pdf》第5页盖章页甲方"}}
+    apply_rule_guards(fields)
+    assert fields["contract_party_a"]["value"] == "某某置业有限公司"
+
+
 # ── 第 5 题：写出应付金额；第 9 题：剩余 / 到期合同款 ──────────────────────────
 def test_payable_amount_is_paid_plus_unpaid():
     fields = apply_derived_fields(

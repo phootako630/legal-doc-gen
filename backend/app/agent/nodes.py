@@ -38,6 +38,7 @@ from app.services.conflict_options import conflict_options
 from app.services.contract_toc import toc_priority_pages
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.clause_location import refine_clause_locations
 from app.services.extraction import (
     apply_acceptance_count,
@@ -952,9 +953,9 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
     """
     sign = fields.get("contract_sign_date")
     sign = sign if isinstance(sign, dict) else {}
-    src = str(sign.get("src") or "")
-    if src.startswith("律师"):
+    if is_lawyer_confirmed(sign):
         return None
+    src = str(sign.get("src") or "")
     scanned = [f for f in files if f.get("identified_type") == "合同" and f.get("is_scanned")]
     source = sign.get("source_file")
     types = {f.get("filename"): f.get("identified_type") for f in files}
@@ -1267,8 +1268,7 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
     律师未明确，待确认单（十一）第 11 题，答复不同时改这里、derived_fields.elevator_qty_field 与
     validators.check_elevator_qty（校验面板的说明）。
     """
-    node = fields.get("elevator_qty")
-    if isinstance(node, dict) and str(node.get("src") or "").startswith("律师"):
+    if is_lawyer_confirmed(fields.get("elevator_qty")):
         return None
     contract = parse_qty(_str_value(fields, "elevator_qty_by_contract"))
     acceptance = parse_qty(_str_value(fields, "elevator_qty_by_acceptance"))
@@ -1414,7 +1414,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     审批表 / 合同都没写台数时不问，起诉状留【待补充】。来由：#168 评审撤回「无验收报告时用审批表 /
     合同台数兜底」，#168 复审补上清空模型预填值。
     """
-    if _lawyer_edited_qty(fields):
+    if is_lawyer_confirmed(fields.get("elevator_qty")):
         return None
     if parse_qty(_str_value(fields, "elevator_qty_by_acceptance")) is not None:
         return None
@@ -1444,11 +1444,6 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     }
 
 
-def _lawyer_edited_qty(fields: dict) -> bool:
-    node = fields.get("elevator_qty")
-    return isinstance(node, dict) and str(node.get("src") or "").startswith("律师")
-
-
 async def retention_node(state: GraphState) -> dict:
     """
     质保金确认（确认单第 9 题、补充确认单第 4 题）：合同约定了质保金时暂停，请律师按本次
@@ -1457,10 +1452,7 @@ async def retention_node(state: GraphState) -> dict:
     """
     fields = state.get("extracted_fields", {})
     ratio = parse_percent(_str_value(fields, "retention_ratio"))
-    node = fields.get("payable_ratio")
-    lawyer_set = isinstance(node, dict) and str(node.get("src") or "").startswith(
-        "律师"
-    )
+    lawyer_set = is_lawyer_confirmed(fields.get("payable_ratio"))
     # 「已付 + 欠款」已与付款条款的累计节点对上（payable_ratio_field）：比例已定，不再问律师
     # 正常图里 retention 在 validate（派生字段）之前，这里当场匹配，不能等派生结果（#54 评审）
     matched = payable_ratio_field(fields)

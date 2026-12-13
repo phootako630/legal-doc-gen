@@ -13,6 +13,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from app.services.doc_search import refers_to_strategic
+from app.services.lawyer_source import is_lawyer_src
 from app.services.ocr_source import is_ocr_src
 from app.services.payment_nodes import case_payment_section, match_cumulative, parse_payment_stages
 
@@ -145,7 +146,7 @@ def check_elevator_qty(
 
     final_qty / final_src 为起诉状台数 elevator_qty 的取值与出处：出处以「律师」开头即律师已确认
     （qty_check 断点写「律师确认」、冲突断点写「律师确认修改」、审核页编辑写「律师人工确认修改」，
-    与 nodes._qty_mismatch、derived_fields._lawyer_edited 同一判断），说明写「律师已确认按 N 台」，
+    统一用 lawyer_source.is_lawyer_src 判断），说明写「律师已确认按 N 台」，
     不再写系统按哪一口径定（#208：律师选了合同台数后面板仍写「以验收报告为准」，与起诉状相反）。
     没有验收报告、审批表与合同不一致时，律师确认即不算冲突（维护者决定，#213；开发口径，律师未明确，
     待确认单（十一）第 15 题）：台数断点已请律师选过，validate 不再因台数冲突再停一次，起诉状重算冲突时
@@ -177,7 +178,7 @@ def check_elevator_qty(
             key, False, "可比对的台数来源不足两个，暂不校验。", related, applicable=False
         )
 
-    lawyer_qty = parse_qty(final_qty) if str(final_src or "").startswith("律师") else None
+    lawyer_qty = parse_qty(final_qty) if is_lawyer_src(final_src) else None
     confirmed = f"律师已确认按 {lawyer_qty} 台" if lawyer_qty is not None else ""
     distinct = set(present.values())
     if len(distinct) == 1:

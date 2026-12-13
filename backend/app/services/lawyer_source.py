@@ -1,0 +1,26 @@
+# 律师已确认 / 改过的字段（#221）：按字段出处 src 是否以「律师」开头判断，各处统一调用这里。
+#
+# 律师写回字段时出处有三种写法，都以「律师」开头：
+# - 「律师确认」：断点里律师选定的值（nodes._ask_qty 台数确认、nodes.retention_node 支付比例；
+#   暂不确定时写「律师确认：暂不确定，待补充」，值为空）
+# - 「律师确认修改」：冲突断点律师给出的取值（nodes._apply_decisions）
+# - 「律师人工确认修改」：审核页律师编辑过的值（前端 frontend/src/lib/build-review-fields.ts 的 applyEdits）
+# 写回措辞改了（不再以「律师」开头）时，这里与上述写回处一起改。
+#
+# 只看出处，不看值：律师把值清空（审核页删掉、断点选「暂不确定」）也算律师已确认——派生字段不再覆盖、
+# 断点不再重问。需要律师给出具体取值的地方（如 validators.check_elevator_qty 的「律师已确认按 N 台」）
+# 由调用方自己再看值，值为空按未确认处理。
+from __future__ import annotations
+
+# 律师写回的出处前缀
+LAWYER_SRC_PREFIX = "律师"
+
+
+def is_lawyer_src(src: object) -> bool:
+    """出处以「律师」开头：律师确认 / 改过的取值。src 为空或 None 时为 False。"""
+    return str(src or "").startswith(LAWYER_SRC_PREFIX)
+
+
+def is_lawyer_confirmed(node: object) -> bool:
+    """字段（{"value", "src", ...}）由律师确认 / 改过：出处以「律师」开头，不看值；非 dict 为 False。"""
+    return isinstance(node, dict) and is_lawyer_src(node.get("src"))
