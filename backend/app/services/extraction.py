@@ -943,7 +943,7 @@ def apply_rule_guards(fields: dict) -> None:
         if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
-    # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第【题号待定-验收-1】题；
+    # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
     # 抽取模型写的出处已带「待核实」时不再追加。
     node = fields.get("acceptance_latest_date")
     if isinstance(node, dict) and node.get("value"):

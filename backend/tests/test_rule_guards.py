@@ -102,7 +102,7 @@ def test_approval_defendant_address_does_not_overwrite_existing_reference():
 
 def test_contacts_source_rule_lives_in_extraction_prompt():
     # 联系人取哪一栏没有代码把关，只靠抽取提示词：取审批表「联系人」「联系电话」，不取「甲方收款联系人」
-    # （律师未明确，待确认单（十一）第【题号待定-被告-2】题）。改提示词时这条规则不能丢
+    # （律师未明确，待确认单（十一）第 17 题）。改提示词时这条规则不能丢
     from app.services.prompt_loader import read_template
 
     line = next(ln for ln in read_template("prompt-a-extract.md").splitlines() if ln.startswith("- `contacts`"))

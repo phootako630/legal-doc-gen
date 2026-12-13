@@ -835,7 +835,7 @@ def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, t
 def _acceptance_from_approval(fields: dict) -> bool:
     """
     验收日期缺失，或只是从审批表「政府验收时间」兜底来的（不是报告批准日期）：这种日期不参与「取最晚」
-    比较，扫描报告读到批准日期就替换掉（兜底律师未明确，待确认单（十一）第【题号待定-验收-1】题）。
+    比较，扫描报告读到批准日期就替换掉（兜底律师未明确，待确认单（十一）第 18 题）。
     """
     node = fields.get("acceptance_latest_date")
     src = str(node.get("src") or "") if isinstance(node, dict) else ""

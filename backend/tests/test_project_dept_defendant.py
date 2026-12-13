@@ -70,7 +70,7 @@ def test_approval_fallback_also_sues_owner():
 
 def test_approval_fallback_unclear_company_keeps_original_name():
     # 合同甲方读不到、审批表名称是项目部但切不清所属公司：照原名写、标待核实
-    # （律师未明确，待确认单（十一）第【题号待定-被告-1】题）
+    # （律师未明确，待确认单（十一）第 16 题）
     fields = {"defendant_name": {"value": "虚构城市更新虚构湾项目部", "src": "《虚构审批表》"}}
     node = apply_derived_fields(fields)["defendant_name"]
     assert node["value"] == "虚构城市更新虚构湾项目部"
