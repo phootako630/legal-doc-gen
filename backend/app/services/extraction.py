@@ -419,9 +419,10 @@ def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
 
 def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     """
-    文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：多份取最晚一批）：一个案件常是
-    每台电梯一份 PDF，LLM 容易只看第一份。读不到「批准」日期时保留 LLM 的值；扫描报告由
-    report_ocr 节点按同一规则合并。
+    文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：批准 / 盖章日期，多份取最晚一批，
+    确认单第 10 题）：一个案件常是每台电梯一份 PDF，LLM 容易只看第一份。取「批准」后的日期见
+    acceptance_report.latest_approved_date。读不到「批准」日期时保留 LLM 的值；扫描报告由
+    report_ocr 节点按同一规则合并（nodes._merge_acceptance_date）。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
     for f in files:
@@ -937,6 +938,8 @@ def apply_rule_guards(fields: dict) -> None:
         if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
+    # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第【题号待定-验收-1】题；
+    # 抽取模型写的出处已带「待核实」时不再追加。
     node = fields.get("acceptance_latest_date")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")

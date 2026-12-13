@@ -152,6 +152,75 @@ def test_budget_exhausted_marks_incomplete(monkeypatch):
     assert "可能不全" in f["acceptance_latest_date"]["src"]
 
 
+def test_page_ocr_failure_marks_incomplete(monkeypatch):
+    # 第 2 页识别失败（超时 / 接口报错）：已读到的日期与台数照写，出处注明可能不全、待核实
+    async def fake(_pdf, n):
+        if n == 2:
+            raise RuntimeError("第 2 页 OCR 处理失败：连接被重置")
+        return _report_page(f"0{n}", f"2022年12月{20 + n}日")
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    f = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": [_scanned_report(3)]}))[
+        "extracted_fields"
+    ]
+    assert f["elevator_qty_by_acceptance"]["value"] == 2
+    assert f["acceptance_latest_date"]["value"] == "2022年12月23日"
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert "部分扫描报告未识别，可能不全，待核实" in f[key]["src"]
+
+
+def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch):
+    # OCR 整体不可用、一页没读到：已有日期 / 台数只来自其余材料，注明可能不全；不是页数上限，不写上限提示
+    from app.services.complaint_renderer import OCR_BUDGET_HINT
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=RuntimeError("OCR 不可用")))
+    fields = {
+        "acceptance_latest_date": {"value": "2024年1月1日", "src": "《文本报告.pdf》批准日期"},
+        "elevator_qty_by_acceptance": {"value": 1, "src": "《文本报告.pdf》设备代码计数"},
+    }
+    state = {"extracted_fields": fields, "files": [_text_report("2024年1月1日"), _scanned_report(2)]}
+    f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert f[key]["src"].endswith("扫描验收报告未识别（可能不全），待核实")
+        assert OCR_BUDGET_HINT not in f[key]["src"]
+    assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
+
+
+def test_approval_fallback_date_replaced_even_if_later(monkeypatch):
+    # 审批表「政府验收时间」兜底的日期不是报告批准日期，不参与取最晚：扫描报告读到批准日期就替换
+    fields = {
+        "acceptance_latest_date": {
+            "value": "2023年5月1日",
+            "src": "《审批表.pdf》政府验收时间（验收报告未识别，待核实）",
+        },
+    }
+    out, _ = _run(monkeypatch, fields)
+    node = out["extracted_fields"]["acceptance_latest_date"]
+    assert node["value"] == "2022年12月26日"
+    assert "政府验收时间" not in node["src"] and node["channel"] == "ocr"
+
+
+def test_first_page_without_date_flags_date_may_not_be_latest(monkeypatch):
+    # 页数够、都读到了，但有一份报告首页没读出批准日期（照片裁边）：取到的最晚日期注明可能不是最晚、待核实
+    pages = {
+        1: _report_page("01", "2022年12月20日"),
+        2: "| 设备品种 | 曳引驱动乘客电梯 |\n| 检验结论 | 合格 |",
+    }
+
+    async def fake(_pdf, n):
+        return pages[n]
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    f = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": [_scanned_report(2)]}))[
+        "extracted_fields"
+    ]
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2022年12月20日"
+    assert "1 份扫描报告未识别出批准日期，可能不是最晚，待核实" in node["src"]
+    assert "可能不全" not in node["src"]
+    assert f["elevator_qty_by_acceptance"]["value"] == 2
+
+
 def test_count_first_pages_survives_cropped_report_number_and_html():
     from app.services.acceptance_report import count_report_first_pages
 
@@ -231,7 +300,7 @@ def test_pure_scanned_without_label_or_number_marks_incomplete(monkeypatch):
 
 
 def test_merged_and_single_scanned_reports_not_double_counted():
-    # 律师新案例（中交一公局）：合并版里是同一批报告首页，按设备代码去重，不算成两倍台数
+    # 律师新案例：合并版里是同一批报告首页，按设备代码去重，不算成两倍台数
     def first_page(code: str) -> str:
         return f"监督检验报告 设备品种：曳引驱动乘客电梯 设备代码 | {code} 批 准：某某 日期：2025年6月23日"
 

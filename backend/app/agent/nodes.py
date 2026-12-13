@@ -832,7 +832,10 @@ def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, t
 
 
 def _acceptance_from_approval(fields: dict) -> bool:
-    """验收日期缺失，或只是从审批表「政府验收时间」兜底来的（不是报告批准日期）。"""
+    """
+    验收日期缺失，或只是从审批表「政府验收时间」兜底来的（不是报告批准日期）：这种日期不参与「取最晚」
+    比较，扫描报告读到批准日期就替换掉（兜底律师未明确，待确认单（十一）第【题号待定-验收-1】题）。
+    """
     node = fields.get("acceptance_latest_date")
     src = str(node.get("src") or "") if isinstance(node, dict) else ""
     return _is_missing(fields, "acceptance_latest_date") or "政府验收时间" in src
@@ -1028,10 +1031,12 @@ REPORT_HEAD_PAGES = 2
 async def report_ocr_node(state: GraphState) -> dict:
     """
     扫描验收报告按需 OCR（新案卷核对：报告常是手机拍照，没有文本层）：还有没读过的扫描报告就
-    逐页 OCR（上限 AGENT_MAX_REPORT_OCR_PAGES；先读每份的前 REPORT_HEAD_PAGES 页，再读其余页），
-    再按**全部**验收报告汇总——文本报告已抽到的批准日期与 OCR 读到的取最晚，
-    台数 = 文本报告计数 + 扫描报告首页计数；预算用尽或有页识别失败时在出处里注明可能不全
-    （不把子集当全案结论）。
+    逐页 OCR（上限 AGENT_MAX_REPORT_OCR_PAGES，与全案总上限取小；先读每份的前 REPORT_HEAD_PAGES 页，
+    再读其余页），再按**全部**验收报告汇总——文本报告已抽到的批准日期与 OCR 读到的取最晚
+    （确认单第 10 题，_merge_acceptance_date），台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
+    安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
+    预算用尽或有页识别失败时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：不把子集当全案结论）；
+    一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明，页数用完的另写 OCR_BUDGET_HINT。
     """
     fields = state.get("extracted_fields", {})
     files = copy.deepcopy(state.get("files", []))
@@ -1144,8 +1149,9 @@ def _merge_acceptance_date(
     fields: dict, ocr_reports: list[tuple[str, list[dict]]], partial: str
 ) -> None:
     """
-    OCR 读到的批准日期与文本报告已抽到的日期取最晚（审批表兜底的日期不参与比较）。
-    扫描报告没读全、或有报告首页没读到批准日期时，最晚日期可能漏掉：已有日期也标待核实。
+    OCR 读到的批准日期与文本报告已抽到的日期取最晚（确认单第 10 题；审批表兜底的日期不参与比较，
+    见 _acceptance_from_approval）。扫描报告没读全、或有报告首页没读到批准日期时，最晚日期可能漏掉：
+    已有日期也标待核实，出处写「可能不全」/「可能不是最晚」（宁缺勿造）。
     """
     undated = sum(first_pages_without_date(pages) for _, pages in ocr_reports)
     if undated:
@@ -1182,8 +1188,10 @@ def _merge_acceptance_qty(
 ) -> None:
     """
     验收台数 = 文本报告计数（设备代码 / 报告编号）+ 扫描报告计数。扫描报告先按首页（「设备品种」栏）
-    数——手机拍照常把报告编号裁掉，按编号去重会少数；某份扫描报告数不出首页时，退回按设备代码 /
-    报告编号计数；仍数不出就注明台数不全，不静默保留旧的子集数。
+    数——手机拍照常把报告编号裁掉，按编号去重会少数；同一设备代码 / 报告编号的首页只算一份（律师新案例：
+    合并版与单份报告同时上传，见 acceptance_report.report_first_page_ids），读不到标识的首页照算。
+    某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
+    仍数不出就在出处注明「有报告数不出台数，可能不全，待核实」，不静默保留旧的子集数（宁缺勿造）。
     """
     parts: list[str] = []
     total = 0
