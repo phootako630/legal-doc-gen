@@ -29,11 +29,22 @@ interface FieldRowProps {
   isEven: boolean;
   /** 律师觉得该字段有问题时点「反馈」；不传则不显示按钮 */
   onFeedback?: (field: ReviewField) => void;
-  /** 会话编号：有时 OCR 来源的字段可「查看原件」 */
+  /** 会话编号：有时出处是扫描件的字段可「查看原件」 */
   runId?: string;
+  /** 上传文件列表里扫描件的文件名：出处点名这些文件的字段才可「查看原件」 */
+  scannedFiles?: ReadonlySet<string>;
 }
 
-export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowProps) {
+const NO_FILES: ReadonlySet<string> = new Set();
+
+export function FieldRow({
+  field,
+  onSave,
+  isEven,
+  onFeedback,
+  runId,
+  scannedFiles = NO_FILES,
+}: FieldRowProps) {
   const displayValue = field.editedValue !== undefined ? field.editedValue : field.value;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -56,7 +67,7 @@ export function FieldRow({ field, onSave, isEven, onFeedback, runId }: FieldRowP
   const cfg = STATUS_CONFIG[field.status];
   const bg  = ROW_BG[field.status];
   const isEdited = field.editedValue !== undefined;
-  const pageTarget = runId ? sourcePageTarget(field) : null;
+  const pageTarget = runId ? sourcePageTarget(field, scannedFiles) : null;
 
   return (
     <tr
