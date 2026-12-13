@@ -1799,6 +1799,60 @@ def case_scan_layer_misread() -> None:
         })
 
 
+def case_filename_scan_words() -> None:
+    """文件名含「扫描件」「(OCR)」的文字版材料（#205）：合同《宿迁虚构园项目电梯安装合同扫描件.pdf》、两份验收报告
+    《电梯监督检验报告N(OCR).pdf》都是有文字层的文字版 PDF，审批表也是文字版。系统判断 OCR / 扫描来源时去掉出处里的
+    《文件名》，这些文件上读出的签约日期、被告名称、付款条款引用、验收台数与日期等在审核页显示「正常」。改回按整段出处
+    查「OCR」「扫描」时这些字段都被标成待核实（多余提醒），门槛失败。"""
+    case = "虚构文件名扫描字样案AJ"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "宿迁虚构置业有限公司", "宿迁市宿城区虚构路36号虚构园"
+    _approval(case, f"AH9000036{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000136", "title": f"AH9000036{buyer}虚构园项目",
+        "contract_no": "AH9000036", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构巳", "contact_phone": "13800000036",
+        "buyer_address": "宿迁市宿城区虚构路36号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-07-10", "qty": "2", "qty_actual": "2",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2025-02-20", "last_pay_date": "2024-09-30", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "宿迁虚构园项目电梯安装合同扫描件.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000036
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币90,000元（大写：玖万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之三向乙方支付违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年7月12日""",
+    ])
+    for i, code in enumerate(["31103213202500000361", "31103213202500000362"], start=1):
+        _report(case, f"电梯监督检验报告{i}(OCR).pdf", {
+            "report_no": f"XG-DTJ-2025-936{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2025年2月13日", "approve_date": "2025年2月20日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1834,4 +1888,5 @@ if __name__ == "__main__":
     case_appendix_not_uploaded()
     case_strategic_no_clause_numbers()
     case_scan_layer_misread()
+    case_filename_scan_words()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

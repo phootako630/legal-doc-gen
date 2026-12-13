@@ -1,0 +1,50 @@
+{
+  "title": "虚构文件名扫描字样案 AJ（文字版合同文件名含「扫描件」、文字版验收报告文件名含「(OCR)」→ 判断 OCR / 扫描来源时不看《文件名》，这些文件上读出的字段审核页显示正常）",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": {
+      "value": "日立电梯（中国）有限公司梧桐分公司",
+      "review": "正常",
+      "note": "#205：取自文字版合同乙方；按整段出处查「扫描」时会带上「合同为扫描件，OCR识别，请核实」"
+    },
+    "defendant_name": {
+      "value": "宿迁虚构置业有限公司",
+      "review": "正常",
+      "note": "#205：取自文字版合同甲方；按整段出处查「扫描」时会带上「合同为扫描件，OCR识别，请核实」"
+    },
+    "contract_type": "安装合同",
+    "contract_sign_date": {
+      "value": "2024年7月12日",
+      "source": "安装合同扫描件",
+      "review": "正常",
+      "note": "#205：签约日期以签章页为准（确认单（六）第 4 题），出自文字版合同，文件名里的「扫描件」不算扫描识别"
+    },
+    "total_amount": 90000,
+    "paid_amount": 45000,
+    "unpaid_amount": 45000,
+    "elevator_qty": {
+      "value": 2,
+      "review": "正常",
+      "note": "#205：按两份文字版验收报告的设备代码计数，文件名里的「(OCR)」不算 OCR 识别"
+    },
+    "acceptance_latest_date": {
+      "value": "2025年2月20日",
+      "review": "正常",
+      "note": "#205：取自文字版验收报告的批准日期"
+    },
+    "payable_ratio": {
+      "value": "100%",
+      "review": "正常",
+      "note": "#205：已付 50% + 欠款 50% 对上 3.2（支付至 100%），付款条款出自文字版合同"
+    },
+    "payment_cite_location": {
+      "value": "3.2",
+      "match": "contains",
+      "review": "正常",
+      "note": "#205：同 payable_ratio"
+    },
+    "interest_term": "违约金",
+    "document_kind": "民事起诉状",
+    "court_district": "宿迁市宿城区"
+  }
+}

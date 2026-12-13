@@ -41,6 +41,8 @@ expected.json：
         "interest_term": {"pending": "确认单（五）第 11 题"},  待律师确认：列出但不计分
         "contract_sign_date": {"value": "2020年7月30日", "source": "安装合同"},  选填 source：预期来源文件名（或其中一段）
         "payment_clause_location": {"value": "第5条", "review": "待核实"}  选填 review：审核页应标待核实
+        "contract_sign_date": {"value": "2024年7月12日", "review": "正常"}  review 写「正常」：审核页应显示正常，
+                                                         标了待核实 / 冲突记「多余提醒」，比基线变差即门槛失败（#205）
         "jurisdiction_text": {"value": "…", "match": "judge", "criteria": "…"}
                                                          交给 LLM 裁判（#90）：只用于规则拼接的句子，criteria 选填，
                                                          只有 case_eval/judge_rubrics.py 白名单里的字段可用，其余退回逐字比对并警告；

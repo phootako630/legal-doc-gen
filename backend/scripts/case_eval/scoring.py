@@ -37,6 +37,8 @@ PENDING = "待定"  # 标准值待律师确认，不计分
 # 来源 / 静默错误计数（不影响上面四类结论与准确率口径）
 SOURCE_WRONG = "来源错误"  # 填了 source 的字段，值回原文命中的文件不对，或哪个文件都没命中
 SILENT = "静默错误"  # 显示「正常」，但值错 / 应标待核实 / 回原文未命中
+# 标准答案要求审核页显示「正常」（review: 正常），系统却标了待核实 / 冲突：多提醒，律师要多核对一项（#205）
+REVIEW_EXTRA = "多余提醒"
 
 # 审核页显示的状态（与前端 buildReviewFields 的判定一致）
 SHOWN_NORMAL = "正常"
@@ -44,7 +46,7 @@ SHOWN_REVIEW = "待核实"
 SHOWN_CONFLICT = "冲突"
 SHOWN_MISSING = "缺失"
 SHOWN_HIDDEN = "不展示"  # 不在审核表格里的字段（如三个来源口径的台数）：律师看不到，不算静默错误
-REVIEWS = (SHOWN_REVIEW,)
+REVIEWS = (SHOWN_REVIEW, SHOWN_NORMAL)
 
 # 审核表格展示的字段，与前端 lib/field-map.ts 的 reviewFieldKeys 一致
 # （eval 在后端容器里跑，读不到前端代码；tests/test_case_eval_source.py 校验两边没改岔）
@@ -86,6 +88,7 @@ class FieldResult:
     verified_source: str | None = None  # 值回原文实际命中的文件（只在填了 source 时算）
     source_ok: bool | None = None  # None = 没检查来源
     silent: bool = False
+    review_ok: bool | None = None  # 只在 review 写「正常」时检查：审核页确实显示正常；None = 没检查
     cause: str | None = None  # 错误 / 缺失字段的归因（#108，见 attribution.py）
     warning: str = ""  # expected.json 的配置警告（如不该交给裁判的字段配成 judge），报告单列
     criteria: str = ""  # judge 字段的判断标准
@@ -107,6 +110,7 @@ class FieldResult:
             "verified_source": self.verified_source,
             "source_ok": self.source_ok,
             "silent": self.silent,
+            "review_ok": self.review_ok,
             "cause": self.cause,
             "warning": self.warning,
             "criteria": self.criteria,
@@ -278,6 +282,8 @@ def score_field(
 
     if result.shown == SHOWN_NORMAL:
         result.silent = verdict == WRONG or parsed["review"] == SHOWN_REVIEW or unanchored
+    if parsed["review"] == SHOWN_NORMAL and result.shown != SHOWN_HIDDEN:
+        result.review_ok = result.shown == SHOWN_NORMAL
     if verdict in (WRONG, MISSING) and match != "absent" and files is not None:
         result.cause = attribute(key, expected, node, files, parsed["source"])
     return result
