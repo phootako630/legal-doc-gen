@@ -197,6 +197,27 @@ def test_scanned_report_without_first_page_label_falls_back_to_report_numbers(mo
     assert "按设备代码 / 报告编号计数 1 台" in f["elevator_qty_by_acceptance"]["src"]
 
 
+def test_scanned_fallback_report_without_code_hint(monkeypatch):
+    # 扫描报告认不出首页、退回按设备代码计数：第 2 页的报告没认出设备代码，台数仍按设备代码 1 台，
+    # 该项后括注可能不全、待核实（#209），不被汇总出处吞掉
+    pages = {
+        1: "报告编号：BBB222222\n设备代码：31104401002024000002\n批 准：某某 日期：2024年1月2日",
+        2: "报告编号：CCC333333\n批 准：某某 日期：2024年1月3日",
+    }
+
+    async def fake(_pdf, n):
+        return pages[n]
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    state = {"extracted_fields": {}, "files": [_scanned_report(2)]}
+    node = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]["elevator_qty_by_acceptance"]
+    assert node["value"] == 1
+    assert node["src"].startswith(
+        "《验收报告.pdf》按设备代码 / 报告编号计数 1 台（《验收报告.pdf》报告编号 2 个、设备代码 1 个，"
+        "有报告没认出设备代码，台数可能不全，待核实），共 1 台（OCR识别，请核实）"
+    )
+
+
 def test_pure_scanned_without_label_or_number_marks_incomplete(monkeypatch):
     async def fake(_pdf, n):
         return "模糊不清的照片"

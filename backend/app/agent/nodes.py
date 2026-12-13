@@ -60,6 +60,7 @@ from app.services.extraction import (
     format_checks_for_llm,
     mark_ocr_fields,
     mark_supplement_agreements,
+    uncoded_report_note,
 )
 from app.services.derived_fields import (
     DISPUTE_ABSENT_NOTE,
@@ -1193,7 +1194,7 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"文本报告 {counted[0]} 台")
+            parts.append(f"文本报告 {counted[0]} 台{_uncoded_note(text_reports)}")
     seen_ids: set[str] = set()
     for f in ocr_files:
         name = f"《{f.get('filename', '验收报告')}》"
@@ -1218,7 +1219,7 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"{name}按设备代码 / 报告编号计数 {counted[0]} 台")
+            parts.append(f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{_uncoded_note([f])}")
     if uncounted:
         partial += "；有报告数不出台数，可能不全，待核实"
     if not total:
@@ -1232,6 +1233,15 @@ def _merge_acceptance_qty(
         "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{partial}）",
         "channel": "ocr",
     }
+
+
+def _uncoded_note(reports: list[dict]) -> str:
+    """
+    count_acceptance_units 的出处在这里只取台数、不整句拼进来，「有报告没认出设备代码」的提示（#209）
+    另取后括在对应那一项后面，免得被吞掉；每项只附自己那几份文件的，不重复。
+    """
+    note = uncoded_report_note(reports)
+    return f"（{note}）" if note else ""
 
 
 def _date_key(value: str) -> tuple[int, int, int]:

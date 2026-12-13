@@ -603,7 +603,8 @@ def elevator_qty_field(fields: dict) -> dict | None:
     合同台数没读到（约定台数暂取审批表）而审批表与报告不一致时，同样只附审批表台数：不暂停、不核对
     VGE、验收台数不标待核实（nodes._qty_mismatch 要求有合同台数）。律师未明确，待确认单（十一）第 11 题，
     答复不同时改这里与 _qty_mismatch。
-    验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全时沿用「可能不全」。
+    验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全、或有报告没认出设备代码时
+    沿用「可能不全」。
     """
     acceptance = parse_qty(_str_value(fields, "elevator_qty_by_acceptance"))
     approval = parse_qty(_str_value(fields, "elevator_qty_by_approval"))
@@ -635,7 +636,8 @@ def elevator_qty_field(fields: dict) -> dict | None:
         node["channel"] = "ocr"
         node["src"] = f"{src}（{base.get('src') or '扫描验收报告'}；OCR识别，请核实）"
     elif isinstance(base, dict) and "可能不全" in str(base.get("src") or ""):
-        # 扫描报告没读到、台数只来自文字版报告：沿用「可能不全，待核实」（#85 评审）
+        # 扫描报告没读到、台数只来自文字版报告（#85 评审），或文字版报告有报告没认出设备代码（#209）：
+        # 沿用「可能不全，待核实」
         node["src"] = f"{src}（{base.get('src')}）"
     return node
 

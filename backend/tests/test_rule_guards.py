@@ -113,7 +113,8 @@ def test_report_numbers_with_parentheses_are_counted():
 
 
 def test_acceptance_units_prefer_equipment_codes_over_report_numbers():
-    # 文本里有设备代码就按不同设备代码数，报告编号不参与（2 个设备代码、3 个报告编号 → 2 台）
+    # 文本里有设备代码就按不同设备代码数，台数不取报告编号数（2 个设备代码、3 个报告编号 → 仍是 2 台）；
+    # 报告编号多于设备代码，可能有报告没认出设备代码：出处标可能不全、待核实（#209）
     from app.services.extraction import count_acceptance_units
 
     text = (
@@ -126,3 +127,53 @@ def test_acceptance_units_prefer_equipment_codes_over_report_numbers():
     )
     assert counted is not None and counted[0] == 2
     assert "按设备代码计数" in counted[1]
+    assert "可能不全，待核实" in counted[1]
+    assert "《报告.pdf》报告编号 3 个、设备代码 2 个" in counted[1]
+
+
+def _report_file(name: str, text: str) -> dict:
+    return {"identified_type": "验收报告", "filename": name, "text": text}
+
+
+def test_acceptance_units_codes_match_report_numbers_no_hint():
+    # 每份报告的报告编号与设备代码一一对应（封面、首页各写一次同一编号）：不提示
+    from app.services.extraction import count_acceptance_units
+
+    files = [
+        _report_file(f"报告{n}.pdf", f"报告编号：XX-2024-0000{n}\n设备代码：3110440100202400000{n}\n报告编号：XX-2024-0000{n}\n")
+        for n in (1, 2)
+    ]
+    counted = count_acceptance_units(files)
+    assert counted == (2, "《报告1.pdf》、《报告2.pdf》按设备代码计数：共 2 个不同设备代码（代码计数）")
+
+
+def test_acceptance_units_hint_names_report_without_code():
+    # 三份文字版报告分三个文件，第三份的设备代码行版式不同没认出：台数仍按设备代码 2 台，点名第三份
+    from app.services.extraction import count_acceptance_units
+
+    files = [
+        _report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001"),
+        _report_file("报告2.pdf", "报告编号：XX-2024-00002\n设备代码：31104401002024000002"),
+        _report_file("报告3.pdf", "报告编号：XX-2024-00003\n设备注册代码 3110 4401 0020 2400 0003"),
+    ]
+    qty, src = count_acceptance_units(files)
+    assert qty == 2
+    assert src.endswith("；《报告3.pdf》报告编号 1 个、设备代码 0 个，有报告没认出设备代码，台数可能不全，待核实")
+    assert "报告1.pdf》报告编号" not in src
+
+
+def test_acceptance_units_hint_ignores_bracket_width():
+    # 同一报告编号在封面写半角括号、首页写全角括号：算一个编号，不提示
+    from app.services.extraction import count_acceptance_units
+
+    text = "报告编号：WJ-TJ(3110)-2023-01211\n设备代码：31104401002024000001\n报告编号：WJ-TJ（3110）-2023-01211"
+    qty, src = count_acceptance_units([_report_file("报告.pdf", text)])
+    assert qty == 1 and "待核实" not in src
+
+
+def test_acceptance_units_by_report_numbers_no_hint():
+    # 一个设备代码都没认出：按报告编号计数，不提示
+    from app.services.extraction import count_acceptance_units
+
+    qty, src = count_acceptance_units([_report_file("报告.pdf", "报告编号：XX-2024-00001\n报告编号：XX-2024-00002")])
+    assert qty == 2 and "按报告编号计数" in src and "待核实" not in src

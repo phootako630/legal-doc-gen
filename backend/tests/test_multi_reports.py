@@ -76,3 +76,45 @@ def test_text_and_scanned_reports_combined(monkeypatch):
     f = out["extracted_fields"]
     assert f["elevator_qty_by_acceptance"]["value"] == 4
     assert f["acceptance_latest_date"]["value"] == "2024年6月2日"
+
+
+# 第三份报告的设备代码写成「设备注册代码」、带空格，没认出（虚构，#209）
+_UNCODED_REPORT = (
+    "电梯监督检验报告\n报告编号：JD2024-009\n设备品种：曳引驱动乘客电梯\n"
+    "设备注册代码 3110 4401 0020 2400 0009\n检验结论：合格\n批准：王某某 日期：2024年3月9日\n"
+)
+
+
+def test_report_without_code_marks_qty_pending_review_in_complaint(monkeypatch):
+    # 文字版报告 3 份、第三份没认出设备代码、合同台数也没读到：台数仍按设备代码 2 台（qty_check 不暂停），
+    # 出处标可能不全、待核实，沿派生台数带到审核页与起诉状（⚠️ 待核实）
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import apply_derived_fields
+
+    files = _FILES[:2] + [_text_file("9号梯监检报告.pdf", _UNCODED_REPORT)]
+    f = _extract(monkeypatch, {}, files)
+    hint = "《9号梯监检报告.pdf》报告编号 1 个、设备代码 0 个，有报告没认出设备代码，台数可能不全，待核实"
+    assert f["elevator_qty_by_acceptance"]["value"] == 2
+    assert f["elevator_qty_by_acceptance"]["src"].count(hint) == 1
+    apply_derived_fields(f)
+    assert f["elevator_qty"]["value"] == 2
+    assert f["elevator_qty"]["src"].count("台数可能不全，待核实") == 1
+    assert "⚠️ 待核实：2台电梯均于" in render_complaint(f)
+
+
+def test_report_without_code_hint_kept_when_merged_with_scanned(monkeypatch):
+    # 文字版报告与扫描报告一起汇总（report_ocr）：文本报告那一项带上提示，只出现一次
+    monkeypatch.setattr(
+        nodes_mod, "ocr_page",
+        AsyncMock(return_value="电梯监督检验报告 | 设备品种 | 曳引驱动乘客电梯 | 批准 | 李某 | 日期：2024年6月2日"),
+    )
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value={}))
+    scanned = {"filename": "5号梯报告照片.pdf", "identified_type": "验收报告", "is_scanned": True,
+               "text": "", "pages": [], "page_count": 1, "file_id": file_store.put(b"%PDF-fake")}
+    files = _FILES[:2] + [_text_file("9号梯监检报告.pdf", _UNCODED_REPORT), scanned]
+    fields = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    out = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": fields, "files": files}))
+    node = out["extracted_fields"]["elevator_qty_by_acceptance"]
+    assert node["value"] == 3
+    assert node["src"].startswith("文本报告 2 台（《9号梯监检报告.pdf》报告编号 1 个、设备代码 0 个，")
+    assert node["src"].count("台数可能不全，待核实") == 1
