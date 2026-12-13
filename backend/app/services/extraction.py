@@ -72,7 +72,8 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})
 def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     """
     数验收报告覆盖的电梯台数（确定性代码；验收口径：每台电梯一份监督检验报告，台数按不同设备代码计数，取不到再按报告编号计数）。
-    文本里只要有设备代码就只按设备代码数，报告编号不再参与。扫描报告按首页计数，见 nodes._merge_acceptance_qty。
+    文本里只要有设备代码就只按设备代码数，报告编号不再参与。
+    扫描报告先按首页计数，数不出首页时也由本函数按设备代码 / 报告编号计数，见 nodes._merge_acceptance_qty。
     返回 (台数, 出处说明)；都取不到返回 None。
     """
     reports = [

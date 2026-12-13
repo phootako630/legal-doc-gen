@@ -593,19 +593,25 @@ def elevator_qty_field(fields: dict) -> dict | None:
     """
     「N 台电梯均于……验收合格」：取验收报告台数（确认单第 3 题）。验收台数怎么数见
     extraction.count_acceptance_units（文字版报告）与 nodes._merge_acceptance_qty（扫描报告）。
-    没有验收报告台数时清空（宁缺勿造，#168 复审）：抽取模型预填的值多是签约台数，不能证明已验收；
-    由 qty_check 断点列出审批表 / 合同台数请律师确认，律师确认过的值不经过这里
-    （apply_derived_fields 跳过律师修改）。
+    没有验收报告台数时清空（宁缺勿造，#168 复审）：抽取模型预填的值多是签约台数，不能证明已验收。
+    审批表 / 合同写了台数时由 qty_check 断点列出请律师确认，出处写「待律师确认」；三处都没有台数时
+    不问（见 nodes._qty_without_acceptance_pending），出处只写待补充，不让律师等一个不会出现的问题。
+    律师确认过的值不经过这里（apply_derived_fields 跳过律师修改）。
     合同台数与报告不一致时一律标待核实：差额正好是 VGE 家用电梯（无需验收报告）→ 继续并提醒
-    存在家用电梯；其余情况由 qty_check 断点问律师（补充确认单第 2 题）。只有审批表不同时只在出处
-    注明审批表台数，不标待核实（审批表填错以验收报告为准）。
+    存在家用电梯；其余情况由 qty_check 断点问律师（补充确认单第 2 题）。合同与报告一致、只有审批表
+    不同时只在出处注明审批表台数，不标待核实（确认单第 3 题：以验收报告为准）。
+    合同台数没读到（约定台数暂取审批表）而审批表与报告不一致时，同样只附审批表台数：不暂停、不核对
+    VGE、验收台数不标待核实（nodes._qty_mismatch 要求有合同台数）。律师未明确，待确认单（十一）第 11 题，
+    答复不同时改这里与 _qty_mismatch。
     验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全时沿用「可能不全」。
     """
     acceptance = parse_qty(_str_value(fields, "elevator_qty_by_acceptance"))
-    if acceptance is None:
-        return {"value": None, "src": "未数出验收报告台数，待律师确认（签约台数不能代替验收台数），待补充"}
     approval = parse_qty(_str_value(fields, "elevator_qty_by_approval"))
     contract = parse_qty(_str_value(fields, "elevator_qty_by_contract"))
+    if acceptance is None:
+        if approval is None and contract is None:  # qty_check 不会暂停
+            return {"value": None, "src": "未数出验收报告台数，待补充"}
+        return {"value": None, "src": "未数出验收报告台数，待律师确认（签约台数不能代替验收台数），待补充"}
     vge = parse_qty(_str_value(fields, "elevator_qty_vge")) or 0
     src = "按验收报告台数"
     if contract is not None and contract != acceptance:
@@ -616,11 +622,9 @@ def elevator_qty_field(fields: dict) -> dict | None:
             )
         else:
             src += f"；与合同 {contract} 台不一致，待核实"
-    elif approval is not None and approval == contract and approval != acceptance:
-        src += (
-            f"；审批表与合同均为 {approval} 台，与验收报告 {acceptance} 台不同，待核实"
-        )
     elif approval is not None and approval != acceptance:
+        # 合同与报告一致（确认单第 3 题），或合同台数没读到（律师未明确，待确认单（十一）第 11 题）：
+        # 只附审批表台数，不标待核实
         src += f"（审批表 {approval} 台）"
     node = {"value": acceptance, "src": src, "channel": "text"}
     # 验收台数来自扫描报告 OCR 计数时，沿用 OCR 通道并提示核实（审核页与起诉状都标待核实）

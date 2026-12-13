@@ -1233,7 +1233,12 @@ def _str_value(fields: dict, key: str) -> str | None:
 
 
 def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
-    """合同台数与验收报告台数不一致时返回 (合同, 报告)；律师已定最终台数则不再过问。"""
+    """
+    合同台数与验收报告台数不一致时返回 (合同, 报告)；律师已定最终台数则不再过问。
+    只比合同台数：合同台数没读到（约定台数暂取审批表）时，审批表与报告不一致也返回 None——不暂停、
+    不核对 VGE，验收台数不标待核实，出处只附审批表台数（derived_fields.elevator_qty_field）。
+    律师未明确，待确认单（十一）第 11 题，答复不同时改这里。
+    """
     node = fields.get("elevator_qty")
     if isinstance(node, dict) and str(node.get("src") or "").startswith("律师"):
         return None

@@ -2,8 +2,6 @@
 import asyncio
 from unittest.mock import AsyncMock
 
-import pytest
-
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
 from app.services import file_store
@@ -147,20 +145,21 @@ def test_mismatch_pauses_then_lawyer_decides(monkeypatch):
 _MISALIGNED_VGE = "序号  型号      层站      台数\n1    VGE-2     3/3/3 1\n"
 
 
-@pytest.mark.parametrize(
-    ("contract_text", "contract", "acceptance", "note"),
-    [
-        # 合同 15 台含 VGE 1 台，验收报告只有 12 台：差额不是家用电梯，照样暂停，问题末尾附 VGE 台数
-        (_MD_TABLE, 15, 12, "另：合同中有 VGE 型号（家用电梯，无需验收报告）1 台。"),
-        # VGE 台数数不准：不猜，暂停并请律师核对 VGE 台数
-        (_MISALIGNED_VGE, 4, 3, "台数请核对"),
-    ],
-)
-def test_vge_not_explaining_difference_pauses_with_note(monkeypatch, contract_text, contract, acceptance, note):
-    files = [{"filename": "合同.pdf", "identified_type": "合同", "text": contract_text}]
-    state = _run(monkeypatch, _qty(contract, acceptance), files)
+def test_vge_not_explaining_difference_pauses_with_note(monkeypatch):
+    # 合同 15 台含 VGE 1 台，验收报告只有 12 台：差额不是家用电梯，照样暂停，问题末尾附 VGE 台数
+    files = [{"filename": "合同.pdf", "identified_type": "合同", "text": _MD_TABLE}]
+    state = _run(monkeypatch, _qty(15, 12), files)
     assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
-    assert note in state.pending.question
+    assert "另：合同中有 VGE 型号（家用电梯，无需验收报告）1 台。" in state.pending.question
+    assert "补充协议" in state.pending.question
+
+
+def test_vge_uncounted_pauses_and_asks_to_check(monkeypatch):
+    # VGE 行实际 1 台、正好等于差额（4 − 3），但台数数不准：不猜是家用电梯，暂停并请律师核对 VGE 台数
+    files = [{"filename": "合同.pdf", "identified_type": "合同", "text": _MISALIGNED_VGE}]
+    state = _run(monkeypatch, _qty(4, 3), files)
+    assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
+    assert "台数请核对" in state.pending.question
     assert "补充协议" in state.pending.question
 
 

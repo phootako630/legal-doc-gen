@@ -275,6 +275,16 @@ def test_elevator_qty_cleared_without_acceptance():
     assert kept["elevator_qty"]["value"] == 15
 
 
+def test_elevator_qty_without_any_source_qty_does_not_promise_lawyer_question():
+    # 审批表、合同、验收报告都没有台数：qty_check 不暂停（nodes._qty_without_acceptance_pending），
+    # 出处不能写「待律师确认」让律师等一个不会出现的问题
+    fields = apply_derived_fields(_f(elevator_qty=15))
+    node = fields["elevator_qty"]
+    assert node["value"] is None
+    assert "待律师确认" not in node["src"]
+    assert "未数出验收报告台数" in node["src"] and "待补充" in node["src"]
+
+
 @pytest.mark.parametrize(
     ("dispute", "extra", "text_part", "court"),
     [
