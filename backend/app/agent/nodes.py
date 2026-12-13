@@ -120,7 +120,11 @@ _ALL_CLAUSE_KEYS = [
 # 以合同为准的字段：律师取合同盖章页/封面/协议书（签约日期、合同名称、合同台数、安装地址）。
 # OCR 合同后若取得这些值，覆盖此前从审批表/验收报告推测的值。
 _CONTRACT_AUTHORITATIVE_KEYS = [
-    "contract_sign_date",  # 律师规则：签约日期以合同盖章页为准（确认单第 4 题）
+    # 律师规则：签约日期以合同盖章页为准（确认单第 4 题）。另两条兜底由抽取提示词（prompt-a-extract.md /
+    # prompt-a-clauses.md）落实，律师都未明确：盖章页没写日期时取封面写到年月日的「签订日期」、只写到年月的
+    # 「合同订立时间」不取（待确认单（十一）第 12 题）；扫描合同还没识别出盖章页日期时暂取审批表「签约时间」，
+    # 取自文字版审批表的出处不带 OCR、不标待核实（待确认单（十一）第 13 题）。答复不同时改提示词与这里
+    "contract_sign_date",
     "contract_title",
     "contract_party_b",  # 确认单（五）第 1 题：安装合同原告以合同盖章页乙方为准
     "contract_party_a",  # 律师反馈：被告名称以合同盖章页甲方 / 买方为准
@@ -500,7 +504,9 @@ async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
 
 def _needs_signature_page(fields: dict, files: list[dict]) -> bool:
     """
-    签约日期还是审批表的（或缺失）、合同乙方还没读到 → 需要读到合同签章页。
+    签约日期还是审批表的（或缺失）、合同乙方还没读到 → 需要读到合同签章页：二者以合同盖章页为准（确认单第 4 题、
+    确认单（五）第 1 题 / 补充确认单第 1 题），OCR 读到签章页后由 `_CONTRACT_AUTHORITATIVE_KEYS` 覆盖；
+    没读到时签约日期怎么取见该列表注释（待确认单（十一）第 13 题）。
     签约日期出自哪份文件按结构化出处判断（#60）：锚定命中的文件类型是审批表；
     文件不在材料里（旧数据、刚抽出还没锚定）时才看 src 文字。
     """
@@ -530,7 +536,10 @@ def _ocr_targets(missing: set[str], need_signature: bool, need_warranty: bool) -
     """
     停止条件：付款、争议是起诉状必需的；违约条款常常没有（没有时律师用 LPR 常规话术），
     不因它继续翻页。只缺违约条款时才以它为目标。签约日期、合同乙方以签章页为准：还没从合同
-    读到时，找到签章页才停；质保期同理。
+    读到时（`_needs_signature_page`），找到签章页才停；签章页的认法（「以下无正文」「签订日期：」
+    「甲方（盖章）」，OCR 识别成表格的盖章栏也认，#116）见 `doc_search.CLAUSE_BODY_PATTERNS["signature"]`。
+    质保期同理：欠款是质保金、违约金可能按每日固定金额计而质保期还没读到时（`needs_warranty_period`），
+    找到质保期才停。
     """
     targets = (missing - {"breach"}) or set(missing)
     if need_signature:
@@ -828,8 +837,9 @@ def _acceptance_from_approval(fields: dict) -> bool:
 
 
 # ── 签约日期被印章遮挡（确认单（七）第 7 题选 B）──────────────────────────────────
-# 普通 OCR 会把被公章盖住的日期读成一个确定的错日期、且漏掉我方盖章旁的手写日期；对签约日期所在的
-# 扫描签署页另做一次签署栏专用识别（prompts/ocr-signature.md），日期被遮挡 / 看不清时取我方盖章处日期
+# 普通 OCR 会把被公章盖住的日期读成一个确定的错日期、且漏掉我方盖章旁的手写日期，抽取提示词无从判断；
+# 对签约日期所在的扫描签署页另做一次签署栏专用识别（返回结构见 prompts/ocr-signature.md），
+# 日期被遮挡 / 看不清时取我方盖章处日期
 _OCCLUDED_RE = re.compile(r"覆盖|遮挡|遮住|盖住|压住|看不清|模糊|不清|无法辨认|难以辨认|无法识别")
 _OUR_ROLE_RE = re.compile(r"乙方|供货方|供方|卖方|出卖人|承包方|承包人|分包方|分包人|承揽方|承揽人|安装方")
 
@@ -878,7 +888,9 @@ def seal_date_override(fields: dict, data: dict, filename: str, page: int) -> di
       → 取我方日期（确认单（七）第 7 题选 B）；
     - 写了的日期都明确标清楚 → 取最晚的（确认单（六）第 4 题选 D）。说明里只是提到「被印章覆盖」、
       但各日期都标了清楚的，以清楚为准；
-    - 其余（我方日期也看不清 / 没标、可读性说不清）不改。与现值相同也不改。标待核实，出处写原识别值。
+    - 其余（我方日期也看不清 / 没标、可读性说不清）不改，保留原值：律师未明确（待确认单（十一）第 14 题），
+      答复不同时改这里。与现值相同也不改。
+    改了的标待核实，出处写原识别值（「原识别为「…」」），通道记为 OCR。
     """
     dates = _sign_dates(data)
     ours = _our_party(data.get("parties") if isinstance(data.get("parties"), list) else [])
@@ -957,7 +969,10 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
 
 
 def _note_unreviewed(fields: dict, reason: str) -> dict:
-    """签署栏没复核成（页数用完 / 识别失败 / 结果看不懂）：保留原值，出处写明未复核及原因，交律师核对。"""
+    """
+    签署栏没复核成（页数用完 / 合同原件不可用 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
+    标待核实，交律师核对原件（宁缺勿造）。
+    """
     node = fields.get("contract_sign_date")
     if not isinstance(node, dict):
         return fields

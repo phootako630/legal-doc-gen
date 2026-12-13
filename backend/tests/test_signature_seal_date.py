@@ -1,5 +1,6 @@
 # 签约日期被印章遮挡（确认单（七）第 7 题选 B）：签约日期出自扫描签署页时另做签署栏专用识别，
-# 日期被遮挡 / 看不清时取我方盖章处日期并标待核实；双方日期都清楚时不改。OCR 一律打桩，虚构数据。
+# 日期被遮挡 / 看不清时取我方盖章处日期并标待核实；双方日期都清楚时取最晚的（确认单（六）第 4 题选 D）；
+# 我方日期也看不清等其余情形不改（律师未明确，待确认单（十一）第 14 题）。OCR 一律打桩，虚构数据。
 import asyncio
 import json
 from unittest.mock import AsyncMock
@@ -7,6 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agent import nodes as nodes_mod
+from app.agent.graph import get_graph
+from app.config import PLAINTIFF_HQ_NAME
 from app.services import call_keys, file_store
 from app.services.prompt_loader import load_prompt
 
@@ -81,7 +84,8 @@ def test_all_legible_takes_latest_even_if_notes_mention_seal(monkeypatch):
 @pytest.mark.parametrize(
     "kw",
     [
-        {"shared_legible": False, "ours_legible": False},  # 我方日期也看不清：不猜
+        # 我方日期也看不清：不猜，保留原值（律师未明确，待确认单（十一）第 14 题，答复后再改断言）
+        {"shared_legible": False, "ours_legible": False},
         {"shared_legible": False, "ours_legible": _MISSING},  # 我方没标可读性：不当作清楚（#172 评审）
         {"shared_legible": False, "ours": "2021-1?-15"},
         {"shared_legible": False, "ours": "2021-10-15"},  # 与现值相同
@@ -101,6 +105,21 @@ def test_skipped_when_not_from_scanned_page(monkeypatch):
         state["extracted_fields"]["contract_sign_date"].pop("source_file")
         out, ocr = _run(monkeypatch, _sig(shared_legible=False), state)
         assert out == {} and ocr.await_count == 0
+
+
+def test_lawyer_edited_value_not_reviewed(monkeypatch):
+    # 律师改过的签约日期：即使出处仍指向扫描页、带 OCR 通道，也不复核、不花识别页数
+    out, ocr = _run(monkeypatch, _sig(shared_legible=False), _state(sign_src="律师人工确认修改"))
+    assert out == {} and ocr.await_count == 0
+
+
+def test_our_party_recognised_by_plaintiff_name(monkeypatch):
+    # 我方称谓不在乙方 / 供货方 / 承包方等之列时，按单位名称是原告总公司（及其分公司）认出我方
+    data = json.loads(_sig(shared_legible=False))
+    data["parties"][1].update(role="盖章单位二", name=f"{PLAINTIFF_HQ_NAME}江苏分公司")
+    out, _ = _run(monkeypatch, json.dumps(data, ensure_ascii=False))
+    node = out["extracted_fields"]["contract_sign_date"]
+    assert node["value"] == "2021年12月15日" and "盖章单位二（我方）" in node["src"]
 
 
 def test_only_one_date_written_describes_what_was_seen(monkeypatch):
@@ -133,17 +152,33 @@ def test_missing_or_approval_date_reads_located_signature_page(monkeypatch):
         assert node["value"] == "2021年12月15日" and node["page"] == 3
 
 
+def test_approval_date_kept_when_signature_page_not_located(monkeypatch):
+    # 暂取审批表日期、而已识别的扫描合同页里没有签章页（如页数用完没读到）：不复核、不加说明，
+    # 审批表日期原样保留（待确认单（十一）第 13 题，答复后再改断言）
+    state = _state()
+    sign = {"value": "2021-12-01", "src": "《审批表.pdf》签约时间"}
+    state["extracted_fields"]["contract_sign_date"] = dict(sign)
+    state["files"].append({"filename": "审批表.pdf", "identified_type": "审批表", "is_scanned": False})
+    state["files"][0]["pages"] = [{"page": 1, "text": "第一条 工程概况"}, {"page": 2, "text": "第二条 付款方式"}]
+    out, ocr = _run(monkeypatch, _sig(shared_legible=False), state)
+    assert out == {} and ocr.await_count == 0
+    assert state["extracted_fields"]["contract_sign_date"] == sign
+
+
 @pytest.mark.parametrize(
     ("setup", "reason"),
     [
         ("budget", "扫描识别页数已达上限"),
+        ("no_pdf", "合同原件不可用"),
         ("raise", "识别失败"),
         ("bad_json", "识别结果无法解析"),
     ],
 )
 def test_unreviewed_is_visible_in_src(monkeypatch, setup, reason):
-    # 签署栏没复核成：保留原值，出处写明未复核及原因（#172 评审）
+    # 签署栏没复核成：保留原值，出处写明未复核及原因、标待核实（#172 评审）
     state = _state(used=10_000) if setup == "budget" else _state()
+    if setup == "no_pdf":
+        state["files"][0]["file_id"] = None
     if setup == "raise":
         monkeypatch.setattr(nodes_mod, "ocr_signature_page", AsyncMock(side_effect=RuntimeError("x")))
         out = asyncio.run(nodes_mod.signature_ocr_node(state))
@@ -175,3 +210,11 @@ def test_replay_cache_keeps_signature_ocr_apart(tmp_path):
     assert ocr("QUJD") == "全文" and ocr("QUJD", "签署栏提示词") == "签署栏"
     assert ocr("QUJD") == "全文" and ocr("QUJD", "签署栏提示词") == "签署栏"  # 第二轮都从缓存取
     assert calls == [None, "签署栏提示词"]
+
+
+def test_signature_ocr_runs_after_report_ocr():
+    # 签署栏复核排在验收报告 OCR 之后、台数核对之前：共用全案 OCR 总页数，不抢报告首页的页数（#172 评审）
+    graph = asyncio.run(get_graph())
+    edges = {(e.source, e.target) for e in graph.get_graph().edges}
+    assert ("report_ocr", "signature_ocr") in edges and ("signature_ocr", "contract_scan") in edges
+    assert ("ocr_augment", "report_ocr") in edges

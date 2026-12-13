@@ -78,6 +78,18 @@ def _scanned_contract(page_count=3):
     }
 
 
+def _approval_file(text: str) -> dict:
+    """文字版审批表（单页）。"""
+    return {
+        "filename": "审批表.pdf",
+        "identified_type": "审批表",
+        "is_scanned": False,
+        "text": text,
+        "pages": [{"page": 1, "text": text}],
+        "file_id": None,
+    }
+
+
 def test_augment_ocrs_fills_clauses_with_page(monkeypatch):
     ocr = _ocr_by_page({1: _PAGE1, 2: _PAGE2})  # 第 2 页有条款正文 → 第一批后即停
     monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
@@ -85,17 +97,7 @@ def test_augment_ocrs_fills_clauses_with_page(monkeypatch):
 
     state = {
         "extracted_fields": _missing_clause_fields(),
-        "files": [
-            {
-                "filename": "审批表.pdf",
-                "identified_type": "审批表",
-                "is_scanned": False,
-                "text": "某电梯公司",
-                "pages": [{"page": 1, "text": "某电梯公司"}],
-                "file_id": None,
-            },
-            _scanned_contract(page_count=12),
-        ],
+        "files": [_approval_file("某电梯公司"), _scanned_contract(page_count=12)],
     }
     out = asyncio.run(nodes_mod.ocr_augment_node(state))
 
@@ -138,16 +140,7 @@ def test_no_scanned_contract_is_noop(monkeypatch):
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock())
     state = {
         "extracted_fields": _missing_clause_fields(),
-        "files": [
-            {
-                "filename": "审批表.pdf",
-                "identified_type": "审批表",
-                "is_scanned": False,
-                "text": "x",
-                "pages": [],
-                "file_id": None,
-            },
-        ],
+        "files": [_approval_file("x")],
     }
     assert asyncio.run(nodes_mod.ocr_augment_node(state)) == {}
     ocr.assert_not_awaited()
@@ -186,12 +179,15 @@ def test_ocr_failure_degrades_gracefully(monkeypatch):
     assert asyncio.run(nodes_mod.ocr_augment_node(state)) == {}
 
 
-def _run_augment(monkeypatch, ocr, chat_result=_CLAUSE_RESULT, fields=None, **contract):
+def _run_augment(
+    monkeypatch, ocr, chat_result=_CLAUSE_RESULT, fields=None, extra_files=(), **contract
+):
+    """跑 ocr_augment_node：extra_files 排在扫描合同之前，contract 传给 _scanned_contract。"""
     monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=chat_result))
     state = {
         "extracted_fields": fields or _missing_clause_fields(),
-        "files": [_scanned_contract(**contract)],
+        "files": [*extra_files, _scanned_contract(**contract)],
     }
     return asyncio.run(nodes_mod.ocr_augment_node(state))
 
@@ -317,6 +313,34 @@ def test_warranty_period_not_needed_for_rate_penalty(monkeypatch):
     out = _run_augment(monkeypatch, ocr, fields=fields, page_count=20)
     assert ocr.await_count == 0
     assert out == {}
+
+
+def test_warranty_period_unread_at_budget_is_marked(monkeypatch):
+    # 质保期是目标但页数用完仍没读到：出处写页数上限提示，不当作合同没约定质保期
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    fields = _retention_daily_fields("逾期付款的，每日支付违约金100元")
+    ocr = _ocr_by_page({30: _WARRANTY_PAGE})
+    out = _run_augment(monkeypatch, ocr, chat_result={}, fields=fields, page_count=40)
+    assert ocr.await_count == 10
+    node = out["extracted_fields"]["warranty_period"]
+    assert node["value"] is None and nodes_mod.OCR_BUDGET_HINT in node["src"]
+
+
+def test_approval_sign_date_kept_when_signature_page_unread_at_budget(monkeypatch):
+    # 签约日期暂取审批表、页数用完仍没读到签章页：保留审批表日期，出处不变
+    # （待确认单（十一）第 13 题，答复后再改断言）
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    fields = _missing_clause_fields()
+    approval = {"value": "2024-02-26", "src": "《审批表.pdf》签约时间"}
+    fields["contract_sign_date"] = dict(approval)
+    ocr = _ocr_by_page({2: _PAGE2, 30: _SIGN_PAGE})
+    out = _run_augment(
+        monkeypatch, ocr, fields=fields, extra_files=[_approval_file("签约时间 2024-02-26")], page_count=40
+    )
+    assert ocr.await_count == 10
+    sign = out["extracted_fields"]["contract_sign_date"]
+    assert sign["value"] == approval["value"] and sign["src"].startswith(approval["src"])
+    assert "待核实" not in sign["src"] and nodes_mod.OCR_BUDGET_HINT not in sign["src"]
 
 
 def test_strategic_contract_only_fills_clauses_never_case_fields(monkeypatch):
