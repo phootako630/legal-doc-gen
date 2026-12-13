@@ -193,7 +193,7 @@ async def _validate_prose(
 async def approval_ocr_node(state: GraphState) -> dict:
     """
     扫描审批表整份 OCR（上限 AGENT_MAX_APPROVAL_OCR_PAGES 页）：审批表是金额、合同类型、联系人的主数据源，
-    律师反馈的山东裕景两案审批表是截图转的 PDF，没有文字层，不读就全缺。放在清点之前，清点和抽取都能看到。
+    律师反馈的两件山东案件审批表是截图转的 PDF，没有文字层，不读就全缺。放在清点之前，清点和抽取都能看到。
     """
     files = copy.deepcopy(state.get("files", []))
     used = state.get("ocr_pages_used") or 0
@@ -330,7 +330,7 @@ async def extract_node(state: GraphState) -> dict:
     apply_acceptance_date(fields, state.get("files", []))
     # 确认单（五）第 8 题：有补充协议时记下，起诉状加一句并提醒律师
     mark_supplement_agreements(fields, state.get("files", []))
-    # 一张审批表同时列买卖、安装两份合同：按本案合同取对应一栏的金额（律师新案例：徐州九里苏宁）
+    # 一张审批表同时列买卖、安装两份合同：按本案合同取对应一栏的金额（律师新案例第二批，PR #80）
     apply_dual_contract_amounts(fields, state.get("files", []))
     # 争议条款没抽到、主合同里写着「争议……按战略合同执行」：代码补上这句及条款位置（#126）
     apply_strategic_dispute_ref(fields, state.get("files", []))
@@ -421,7 +421,7 @@ async def validate_node(state: GraphState) -> dict:
 def _clause_ocr_targets(files: list[dict]) -> list[dict]:
     """
     按需读条款的文件：扫描主合同在前，战略 / 框架合同（扫描件或文字版）排在后面——主合同找不全条款，
-    或争议条款只写「按战略合同执行」时才读到它（律师反馈：徐州苏宁）。战略合作合同原文排在其补充协议前
+    或争议条款只写「按战略合同执行」时才读到它（律师反馈，PR #56）。战略合作合同原文排在其补充协议前
     （确认单（六）第 5 题）。补充协议、审批表等不在内：补充协议不当合同读（确认单（五）第 8 题）。
     """
     scanned = [f for f in files if f.get("is_scanned") and f.get("file_id")]

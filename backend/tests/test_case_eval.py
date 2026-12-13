@@ -65,8 +65,8 @@ def test_score_field_absent_node_counts_as_missing():
 
 def test_parse_spec_infers_match():
     assert parse_spec(18)["match"] == "amount"
-    assert parse_spec("2020年7月30日")["match"] == "date"
-    assert parse_spec("2020年7月30日签订")["match"] == "text"
+    assert parse_spec("2021年3月15日")["match"] == "date"
+    assert parse_spec("2021年3月15日签订")["match"] == "text"
     assert parse_spec(None)["match"] == "absent"
     with pytest.raises(ValueError):
         parse_spec({"value": "x", "match": "fuzzy"})

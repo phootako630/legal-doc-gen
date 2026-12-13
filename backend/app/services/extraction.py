@@ -144,7 +144,7 @@ def mark_supplement_agreements(fields: dict, files: list[dict]) -> None:
         }
 
 
-# 旧版 KA 审批表（合同类型「买卖附带安装合同」）一张表同时列买卖、安装两份合同的金额（律师新案例：徐州九里苏宁）
+# 旧版 KA 审批表（合同类型「买卖附带安装合同」）一张表同时列买卖、安装两份合同的金额（律师新案例第二批，PR #80）
 _AMT = r"\*?([\d,]+(?:\.\d+)?)"
 _DUAL_SECTION_RE = {
     "买卖": re.compile(f"买卖合同总额{_AMT}已付款金额{_AMT}未付款金额{_AMT}(.*?)(?=安装合同总额|其他情况|$)"),
@@ -791,7 +791,7 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
       读到时，位置另写成「主合同第X条及战略合同第Y条」）；位置只剩「战略合同」、没有条款号时标待核实
       （`mark_label_only_dispute_location`）；
     - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
-      交给按需读取去战略合同里找（律师反馈：徐州苏宁）。
+      交给按需读取去战略合同里找（律师反馈，PR #56）。
     白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有。现状：初次抽取时文字版战略合同的
     正文与其他材料一起交给模型，主合同已有付款 / 违约 / 质保条款时，模型仍可能取战略合同里的这些条款，这里不拦；
     只有按需读取才保证「只补主合同缺的」。这与律师规则「只补缺的」不完全一致，已登记待修。
@@ -927,7 +927,7 @@ def apply_rule_guards(fields: dict) -> None:
     `apply_registry_source_guard` 做。
     """
     # 甲方逾期付款违约条款只算逾期支付合同价款的：逾期返还保修款 / 质保金的利息条款不算
-    # （南京裕骁一案曾把保修协议「未按时返还保修款……支付存款利息」当成逾期付款利率）
+    # （真实案件复跑时曾有一案把保修协议「未按时返还保修款……支付存款利息」当成逾期付款利率；PR #53）
     clause = str((fields.get("breach_clause_text") or {}).get("value") or "")
     if _RETENTION_RETURN_RE.search(clause) and not _CONTRACT_PRICE_RE.search(clause):
         for key in ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location"):

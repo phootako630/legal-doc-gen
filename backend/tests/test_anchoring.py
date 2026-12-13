@@ -3,7 +3,7 @@ from app.services.anchoring import anchor_value, literal_hits
 
 
 def test_exact_substring_hit():
-    r = anchor_value("北京华龙电梯有限公司", "被告：北京华龙电梯有限公司，住所地……")
+    r = anchor_value("北京虚构电梯工程有限公司", "被告：北京虚构电梯工程有限公司，住所地……")
     assert r.hit is True
     assert r.quality == "exact"
     assert r.position is not None
@@ -37,13 +37,13 @@ def test_date_equivalence_slash_format():
 
 def test_fuzzy_hit_after_stripping_whitespace():
     # 原文里值被空白/换行打断 → 精确失败，去空白后命中为 fuzzy
-    r = anchor_value("华龙电梯", "华龙\n 电梯")
+    r = anchor_value("虚构电梯", "虚构\n 电梯")
     assert r.hit is True
     assert r.quality == "fuzzy"
 
 
 def test_no_hit_is_hallucination_signal():
-    r = anchor_value("上海某某科技公司", "被告：北京华龙电梯有限公司")
+    r = anchor_value("上海某某科技公司", "被告：北京虚构电梯工程有限公司")
     assert r.hit is False
     assert r.quality == "none"
     assert r.position is None

@@ -1,4 +1,4 @@
-# 部分扫描的 PDF 与扫描审批表（律师反馈的山东裕景、徐州九里苏宁案）：
+# 部分扫描的 PDF 与扫描审批表（律师反馈的几件新案例）：
 # 大部分页是扫描页 → 按扫描件按需 OCR，有文字层的页直接用；扫描审批表在清点前整份 OCR。
 # OCR 与 LLM 一律打桩，材料为虚构数据。
 import asyncio
@@ -186,7 +186,7 @@ def test_partially_scanned_report_keeps_text_date_and_ocrs_scanned_pages(monkeyp
 
 # ── 第二批：战略协议分类、战略合同单独预算、审批表买卖 / 安装分栏 ─────────────────
 def test_strategic_supplement_filename_is_strategic_contract():
-    # 「战略协议补充协议」是战略合同的补充，不是本案合同的补充协议（律师新案例：徐州九里苏宁买卖）
+    # 「战略协议补充协议」是战略合同的补充，不是本案合同的补充协议（律师新案例：一件买卖案）
     assert file_parser._identify_type("某集团战略协议补充协议七-2019至2022年.pdf") == "战略合同"
     assert file_parser._identify_type("某项目设备补充协议.pdf") == "补充协议"
     assert file_parser._identify_type("x.pdf", "某集团战略合作协议书之\n补充协议（七）") == "战略合同"

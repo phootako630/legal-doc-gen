@@ -12,7 +12,7 @@ from app.services.validators import parse_date
 _APPROVED_DATE_RE = re.compile(
     r"批\s*准[\s\S]{0,40}?(\d{4})\s*[年\-./]\s*(\d{1,2})\s*[月\-./]\s*(\d{1,2})"
 )
-# 「| 安装地点 | 邵东市建设北路XX号1栋 | 使用登记证编号 | / |」或「安装地点：……」
+# 「| 安装地点 | 某某市某某路XX号1栋 | 使用登记证编号 | / |」或「安装地点：……」
 _INSTALL_ADDRESS_RE = re.compile(r"安装地点[\s|｜:：]*([^|｜\n]{4,60}?)\s*(?:[|｜\n]|使用登记|$)")
 
 
