@@ -1397,6 +1397,8 @@ def needs_warranty_period(fields: dict) -> bool:
     """
     按需 OCR 是否还要找质保期：欠款是质保金、质保期没读到，且违约金可能按每日固定金额计
     （违约条款还没读到，或已确认按日计）——这时起算日要用验收日 + 质保期推算（补充答复 Q6）。
+    为真时 `nodes.ocr_augment_node` 把质保期列为扫描合同的 OCR 目标、找到才停（`nodes._ocr_targets`）；
+    页数用完仍没读到时质保期出处写页数上限提示（`nodes._mark_ocr_budget_hit`）。
     """
     if _str_value(fields, "warranty_period") or not _debt_is_retention(fields):
         return False

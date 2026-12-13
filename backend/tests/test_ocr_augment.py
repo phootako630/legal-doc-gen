@@ -319,6 +319,39 @@ def test_warranty_period_not_needed_for_rate_penalty(monkeypatch):
     assert out == {}
 
 
+def test_warranty_period_unread_at_budget_is_marked(monkeypatch):
+    # 质保期是目标但页数用完仍没读到：出处写页数上限提示，不当作合同没约定质保期
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    fields = _retention_daily_fields("逾期付款的，每日支付违约金100元")
+    ocr = _ocr_by_page({30: _WARRANTY_PAGE})
+    out = _run_augment(monkeypatch, ocr, chat_result={}, fields=fields, page_count=40)
+    assert ocr.await_count == 10
+    node = out["extracted_fields"]["warranty_period"]
+    assert node["value"] is None and nodes_mod.OCR_BUDGET_HINT in node["src"]
+
+
+def test_approval_sign_date_kept_when_signature_page_unread_at_budget(monkeypatch):
+    # 签约日期暂取审批表、页数用完仍没读到签章页：保留审批表日期，出处不变（律师未明确，
+    # 待确认单（十一）第 13 题，答复后再改断言）
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    fields = _missing_clause_fields()
+    approval = {"value": "2024-02-26", "src": "《审批表.pdf》签约时间"}
+    fields["contract_sign_date"] = dict(approval)
+    ocr = _ocr_by_page({2: _PAGE2, 30: _SIGN_PAGE})
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_CLAUSE_RESULT))
+    approval_file = {
+        "filename": "审批表.pdf", "identified_type": "审批表", "is_scanned": False, "file_id": None,
+        "text": "签约时间 2024-02-26", "pages": [{"page": 1, "text": "签约时间 2024-02-26"}],
+    }
+    state = {"extracted_fields": fields, "files": [approval_file, _scanned_contract(page_count=40)]}
+    out = asyncio.run(nodes_mod.ocr_augment_node(state))
+    assert ocr.await_count == 10
+    sign = out["extracted_fields"]["contract_sign_date"]
+    assert sign["value"] == approval["value"] and sign["src"].startswith(approval["src"])
+    assert "待核实" not in sign["src"] and nodes_mod.OCR_BUDGET_HINT not in sign["src"]
+
+
 def test_strategic_contract_only_fills_clauses_never_case_fields(monkeypatch):
     # 主合同已读出当事人、签约日期等，但缺违约条款 → 接着读战略合同；战略合同只能补条款（#55 评审）
     main_fields = {
