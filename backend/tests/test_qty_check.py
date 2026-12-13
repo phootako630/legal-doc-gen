@@ -115,6 +115,27 @@ def test_vge_explains_difference_no_pause(monkeypatch):
     assert f["elevator_qty"]["value"] == 14
     assert "家用电梯" in f["elevator_qty"]["src"]
     assert f["elevator_qty_contract"]["value"] == 15
+    # 校验面板写明差额是家用电梯（#208）
+    qty = next(v for v in state.validations if v["key"] == "qty_consistency")
+    assert "VGE 家用电梯 1 台" in qty["message"] and "以验收报告" not in qty["message"]
+
+
+def _qty_message(state) -> str:
+    return next(v["message"] for v in state.validations if v["key"] == "qty_consistency")
+
+
+def test_lawyer_picks_contract_qty_panel_follows(monkeypatch):
+    # 合同 15、报告 12、没有 VGE：律师在台数断点选 15 后，起诉状写 15 台，
+    # 校验面板写「律师已确认按 15 台」，不再写「以验收报告 12 台为准」（#208）
+    files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
+    state = _run(monkeypatch, _qty(15, 12), files)
+    assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
+    resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": "15"}))
+    assert resumed.pending is None
+    msg = _qty_message(resumed)
+    assert "律师已确认按 15 台" in msg and "合同 15 台" in msg and "验收报告 12 台" in msg
+    assert "以验收报告" not in msg
+    assert "15台电梯均于" in render_complaint(resumed.extracted_fields)
 
 
 def test_text_contract_plain_list_vge_no_pause(monkeypatch):

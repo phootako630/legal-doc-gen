@@ -82,17 +82,89 @@ def test_qty_conflict_without_acceptance():
 
 
 def test_qty_mismatch_with_acceptance_follows_report():
-    # 律师规则：有验收报告台数时以其为准，不算冲突；审批表与合同一致而报告不同要提醒核验
-    c = check_elevator_qty(6, 6, 5)
-    assert c.is_conflict is False
-    assert "以验收报告 5 台为准" in c.message
-    assert "请律师核验" in c.message
+    # 合同与报告一致、只有审批表不同：以验收报告为准（确认单第 3 题），不算冲突
     c2 = check_elevator_qty(15, 14, 14)
     assert c2.is_conflict is False
-    assert "请律师核验" not in c2.message
+    assert c2.message == "台数不一致：审批表 15 台；合同 14 台；验收报告 14 台。按律师规则以验收报告 14 台为准。"
     # 通过但需留意：前端标橙色，而非「正常」的绿色
-    assert c.needs_review is True and c2.needs_review is True
+    assert c2.needs_review is True
     assert check_elevator_qty(14, 14, 14).needs_review is False
+
+
+def test_qty_contract_report_mismatch_points_to_qty_confirm():
+    # 合同与报告不一致、律师未确认：由台数确认断点请律师选（补充确认单第 2 题），不写「以验收报告为准」（#208）
+    c = check_elevator_qty(6, 6, 5)
+    assert c.is_conflict is False and c.needs_review is True
+    assert "以验收报告" not in c.message
+    assert c.message == (
+        "台数不一致：审批表 6 台；合同 6 台；验收报告 5 台。合同与验收报告相差 1 台，律师未选定台数，"
+        "起诉状暂按验收报告 5 台写、标待核实；请核对验收报告是否齐全、有无补充协议或口头取消部分电梯。"
+    )
+    # validate 排在 qty_check 之后，到这里断点已问过：不写「选定前」，免得读成还在等律师选（#212 评审）
+    assert "选定前" not in c.message
+    # VGE 台数数不准（没有台数）或差额不等于 VGE：照样写律师未选定
+    assert "律师未选定台数" in check_elevator_qty(None, 15, 12, vge_qty=None).message
+    assert "律师未选定台数" in check_elevator_qty(None, 15, 12, vge_qty=2).message
+
+
+def test_qty_contract_report_mismatch_explained_by_vge():
+    # 差额正好是 VGE 家用电梯：qty_check 不暂停、按报告继续，面板写明家用电梯（补充确认单第 2 题）
+    c = check_elevator_qty(15, 15, 12, vge_qty="3")
+    assert c.is_conflict is False and c.needs_review is True
+    assert c.message == (
+        "台数不一致：审批表 15 台；合同 15 台；验收报告 12 台。"
+        "合同中含 VGE 家用电梯 3 台（无需验收报告），按验收报告 12 台写、标待核实。"
+    )
+
+
+def test_qty_contract_missing_follows_report():
+    # 合同台数没读到、审批表与报告不一致：不暂停，按验收报告写（律师未明确，待确认单（十一）第 11 题）
+    c = check_elevator_qty(10, None, 12)
+    assert c.is_conflict is False and c.needs_review is True
+    assert c.message == "台数不一致：审批表 10 台；验收报告 12 台。合同台数未读到，按验收报告 12 台写，请律师核验。"
+
+
+@pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
+def test_qty_lawyer_confirmed_contract_qty(src):
+    # 合同 15、报告 12、律师在断点选了 15：面板写律师确认的台数，保留各来源明细，
+    # 不再写「以验收报告为准」（#208）；状态仍只看三个来源
+    c = check_elevator_qty(15, 15, 12, final_qty="15", final_src=src)
+    assert "以验收报告" not in c.message
+    assert c.message == "台数不一致：审批表 15 台；合同 15 台；验收报告 12 台。律师已确认按 15 台。"
+    assert c.is_conflict is False and c.needs_review is True
+
+
+def test_qty_lawyer_confirmed_other_cases():
+    # 来源一致时附上律师确认的台数
+    c = check_elevator_qty(12, 12, None, final_qty=10, final_src="律师人工确认修改")
+    assert c.message == "台数一致：审批表、合同均为 12 台；律师已确认按 10 台。"
+    # 没有验收报告、审批表与合同不一致：仍是冲突（状态不随律师确认改），说明写律师已选定、两源仍不一致，
+    # 不写「律师已确认」以免与冲突自相矛盾（#212 评审）
+    c = check_elevator_qty(6, 5, None, final_qty=5, final_src="律师确认")
+    assert c.is_conflict is True
+    assert c.message == (
+        "台数不一致：审批表 6 台；合同 5 台。律师已选定起诉状按 5 台写，但审批表与合同台数仍不一致，请确认是否维持。"
+    )
+    # 出处不是律师写的（派生 / 抽取值），或律师清空了台数：不算律师已确认
+    derived = check_elevator_qty(15, 15, 12, final_qty=12, final_src="按验收报告台数；与合同 15 台不一致，待核实")
+    assert "律师已确认" not in derived.message and "律师未选定台数" in derived.message
+    cleared = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改")
+    assert "律师已确认" not in cleared.message
+
+
+def test_run_all_checks_passes_lawyer_confirmed_qty():
+    # 批量入口把 elevator_qty 的取值与出处、VGE 台数传进台数校验
+    fields = {
+        "elevator_qty_by_contract": {"value": "15", "src": "合同"},
+        "elevator_qty_by_acceptance": {"value": 12, "src": "按设备代码计数"},
+        "elevator_qty": {"value": "15", "src": "律师确认"},
+    }
+    qty = next(c for c in run_all_checks(fields) if c.key == "qty_consistency")
+    assert qty.message.endswith("律师已确认按 15 台。")
+    fields["elevator_qty"] = {"value": 12, "src": "按验收报告台数"}
+    fields["elevator_qty_vge"] = {"value": 3, "src": "合同设备清单中 VGE 型号（家用电梯）台数（代码计数）"}
+    qty = next(c for c in run_all_checks(fields) if c.key == "qty_consistency")
+    assert "VGE 家用电梯 3 台" in qty.message
 
 
 def test_amount_message_keeps_cents():

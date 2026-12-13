@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from app.services.acceptance_report import latest_approved_date
@@ -70,12 +71,43 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
 _EQUIPMENT_CODE_RE = re.compile(r"设备代码\s*[:：]?\s*([0-9A-Za-z]{10,})")
 # 编号里可能带括号，如「WJ-TJ(3110)-2023-01211」（检验机构代号）；不认括号会一份都数不出来
 _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})")
+# 按设备代码计数、但有报告没认出设备代码时附在台数出处里（#209）：台数不变，出处带「待核实」，
+# 审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）
+UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
+
+
+def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:
+    """
+    按设备代码计数时，提醒律师哪几份报告没认出设备代码、台数可能少数了（#209）。
+    逐份文件比对报告编号与设备代码：某份文件里去重后的报告编号多于设备代码
+    （单份报告的设备代码行版式不同没认出，或合并版里有几份没认出），返回点名这些文件的提示
+    （以 UNCODED_REPORT_HINT 结尾）；都对得上、或一个设备代码都没有（此时按报告编号计数）返回空串。
+    逐份比而不是全部报告合起来比：甲文件只认出设备代码、乙文件只认出报告编号时，合起来一样多却少数了一台。
+    报告编号按 NFKC 统一全角 / 半角括号后去重，同一编号在封面与首页写法不一不算两份。
+
+    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._merge_acceptance_qty 汇总文本报告与
+    扫描报告时只取台数、不整句拼 count_acceptance_units 的出处，不另附就丢了），有提示时加全角括号。
+    """
+    texts = [(f.get("filename", "验收报告"), f.get("text") or "") for f in reports]
+    if not any(_EQUIPMENT_CODE_RE.search(t) for _, t in texts):
+        return ""
+    flagged = []
+    for name, text in texts:
+        nos = {unicodedata.normalize("NFKC", n) for n in _REPORT_NO_RE.findall(text)}
+        codes = set(_EQUIPMENT_CODE_RE.findall(text))
+        if len(nos) > len(codes):
+            flagged.append(f"《{name}》报告编号 {len(nos)} 个、设备代码 {len(codes)} 个")
+    if not flagged:
+        return ""
+    note = f"{'；'.join(flagged)}，{UNCODED_REPORT_HINT}"
+    return f"（{note}）" if parenthesized else note
 
 
 def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     """
     数验收报告覆盖的电梯台数（确定性代码；验收口径：每台电梯一份监督检验报告，台数按不同设备代码计数，取不到再按报告编号计数）。
-    文本里只要有设备代码就只按设备代码数，报告编号不再参与。
+    文本里只要有设备代码就只按设备代码数，台数不取报告编号数；某份文件的报告编号多于设备代码时，
+    出处末尾附「……有报告没认出设备代码，台数可能不全，待核实」（uncoded_report_note，#209），台数照旧。
     扫描报告先按首页计数，数不出首页时也由本函数按设备代码 / 报告编号计数，见 nodes._merge_acceptance_qty。
     返回 (台数, 出处说明)；都取不到返回 None。
     """
@@ -86,15 +118,14 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
         return None
     names = "、".join(f"《{f.get('filename', '验收报告')}》" for f in reports)
     text = "\n".join(f["text"] for f in reports)
-    for pattern, label in (
-        (_EQUIPMENT_CODE_RE, "设备代码"),
-        (_REPORT_NO_RE, "报告编号"),
-    ):
-        found = set(pattern.findall(text))
-        if found:
-            return len(
-                found
-            ), f"{names}按{label}计数：共 {len(found)} 个不同{label}（代码计数）"
+    codes = set(_EQUIPMENT_CODE_RE.findall(text))
+    if codes:
+        note = uncoded_report_note(reports)
+        src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码（代码计数）"
+        return len(codes), src + (f"；{note}" if note else "")
+    nos = set(_REPORT_NO_RE.findall(text))
+    if nos:
+        return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号（代码计数）"
     return None
 
 

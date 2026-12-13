@@ -1853,6 +1853,62 @@ def case_filename_scan_words() -> None:
         })
 
 
+def case_uncoded_acceptance_report() -> None:
+    """有报告没认出设备代码（#209）：三份文字版验收报告各一台，第三份的设备代码印成分组的「3110 3207 …」、
+    按设备代码认不出，报告编号认得出；合同只写「安装本项目电梯」不写台数，qty_check 不暂停。验收台数仍按设备代码
+    数成 2 台（台数不变），出处点名第三份「台数可能不全，待核实」，审核页标待核实、起诉状台数「⚠️ 待核实」。
+    标准答案按三份报告写 3 台，基线里台数「错误」但不是静默错误；去掉这条提示即成静默错误，门槛失败。"""
+    case = "虚构设备代码未识别案AK"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "连云港虚构置业有限公司", "连云港市海州区虚构路37号虚构澜庭"
+    _approval(case, f"AH9000037{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000137", "title": f"AH9000037{buyer}虚构澜庭项目",
+        "contract_no": "AH9000037", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构亢", "contact_phone": "13800000037",
+        "buyer_address": "连云港市海州区虚构路37号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-04-12", "qty": "3", "qty_actual": "3",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-11-20", "last_pay_date": "2024-07-01", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "连云港虚构澜庭项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000037
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责本项目电梯的安装。
+
+第二条 合同价款
+本合同安装总价为人民币90,000元（大写：玖万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，应向乙方支付合同总价5%的违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年4月15日""",
+    ])
+    # 第三份的设备代码分组印刷、中间有空格：按设备代码认不出，报告编号照常认得出
+    codes = ["31103207202400000371", "31103207202400000372", "3110 3207 2024 0000 0373"]
+    for i, code in enumerate(codes, start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-937{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年11月12日", "approve_date": f"2024年11月{18 + i}日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1889,4 +1945,5 @@ if __name__ == "__main__":
     case_strategic_no_clause_numbers()
     case_scan_layer_misread()
     case_filename_scan_words()
+    case_uncoded_acceptance_report()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

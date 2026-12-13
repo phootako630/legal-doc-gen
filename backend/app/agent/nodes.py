@@ -60,6 +60,7 @@ from app.services.extraction import (
     format_checks_for_llm,
     mark_ocr_fields,
     mark_supplement_agreements,
+    uncoded_report_note,
 )
 from app.services.derived_fields import (
     DISPUTE_ABSENT_NOTE,
@@ -1194,7 +1195,7 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"文本报告 {counted[0]} 台")
+            parts.append(f"文本报告 {counted[0]} 台{uncoded_report_note(text_reports, parenthesized=True)}")
     seen_ids: set[str] = set()
     for f in ocr_files:
         name = f"《{f.get('filename', '验收报告')}》"
@@ -1219,7 +1220,9 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"{name}按设备代码 / 报告编号计数 {counted[0]} 台")
+            parts.append(
+                f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{uncoded_report_note([f], parenthesized=True)}"
+            )
     if uncounted:
         partial += "；有报告数不出台数，可能不全，待核实"
     if not total:
@@ -1253,7 +1256,8 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
     合同台数与验收报告台数不一致时返回 (合同, 报告)；律师已定最终台数则不再过问。
     只比合同台数：合同台数没读到（约定台数暂取审批表）时，审批表与报告不一致也返回 None——不暂停、
     不核对 VGE，验收台数不标待核实，出处只附审批表台数（derived_fields.elevator_qty_field）。
-    律师未明确，待确认单（十一）第 11 题，答复不同时改这里。
+    律师未明确，待确认单（十一）第 11 题，答复不同时改这里、derived_fields.elevator_qty_field 与
+    validators.check_elevator_qty（校验面板的说明）。
     """
     node = fields.get("elevator_qty")
     if isinstance(node, dict) and str(node.get("src") or "").startswith("律师"):
