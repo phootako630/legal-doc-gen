@@ -118,7 +118,7 @@ def test_render_qty_without_acceptance_not_filled():
 
 def test_render_qty_without_acceptance_lawyer_confirmed_not_highlighted():
     # 没有验收报告、审批表 6 台 vs 合同 5 台：律师确认过台数（含审核页手改）即不算冲突，
-    # 起诉状不标高亮冲突（维护者决定，#213）；律师清空台数时仍按未确认，留【待补充】
+    # 起诉状不标高亮冲突（维护者决定，#213；律师未明确，待确认单（十一）第 15 题）；律师清空台数时仍按未确认，留【待补充】
     no_report = {
         "elevator_qty_by_contract": {"value": 5, "src": "《合同》"},
         "elevator_qty_by_acceptance": {"value": None, "src": ""},

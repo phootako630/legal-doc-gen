@@ -49,7 +49,7 @@ def _no_acceptance_qty(final: dict | None) -> dict:
 
 
 def test_lawyer_confirmed_qty_not_conflict_key():
-    # 律师确认过台数（断点 / 冲突断点 / 审核页手改）：重算冲突时不再标 elevator_qty（维护者决定，#213）
+    # 律师确认过台数（断点 / 冲突断点 / 审核页手改）：重算冲突时不再标 elevator_qty（维护者决定，#213；律师未明确，待确认单（十一）第 15 题）
     for src in ("律师确认", "律师确认修改", "律师人工确认修改"):
         fields = _no_acceptance_qty({"value": "5", "src": src})
         assert "elevator_qty" not in conflict_keys(run_all_checks(fields))

@@ -1911,7 +1911,7 @@ def case_uncoded_acceptance_report() -> None:
 
 def case_lawyer_confirmed_qty_no_report() -> None:
     """没有验收报告、审批表与合同台数不一致（#213）：审批表签约台数 6 台，合同写安装 5 台，没有上传验收报告 →
-    台数断点请律师选，律师按合同选 5 台。律师确认即不算冲突（维护者决定）：validate 不再因台数冲突再停一次，
+    台数断点请律师选，律师按合同选 5 台。律师确认即不算冲突（维护者决定；律师未明确，待确认单（十一）第 15 题）：validate 不再因台数冲突再停一次，
     审核页台数显示正常、起诉状不标高亮冲突；改回「律师选定后照样判冲突」时台数显示冲突（多余提醒），门槛失败。"""
     case = "虚构律师定台数案AL"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
