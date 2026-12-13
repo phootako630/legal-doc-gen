@@ -10,6 +10,7 @@ from typing import Any
 from app.services.acceptance_report import latest_approved_date
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
     _src_filename,
@@ -367,7 +368,7 @@ def apply_integrated_contract_amounts(fields: dict, files: list[dict]) -> None:
     是一体化合同却读不全或对不上时记下原因（设备款 value 为空），由派生字段退回只写安装款。
     律师改过的不动。
     """
-    if any(str((fields.get(k) or {}).get("src") or "").startswith("律师") for k in INTEGRATED_KEYS):
+    if any(is_lawyer_confirmed(fields.get(k)) for k in INTEGRATED_KEYS):
         return
     for f in files:
         if f.get("identified_type") != "合同":

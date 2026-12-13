@@ -35,6 +35,7 @@ from app.services.branch_table import normalize_name
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.payment_nodes import (
     PaymentStage,
@@ -1046,7 +1047,7 @@ def is_lump_sum_penalty(fields: dict) -> bool:
     诉请改写为「支付违约金¥X元」、不写「以……为基数……计至实际付清之日止」
     （律师确认单（四）第 1 题）。律师改过计算标准时以律师为准，不切换。
     """
-    if _lawyer_edited(fields.get("interest_rate_basis")):
+    if is_lawyer_confirmed(fields.get("interest_rate_basis")):
         return False
     breach = _str_value(fields, "breach_interest_rate_text")
     clause = _str_value(fields, "breach_clause_text")
@@ -1380,7 +1381,7 @@ def _is_daily_amount(text: str | None) -> bool:
 
 def is_daily_amount_penalty(fields: dict) -> bool:
     """违约金按「每日 N 元」计付（不是比率），律师没改过计算标准。"""
-    if _lawyer_edited(fields.get("interest_rate_basis")) or not _breach_is_penalty(fields):
+    if is_lawyer_confirmed(fields.get("interest_rate_basis")) or not _breach_is_penalty(fields):
         return False
     breach = _str_value(fields, "breach_interest_rate_text")
     clause = _str_value(fields, "breach_clause_text")
@@ -1673,13 +1674,13 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
     其余情况就是审批表未付款，说明为 None。
     """
     node = fields.get("claim_amount")
-    if _lawyer_edited(node):
+    if is_lawyer_confirmed(node):
         return parse_amount(node.get("value")), None
     total, paid, unpaid = _amount_parts(fields)
     if unpaid is None:
         return None, None
     ratio = parse_percent(_str_value(fields, "payable_ratio"))
-    if ratio is not None and ratio >= 100 and _lawyer_edited(fields.get("payable_ratio")):
+    if ratio is not None and ratio >= 100 and is_lawyer_confirmed(fields.get("payable_ratio")):
         return unpaid, None  # 律师选定支付至 100%：全额诉请
     retention = parse_amount(_str_value(fields, "retention_unpaid_amount")) or 0
     expiry, why = _warranty_expiry(fields)
@@ -2460,7 +2461,7 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     让律师在文书里就看到这是系统推断、不是合同约定（#29 复审）。律师改过法院则不加。
     """
     court = fields.get("court_district")
-    if _lawyer_edited(court) or derive_court_district(place):
+    if is_lawyer_confirmed(court) or derive_court_district(place):
         return ""
     install = _str_value(fields, "install_address")
     if not (install and derive_court_district(install)):
@@ -2878,11 +2879,6 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
 ]
 
 
-def _lawyer_edited(node: object) -> bool:
-    """律师修改路径（审核页编辑「律师人工确认修改」/ 断点决定「律师确认修改」）改写过 src。"""
-    return isinstance(node, dict) and str(node.get("src") or "").startswith("律师")
-
-
 def _is_empty(node: object) -> bool:
     value = node.get("value") if isinstance(node, dict) else node
     return value is None or str(value).strip() == ""
@@ -2892,7 +2888,7 @@ def apply_derived_fields(fields: dict) -> dict:
     """就地补齐/刷新派生字段（律师修改过的值不覆盖），返回 fields 以便链式调用。"""
     for key, derive, override in _DERIVERS:
         node = fields.get(key)
-        if _lawyer_edited(node):
+        if is_lawyer_confirmed(node):
             continue
         was_derived = isinstance(node, dict) and bool(node.get("derived"))
         if not (_is_empty(node) or override or was_derived):
