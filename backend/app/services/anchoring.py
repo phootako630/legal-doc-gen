@@ -102,13 +102,22 @@ def _match_date(value_key: tuple[int, int, int], source: str) -> int | None:
 
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
-def literal_hit(value: str, source_text: str) -> bool:
+def literal_hits(value: str, source_text: str) -> tuple[str, list[int]]:
     """
-    值按字面出现在原文里（NFKC 归一、去掉全部空白后包含）。不做金额 / 日期等价：
-    地址里的门牌号会被当成金额，在任何带同一数字的文本里「命中」，按来源判断时不能用。
+    值按字面在原文里出现的各处位置：原文与值都做 NFKC 归一、去掉全部空白后比，返回（处理后的原文，各处命中的
+    起始下标）。不做金额 / 日期等价：地址里的门牌号会被当成金额，在任何带同一数字的文本里「命中」，
+    按来源判断时不能用。调用方可按命中位置看前后文（如是不是变更记录里的旧值）。值为空时没有命中。
     """
     stripped_value = _strip_all_ws(str(value or "").strip())
-    return bool(stripped_value) and stripped_value in _strip_all_ws(source_text or "")
+    stripped_source = _strip_all_ws(source_text or "")
+    if not stripped_value:
+        return stripped_source, []
+    hits: list[int] = []
+    pos = stripped_source.find(stripped_value)
+    while pos != -1:
+        hits.append(pos)
+        pos = stripped_source.find(stripped_value, pos + 1)
+    return stripped_source, hits
 
 
 def anchor_value(value: str | int | float | None, source_text: str) -> AnchorResult:

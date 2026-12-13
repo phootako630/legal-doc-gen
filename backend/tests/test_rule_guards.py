@@ -156,6 +156,106 @@ def test_value_tied_between_contract_and_registry_kept():
     assert fields["defendant_address"]["value"] == _ADDR
 
 
+# 工商材料里只有当前登记项算数：变更记录、主要人员、股东栏里的旧住址 / 旧法定代表人不算（被告搬过家、换过法代）
+_OLD_ADDR, _NEW_ADDR = "虚构市甲区旧路1号", "虚构市乙区新路9号"
+_OLD_CONTRACT = _file("电梯安装合同.pdf", "合同",
+                      f"甲方：虚构建设有限公司\n注册地址：{_OLD_ADDR}\n法定代表人：虚构甲")
+
+
+def _registry(text: str) -> dict:
+    return _file("被告企查查信息.pdf", "未知", text)
+
+
+def _old_values_from(src_file: str) -> dict:
+    return {
+        "defendant_address": {"value": _OLD_ADDR, "src": f"《{src_file}》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": f"《{src_file}》第1页法定代表人"},
+    }
+
+
+def test_old_values_in_inline_change_record_dropped():
+    # 评审原例：行内「变更前 / 变更后」，旧法代还在主要人员里；值取自合同 → 两项都清空
+    qcc = _registry(
+        f"法定代表人 虚构乙\n住所 {_NEW_ADDR}\n主要人员 董事 虚构甲\n"
+        f"变更记录 住所变更 变更前：{_OLD_ADDR} 变更后：{_NEW_ADDR}\n法定代表人变更 变更前：虚构甲 变更后：虚构乙"
+    )
+    fields = _anchor_and_guard(_old_values_from("电梯安装合同.pdf"), [_OLD_CONTRACT, qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _OLD_ADDR
+
+
+def test_old_values_in_table_change_record_and_shareholders_dropped():
+    # 表格版式：表头「变更前 变更后」，行内「住所变更 旧址 新址」；旧法代在主要人员（监事）与股东栏
+    qcc = _registry(
+        f"工商信息\n法定代表人 虚构乙\n住所 {_NEW_ADDR}\n主要人员\n序号 姓名 职务\n1 虚构乙 执行董事\n2 虚构甲 监事\n"
+        "股东信息\n1 虚构甲 60%\n变更记录\n序号 变更日期 变更项目 变更前 变更后\n"
+        f"1 2021-03-01 住所变更 {_OLD_ADDR} {_NEW_ADDR}\n2 2021-03-01 法定代表人变更 虚构甲 虚构乙"
+    )
+    fields = _anchor_and_guard(_old_values_from("电梯安装合同.pdf"), [_OLD_CONTRACT, qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+
+
+def test_approval_address_found_only_in_change_record_dropped():
+    # 值取自审批表，审批表上的旧址在企查查变更记录里：仍清空、挪到参考地址，不推被告住所地法院
+    approval = _file("AH9000001虚构建设有限公司诉讼审批表.pdf", "审批表", f"买方单位地址\n{_OLD_ADDR}")
+    qcc = _registry(f"法定代表人 虚构乙\n住所 {_NEW_ADDR}\n变更记录 住所变更 变更前：{_OLD_ADDR} 变更后：{_NEW_ADDR}")
+    fields = {"defendant_address": {"value": _OLD_ADDR, "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"}}
+    _anchor_and_guard(fields, [approval, qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _OLD_ADDR
+    assert "审批表" in fields["defendant_address_ref"]["src"]
+    court, _ = _defendant_seat_court(fields, "约定被告所在地法院")
+    assert court is None
+
+
+def test_old_values_taken_from_registry_history_dropped():
+    # 模型直接取了企查查变更记录 / 主要人员里的旧值（值只在工商材料里）→ 也清空
+    qcc = _registry(
+        f"法定代表人 虚构乙\n住所 {_NEW_ADDR}\n主要人员 监事 虚构甲\n"
+        f"历史信息 曾用住所 {_OLD_ADDR}\n法定代表人变更 变更前：虚构甲 变更后：虚构乙"
+    )
+    fields = _anchor_and_guard(_old_values_from("被告企查查信息.pdf"), [qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+
+
+def _current_values_kept(text: str) -> dict:
+    fields = {
+        "defendant_address": {"value": _NEW_ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构乙", "src": "《被告企查查信息.pdf》第1页法定代表人"},
+    }
+    return _anchor_and_guard(fields, [_registry(text)])
+
+
+def test_label_and_value_on_separate_lines_kept():
+    f = _current_values_kept(f"法定代表人\n虚构乙\n住所\n{_NEW_ADDR}")
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+    assert f["defendant_legal_rep"]["value"] == "虚构乙"
+
+
+def test_screenshot_avatar_char_between_label_and_name_kept():
+    # 企查查截图识别时，头像里的姓氏单字夹在「法定代表人」和姓名之间
+    f = _current_values_kept(f"法定代表人\n虚\n虚构乙\n关联企业 5\n地址 {_NEW_ADDR}")
+    assert f["defendant_legal_rep"]["value"] == "虚构乙"
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+
+
+def test_column_extracted_table_address_kept_but_legal_rep_dropped():
+    # 按列抽取的表格（标签一列、值一列）：住址不看标签，照留；
+    # 法定代表人离标签太远认不出是现任，清空（接受的误清：宁可律师手填，也不把股东栏里的人当法代）
+    f = _current_values_kept(f"法定代表人\n注册地址\n登记状态\n虚构乙\n{_NEW_ADDR}\n存续")
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+    assert f["defendant_legal_rep"]["value"] is None
+
+
+def test_business_premises_address_kept():
+    # 分公司营业执照写「营业场所」，不是「住所」：住址照留
+    f = _current_values_kept(f"营业场所 {_NEW_ADDR}\n法定代表人 虚构乙")
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+
+
 def test_value_not_found_in_materials_dropped():
     # 原文未找到（候选为空）：哪怕出处写企查查也清空
     fields = {"defendant_address": {"value": "虚构市丁区不存在路8号", "src": "《被告企查查信息.pdf》第1页住所"}}

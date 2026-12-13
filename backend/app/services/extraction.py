@@ -8,7 +8,7 @@ import unicodedata
 from typing import Any
 
 from app.services.acceptance_report import latest_approved_date
-from app.services.anchoring import literal_hit
+from app.services.anchoring import literal_hits
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -967,13 +967,47 @@ def _is_registry_file(file: dict) -> bool:
     )
 
 
-def _in_registry_material(value: object, files: list[dict]) -> bool:
-    """值按字面出现在某份工商登记材料里（逐页看；没有逐页文本时看整份文本）。"""
+# 工商材料里命中处前面这几个字内出现这些词：是变更记录（「住所变更 变更前：旧址 变更后：新址」）或历史 / 曾用信息，
+# 不是当前登记项
+_REGISTRY_HISTORY_RE = re.compile(r"变更|历史|曾用")
+_REGISTRY_HISTORY_WINDOW = 8
+# 法定代表人要紧跟「法定代表人」标签：标签末尾到姓名之间最多隔这几个字（冒号、截图识别出的头像单字等）。
+# 「负责人」「经营者」不认：分公司负责人不是法定代表人（AGENTS.md 术语约定），能不能这样填待律师确认
+_LEGAL_REP_LABEL = "法定代表人"
+_LEGAL_REP_MAX_GAP = 6
+
+
+def registry_current_hit(key: str, value: object, text: str) -> bool:
+    """
+    值是不是工商材料这一页上的当前登记项（不是变更记录、主要人员、股东栏里的旧值或他人）。在整页文本上逐处看
+    命中位置，不按行切分（截图识别常把标签和值、地址中间断成几行）：
+    - 命中处前 `_REGISTRY_HISTORY_WINDOW` 个字内有「变更 / 历史 / 曾用」的跳过；
+    - 住址：其余命中都算。不要求前面有「住所 / 地址」标签：分公司营业执照写「营业场所」、个体户写「经营场所」，
+      按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
+    - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
+      股东栏里常出现，只看字面会把旧法定代表人当成现任。
+    已知遗留（都是往清空的方向，律师手填即可）：新住址只出现在变更记录「变更后」、基本信息栏里没有时会被清空；
+    按列抽取的表格里法定代表人离标签太远，也会被清空。
+    """
+    stripped, hits = literal_hits(str(value or ""), text)
+    for pos in hits:
+        if _REGISTRY_HISTORY_RE.search(stripped[max(0, pos - _REGISTRY_HISTORY_WINDOW) : pos]):
+            continue
+        if key != "defendant_legal_rep":
+            return True
+        label_end = stripped.rfind(_LEGAL_REP_LABEL, 0, pos)
+        if label_end != -1 and pos - (label_end + len(_LEGAL_REP_LABEL)) <= _LEGAL_REP_MAX_GAP:
+            return True
+    return False
+
+
+def _in_registry_material(key: str, value: object, files: list[dict]) -> bool:
+    """值是某份工商登记材料上的当前登记项（逐页看；没有逐页文本时看整份文本），见 `registry_current_hit`。"""
     for f in files:
         if not _is_registry_file(f):
             continue
         texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
-        if any(literal_hit(str(value), t) for t in texts):
+        if any(registry_current_hit(key, value, t) for t in texts):
             return True
     return False
 
@@ -991,11 +1025,12 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
     """
     被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
     按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
-    - 值按字面出现在某份工商登记材料（`_is_registry_file`）里才保留：合同与企查查截图写着同一地址时也保留。
+    - 值是某份工商登记材料（`_is_registry_file`）上的当前登记项（`registry_current_hit`：不算变更记录、
+      主要人员、股东栏里的旧值）才保留：合同与企查查截图写着同一地址时也保留。
       不直接用锚定的 `source_candidates`：锚定对带数字的值做金额等价，地址「某路12号」会在任何含「12」的
       材料里算命中（企查查页面满是日期、注册资本），候选就混进工商材料，合同地址会被误留；
-    - 只出现在合同、审批表、验收报告等其他材料里，或原文未找到 → 清空，住址挪到 `defendant_address_ref`
-      （已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
+    - 只出现在合同、审批表、验收报告等其他材料里，或在工商材料里只是变更记录、主要人员里的旧值，或原文未找到
+      → 清空，住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
     - 律师写回的值（出处以「律师」开头）、还没锚定的值（没有 `source_file` 键）不动。
     只在律师断点之前调用（抽取节点、按需 OCR 节点的锚定之后）：`enrich_provenance` 会改写出处（在「律师…」前补
     文件名），律师写回的值再经锚定就认不出来，跳过律师值只在锚定前有效。重复调用结果不变。
@@ -1010,7 +1045,7 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
             or "source_file" not in node
         ):
             continue
-        if not _in_registry_material(node["value"], files):
+        if not _in_registry_material(key, node["value"], files):
             _drop_non_registry(fields, key)
 
 
