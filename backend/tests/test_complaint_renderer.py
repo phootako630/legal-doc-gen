@@ -57,7 +57,7 @@ def _fields(**overrides):
         "elevator_qty_by_contract": {"value": 6, "src": "《合同》"},
         "elevator_qty_by_acceptance": {"value": 6, "src": "《验收报告》"},
         "contract_sign_date": {"value": "2023年5月1日", "src": "《审批表》"},
-        "defendant_name": {"value": "北京华龙电梯有限公司", "src": "《审批表》"},
+        "defendant_name": {"value": "北京虚构电梯工程有限公司", "src": "《审批表》"},
     }
     base.update(overrides)
     return base
@@ -69,7 +69,7 @@ def test_render_normal_fills_slots_with_amounts_and_dates():
     assert "款256266.8；" in out
     assert "2023年5月1日" in out
     assert "台数6台" in out
-    assert "北京华龙电梯有限公司" in out
+    assert "北京虚构电梯工程有限公司" in out
     # 无冲突/OCR，不应出现标注
     assert "【高亮冲突" not in out
     assert "待核实" not in out
@@ -94,13 +94,13 @@ def test_render_ocr_source_marks_uncertain():
     out = render_complaint(
         _fields(
             defendant_name={
-                "value": "华龙电梯",
+                "value": "虚构电梯",
                 "src": "《合同.pdf》（OCR识别，请核实）",
             }
         ),
         TEMPLATE,
     )
-    assert "⚠️ 待核实：华龙电梯" in out
+    assert "⚠️ 待核实：虚构电梯" in out
 
 
 def test_render_qty_without_acceptance_not_filled():
@@ -145,7 +145,7 @@ def test_render_qty_follows_acceptance_report():
 def test_render_mark_fills_wraps_values():
     out = render_complaint(_fields(), TEMPLATE, mark_fills=True)
     assert "款⟦256266.8⟧；" in out
-    assert "被告⟦北京华龙电梯有限公司⟧" in out
+    assert "被告⟦北京虚构电梯工程有限公司⟧" in out
 
 
 def test_render_uses_real_template_when_none():

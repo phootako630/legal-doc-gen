@@ -33,13 +33,13 @@ expected.json：
       "material_order": ["审批表.pdf", "001.pdf"],       选填：材料顺序（默认按文件名）；材料在提示词里按这个顺序排列
       "reminders": ["unpaid_total_match"],               选填：应出现的提醒类校验（needs_review）的 key；缺了基线门槛失败
       "fields": {
-        "total_amount": 1488996,                         数字 → 按金额比（到分）
-        "contract_sign_date": "2020年7月30日",           完整日期 → 按日期比
+        "total_amount": 1234567,                         数字 → 按金额比（到分）
+        "contract_sign_date": "2021年3月15日",           完整日期 → 按日期比
         "plaintiff_name_final": "日立电梯（中国）有限公司湖南分公司",   其他 → 去空白、全半角后全等
-        "jurisdiction_text": {"value": "邵东市人民法院", "match": "contains"},  包含即可
+        "jurisdiction_text": {"value": "某某市人民法院", "match": "contains"},  包含即可
         "defendant_legal_rep": null,                     null → 应留空（如工商信息系统取不到）
         "interest_term": {"pending": "确认单（五）第 11 题"},  待律师确认：列出但不计分
-        "contract_sign_date": {"value": "2020年7月30日", "source": "安装合同"},  选填 source：预期来源文件名（或其中一段）
+        "contract_sign_date": {"value": "2021年3月15日", "source": "安装合同"},  选填 source：预期来源文件名（或其中一段）
         "payment_clause_location": {"value": "第5条", "review": "待核实"}  选填 review：审核页应标待核实
         "contract_sign_date": {"value": "2024年7月12日", "review": "正常"}  review 写「正常」：审核页应显示正常，
                                                          标了待核实 / 冲突记「多余提醒」，比基线变差即门槛失败（#205）
