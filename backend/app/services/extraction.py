@@ -445,9 +445,13 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     }
 
 
-# 律师规则（确认单第 5 题）：被告住址、法定代表人一律用工商登记信息，审批表上的地址不用
+# 律师规则（确认单第 5 题）：被告住址、法定代表人一律用工商登记信息，其他材料（审批表、合同、验收报告等）上的不用
 _REGISTRY_ONLY_KEYS = ("defendant_address", "defendant_legal_rep")
 _REGISTRY_ONLY_NOTE = "按律师规则：被告住址、法定代表人用工商登记信息（企查查、爱企查、启信宝等），请查询后填写"
+# 出处像工商登记信息：工商查询平台的结果 / 截图（企查查、爱企查、启信宝、天眼查、国家企业信用信息公示系统），
+# 或营业执照（登记机关核发，住所、法定代表人即登记事项）。「工商」不含「工商银行」（银行回单不是登记信息）
+_REGISTRY_SRC_RE = re.compile(r"企查查|爱企查|启信宝|天眼查|企业信用信息|营业执照|工商(?!银行)")
+_SRC_FILENAMES_RE = re.compile(r"《([^》]*)》")
 _SUMMARY_MARK = "AI 归纳，待核实"
 
 
@@ -907,12 +911,28 @@ def strip_filename_from_locations(fields: dict) -> None:
             node["src"] = f"{names[0]}{src}"
 
 
+def _is_registry_source(src: str) -> bool:
+    """
+    被告住址 / 法定代表人的出处是不是工商登记信息（确认单第 5 题）。只看出处文字，判定规则：
+    - 出处写了「审批表」→ 不是（审批表抄的买方地址常与工商登记不同）；
+    - 出处带《文件名》时只看文件名：文件名含企查查、爱企查、启信宝、天眼查、企业信用信息（国家企业信用信息
+      公示系统）、营业执照或「工商」（不含「工商银行」）的算；模型在文件名之外写的说明（如「（非工商登记）」）不算依据；
+    - 出处没有《文件名》时看整段出处，关键词同上；
+    - 出处为空 → 不是（说不出来源的值不能当登记信息）。
+    """
+    if "审批表" in src:
+        return False
+    names = _SRC_FILENAMES_RE.findall(src)
+    return any(_REGISTRY_SRC_RE.search(text) for text in (names or [src]))
+
+
 def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息（确认单第 5 题）；审批表地址挪到
-      `defendant_address_ref`（已有参考地址时不覆盖），只供审核页参考（确认单（九）第 2 题选 C）。只看出处是否
-      写「审批表」，取自其他材料的照留；
+    - 被告住址 / 法定代表人的出处不是工商登记信息（判定见 `_is_registry_source`）→ 清空，提示律师查工商登记信息
+      （确认单第 5 题）；清空的住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，
+      不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）。律师写回的值（出处以「律师」开头）不动：本函数
+      目前只在抽取与按需 OCR 节点里跑、都在律师断点之前，这里防的是以后在律师写回后再调用；
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
     """
@@ -921,9 +941,10 @@ def apply_rule_guards(fields: dict) -> None:
         if (
             isinstance(node, dict)
             and node.get("value") not in (None, "")
-            and "审批表" in str(node.get("src") or "")
+            and not is_lawyer_confirmed(node)
+            and not _is_registry_source(str(node.get("src") or ""))
         ):
-            # 审批表地址不写进起诉状、也不推断法院（确认单（九）第 2 题），只留在审核页给律师参考
+            # 非工商登记来源的地址不写进起诉状、也不推断法院（确认单（九）第 2 题），只留在审核页给律师参考
             if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
                 fields["defendant_address_ref"] = dict(node)
             fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}

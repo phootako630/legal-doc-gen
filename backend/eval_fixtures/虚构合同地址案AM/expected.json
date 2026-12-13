@@ -1,0 +1,37 @@
+{
+  "title": "虚构合同地址案 AM（合同首部与盖章页写了甲方注册地址、法定代表人，没有工商查询材料 → 被告住址、法定代表人留空，合同地址只作参考地址；约定甲方住所地法院 → 法院留空）",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "泰州虚构建设有限公司",
+    "defendant_address": {
+      "value": null,
+      "note": "确认单第 5 题：被告住址一律用工商登记信息（企查查等），合同上写的「注册地址」不是工商查询结果，不写进起诉状（起诉状住址留【待补充】）"
+    },
+    "defendant_legal_rep": {
+      "value": null,
+      "note": "确认单第 5 题：法定代表人同样只用工商登记信息，合同上写的不用"
+    },
+    "defendant_address_ref": {
+      "value": "泰州市姜堰区虚构大道39号",
+      "note": "合同上的甲方地址只在审核页供律师参考（确认单（九）第 2 题选 C）；审批表买方单位地址空着"
+    },
+    "contract_sign_date": "2024年6月12日",
+    "total_amount": 90000,
+    "paid_amount": 45000,
+    "unpaid_amount": 45000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月9日",
+    "payable_ratio": "100%",
+    "interest_term": "逾期付款利息",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": null,
+      "note": "确认单（九）第 2 题选 C：约定甲方住所地法院，被告工商登记住址未填 → 法院留空，不按合同上的甲方地址（泰州市姜堰区）推断"
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district"
+    }
+  }
+}

@@ -21,12 +21,97 @@ def test_defendant_address_from_approval_form_dropped():
     assert fields["defendant_legal_rep"]["value"] is None
 
 
-def test_defendant_address_from_other_source_kept():
+def test_defendant_address_from_other_source_moved_to_reference():
+    # 确认单第 5 题：被告住址只用工商登记信息。验收报告上的「使用单位地址」不写进起诉状、不推断法院，
+    # 挪到参考地址供审核页查看（确认单（九）第 2 题选 C）
     fields = {
-        "defendant_address": {"value": "南京市雨花台区某路", "src": "《验收报告.pdf》"}
+        "defendant_address": {"value": "南京市雨花台区某路", "src": "《电梯监督检验报告1.pdf》第1页使用单位地址"}
     }
     apply_rule_guards(fields)
-    assert fields["defendant_address"]["value"] == "南京市雨花台区某路"
+    assert fields["defendant_address"]["value"] is None
+    assert "工商登记" in fields["defendant_address"]["src"]
+    assert fields["defendant_address_ref"] == {
+        "value": "南京市雨花台区某路",
+        "src": "《电梯监督检验报告1.pdf》第1页使用单位地址",
+    }
+
+
+def test_defendant_address_from_contract_stamp_page_moved_to_reference():
+    # 合同盖章页的甲方地址也不是工商登记信息：清空，挪到参考地址
+    fields = {
+        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "《电梯安装合同.pdf》第6页盖章页甲方地址"},
+        "defendant_legal_rep": {"value": "王某某", "src": "《电梯安装合同.pdf》第6页甲方法定代表人"},
+    }
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == "虚构市虚构区某路1号"
+    # 法定代表人同样只用工商登记信息，合同上的清空（法定代表人没有参考栏）
+    assert fields["defendant_legal_rep"]["value"] is None
+    assert "工商登记" in fields["defendant_legal_rep"]["src"]
+
+
+def test_defendant_address_without_source_dropped():
+    # 说不出来源的值不能当工商登记信息
+    fields = {"defendant_address": {"value": "虚构市虚构区某路1号", "src": ""}}
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == "虚构市虚构区某路1号"
+
+
+def test_defendant_info_from_business_registry_query_kept():
+    # 工商查询结果 / 截图（企查查、爱企查、启信宝、天眼查、公示系统）与营业执照算工商登记信息，照留
+    for filename in (
+        "被告企查查信息.pdf",
+        "虚构置业有限公司（爱企查）.png",
+        "启信宝截图.jpg",
+        "天眼查工商信息.pdf",
+        "国家企业信用信息公示系统查询结果.pdf",
+        "被告营业执照.pdf",
+        "被告工商登记信息.docx",
+    ):
+        fields = {
+            "defendant_address": {"value": "虚构市虚构区某路1号", "src": f"《{filename}》第1页住所"},
+            "defendant_legal_rep": {"value": "王某某", "src": f"《{filename}》第1页法定代表人"},
+        }
+        apply_rule_guards(fields)
+        assert fields["defendant_address"]["value"] == "虚构市虚构区某路1号", filename
+        assert fields["defendant_legal_rep"]["value"] == "王某某", filename
+        assert "defendant_address_ref" not in fields, filename
+
+
+def test_registry_keyword_outside_filename_does_not_count():
+    # 出处带文件名时只看文件名：模型在合同出处后面写「工商登记」字样不算工商登记来源；
+    # 文件名里的「工商银行」（付款回单）也不算
+    fields = {
+        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "《电梯安装合同.pdf》甲方地址（与工商登记一致）"},
+        "defendant_legal_rep": {"value": "王某某", "src": "《工商银行付款回单.pdf》付款人"},
+    }
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+
+
+def test_lawyer_written_defendant_info_kept():
+    # 律师写回的值（出处以「律师」开头）不清空，哪怕律师照抄的是合同上的地址
+    fields = {
+        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "律师人工确认修改"},
+        "defendant_legal_rep": {"value": "王某某", "src": "律师确认修改"},
+    }
+    apply_rule_guards(fields)
+    assert fields["defendant_address"] == {"value": "虚构市虚构区某路1号", "src": "律师人工确认修改"}
+    assert fields["defendant_legal_rep"] == {"value": "王某某", "src": "律师确认修改"}
+    assert "defendant_address_ref" not in fields
+
+
+def test_other_source_address_does_not_overwrite_existing_reference():
+    # 已有参考地址（审批表买方地址）时，合同地址不覆盖它，照样从被告住址里清掉
+    fields = {
+        "defendant_address": {"value": "某省某市甲区某路1号", "src": "《电梯安装合同.pdf》第6页盖章页甲方地址"},
+        "defendant_address_ref": {"value": "某省某市乙区某路2号", "src": "《审批表.pdf》买方单位地址"},
+    }
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"] == {"value": "某省某市乙区某路2号", "src": "《审批表.pdf》买方单位地址"}
 
 
 def test_payment_summary_marked_ai():
@@ -107,6 +192,18 @@ def test_contacts_source_rule_lives_in_extraction_prompt():
 
     line = next(ln for ln in read_template("prompt-a-extract.md").splitlines() if ln.startswith("- `contacts`"))
     assert "审批表「联系人」「联系电话」" in line and "不取「甲方收款联系人」" in line
+
+
+def test_defendant_address_ref_prompt_says_reference_only():
+    # 参考地址只在审核页供律师参考、不推断法院（确认单（九）第 2 题选 C）；被告住址只取工商登记信息（确认单第 5 题）。
+    # 提示词曾写「只供系统推断被告所在地法院」，与规则相反
+    from app.services.prompt_loader import read_template
+
+    lines = read_template("prompt-a-extract.md").splitlines()
+    ref = next(ln for ln in lines if ln.startswith("- `defendant_address_ref`"))
+    assert "只在审核页供律师参考，不写进起诉状、也不用来推断法院" in ref and "推断被告所在地法院" not in ref
+    rep = next(ln for ln in lines if ln.startswith("- `defendant_legal_rep` / `defendant_address`"))
+    assert "只取企查查、爱企查、启信宝等工商查询结果或截图" in rep and "填进 `defendant_address_ref`" in rep
 
 
 def test_acceptance_date_from_approval_marked_uncertain():
