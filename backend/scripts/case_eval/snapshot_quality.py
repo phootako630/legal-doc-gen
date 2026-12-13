@@ -23,6 +23,7 @@ from typing import Any
 from app import config
 from app.services import case_snapshot
 from app.services.complaint_readiness import conflict_keys, readiness
+from app.services.ocr_source import is_ocr_src
 from app.services.validators import run_all_checks
 from scripts.case_eval.scoring import REVIEW_FIELD_KEYS, _contacts_text, _norm_text
 
@@ -104,7 +105,7 @@ def review_status(node: Any, conflicts: set[str], key: str) -> str:
     src = str(node.get("src") or "").lower()
     if "冲突" in src or "不一致" in src:
         return "conflict"
-    if "ocr" in src or "扫描" in src or "待核实" in src:
+    if is_ocr_src(src) or "待核实" in src:
         return "ocr_uncertain"
     return "normal"
 

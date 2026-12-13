@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from app.services.anchoring import anchor_value
+from app.services.ocr_source import is_ocr_src
 
 EXTRACT = "抽取错误"
 OTHER_PAGE = "其他页有标准值"
@@ -46,7 +47,6 @@ RULE_DERIVED = frozenset({
 })
 
 _SRC_FILE_RE = re.compile(r"《([^》]+)》")
-_OCR_MARK_RE = re.compile(r"OCR|扫描", re.IGNORECASE)
 
 
 def _pages(f: dict) -> list[dict]:
@@ -83,7 +83,7 @@ def attribute(
         return NOT_OCR  # 值取自原告信息表
     node = node if isinstance(node, dict) else {}
     src = str(node.get("src") or "")
-    from_ocr = node.get("channel") == "ocr" or bool(_OCR_MARK_RE.search(src))
+    from_ocr = node.get("channel") == "ocr" or is_ocr_src(src)
     m = _SRC_FILE_RE.search(src)
     cited = next((f for f in files if m and f.get("filename") == m.group(1)), None)
     if cited is not None and not cited.get("is_scanned") and not from_ocr:

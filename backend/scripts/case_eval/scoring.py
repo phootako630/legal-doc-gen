@@ -17,6 +17,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.ocr_source import is_ocr_src
 from app.services.provenance import resolve_provenance
 from app.services.validators import parse_amount, parse_date
 from scripts.case_eval.attribution import attribute
@@ -229,7 +230,7 @@ def shown_status(key: str, node: Any, conflict_keys: set[str] | frozenset[str] =
     src = str(node.get("src") or "").lower()
     if "冲突" in src or "不一致" in src:
         return SHOWN_CONFLICT
-    if "ocr" in src or "扫描" in src or "待核实" in src:
+    if is_ocr_src(src) or "待核实" in src:
         return SHOWN_REVIEW
     return SHOWN_NORMAL
 
