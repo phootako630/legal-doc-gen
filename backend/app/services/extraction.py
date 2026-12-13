@@ -8,6 +8,7 @@ import unicodedata
 from typing import Any
 
 from app.services.acceptance_report import latest_approved_date
+from app.services.anchoring import literal_hits
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -445,9 +446,19 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     }
 
 
-# 律师规则（确认单第 5 题）：被告住址、法定代表人一律用工商登记信息，审批表上的地址不用
+# 律师规则（确认单第 5 题）：被告住址、法定代表人一律用工商登记信息，其他材料（审批表、合同、验收报告等）上的不用
 _REGISTRY_ONLY_KEYS = ("defendant_address", "defendant_legal_rep")
 _REGISTRY_ONLY_NOTE = "按律师规则：被告住址、法定代表人用工商登记信息（企查查、爱企查、启信宝等），请查询后填写"
+# 工商登记材料的文件名关键词：工商查询平台的结果 / 截图（企查查、爱企查、启信宝；天眼查、国家企业信用信息公示系统），
+# 营业执照，以及写明「工商登记 / 工商信息 / 工商查询 / 工商注册 / 工商档案 / 工商局 / 市场监督管理」的材料。
+# 不用单独的「工商」：被告名称里的「工商贸」「工商业广场」、银行回单里的「工商银行」都不是登记信息。
+# 天眼查、公示系统、营业执照算不算是开发口径，律师未明确，待确认单（十一）第 19 题
+_REGISTRY_FILE_RE = re.compile(
+    r"企查查|爱企查|启信宝|天眼查|企业信用信息|营业执照|工商(?:登记|信息|查询|注册|档案|局)|市场监督管理"
+)
+# 已知案卷类型（与 file_parser.DocType 除「未知」外一致，tests/test_rule_guards.py 校验两边没改岔）：
+# 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
+_CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
 
 
@@ -910,23 +921,11 @@ def strip_filename_from_locations(fields: dict) -> None:
 def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息（确认单第 5 题）；审批表地址挪到
-      `defendant_address_ref`（已有参考地址时不覆盖），只供审核页参考（确认单（九）第 2 题选 C）。只看出处是否
-      写「审批表」，取自其他材料的照留；
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
+    被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
+    `apply_registry_source_guard` 做。
     """
-    for key in _REGISTRY_ONLY_KEYS:
-        node = fields.get(key)
-        if (
-            isinstance(node, dict)
-            and node.get("value") not in (None, "")
-            and "审批表" in str(node.get("src") or "")
-        ):
-            # 审批表地址不写进起诉状、也不推断法院（确认单（九）第 2 题），只留在审核页给律师参考
-            if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
-                fields["defendant_address_ref"] = dict(node)
-            fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}
     # 甲方逾期付款违约条款只算逾期支付合同价款的：逾期返还保修款 / 质保金的利息条款不算
     # （南京裕骁一案曾把保修协议「未按时返还保修款……支付存款利息」当成逾期付款利率）
     clause = str((fields.get("breach_clause_text") or {}).get("value") or "")
@@ -955,6 +954,127 @@ def apply_rule_guards(fields: dict) -> None:
         src = str(node.get("src") or "")
         if _SUMMARY_MARK not in src:
             node["src"] = f"{src}（{_SUMMARY_MARK}）" if src else f"（{_SUMMARY_MARK}）"
+
+
+def _is_registry_file(file: dict) -> bool:
+    """
+    这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
+    战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
+    整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
+    """
+    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(
+        _REGISTRY_FILE_RE.search(str(file.get("filename") or ""))
+    )
+
+
+# 工商材料里命中处前面这几个字内出现这些词：是变更记录（「住所变更 变更前：旧址 变更后：新址」）或历史 / 曾用信息，
+# 不是当前登记项。「曾用名」说的是企业名称，常紧挨在「注册地址」前面且为空，不算
+_REGISTRY_HISTORY_RE = re.compile(r"变更|历史|曾用(?!名)")
+_REGISTRY_HISTORY_WINDOW = 8
+# 变更信息区：从栏目标题（变更信息 / 变更记录）或变更表表头（变更事项 / 变更项目 / 变更日期 / 变更前 / 变更后，
+# 变更表前面常常没有栏目标题，只有表头）起，到下一个栏目标题（找不到就到页末）整段都是历史。按栏列出的变更表
+# 「变更事项」一栏只写「法定代表人」「住所」，表头的「变更」只挨得着第 1 行，第 2 行起的旧值靠上面的窗口排除不了。
+# 认不准时往清空方向走：基本信息里若出现这些字样，其后到下一个栏目标题的当前值也会被清空，交给律师补填
+_CHANGE_SECTION_RE = re.compile(r"变更(?:信息|记录|事项|项目|日期|前|后)")
+# 变更信息栏之后的栏目标题（企查查、爱企查、天眼查、公示系统报告的常见栏目），见到就结束变更信息栏。
+# 「统一社会信用代码」是基本信息栏的首个登记项，截图顶部的栏目导航里写着「变更记录」、下面紧接基本信息时靠它收尾。
+# 后面紧跟「变更」的不算标题（变更事项里的「股东信息变更」「主要人员变更」）
+_REGISTRY_SECTION_END_RE = re.compile(
+    r"(?:基本信息|工商信息|照面信息|工商登记信息|统一社会信用代码|主要人员|董监高|高管信息|股东信息|股东及出资"
+    r"|对外投资|分支机构|年报|年度报告|行政许可|行政处罚|经营异常|严重违法|股权出质|动产抵押|司法|法律诉讼"
+    r"|知识产权|联系信息|最终受益人|实际控制人)(?!变更)"
+)
+# 法定代表人要紧跟「法定代表人」标签：标签末尾到姓名之间最多隔这几个字（冒号、截图识别出的头像单字等）。
+# 「负责人」「经营者」不认：分公司负责人不是法定代表人（AGENTS.md 术语约定），能不能这样填待律师确认
+_LEGAL_REP_LABEL = "法定代表人"
+_LEGAL_REP_MAX_GAP = 6
+
+
+def _change_sections(stripped: str) -> list[tuple[int, int]]:
+    """去空白后的工商材料页里，各段变更信息区的（起，止）下标：标题或表头起，到其后第一个其他栏目标题止，没有就到页末。"""
+    sections = []
+    for m in _CHANGE_SECTION_RE.finditer(stripped):
+        end = _REGISTRY_SECTION_END_RE.search(stripped, m.end())
+        sections.append((m.start(), end.start() if end else len(stripped)))
+    return sections
+
+
+def registry_current_hit(key: str, value: object, text: str) -> bool:
+    """
+    值是不是工商材料这一页上的当前登记项（不是变更记录、主要人员、股东栏里的旧值或他人）。在整页文本上逐处看
+    命中位置，不按行切分（截图识别常把标签和值、地址中间断成几行）：
+    - 命中处前 `_REGISTRY_HISTORY_WINDOW` 个字内有「变更 / 历史 / 曾用」的跳过；
+    - 住址：其余命中都算。不要求前面有「住所 / 地址」标签：分公司营业执照写「营业场所」、个体户写「经营场所」，
+      按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
+    - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
+      股东栏里常出现，只看字面会把旧法定代表人当成现任。
+    - 变更信息区（`_CHANGE_SECTION_RE` 栏目标题或变更表表头起，到下一个栏目标题 `_REGISTRY_SECTION_END_RE`，
+      找不到就到页末）里的命中整段不算：按栏列出的变更表第 2 行起，旧值前面没有「变更」字样。
+    已知遗留（都是往清空的方向，律师手填即可）：新住址只出现在变更记录「变更后」、基本信息栏里没有时会被清空；
+    按列抽取的表格里法定代表人离标签太远，也会被清空；截图顶部栏目导航写着「变更记录」、后面的基本信息又没有
+    栏目标题和「统一社会信用代码」时，或基本信息里出现「变更日期」等字样时，其后都算变更信息区。
+    """
+    stripped, hits = literal_hits(str(value or ""), text)
+    history = _change_sections(stripped)
+    for pos in hits:
+        if any(start <= pos < end for start, end in history):
+            continue
+        if _REGISTRY_HISTORY_RE.search(stripped[max(0, pos - _REGISTRY_HISTORY_WINDOW) : pos]):
+            continue
+        if key != "defendant_legal_rep":
+            return True
+        label_end = stripped.rfind(_LEGAL_REP_LABEL, 0, pos)
+        if label_end != -1 and pos - (label_end + len(_LEGAL_REP_LABEL)) <= _LEGAL_REP_MAX_GAP:
+            return True
+    return False
+
+
+def _in_registry_material(key: str, value: object, files: list[dict]) -> bool:
+    """值是某份工商登记材料上的当前登记项（逐页看；没有逐页文本时看整份文本），见 `registry_current_hit`。"""
+    for f in files:
+        if not _is_registry_file(f):
+            continue
+        texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
+        if any(registry_current_hit(key, value, t) for t in texts):
+            return True
+    return False
+
+
+def _drop_non_registry(fields: dict, key: str) -> None:
+    """清空被告住址 / 法定代表人，提示律师查工商登记信息；住址挪到参考地址（已有参考地址时不覆盖）。"""
+    node = fields[key]
+    if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
+        # 非工商登记来源的地址不写进起诉状、也不推断法院，只留在审核页给律师参考（确认单（九）第 2 题选 C）
+        fields["defendant_address_ref"] = dict(node)
+    fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}
+
+
+def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
+    """
+    被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
+    按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
+    - 值是某份工商登记材料（`_is_registry_file`）上的当前登记项（`registry_current_hit`：不算变更记录、
+      主要人员、股东栏里的旧值）才保留：合同与企查查截图写着同一地址时也保留。
+      不直接用锚定的 `source_candidates`：锚定对带数字的值做金额等价，地址「某路12号」会在任何含「12」的
+      材料里算命中（企查查页面满是日期、注册资本），候选就混进工商材料，合同地址会被误留；
+    - 只出现在合同、审批表、验收报告等其他材料里，或在工商材料里只是变更记录、主要人员里的旧值，或原文未找到
+      → 清空，住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
+    - 律师写回的值（出处以「律师」开头）、还没锚定的值（没有 `source_file` 键）不动。
+    只在律师断点之前调用（抽取节点、按需 OCR 节点的锚定之后）：`enrich_provenance` 会改写出处（在「律师…」前补
+    文件名），律师写回的值再经锚定就认不出来，跳过律师值只在锚定前有效。重复调用结果不变。
+    天眼查、公示系统、营业执照也算工商登记信息是开发口径，律师未明确，待确认单（十一）第 19 题。
+    """
+    for key in _REGISTRY_ONLY_KEYS:
+        node = fields.get(key)
+        if (
+            not isinstance(node, dict)
+            or node.get("value") in (None, "")
+            or is_lawyer_confirmed(node)
+            or "source_file" not in node
+        ):
+            continue
+        if not _in_registry_material(key, node["value"], files):
+            _drop_non_registry(fields, key)
 
 
 def _guard_contract_no(fields: dict) -> None:

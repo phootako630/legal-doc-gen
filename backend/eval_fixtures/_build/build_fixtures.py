@@ -1955,6 +1955,65 @@ def case_lawyer_confirmed_qty_no_report() -> None:
     ])
 
 
+
+def case_contract_address_not_registry() -> None:
+    """被告住址只用工商登记信息（确认单第 5 题）：合同首部与盖章页写了甲方「注册地址」和法定代表人，材料里没有
+    企查查等工商查询结果，审批表买方单位地址空着。合同上的地址不写进起诉状、不推断法院，挪到参考地址给律师看
+    （确认单（九）第 2 题选 C）；争议条款约定甲方住所地法院 → 法院与致送留空。照旧只清审批表来源时，
+    合同地址会写成被告住址并推出泰州市姜堰区人民法院，门槛失败。"""
+    case = "虚构合同地址案AM"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "泰州虚构建设有限公司", "泰州市海陵区虚构路39号虚构花园"
+    seat = "泰州市姜堰区虚构大道39号"
+    _approval(case, f"AH9000039{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000139", "title": f"AH9000039{buyer}虚构花园项目",
+        "contract_no": "AH9000039", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构杰", "contact_phone": "13800000039",
+        "buyer_address": "", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-06-12", "qty": "2", "qty_actual": "2",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-12-09", "last_pay_date": "2024-08-01", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "泰州虚构花园项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000039
+甲方：{buyer}
+注册地址：{seat}
+法定代表人：虚构甲
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币90,000元（大写：玖万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向甲方住所地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+法定代表人：虚构甲
+地址：{seat}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年6月12日""",
+    ])
+    for i, code in enumerate(["31103101202400000391", "31103101202400000392"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-39{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年12月2日", "approve_date": "2024年12月9日",
+            "site": site, "model": "HGP",
+        })
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1993,4 +2052,5 @@ if __name__ == "__main__":
     case_filename_scan_words()
     case_uncoded_acceptance_report()
     case_lawyer_confirmed_qty_no_report()
+    case_contract_address_not_registry()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
