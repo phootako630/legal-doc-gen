@@ -77,8 +77,10 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})
 # 审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）
 UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
 # 有验收报告但代码数不出台数（设备代码、报告编号都没认出）时附在台数出处里：文字版报告（apply_acceptance_count）
-# 与扫描报告汇总（nodes._merge_acceptance_qty）同一措辞，标待核实（宁缺勿造）
-UNCOUNTED_REPORT_HINT = "有报告数不出台数，可能不全，待核实"
+# 与扫描报告汇总（nodes._merge_acceptance_qty）同一措辞，标待核实（宁缺勿造）。与扫描报告没读全的原因
+# 并成一句时只取原因 UNCOUNTED_REPORT_REASON，整段只留一个「可能不全，待核实」
+UNCOUNTED_REPORT_REASON = "有报告数不出台数"
+UNCOUNTED_REPORT_HINT = f"{UNCOUNTED_REPORT_REASON}，可能不全，待核实"
 
 
 def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:

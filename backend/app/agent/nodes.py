@@ -63,6 +63,7 @@ from app.services.extraction import (
     mark_ocr_fields,
     mark_supplement_agreements,
     UNCOUNTED_REPORT_HINT,
+    UNCOUNTED_REPORT_REASON,
     uncoded_report_note,
 )
 from app.services.derived_fields import (
@@ -1127,19 +1128,19 @@ async def report_ocr_node(state: GraphState) -> dict:
         # 一页扫描报告都没读到（页数已用完、OCR 不可用或原件全都取不到）：已有的验收日期 / 台数只来自
         # 其余材料，出处注明可能不全，不当作全案结论（#85 评审）
         fields = copy.deepcopy(fields)
-        reason = f"{'；'.join(reasons)}，" if reasons else ""
-        note = f"扫描验收报告未识别（{reason}可能不全），待核实"
         for key in ("acceptance_latest_date", "elevator_qty_by_acceptance", "elevator_qty"):
-            _note_incomplete(fields, key, note)
+            # 文字版报告数不出台数的提醒并进同一个括号，整段只留一个「待核实」
+            why = [*reasons, UNCOUNTED_REPORT_REASON] if _pop_uncounted_hint(fields, key) else reasons
+            reason = f"{'；'.join(why)}，" if why else ""
+            _note_incomplete(fields, key, f"扫描验收报告未识别（{reason}可能不全），待核实")
         return {"extracted_fields": fields, "ocr_pages_used": used}
 
     fields = copy.deepcopy(fields)
-    partial = ""
+    missed = ""  # 扫描报告没读全的说明（不带「可能不全，待核实」，台数汇总时与其他原因并成一句）
     if incomplete:
-        reason = f"（{'；'.join(reasons)}）" if reasons else ""
-        partial = f"；部分扫描报告未识别{reason}，可能不全，待核实"
-    _merge_acceptance_date(fields, ocr_reports, partial)
-    _merge_acceptance_qty(fields, reports, ocr_files, partial)
+        missed = "部分扫描报告未识别" + (f"（{'；'.join(reasons)}）" if reasons else "")
+    _merge_acceptance_date(fields, ocr_reports, f"；{missed}，可能不全，待核实" if missed else "")
+    _merge_acceptance_qty(fields, reports, ocr_files, missed)
     if _is_missing(fields, "install_address"):
         for filename, pages in ocr_reports:
             found = first_install_address(pages)
@@ -1153,6 +1154,21 @@ async def report_ocr_node(state: GraphState) -> dict:
                 }
                 break
     return {"extracted_fields": fields, "files": files, "ocr_pages_used": used}
+
+
+def _pop_uncounted_hint(fields: dict, key: str) -> bool:
+    """
+    出处里已有文字版报告数不出台数的提醒（extraction.apply_acceptance_count）时去掉它并返回 True，
+    由调用方把原因并进自己的说明：同一出处不连写两段「可能不全，待核实」。
+    """
+    node = fields.get(key)
+    src = str(node.get("src") or "") if isinstance(node, dict) else ""
+    if UNCOUNTED_REPORT_HINT not in src:
+        return False
+    fields[key] = {
+        **node, "src": src.replace(f"；{UNCOUNTED_REPORT_HINT}", "").replace(UNCOUNTED_REPORT_HINT, ""),
+    }
+    return True
 
 
 def _note_incomplete(fields: dict, key: str, note: str) -> None:
@@ -1205,7 +1221,7 @@ def _merge_acceptance_qty(
     fields: dict,
     reports: list[dict],
     ocr_files: list[dict],
-    partial: str,
+    missed: str,
 ) -> None:
     """
     验收台数 = 文本报告计数（设备代码 / 报告编号）+ 扫描报告计数。扫描报告先按首页（「设备品种」栏）
@@ -1213,6 +1229,7 @@ def _merge_acceptance_qty(
     合并版与单份报告同时上传，见 acceptance_report.report_first_page_ids），读不到标识的首页照算。
     某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
     仍数不出就在出处注明「有报告数不出台数，可能不全，待核实」，不静默保留旧的子集数（宁缺勿造）。
+    missed 是扫描报告没读全的说明（没有为空串）；与「有报告数不出台数」并成一句，只留一个「可能不全，待核实」。
     """
     parts: list[str] = []
     total = 0
@@ -1254,20 +1271,23 @@ def _merge_acceptance_qty(
             )
     if not total:
         if not _is_missing(fields, "elevator_qty_by_acceptance"):
+            # 文字版报告数不出台数时抽取阶段已注明（extraction.apply_acceptance_count）：去掉后并进下面这句
+            uncounted = _pop_uncounted_hint(fields, "elevator_qty_by_acceptance") or uncounted
             node = dict(fields["elevator_qty_by_acceptance"])
-            # 文字版报告数不出台数时抽取阶段已注明（extraction.apply_acceptance_count），不重复
-            if uncounted and UNCOUNTED_REPORT_HINT not in str(node.get("src") or ""):
-                partial += f"；{UNCOUNTED_REPORT_HINT}"
-            node["src"] = f"{node.get('src') or ''}（扫描报告未数出台数{partial}）"
+            node["src"] = f"{node.get('src') or ''}（扫描报告未数出台数{_incomplete_tail(missed, uncounted)}）"
             fields["elevator_qty_by_acceptance"] = node
         return
-    if uncounted:
-        partial += f"；{UNCOUNTED_REPORT_HINT}"
     fields["elevator_qty_by_acceptance"] = {
         "value": total,
-        "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{partial}）",
+        "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{_incomplete_tail(missed, uncounted)}）",
         "channel": "ocr",
     }
+
+
+def _incomplete_tail(missed: str, uncounted: bool) -> str:
+    """台数出处括号里的「；……，可能不全，待核实」：没读全与数不出台数两条原因并成一句；都没有为空串。"""
+    why = [w for w in (missed, UNCOUNTED_REPORT_REASON if uncounted else "") if w]
+    return f"；{'；'.join(why)}，可能不全，待核实" if why else ""
 
 
 def _date_key(value: str) -> tuple[int, int, int]:
