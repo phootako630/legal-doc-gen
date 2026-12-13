@@ -202,6 +202,8 @@ export interface CaseState {
   highlight_list: string;
   readiness: number;
   pending: PendingDecision | null;
+  /** 能「查看原件」的文件名：扫描件且暂存了原件，与查看原件接口同一条件（#217）；旧后端不返回 */
+  source_page_filenames?: string[];
 }
 
 /** POST /api/generate 的响应 */
@@ -233,7 +235,7 @@ export interface ReviewField {
   value: string | null;
   src: string;
   page?: number | null; // 值回原文命中的真实页码（供来源列展示，未命中为 null）
-  channel?: SourceChannel; // 命中所在文件的来源通道（OCR 来源可对照原件）
+  channel?: SourceChannel; // 命中所在文件的来源通道
   status: FieldStatus;
   isEditing: boolean;
   editedValue?: string;

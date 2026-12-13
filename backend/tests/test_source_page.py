@@ -1,6 +1,7 @@
 # 审核页查看原件（#111）：本人能看扫描件某一页；别人、过期会话、非法编号、不在本会话材料里的
 # 文件、同名材料有多份时一律 404；文字版材料给明确提示；响应禁止缓存；文件名不进 URL
-# （访问日志会记请求行）；运行日志不记文件名。材料与账号均为虚构。
+# （访问日志会记请求行）；运行日志不记文件名。案件状态带能查看原件的文件名（#217）。
+# 材料与账号均为虚构。
 import asyncio
 import json
 from unittest.mock import AsyncMock
@@ -153,3 +154,30 @@ def test_filename_never_in_url(monkeypatch):
     run_id = _start_case(monkeypatch)
     client = _client(monkeypatch, "lawyer01")
     assert client.get(f"/api/case/{run_id}/page?file={_SCAN}&page=1").status_code == 405
+
+
+def test_case_state_lists_scanned_files_for_source_page(monkeypatch):
+    # 刷新页面后取回案件：审核页据 source_page_filenames 显示「查看原件」，文字版材料不在列表里（#217）
+    run_id = _start_case(monkeypatch)
+    res = _client(monkeypatch, "lawyer01").get(f"/api/case/{run_id}")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["source_page_filenames"] == [_SCAN]
+    assert "file_id" not in json.dumps(body)
+
+
+def test_source_page_filenames_follow_source_page_condition(monkeypatch):
+    # 条件同查看原件接口：is_scanned 且有 file_id；同名自动编号后用新名称（#121）
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS]))
+    scan = {"identified_type": "未知", "text": "", "is_scanned": True, "page_count": 2}
+    files = [
+        {"filename": _TEXT, "identified_type": "审批表", "text": "虚构审批表", "file_id": None},
+        scan | {"filename": _SCAN, "file_id": file_store.put(_pdf(2))},
+        scan | {"filename": _SCAN, "file_id": file_store.put(_pdf(3))},
+        # 标着扫描件却没有暂存原件（旧客户端）：查看原件取不到，不列入
+        scan | {"filename": "虚构无原件扫描件.pdf", "file_id": None},
+    ]
+    case = asyncio.run(runner.run_analyze(files, True, owner="lawyer01"))
+    assert case.source_page_filenames == [_SCAN, "虚构梧桐项目安装合同(2).pdf"]
+    restored = asyncio.run(runner.get_case(case.run_id, "lawyer01"))
+    assert restored is not None and restored.source_page_filenames == case.source_page_filenames
