@@ -80,13 +80,33 @@ def test_no_retention_no_pause(monkeypatch):
 
 
 def test_approval_defendant_address_kept_as_reference():
-    # 审批表买方地址不写进起诉状，但留作推断被告所在地法院的参考（新案卷核对）
+    # 审批表买方地址不写进起诉状、也不推断法院，只挪到 defendant_address_ref 供审核页参考（确认单（九）第 2 题选 C）
     from app.services.extraction import apply_rule_guards
 
     fields = {"defendant_address": {"value": "某省某市某区某路1号", "src": "《审批表.pdf》买方单位地址"}}
     apply_rule_guards(fields)
     assert fields["defendant_address"]["value"] is None
     assert fields["defendant_address_ref"]["value"] == "某省某市某区某路1号"
+
+
+def test_approval_defendant_address_does_not_overwrite_existing_reference():
+    # 已有参考地址（如合同盖章页甲方地址）时不被审批表地址覆盖；审批表地址照样从被告住址里清掉
+    fields = {
+        "defendant_address": {"value": "某省某市甲区某路1号", "src": "《审批表.pdf》买方单位地址"},
+        "defendant_address_ref": {"value": "某省某市乙区某路2号", "src": "《合同.pdf》第5页盖章页甲方地址"},
+    }
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == "某省某市乙区某路2号"
+
+
+def test_contacts_source_rule_lives_in_extraction_prompt():
+    # 联系人取哪一栏没有代码把关，只靠抽取提示词：取审批表「联系人」「联系电话」，不取「甲方收款联系人」
+    # （律师未明确，待确认单（十一）第 17 题）。改提示词时这条规则不能丢
+    from app.services.prompt_loader import read_template
+
+    line = next(ln for ln in read_template("prompt-a-extract.md").splitlines() if ln.startswith("- `contacts`"))
+    assert "审批表「联系人」「联系电话」" in line and "不取「甲方收款联系人」" in line
 
 
 def test_acceptance_date_from_approval_marked_uncertain():

@@ -10,6 +10,7 @@ from typing import Any
 from app.services.acceptance_report import latest_approved_date
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
     _src_filename,
@@ -367,7 +368,7 @@ def apply_integrated_contract_amounts(fields: dict, files: list[dict]) -> None:
     是一体化合同却读不全或对不上时记下原因（设备款 value 为空），由派生字段退回只写安装款。
     律师改过的不动。
     """
-    if any(str((fields.get(k) or {}).get("src") or "").startswith("律师") for k in INTEGRATED_KEYS):
+    if any(is_lawyer_confirmed(fields.get(k)) for k in INTEGRATED_KEYS):
         return
     for f in files:
         if f.get("identified_type") != "合同":
@@ -419,9 +420,10 @@ def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
 
 def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     """
-    文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：多份取最晚一批）：一个案件常是
-    每台电梯一份 PDF，LLM 容易只看第一份。读不到「批准」日期时保留 LLM 的值；扫描报告由
-    report_ocr 节点按同一规则合并。
+    文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：批准 / 盖章日期，多份取最晚一批，
+    确认单第 10 题）：一个案件常是每台电梯一份 PDF，LLM 容易只看第一份。取「批准」后的日期见
+    acceptance_report.latest_approved_date。读不到「批准」日期时保留 LLM 的值；扫描报告由
+    report_ocr 节点按同一规则合并（nodes._merge_acceptance_date）。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
     for f in files:
@@ -908,7 +910,10 @@ def strip_filename_from_locations(fields: dict) -> None:
 def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息；
+    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息（确认单第 5 题）；审批表地址挪到
+      `defendant_address_ref`（已有参考地址时不覆盖），只供审核页参考（确认单（九）第 2 题选 C）。只看出处是否
+      写「审批表」，取自其他材料的照留；
+    - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
     """
     for key in _REGISTRY_ONLY_KEYS:
@@ -931,12 +936,15 @@ def apply_rule_guards(fields: dict) -> None:
     strip_filename_from_locations(fields)
     _guard_contract_no(fields)
     _guard_breach_clause(fields)
-    # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）
+    # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）；
+    # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
     for key in ("contract_party_a", "contract_party_b"):
         node = fields.get(key)
         if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
+    # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
+    # 抽取模型写的出处已带「待核实」时不再追加。
     node = fields.get("acceptance_latest_date")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")

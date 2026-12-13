@@ -12,6 +12,7 @@ import re
 
 from app.services.derived_fields import _cn_int
 from app.services.extraction import strategic_ref_numbers
+from app.services.lawyer_source import is_lawyer_confirmed
 
 # (位置字段, 条款原文字段, 中文名)
 CLAUSE_PAIRS = (
@@ -113,7 +114,7 @@ def refine_clause_locations(fields: dict, files: list[dict]) -> None:
         text = fields.get(text_key)
         if not (isinstance(loc, dict) and isinstance(text, dict) and text.get("value")):
             continue
-        if str(loc.get("src") or "").startswith("律师"):
+        if is_lawyer_confirmed(loc):
             continue
         raw = str(loc.get("value") or "").strip()
         if loc_key == "dispute_clause_location" and _STRATEGIC_COMBO_RE.match(raw):
