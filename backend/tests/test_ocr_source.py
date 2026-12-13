@@ -3,12 +3,12 @@
 from app.agent import nodes
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import (
+    OCR_BUDGET_HINT,
     _source_risk_note,
     elevator_qty_contract_field,
     elevator_qty_field,
 )
 from app.services.extraction import mark_ocr_fields
-from app.services.derived_fields import OCR_BUDGET_HINT
 from app.services.ocr_source import has_ocr_mark, is_ocr_src, strip_cited_filenames
 from app.services.run_log import field_summary
 from app.services.validators import check_sign_date_ocr
@@ -45,6 +45,9 @@ def test_has_ocr_mark_only_counts_ocr_outside_filenames():
     assert not has_ocr_mark("《监检报告1.pdf》设备代码计数（扫描验收报告未识别（可能不全），待核实）")
     assert not has_ocr_mark(OCR_BUDGET_HINT)
     assert not has_ocr_mark(None)
+    # 区分大小写，同改动前：小写「ocr」不算 OCR 标记（is_ocr_src 不分大小写，照样标待核实）
+    assert not has_ocr_mark("第3页（ocr识别）")
+    assert is_ocr_src("第3页（ocr识别）")
 
 
 # ── 起诉状渲染 ───────────────────────────────────────────────────────────────
