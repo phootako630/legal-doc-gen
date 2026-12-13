@@ -192,7 +192,11 @@ def _conflict_field_keys(fields: dict) -> set[str]:
 
 
 def _contacts_display(contacts: object) -> str:
-    """联系人列表 → 「张三 13800000000」，多人以「；」分隔；任一项来自 OCR 则整体标待核实。"""
+    """
+    联系人列表 → 「张三 13800000000」，多人以「；」分隔；任一项来自 OCR 则整体标待核实。
+    取哪一栏由抽取提示词（prompt-a-extract.md `contacts`）落实，代码不另把关：取审批表「联系人」「联系电话」栏
+    （律师诉状模板注释），不取「甲方收款联系人」（律师未明确，待确认单（十一）第【题号待定-被告-2】题，答复不同时改提示词）。
+    """
     parts: list[str] = []
     uncertain = False
     for c in contacts if isinstance(contacts, list) else []:
