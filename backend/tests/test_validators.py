@@ -97,13 +97,14 @@ def test_qty_contract_report_mismatch_points_to_qty_confirm():
     assert c.is_conflict is False and c.needs_review is True
     assert "以验收报告" not in c.message
     assert c.message == (
-        "台数不一致：审批表 6 台；合同 6 台；验收报告 5 台。合同与验收报告相差 1 台，差额由台数确认处理："
-        "请律师核对验收报告是否齐全、有无补充协议或口头取消部分电梯后选定台数；"
-        "选定前起诉状暂按验收报告 5 台写、标待核实。"
+        "台数不一致：审批表 6 台；合同 6 台；验收报告 5 台。合同与验收报告相差 1 台，律师未选定台数，"
+        "起诉状暂按验收报告 5 台写、标待核实；请核对验收报告是否齐全、有无补充协议或口头取消部分电梯。"
     )
-    # VGE 台数数不准（没有台数）或差额不等于 VGE：照样指向台数确认
-    assert "台数确认" in check_elevator_qty(None, 15, 12, vge_qty=None).message
-    assert "台数确认" in check_elevator_qty(None, 15, 12, vge_qty=2).message
+    # validate 排在 qty_check 之后，到这里断点已问过：不写「选定前」，免得读成还在等律师选（#212 评审）
+    assert "选定前" not in c.message
+    # VGE 台数数不准（没有台数）或差额不等于 VGE：照样写律师未选定
+    assert "律师未选定台数" in check_elevator_qty(None, 15, 12, vge_qty=None).message
+    assert "律师未选定台数" in check_elevator_qty(None, 15, 12, vge_qty=2).message
 
 
 def test_qty_contract_report_mismatch_explained_by_vge():
@@ -137,13 +138,16 @@ def test_qty_lawyer_confirmed_other_cases():
     # 来源一致时附上律师确认的台数
     c = check_elevator_qty(12, 12, None, final_qty=10, final_src="律师人工确认修改")
     assert c.message == "台数一致：审批表、合同均为 12 台；律师已确认按 10 台。"
-    # 没有验收报告、审批表与合同不一致：仍是冲突（状态不随律师确认改），说明写律师确认的台数
+    # 没有验收报告、审批表与合同不一致：仍是冲突（状态不随律师确认改），说明写律师已选定、两源仍不一致，
+    # 不写「律师已确认」以免与冲突自相矛盾（#212 评审）
     c = check_elevator_qty(6, 5, None, final_qty=5, final_src="律师确认")
     assert c.is_conflict is True
-    assert c.message == "台数不一致：审批表 6 台；合同 5 台。律师已确认按 5 台。"
+    assert c.message == (
+        "台数不一致：审批表 6 台；合同 5 台。律师已选定起诉状按 5 台写，但审批表与合同台数仍不一致，请确认是否维持。"
+    )
     # 出处不是律师写的（派生 / 抽取值），或律师清空了台数：不算律师已确认
     derived = check_elevator_qty(15, 15, 12, final_qty=12, final_src="按验收报告台数；与合同 15 台不一致，待核实")
-    assert "律师已确认" not in derived.message and "台数确认" in derived.message
+    assert "律师已确认" not in derived.message and "律师未选定台数" in derived.message
     cleared = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改")
     assert "律师已确认" not in cleared.message
 

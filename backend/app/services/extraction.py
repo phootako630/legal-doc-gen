@@ -73,13 +73,17 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})
 UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
 
 
-def uncoded_report_note(reports: list[dict]) -> str:
+def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:
     """
-    按设备代码计数时，逐份文件比对报告编号与设备代码：某份文件里去重后的报告编号多于设备代码
+    按设备代码计数时，提醒律师哪几份报告没认出设备代码、台数可能少数了（#209）。
+    逐份文件比对报告编号与设备代码：某份文件里去重后的报告编号多于设备代码
     （单份报告的设备代码行版式不同没认出，或合并版里有几份没认出），返回点名这些文件的提示
     （以 UNCODED_REPORT_HINT 结尾）；都对得上、或一个设备代码都没有（此时按报告编号计数）返回空串。
     逐份比而不是全部报告合起来比：甲文件只认出设备代码、乙文件只认出报告编号时，合起来一样多却少数了一台。
     报告编号按 NFKC 统一全角 / 半角括号后去重，同一编号在封面与首页写法不一不算两份。
+
+    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._merge_acceptance_qty 汇总文本报告与
+    扫描报告时只取台数、不整句拼 count_acceptance_units 的出处，不另附就丢了），有提示时加全角括号。
     """
     texts = [(f.get("filename", "验收报告"), f.get("text") or "") for f in reports]
     if not any(_EQUIPMENT_CODE_RE.search(t) for _, t in texts):
@@ -90,7 +94,10 @@ def uncoded_report_note(reports: list[dict]) -> str:
         codes = set(_EQUIPMENT_CODE_RE.findall(text))
         if len(nos) > len(codes):
             flagged.append(f"《{name}》报告编号 {len(nos)} 个、设备代码 {len(codes)} 个")
-    return f"{'；'.join(flagged)}，{UNCODED_REPORT_HINT}" if flagged else ""
+    if not flagged:
+        return ""
+    note = f"{'；'.join(flagged)}，{UNCODED_REPORT_HINT}"
+    return f"（{note}）" if parenthesized else note
 
 
 def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:

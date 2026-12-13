@@ -144,13 +144,15 @@ def check_elevator_qty(
     final_qty / final_src 为起诉状台数 elevator_qty 的取值与出处：出处以「律师」开头即律师已确认
     （qty_check 断点写「律师确认」、冲突断点写「律师确认修改」、审核页编辑写「律师人工确认修改」，
     与 nodes._qty_mismatch、derived_fields._lawyer_edited 同一判断），说明写「律师已确认按 N 台」，
-    不再写系统按哪一口径定（#208：律师选了合同台数后面板仍写「以验收报告为准」，与起诉状相反）。
+    不再写系统按哪一口径定（#208：律师选了合同台数后面板仍写「以验收报告为准」，与起诉状相反）；
+    没有验收报告、审批表与合同不一致时仍判冲突，说明写律师已选定、两源仍不一致。
     vge_qty 为合同设备清单里 VGE 家用电梯台数（nodes.contract_scan_node 数出）。
 
     律师没确认时，说明与起诉状台数的取法一致（derived_fields.elevator_qty_field、nodes.qty_check_node）：
     合同与报告不一致——差额正好是 VGE 时按报告写并提醒家用电梯，否则由台数确认断点请律师选定
     （补充确认单第 2 题），不写「以验收报告为准」；合同与报告一致、只有审批表不同时以验收报告为准
     （确认单第 3 题）；合同台数没读到时按验收报告写（律师未明确，待确认单（十一）第 11 题）。
+    律师答复不同时，这里与 derived_fields.elevator_qty_field、nodes._qty_mismatch 一起改。
     passed / needs_review 只看三个来源，律师确认与否不改状态。
     """
     key = "qty_consistency"
@@ -185,7 +187,13 @@ def check_elevator_qty(
     acceptance = present.get("验收报告")
     contract = present.get("合同")
     if acceptance is None:
-        tail = confirmed or "请律师核实以哪一口径为准"
+        # 没有验收报告时冲突与否只看审批表与合同，律师选定台数后照样判冲突（passed 不随律师确认改），
+        # 说明写成「已选定、但两源仍不一致」，免得一边写「律师已确认」一边判冲突，读着自相矛盾（#212 评审）
+        tail = (
+            f"律师已选定起诉状按 {lawyer_qty} 台写，但审批表与合同台数仍不一致，请确认是否维持"
+            if lawyer_qty is not None
+            else "请律师核实以哪一口径为准"
+        )
         return ValidationCheck(key, False, f"台数不一致：{detail}。{tail}。", related)
     if confirmed:
         note = confirmed
@@ -197,10 +205,11 @@ def check_elevator_qty(
                 f"按验收报告 {acceptance} 台写、标待核实"
             )
         else:
+            # validate 排在 qty_check 之后：走到这里说明台数确认断点已问过、律师没选（#212 评审）
             note = (
-                f"合同与验收报告相差 {abs(contract - acceptance)} 台，差额由台数确认处理："
-                "请律师核对验收报告是否齐全、有无补充协议或口头取消部分电梯后选定台数；"
-                f"选定前起诉状暂按验收报告 {acceptance} 台写、标待核实"
+                f"合同与验收报告相差 {abs(contract - acceptance)} 台，律师未选定台数，"
+                f"起诉状暂按验收报告 {acceptance} 台写、标待核实；"
+                "请核对验收报告是否齐全、有无补充协议或口头取消部分电梯"
             )
     elif contract is None:
         note = f"合同台数未读到，按验收报告 {acceptance} 台写，请律师核验"

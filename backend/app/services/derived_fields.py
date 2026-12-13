@@ -602,7 +602,7 @@ def elevator_qty_field(fields: dict) -> dict | None:
     不同时只在出处注明审批表台数，不标待核实（确认单第 3 题：以验收报告为准）。
     合同台数没读到（约定台数暂取审批表）而审批表与报告不一致时，同样只附审批表台数：不暂停、不核对
     VGE、验收台数不标待核实（nodes._qty_mismatch 要求有合同台数）。律师未明确，待确认单（十一）第 11 题，
-    答复不同时改这里与 _qty_mismatch。
+    答复不同时改这里、nodes._qty_mismatch 与 validators.check_elevator_qty。
     验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全、或有报告没认出设备代码时
     沿用「可能不全」。
     """

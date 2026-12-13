@@ -162,6 +162,18 @@ def test_acceptance_units_hint_names_report_without_code():
     assert "报告1.pdf》报告编号" not in src
 
 
+def test_uncoded_report_note_parenthesized():
+    # 汇总出处里括在对应那一项后面用（nodes._merge_acceptance_qty）：有提示加全角括号，没提示仍是空串
+    from app.services.extraction import uncoded_report_note
+
+    uncoded = [_report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001\n报告编号：XX-2024-00002")]
+    plain = uncoded_report_note(uncoded)
+    assert plain.endswith("台数可能不全，待核实")
+    assert uncoded_report_note(uncoded, parenthesized=True) == f"（{plain}）"
+    matched = [_report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001")]
+    assert uncoded_report_note(matched, parenthesized=True) == ""
+
+
 def test_acceptance_units_hint_ignores_bracket_width():
     # 同一报告编号在封面写半角括号、首页写全角括号：算一个编号，不提示
     from app.services.extraction import count_acceptance_units

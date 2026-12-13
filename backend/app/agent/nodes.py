@@ -1194,7 +1194,7 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"文本报告 {counted[0]} 台{_uncoded_note(text_reports)}")
+            parts.append(f"文本报告 {counted[0]} 台{uncoded_report_note(text_reports, parenthesized=True)}")
     seen_ids: set[str] = set()
     for f in ocr_files:
         name = f"《{f.get('filename', '验收报告')}》"
@@ -1219,7 +1219,9 @@ def _merge_acceptance_qty(
             uncounted = True
         else:
             total += counted[0]
-            parts.append(f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{_uncoded_note([f])}")
+            parts.append(
+                f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{uncoded_report_note([f], parenthesized=True)}"
+            )
     if uncounted:
         partial += "；有报告数不出台数，可能不全，待核实"
     if not total:
@@ -1233,15 +1235,6 @@ def _merge_acceptance_qty(
         "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{partial}）",
         "channel": "ocr",
     }
-
-
-def _uncoded_note(reports: list[dict]) -> str:
-    """
-    count_acceptance_units 的出处在这里只取台数、不整句拼进来，「有报告没认出设备代码」的提示（#209）
-    另取后括在对应那一项后面，免得被吞掉；每项只附自己那几份文件的，不重复。
-    """
-    note = uncoded_report_note(reports)
-    return f"（{note}）" if note else ""
 
 
 def _date_key(value: str) -> tuple[int, int, int]:
@@ -1262,7 +1255,8 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
     合同台数与验收报告台数不一致时返回 (合同, 报告)；律师已定最终台数则不再过问。
     只比合同台数：合同台数没读到（约定台数暂取审批表）时，审批表与报告不一致也返回 None——不暂停、
     不核对 VGE，验收台数不标待核实，出处只附审批表台数（derived_fields.elevator_qty_field）。
-    律师未明确，待确认单（十一）第 11 题，答复不同时改这里。
+    律师未明确，待确认单（十一）第 11 题，答复不同时改这里、derived_fields.elevator_qty_field 与
+    validators.check_elevator_qty（校验面板的说明）。
     """
     node = fields.get("elevator_qty")
     if isinstance(node, dict) and str(node.get("src") or "").startswith("律师"):
