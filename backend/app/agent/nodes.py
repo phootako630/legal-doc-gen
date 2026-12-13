@@ -1288,7 +1288,9 @@ async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bo
 async def contract_scan_node(state: GraphState) -> dict:
     """
     台数核对准备（补充确认单第 2 题）：合同台数与验收报告台数不一致时，把扫描合同剩余页
-    （设备清单通常在最后）补读完，数出 VGE 型号（家用电梯，无需验收报告）的台数。
+    （设备清单通常在最后）补读完，数出 VGE 型号（家用电梯，无需验收报告）的台数
+    （清单怎么认见 services/equipment_list.py）。出现过 VGE 但台数数不准时只记「出现过」、台数留空，
+    由 qty_check 在问题里提醒律师核对。
     与断点分成两个节点：断点恢复时节点会从头重跑，OCR 不能放在断点节点里。
     """
     fields = state.get("extracted_fields", {})
@@ -1318,8 +1320,10 @@ async def contract_scan_node(state: GraphState) -> dict:
 async def qty_check_node(state: GraphState) -> dict:
     """
     合同台数与验收报告台数不一致、且差额不是 VGE 家用电梯时，暂停提醒律师核对
-    （报告是否齐全 / 有无补充协议 / 是否口头取消部分电梯），由律师确定验收台数。
-    没有验收报告台数、只有审批表 / 合同台数时，也暂停请律师确认（不拿签约台数代替验收台数）。
+    （报告是否齐全 / 有无补充协议 / 是否口头取消部分电梯），由律师确定验收台数（补充确认单第 2 题）；
+    合同里出现过 VGE 的，问题末尾附上 VGE 台数，数不准时请律师核对。
+    没有验收报告台数、只有审批表 / 合同台数时，也暂停请律师确认（不拿签约台数代替验收台数，
+    见 _qty_without_acceptance_pending）。
     """
     fields = state.get("extracted_fields", {})
     no_acceptance = _qty_without_acceptance_pending(fields, state.get("files", []))
@@ -1374,6 +1378,8 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     台数。签约台数不能证明已验收（宁缺勿造），不自动写进「N 台电梯均于……验收合格」（抽取模型预填的
     elevator_qty 已由 derived_fields.elevator_qty_field 清空，律师不作答也不会流入起诉状）。
     问题里列出各来源台数及原出处，并区分「没有验收报告」与「报告已上传但没数出台数」（保留原因）。
+    审批表 / 合同都没写台数时不问，起诉状留【待补充】。来由：#168 评审撤回「无验收报告时用审批表 /
+    合同台数兜底」，#168 复审补上清空模型预填值。
     """
     if _lawyer_edited_qty(fields):
         return None

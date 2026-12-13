@@ -459,6 +459,7 @@ def test_qty_slots_contract_and_acceptance():
     assert fields["elevator_qty_contract"]["value"] == 15
     assert fields["elevator_qty"]["value"] == 14
     assert "家用电梯" in fields["elevator_qty"]["src"]
+    assert "待核实" in fields["elevator_qty"]["src"]  # 差额是家用电梯也提醒律师核实
     # 合同没识别到：约定台数暂取审批表并标待核实
     fields = apply_derived_fields(
         _f(elevator_qty_by_approval=15, elevator_qty_by_acceptance=15)

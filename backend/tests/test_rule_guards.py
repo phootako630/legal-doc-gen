@@ -110,3 +110,19 @@ def test_report_numbers_with_parentheses_are_counted():
         [{"identified_type": "验收报告", "filename": "报告.pdf", "text": text}]
     )
     assert counted is not None and counted[0] == 4
+
+
+def test_acceptance_units_prefer_equipment_codes_over_report_numbers():
+    # 文本里有设备代码就按不同设备代码数，报告编号不参与（2 个设备代码、3 个报告编号 → 2 台）
+    from app.services.extraction import count_acceptance_units
+
+    text = (
+        "报告编号：XX-2024-00001\n设备代码：31104401002024000001\n"
+        "报告编号：XX-2024-00002\n设备代码：31104401002024000002\n"
+        "报告编号：XX-2024-00003\n"
+    )
+    counted = count_acceptance_units(
+        [{"identified_type": "验收报告", "filename": "报告.pdf", "text": text}]
+    )
+    assert counted is not None and counted[0] == 2
+    assert "按设备代码计数" in counted[1]
