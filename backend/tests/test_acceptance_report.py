@@ -317,7 +317,7 @@ def test_merged_and_single_scanned_reports_not_double_counted():
     def first_page(code: str) -> str:
         return f"监督检验报告 设备品种：曳引驱动乘客电梯 设备代码 | {code} 批 准：某某 日期：2025年6月23日"
 
-    codes = ["31103101182025060054", "31103101182025060055", "31103101182025060056"]
+    codes = ["31103101202400000001", "31103101202400000002", "31103101202400000003"]
     files = []
     for n, code in enumerate(codes):
         f = _scanned_report(1)
@@ -367,13 +367,13 @@ def test_report_numbers_with_brackets_are_not_truncated():
 
 def test_duplicate_first_pages_within_one_file_counted_once():
     # 同一份合并 PDF 里重复的首页也只算一份（#81 评审）
-    code = "设备代码 | 31103101182025060054"
-    assert _qty([code, code, "设备代码 | 31103101182025060055"]) == 2
+    code = "设备代码 | 31103101202400000001"
+    assert _qty([code, code, "设备代码 | 31103101202400000002"]) == 2
 
 
 def test_copy_with_only_report_number_matches_either_order():
     # 一张拍到设备代码 + 报告编号，另一张只拍到同一报告编号：算一份，上传顺序不影响结果（#81 评审）
-    full = "设备代码 | 31103101182025060054 报告编号：JS202506001"
+    full = "设备代码 | 31103101202400000001 报告编号：JS202506001"
     partial = "报告编号：JS202506001"
     assert _qty([full], [partial]) == 1
     assert _qty([partial], [full]) == 1

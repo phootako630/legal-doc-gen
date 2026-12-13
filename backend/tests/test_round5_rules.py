@@ -445,7 +445,7 @@ def test_payment_breach_clause_mentioning_retention_is_kept():
 
 @pytest.mark.parametrize("word", ["逾期", "延期", "迟延"])
 def test_daily_rate_with_various_delay_words_is_periodic(word):
-    # 「每延期一日按……万分之二」是按日计付的违约金，不是一次性金额（律师新案例：一件湖南买卖案合同第 10.1 条）
+    # 「每延期一日按……万分之二」是按日计付的违约金，不是一次性金额（真实案件复跑时，一件湖南买卖案合同第 10.1 条；PR #53）
     fields = apply_derived_fields(
         _f(
             breach_clause_text=f"甲方没有按期支付合同价款的，每{word}一日按应付而未付款项的万分之二向乙方支付违约金。",
