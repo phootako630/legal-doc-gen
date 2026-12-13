@@ -908,7 +908,10 @@ def strip_filename_from_locations(fields: dict) -> None:
 def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息；
+    - 被告住址 / 法定代表人若取自审批表 → 清空，提示律师查工商登记信息（确认单第 5 题）；审批表地址挪到
+      `defendant_address_ref`（已有参考地址时不覆盖），只供审核页参考（确认单（九）第 2 题选 C）。只看出处是否
+      写「审批表」，取自其他材料的照留；
+    - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
     """
     for key in _REGISTRY_ONLY_KEYS:
@@ -931,7 +934,8 @@ def apply_rule_guards(fields: dict) -> None:
     strip_filename_from_locations(fields)
     _guard_contract_no(fields)
     _guard_breach_clause(fields)
-    # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）
+    # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）；
+    # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
     for key in ("contract_party_a", "contract_party_b"):
         node = fields.get(key)
         if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):

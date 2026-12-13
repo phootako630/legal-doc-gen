@@ -25,6 +25,12 @@ def test_group_and_branch_names_cut_at_last_company():
     assert _defendant("虚构建工集团有限公司虚构分公司虚构湾项目管理部")["value"] == "虚构建工集团有限公司虚构分公司"
 
 
+def test_project_command_dept_sues_owner_company():
+    node = _defendant("虚构交通建设集团有限公司虚构大桥项目指挥部")
+    assert node["value"] == "虚构交通建设集团有限公司"
+    assert "（项目部）" in node["src"] and "待核实" in node["src"]
+
+
 def test_unclear_company_keeps_original_name():
     node = _defendant("虚构城市更新虚构湾项目部")
     assert node["value"] == "虚构城市更新虚构湾项目部"
@@ -60,6 +66,15 @@ def test_approval_fallback_also_sues_owner():
     )
     assert "合同甲方" not in node["src"]
     assert node["approval_value"] == "虚构路桥第三工程有限公司虚构港项目经理部"
+
+
+def test_approval_fallback_unclear_company_keeps_original_name():
+    # 合同甲方读不到、审批表名称是项目部但切不清所属公司：照原名写、标待核实
+    # （律师未明确，待确认单（十一）第【题号待定-被告-1】题）
+    fields = {"defendant_name": {"value": "虚构城市更新虚构湾项目部", "src": "《虚构审批表》"}}
+    node = apply_derived_fields(fields)["defendant_name"]
+    assert node["value"] == "虚构城市更新虚构湾项目部"
+    assert "审批表买方名称" in node["src"] and "切不清" in node["src"] and "待核实" in node["src"]
 
 
 def test_contract_party_a_kept_verbatim():
