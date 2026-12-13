@@ -7,7 +7,7 @@
 #     总公司写「法定代表人」（补 7）
 #   - 原告电话固定；信用代码 / 负责人 / 住址取原告信息表（第 7 题）
 #   - 买卖合同措辞：「安装」→「供货」，「安装价格」→「产品价格」（第 18 题）
-#   - 台数：约定台数取合同（读不到暂取审批表，补 2），验收台数取验收报告（第 3 题）；合同含 VGE 家用电梯时
+#   - 台数：约定台数取合同（补 2；读不到暂取审批表、标待核实，待确认单（十一）第 10 题），验收台数取验收报告（第 3 题）；合同含 VGE 家用电梯时
 #     核对差额（补 2）；没有验收台数时不拿签约台数代替（#168 评审，宁缺勿造）
 #   - 逾期利息：合同有甲方逾期付款利率则用合同约定，否则用 LPR 常规话术（第 14 题、补 3）
 #   - 管辖：按争议条款约定的地点写管辖句与致送法院（第 13 题；未约定地点依据民诉法第二十四条，补 6）；
@@ -563,7 +563,7 @@ def price_term_field(fields: dict) -> dict:
 # ── 台数 ──────────────────────────────────────────────────────────────────────
 def elevator_qty_contract_field(fields: dict) -> dict | None:
     """
-    「约定原告负责安装 N 台」：取合同约定台数；合同没识别到时退回审批表签约台数、标待核实（补 2）。
+    「约定原告负责安装 N 台」：取合同约定台数（补 2）；合同没识别到时退回审批表签约台数、标待核实（律师未明确，待确认单（十一）第 10 题）。
     沿用合同台数的出处（页码、锚点、通道）；通道是 OCR 而出处没写 OCR 时补上「OCR识别，请核实」。
     """
     contract = parse_qty(_str_value(fields, "elevator_qty_by_contract"))
@@ -582,6 +582,7 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
             if node["channel"] == "ocr" and "OCR" not in node["src"]:
                 node["src"] += "（OCR识别，请核实）"
         return node
+    # 合同台数读不到时暂取审批表签约台数、标待核实：律师未明确（待确认单（十一）第 10 题），答复不同时改这里
     approval = parse_qty(_str_value(fields, "elevator_qty_by_approval"))
     if approval is not None:
         return {"value": approval, "src": "合同台数未识别，暂取审批表签约台数，待核实"}
