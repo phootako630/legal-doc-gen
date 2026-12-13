@@ -20,7 +20,10 @@ def _scanned(filename: str, kind: str, pages: int) -> dict:
 
 
 def _run_ocr_nodes(state: dict) -> dict:
-    """按图中的顺序跑四个 OCR 节点，状态逐个合并（与 LangGraph 的覆盖语义一致）。"""
+    """
+    按图中的顺序跑其中四个 OCR 节点（图里共五个，未含签署栏复核 signature_ocr），
+    状态逐个合并（与 LangGraph 的覆盖语义一致）。
+    """
     for node in (
         nodes_mod.approval_ocr_node,
         nodes_mod.ocr_augment_node,

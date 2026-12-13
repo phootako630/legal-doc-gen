@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agent import nodes as nodes_mod
+from app.agent.graph import get_graph
 from app.config import PLAINTIFF_HQ_NAME
 from app.services import call_keys, file_store
 from app.services.prompt_loader import load_prompt
@@ -153,7 +154,7 @@ def test_missing_or_approval_date_reads_located_signature_page(monkeypatch):
 
 def test_approval_date_kept_when_signature_page_not_located(monkeypatch):
     # 暂取审批表日期、而已识别的扫描合同页里没有签章页（如页数用完没读到）：不复核、不加说明，
-    # 审批表日期原样保留（律师未明确，待确认单（十一）第 13 题，答复后再改断言）
+    # 审批表日期原样保留（待确认单（十一）第 13 题，答复后再改断言）
     state = _state()
     sign = {"value": "2021-12-01", "src": "《审批表.pdf》签约时间"}
     state["extracted_fields"]["contract_sign_date"] = dict(sign)
@@ -213,8 +214,6 @@ def test_replay_cache_keeps_signature_ocr_apart(tmp_path):
 
 def test_signature_ocr_runs_after_report_ocr():
     # 签署栏复核排在验收报告 OCR 之后、台数核对之前：共用全案 OCR 总页数，不抢报告首页的页数（#172 评审）
-    from app.agent.graph import get_graph
-
     graph = asyncio.run(get_graph())
     edges = {(e.source, e.target) for e in graph.get_graph().edges}
     assert ("report_ocr", "signature_ocr") in edges and ("signature_ocr", "contract_scan") in edges

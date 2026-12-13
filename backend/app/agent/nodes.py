@@ -505,8 +505,8 @@ async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
 def _needs_signature_page(fields: dict, files: list[dict]) -> bool:
     """
     签约日期还是审批表的（或缺失）、合同乙方还没读到 → 需要读到合同签章页：二者以合同盖章页为准（确认单第 4 题、
-    补充确认单第 1 题），抽取时暂取的审批表「签约时间」（待确认单（十一）第 13 题）在 OCR 读到签章页后由
-    `_CONTRACT_AUTHORITATIVE_KEYS` 覆盖；页数用完仍没读到签章页时保留审批表日期。
+    确认单（五）第 1 题 / 补充确认单第 1 题），OCR 读到签章页后由 `_CONTRACT_AUTHORITATIVE_KEYS` 覆盖；
+    没读到时签约日期怎么取见该列表注释（待确认单（十一）第 13 题）。
     签约日期出自哪份文件按结构化出处判断（#60）：锚定命中的文件类型是审批表；
     文件不在材料里（旧数据、刚抽出还没锚定）时才看 src 文字。
     """
@@ -838,8 +838,7 @@ def _acceptance_from_approval(fields: dict) -> bool:
 
 # ── 签约日期被印章遮挡（确认单（七）第 7 题选 B）──────────────────────────────────
 # 普通 OCR 会把被公章盖住的日期读成一个确定的错日期、且漏掉我方盖章旁的手写日期，抽取提示词无从判断；
-# 对签约日期所在的扫描签署页另做一次签署栏专用识别（prompts/ocr-signature.md，返回 JSON：各方 parties 的
-# role / name / date / date_legible、公共日期 shared_date / shared_date_legible、遮挡说明 notes），
+# 对签约日期所在的扫描签署页另做一次签署栏专用识别（返回结构见 prompts/ocr-signature.md），
 # 日期被遮挡 / 看不清时取我方盖章处日期
 _OCCLUDED_RE = re.compile(r"覆盖|遮挡|遮住|盖住|压住|看不清|模糊|不清|无法辨认|难以辨认|无法识别")
 _OUR_ROLE_RE = re.compile(r"乙方|供货方|供方|卖方|出卖人|承包方|承包人|分包方|分包人|承揽方|承揽人|安装方")
@@ -971,8 +970,8 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
 
 def _note_unreviewed(fields: dict, reason: str) -> dict:
     """
-    签署栏没复核成（页数用完 / 合同原件不可用 / 识别失败 / 结果看不懂）：保留原值，出处追加
-    「（签署栏未复核：原因，日期是否被印章遮挡请核对原件），待核实」，交律师核对（宁缺勿造）。
+    签署栏没复核成（页数用完 / 合同原件不可用 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
+    标待核实，交律师核对原件（宁缺勿造）。
     """
     node = fields.get("contract_sign_date")
     if not isinstance(node, dict):
