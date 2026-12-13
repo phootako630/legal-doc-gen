@@ -16,6 +16,7 @@ from app.services.extraction import (
     apply_registry_source_guard,
     apply_rule_guards,
     enrich_provenance,
+    registry_current_hit,
 )
 from app.services.file_parser import DocType
 
@@ -219,6 +220,53 @@ def test_old_values_taken_from_registry_history_dropped():
     fields = _anchor_and_guard(_old_values_from("被告企查查信息.pdf"), [qcc])
     assert fields["defendant_address"]["value"] is None
     assert fields["defendant_legal_rep"]["value"] is None
+
+
+def test_old_values_in_column_change_table_rows_dropped():
+    # 按栏列出的变更信息表：「变更事项」栏只写「住所」「法定代表人」，表头的「变更」挨不着第 2、3 行 →
+    # 变更信息栏整段排除。第 1 行「主要人员变更」里的「主要人员」后面跟着「变更」，不当栏目标题
+    qcc = _registry(
+        f"基本信息\n法定代表人：虚构乙\n住所：{_NEW_ADDR}\n变更信息\n序号 变更事项 变更前内容 变更后内容 变更日期\n"
+        "1 主要人员变更 虚构丙 虚构丁 2021年03月01日\n"
+        f"2 住所 {_OLD_ADDR} {_NEW_ADDR} 2022年01月05日\n"
+        "3 法定代表人 虚构甲 虚构乙 2023年05月10日"
+    )
+    fields = _anchor_and_guard(_old_values_from("电梯安装合同.pdf"), [_OLD_CONTRACT, qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+
+
+def test_approval_address_in_change_table_without_section_title_dropped():
+    # 变更表前面没有「变更信息 / 变更记录」栏目标题、只有表头（代码评审给出的版式）：从表头起整段排除。
+    # 值取自审批表的旧地址在这里命中 → 清空、挪到参考地址，不推被告住所地法院
+    approval = _file("AH9000001虚构建设有限公司诉讼审批表.pdf", "审批表", f"买方单位地址\n{_OLD_ADDR}")
+    qcc = _registry(f"变更日期 变更项目 变更前内容 变更后内容\n2024-01-01 住所 {_OLD_ADDR} {_NEW_ADDR}")
+    fields = {"defendant_address": {"value": _OLD_ADDR, "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"}}
+    _anchor_and_guard(fields, [approval, qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _OLD_ADDR
+    assert "审批表" in fields["defendant_address_ref"]["src"]
+    court, _ = _defendant_seat_court(fields, "约定被告所在地法院")
+    assert court is None
+
+
+def test_current_values_in_basic_info_after_change_table_kept():
+    # 变更信息在前、基本信息在后：「基本信息」标题结束变更信息栏，后面的当前登记值照留
+    f = _current_values_kept(
+        f"变更信息\n序号 变更事项 变更前内容 变更后内容\n1 住所 {_OLD_ADDR} {_NEW_ADDR}\n"
+        f"基本信息\n法定代表人：虚构乙\n注册地址：{_NEW_ADDR}"
+    )
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+    assert f["defendant_legal_rep"]["value"] == "虚构乙"
+
+
+def test_former_name_is_not_history():
+    # 「曾用名」说的是企业名称：为空、紧挨注册地址时，当前住址照留；「曾用住所」仍算历史
+    f = _current_values_kept(
+        f"登记机关 虚构市市场监督管理局\n曾用名\n注册地址 {_NEW_ADDR}\n法定代表人 虚构乙\n经营范围 电梯安装"
+    )
+    assert f["defendant_address"]["value"] == _NEW_ADDR
+    assert not registry_current_hit("defendant_address", _OLD_ADDR, f"曾用住所 {_OLD_ADDR}")
 
 
 def _current_values_kept(text: str) -> dict:

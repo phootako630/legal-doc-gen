@@ -968,13 +968,35 @@ def _is_registry_file(file: dict) -> bool:
 
 
 # 工商材料里命中处前面这几个字内出现这些词：是变更记录（「住所变更 变更前：旧址 变更后：新址」）或历史 / 曾用信息，
-# 不是当前登记项
-_REGISTRY_HISTORY_RE = re.compile(r"变更|历史|曾用")
+# 不是当前登记项。「曾用名」说的是企业名称，常紧挨在「注册地址」前面且为空，不算
+_REGISTRY_HISTORY_RE = re.compile(r"变更|历史|曾用(?!名)")
 _REGISTRY_HISTORY_WINDOW = 8
+# 变更信息区：从栏目标题（变更信息 / 变更记录）或变更表表头（变更事项 / 变更项目 / 变更日期 / 变更前 / 变更后，
+# 变更表前面常常没有栏目标题，只有表头）起，到下一个栏目标题（找不到就到页末）整段都是历史。按栏列出的变更表
+# 「变更事项」一栏只写「法定代表人」「住所」，表头的「变更」只挨得着第 1 行，第 2 行起的旧值靠上面的窗口排除不了。
+# 认不准时往清空方向走：基本信息里若出现这些字样，其后到下一个栏目标题的当前值也会被清空，交给律师补填
+_CHANGE_SECTION_RE = re.compile(r"变更(?:信息|记录|事项|项目|日期|前|后)")
+# 变更信息栏之后的栏目标题（企查查、爱企查、天眼查、公示系统报告的常见栏目），见到就结束变更信息栏。
+# 「统一社会信用代码」是基本信息栏的首个登记项，截图顶部的栏目导航里写着「变更记录」、下面紧接基本信息时靠它收尾。
+# 后面紧跟「变更」的不算标题（变更事项里的「股东信息变更」「主要人员变更」）
+_REGISTRY_SECTION_END_RE = re.compile(
+    r"(?:基本信息|工商信息|照面信息|工商登记信息|统一社会信用代码|主要人员|董监高|高管信息|股东信息|股东及出资"
+    r"|对外投资|分支机构|年报|年度报告|行政许可|行政处罚|经营异常|严重违法|股权出质|动产抵押|司法|法律诉讼"
+    r"|知识产权|联系信息|最终受益人|实际控制人)(?!变更)"
+)
 # 法定代表人要紧跟「法定代表人」标签：标签末尾到姓名之间最多隔这几个字（冒号、截图识别出的头像单字等）。
 # 「负责人」「经营者」不认：分公司负责人不是法定代表人（AGENTS.md 术语约定），能不能这样填待律师确认
 _LEGAL_REP_LABEL = "法定代表人"
 _LEGAL_REP_MAX_GAP = 6
+
+
+def _change_sections(stripped: str) -> list[tuple[int, int]]:
+    """去空白后的工商材料页里，各段变更信息区的（起，止）下标：标题或表头起，到其后第一个其他栏目标题止，没有就到页末。"""
+    sections = []
+    for m in _CHANGE_SECTION_RE.finditer(stripped):
+        end = _REGISTRY_SECTION_END_RE.search(stripped, m.end())
+        sections.append((m.start(), end.start() if end else len(stripped)))
+    return sections
 
 
 def registry_current_hit(key: str, value: object, text: str) -> bool:
@@ -986,11 +1008,17 @@ def registry_current_hit(key: str, value: object, text: str) -> bool:
       按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
     - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
       股东栏里常出现，只看字面会把旧法定代表人当成现任。
+    - 变更信息区（`_CHANGE_SECTION_RE` 栏目标题或变更表表头起，到下一个栏目标题 `_REGISTRY_SECTION_END_RE`，
+      找不到就到页末）里的命中整段不算：按栏列出的变更表第 2 行起，旧值前面没有「变更」字样。
     已知遗留（都是往清空的方向，律师手填即可）：新住址只出现在变更记录「变更后」、基本信息栏里没有时会被清空；
-    按列抽取的表格里法定代表人离标签太远，也会被清空。
+    按列抽取的表格里法定代表人离标签太远，也会被清空；截图顶部栏目导航写着「变更记录」、后面的基本信息又没有
+    栏目标题和「统一社会信用代码」时，或基本信息里出现「变更日期」等字样时，其后都算变更信息区。
     """
     stripped, hits = literal_hits(str(value or ""), text)
+    history = _change_sections(stripped)
     for pos in hits:
+        if any(start <= pos < end for start, end in history):
+            continue
         if _REGISTRY_HISTORY_RE.search(stripped[max(0, pos - _REGISTRY_HISTORY_WINDOW) : pos]):
             continue
         if key != "defendant_legal_rep":
