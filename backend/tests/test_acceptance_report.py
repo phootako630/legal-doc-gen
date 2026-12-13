@@ -200,6 +200,19 @@ def test_approval_fallback_date_replaced_even_if_later(monkeypatch):
     assert "政府验收时间" not in node["src"] and node["channel"] == "ocr"
 
 
+def test_approval_fallback_rule_lives_in_extraction_prompt():
+    # 扫描验收报告读不出批准日期时暂取审批表「政府验收时间」没有代码把关，只靠抽取提示词
+    # （律师未明确，待确认单（十一）第 18 题）。出处须带「政府验收时间」：apply_rule_guards 据此标待核实，
+    # nodes._acceptance_from_approval 据此不让它参与取最晚。改提示词时这条规则不能丢
+    from app.services.prompt_loader import read_template
+
+    line = next(
+        ln for ln in read_template("prompt-a-extract.md").splitlines() if ln.startswith("- `acceptance_latest_date`")
+    )
+    assert "验收报告是扫描件暂未识别时，取审批表「政府验收时间」" in line
+    assert "政府验收时间（验收报告未识别，待核实）" in line
+
+
 def test_first_page_without_date_flags_date_may_not_be_latest(monkeypatch):
     # 页数够、都读到了，但有一份报告首页没读出批准日期（照片裁边）：取到的最晚日期注明可能不是最晚、待核实
     pages = {
