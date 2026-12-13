@@ -317,3 +317,43 @@ def test_model_prefilled_qty_without_acceptance_still_asks(monkeypatch):
     assert resumed.pending is None
     assert resumed.extracted_fields["elevator_qty"]["value"] is None
     assert "8 台电梯均于" not in render_complaint(resumed.extracted_fields)
+
+
+def _qty_check_of(state) -> dict:
+    return next(v for v in state.validations if v["key"] == "qty_consistency")
+
+
+def test_no_acceptance_lawyer_picks_qty_no_second_conflict_pause(monkeypatch):
+    # 没有验收报告、审批表 6 台 vs 合同 5 台：律师在台数断点选定后即不算冲突（维护者决定，#213），
+    # validate 不再因台数冲突再停一次；面板写「律师已确认按 5 台」并保留各来源台数，起诉状不标高亮冲突
+    files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
+    state = _run(monkeypatch, _no_acceptance(6, 5), files)
+    assert state.pending is not None and state.pending.kind == "confirm"
+    assert state.pending.options == ["6", "5"]
+
+    resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": "5"}))
+    assert resumed.pending is None
+    assert resumed.extracted_fields["elevator_qty"] == {"value": "5", "src": "律师确认"}
+    qty = _qty_check_of(resumed)
+    assert qty["passed"] is True and qty["needs_review"] is True
+    assert qty["message"] == "台数不一致：审批表 6 台；合同 5 台。律师已确认按 5 台。"
+    out = render_complaint(resumed.extracted_fields)
+    assert "5台电梯均于" in out and "【高亮冲突：5】" not in out
+
+
+def test_no_acceptance_unanswered_conflict_then_lawyer_sets_qty(monkeypatch):
+    # 律师在台数断点没选：仍判冲突、暂停（回归）；在冲突断点定了台数（「律师确认修改」）后不再标冲突
+    files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
+    state = _run(monkeypatch, _no_acceptance(6, 5), files)
+    conflict = asyncio.run(run_resume(state.run_id, {"elevator_qty": ""}))
+    p = conflict.pending
+    assert p is not None and p.kind == "conflict" and "elevator_qty" in p.field_keys
+    assert _qty_check_of(conflict)["passed"] is False
+
+    resumed = asyncio.run(run_resume(conflict.run_id, {"elevator_qty": "6"}))
+    assert resumed.pending is None
+    assert resumed.extracted_fields["elevator_qty"]["src"] == "律师确认修改"
+    qty = _qty_check_of(resumed)
+    assert qty["passed"] is True and qty["message"].endswith("律师已确认按 6 台。")
+    out = render_complaint(resumed.extracted_fields)
+    assert "6台电梯均于" in out and "【高亮冲突：6】" not in out

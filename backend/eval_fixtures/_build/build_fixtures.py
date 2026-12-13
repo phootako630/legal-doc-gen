@@ -1909,6 +1909,52 @@ def case_uncoded_acceptance_report() -> None:
         })
 
 
+def case_lawyer_confirmed_qty_no_report() -> None:
+    """没有验收报告、审批表与合同台数不一致（#213）：审批表签约台数 6 台，合同写安装 5 台，没有上传验收报告 →
+    台数断点请律师选，律师按合同选 5 台。律师确认即不算冲突（维护者决定）：validate 不再因台数冲突再停一次，
+    审核页台数显示正常、起诉状不标高亮冲突；改回「律师选定后照样判冲突」时台数显示冲突（多余提醒），门槛失败。"""
+    case = "虚构律师定台数案AL"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "淮安虚构置业有限公司", "淮安市清江浦区虚构路38号虚构雅苑"
+    _approval(case, f"AH9000038{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000138", "title": f"AH9000038{buyer}虚构雅苑项目",
+        "contract_no": "AH9000038", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构艾", "contact_phone": "13800000038",
+        "buyer_address": "淮安市清江浦区虚构路38号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-06", "qty": "6", "qty_actual": "6",
+        "total": "150,000.00", "paid": "75,000.00", "unpaid": "75,000.00",
+        "gov_accept": "2024-12-02", "last_pay_date": "2024-08-01", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "淮安虚构雅苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000038
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯5台。
+
+第二条 合同价款
+本合同安装总价为人民币150,000元（大写：壹拾伍万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月8日""",
+    ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -1946,4 +1992,5 @@ if __name__ == "__main__":
     case_scan_layer_misread()
     case_filename_scan_words()
     case_uncoded_acceptance_report()
+    case_lawyer_confirmed_qty_no_report()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

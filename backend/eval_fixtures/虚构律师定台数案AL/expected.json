@@ -1,0 +1,33 @@
+{
+  "title": "虚构律师定台数案 AL（没有验收报告、审批表 6 台与合同 5 台不一致 → 律师在台数断点选 5 台后不算冲突，不再因台数二次暂停）",
+  "decisions": {
+    "elevator_qty": "5"
+  },
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "淮安虚构置业有限公司",
+    "contract_sign_date": "2024年5月8日",
+    "total_amount": 150000,
+    "paid_amount": 75000,
+    "unpaid_amount": 75000,
+    "elevator_qty_contract": 5,
+    "elevator_qty": {
+      "value": 5,
+      "review": "正常",
+      "note": "没有验收报告，台数断点请律师选，律师按合同选 5 台（decisions）。律师确认即不算冲突（维护者决定，#213）：审核页显示正常、起诉状不标高亮冲突；改回律师选定后照样判冲突时这里显示冲突（多余提醒），门槛失败"
+    },
+    "acceptance_latest_date": {
+      "value": "2024年12月2日",
+      "review": "待核实",
+      "note": "没有验收报告，退回审批表「政府验收时间」，标待核实（complaint-rules「验收日期」）"
+    },
+    "payable_ratio": "100%",
+    "interest_term": "逾期付款利息",
+    "document_kind": "民事起诉状",
+    "court_district": "淮安市清江浦区",
+    "addressee": {
+      "value": "淮安市清江浦区人民法院",
+      "match": "contains"
+    }
+  }
+}
