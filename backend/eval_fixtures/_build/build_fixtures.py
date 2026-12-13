@@ -134,8 +134,13 @@ def _approval(case: str, filename: str, v: dict) -> None:
 
 
 def _report(case: str, filename: str, v: dict) -> None:
-    """仿电梯监督检验报告：封面（报告编号、设备代码）+ 首页表格（设备品种、安装地点）+ 结论页（批准日期）。"""
-    cover = f"""报告编号：{v['report_no']}
+    """
+    仿电梯监督检验报告：封面（报告编号、设备代码）+ 首页表格（设备品种、安装地点）+ 结论页（批准日期）。
+    report_label 改报告编号的标签（默认「报告编号」）；units 有值时加在首页表格末尾（如注明本项目台数）。
+    """
+    label = v.get("report_label", "报告编号")
+    units = f"\n{v['units']}" if v.get("units") else ""
+    cover = f"""{label}：{v['report_no']}
 曳引驱动乘客电梯监督检验报告
 使用单位名称：
 {v['user']}
@@ -149,7 +154,7 @@ def _report(case: str, filename: str, v: dict) -> None:
 {v['inspect_date']}
 虚构市特种设备检验研究院"""
     first = f"""曳引驱动乘客电梯监督检验报告
-报告编号：{v['report_no']}
+{label}：{v['report_no']}
 使用单位名称
 {v['user']}
 安装地点
@@ -161,7 +166,7 @@ def _report(case: str, filename: str, v: dict) -> None:
 设备代码
 {v['device_code']}
 施工类别
-安装
+安装{units}
 检验结论
 合格"""
     conclusion = f"""检验结论：合格
@@ -2014,6 +2019,62 @@ def case_contract_address_not_registry() -> None:
             "site": site, "model": "HGP",
         })
 
+def case_uncountable_text_reports() -> None:
+    """文字版报告数不出台数：两份文字版验收报告各一台，设备代码都印成分组的「3110 3210 …」、按设备代码认不出，
+    编号栏写「检验报告号」、按报告编号也认不出 → 代码数不出台数；报告备注写「本项目验收合格电梯共2台」，
+    抽取模型据此给出 2 台（没有这句时模型把台数留给系统计数、填 null），保留这 2 台，出处注明
+    「有报告数不出台数，可能不全，待核实」，审核页标待核实、起诉状台数「⚠️ 待核实」。合同、审批表都写 2 台，
+    三处一致、台数断点不暂停（开发口径，是否改为清空并暂停待定）。去掉这条提示即成静默错误，门槛失败。"""
+    case = "虚构报告台数未数出案AN"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "扬州虚构置业有限公司", "扬州市邗江区虚构路40号虚构锦苑"
+    _approval(case, f"AH9000040{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000140", "title": f"AH9000040{buyer}虚构锦苑项目",
+        "contract_no": "AH9000040", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构钱", "contact_phone": "13800000040",
+        "buyer_address": "扬州市邗江区虚构路40号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-20", "qty": "2", "qty_actual": "2",
+        "total": "80,000.00", "paid": "40,000.00", "unpaid": "40,000.00",
+        "gov_accept": "2024-11-25", "last_pay_date": "2024-07-01", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "扬州虚构锦苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000040
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币80,000元（大写：捌万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，应向乙方支付合同总价5%的违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月22日""",
+    ])
+    # 设备代码分组印刷、编号栏不叫「报告编号」：按设备代码、报告编号都数不出
+    for i in (1, 2):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-940{i}", "report_label": "检验报告号", "units": f"备注\n本项目验收合格电梯共2台，本报告为其中第{i}台", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"3110 3210 2024 0000 040{i}",
+            "inspect_date": "2024年11月18日", "approve_date": f"2024年11月{21 + i}日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2053,4 +2114,5 @@ if __name__ == "__main__":
     case_uncoded_acceptance_report()
     case_lawyer_confirmed_qty_no_report()
     case_contract_address_not_registry()
+    case_uncountable_text_reports()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
