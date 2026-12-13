@@ -8,6 +8,7 @@ import unicodedata
 from typing import Any
 
 from app.services.acceptance_report import latest_approved_date
+from app.services.anchoring import literal_hit
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -448,10 +449,16 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
 # 律师规则（确认单第 5 题）：被告住址、法定代表人一律用工商登记信息，其他材料（审批表、合同、验收报告等）上的不用
 _REGISTRY_ONLY_KEYS = ("defendant_address", "defendant_legal_rep")
 _REGISTRY_ONLY_NOTE = "按律师规则：被告住址、法定代表人用工商登记信息（企查查、爱企查、启信宝等），请查询后填写"
-# 出处像工商登记信息：工商查询平台的结果 / 截图（企查查、爱企查、启信宝、天眼查、国家企业信用信息公示系统），
-# 或营业执照（登记机关核发，住所、法定代表人即登记事项）。「工商」不含「工商银行」（银行回单不是登记信息）
-_REGISTRY_SRC_RE = re.compile(r"企查查|爱企查|启信宝|天眼查|企业信用信息|营业执照|工商(?!银行)")
-_SRC_FILENAMES_RE = re.compile(r"《([^》]*)》")
+# 工商登记材料的文件名关键词：工商查询平台的结果 / 截图（企查查、爱企查、启信宝；天眼查、国家企业信用信息公示系统），
+# 营业执照，以及写明「工商登记 / 工商信息 / 工商查询 / 工商注册 / 工商档案 / 工商局 / 市场监督管理」的材料。
+# 不用单独的「工商」：被告名称里的「工商贸」「工商业广场」、银行回单里的「工商银行」都不是登记信息。
+# 天眼查、公示系统、营业执照算不算是开发口径，律师未明确，待确认单（十一）第 19 题
+_REGISTRY_FILE_RE = re.compile(
+    r"企查查|爱企查|启信宝|天眼查|企业信用信息|营业执照|工商(?:登记|信息|查询|注册|档案|局)|市场监督管理"
+)
+# 已知案卷类型（与 file_parser.DocType 除「未知」外一致，tests/test_rule_guards.py 校验两边没改岔）：
+# 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
+_CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
 
 
@@ -911,43 +918,14 @@ def strip_filename_from_locations(fields: dict) -> None:
             node["src"] = f"{names[0]}{src}"
 
 
-def _is_registry_source(src: str) -> bool:
-    """
-    被告住址 / 法定代表人的出处是不是工商登记信息（确认单第 5 题）。只看出处文字，判定规则：
-    - 出处写了「审批表」→ 不是（审批表抄的买方地址常与工商登记不同）；
-    - 出处带《文件名》时只看文件名：文件名含企查查、爱企查、启信宝、天眼查、企业信用信息（国家企业信用信息
-      公示系统）、营业执照或「工商」（不含「工商银行」）的算；模型在文件名之外写的说明（如「（非工商登记）」）不算依据；
-    - 出处没有《文件名》时看整段出处，关键词同上；
-    - 出处为空 → 不是（说不出来源的值不能当登记信息）。
-    """
-    if "审批表" in src:
-        return False
-    names = _SRC_FILENAMES_RE.findall(src)
-    return any(_REGISTRY_SRC_RE.search(text) for text in (names or [src]))
-
-
 def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 被告住址 / 法定代表人的出处不是工商登记信息（判定见 `_is_registry_source`）→ 清空，提示律师查工商登记信息
-      （确认单第 5 题）；清空的住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，
-      不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）。律师写回的值（出处以「律师」开头）不动：本函数
-      目前只在抽取与按需 OCR 节点里跑、都在律师断点之前，这里防的是以后在律师写回后再调用；
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
+    被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
+    `apply_registry_source_guard` 做。
     """
-    for key in _REGISTRY_ONLY_KEYS:
-        node = fields.get(key)
-        if (
-            isinstance(node, dict)
-            and node.get("value") not in (None, "")
-            and not is_lawyer_confirmed(node)
-            and not _is_registry_source(str(node.get("src") or ""))
-        ):
-            # 非工商登记来源的地址不写进起诉状、也不推断法院（确认单（九）第 2 题），只留在审核页给律师参考
-            if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
-                fields["defendant_address_ref"] = dict(node)
-            fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}
     # 甲方逾期付款违约条款只算逾期支付合同价款的：逾期返还保修款 / 质保金的利息条款不算
     # （南京裕骁一案曾把保修协议「未按时返还保修款……支付存款利息」当成逾期付款利率）
     clause = str((fields.get("breach_clause_text") or {}).get("value") or "")
@@ -976,6 +954,64 @@ def apply_rule_guards(fields: dict) -> None:
         src = str(node.get("src") or "")
         if _SUMMARY_MARK not in src:
             node["src"] = f"{src}（{_SUMMARY_MARK}）" if src else f"（{_SUMMARY_MARK}）"
+
+
+def _is_registry_file(file: dict) -> bool:
+    """
+    这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
+    战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
+    整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
+    """
+    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(
+        _REGISTRY_FILE_RE.search(str(file.get("filename") or ""))
+    )
+
+
+def _in_registry_material(value: object, files: list[dict]) -> bool:
+    """值按字面出现在某份工商登记材料里（逐页看；没有逐页文本时看整份文本）。"""
+    for f in files:
+        if not _is_registry_file(f):
+            continue
+        texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
+        if any(literal_hit(str(value), t) for t in texts):
+            return True
+    return False
+
+
+def _drop_non_registry(fields: dict, key: str) -> None:
+    """清空被告住址 / 法定代表人，提示律师查工商登记信息；住址挪到参考地址（已有参考地址时不覆盖）。"""
+    node = fields[key]
+    if key == "defendant_address" and not _has_value(fields, "defendant_address_ref"):
+        # 非工商登记来源的地址不写进起诉状、也不推断法院，只留在审核页给律师参考（确认单（九）第 2 题选 C）
+        fields["defendant_address_ref"] = dict(node)
+    fields[key] = {"value": None, "src": _REGISTRY_ONLY_NOTE}
+
+
+def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
+    """
+    被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
+    按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
+    - 值按字面出现在某份工商登记材料（`_is_registry_file`）里才保留：合同与企查查截图写着同一地址时也保留。
+      不直接用锚定的 `source_candidates`：锚定对带数字的值做金额等价，地址「某路12号」会在任何含「12」的
+      材料里算命中（企查查页面满是日期、注册资本），候选就混进工商材料，合同地址会被误留；
+    - 只出现在合同、审批表、验收报告等其他材料里，或原文未找到 → 清空，住址挪到 `defendant_address_ref`
+      （已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
+    - 律师写回的值（出处以「律师」开头）、还没锚定的值（没有 `source_file` 键）不动。
+    只在律师断点之前调用（抽取节点、按需 OCR 节点的锚定之后）：`enrich_provenance` 会改写出处（在「律师…」前补
+    文件名），律师写回的值再经锚定就认不出来，跳过律师值只在锚定前有效。重复调用结果不变。
+    天眼查、公示系统、营业执照也算工商登记信息是开发口径，律师未明确，待确认单（十一）第 19 题。
+    """
+    for key in _REGISTRY_ONLY_KEYS:
+        node = fields.get(key)
+        if (
+            not isinstance(node, dict)
+            or node.get("value") in (None, "")
+            or is_lawyer_confirmed(node)
+            or "source_file" not in node
+        ):
+            continue
+        if not _in_registry_material(node["value"], files):
+            _drop_non_registry(fields, key)
 
 
 def _guard_contract_no(fields: dict) -> None:

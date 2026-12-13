@@ -102,6 +102,15 @@ def _match_date(value_key: tuple[int, int, int], source: str) -> int | None:
 
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
+def literal_hit(value: str, source_text: str) -> bool:
+    """
+    值按字面出现在原文里（NFKC 归一、去掉全部空白后包含）。不做金额 / 日期等价：
+    地址里的门牌号会被当成金额，在任何带同一数字的文本里「命中」，按来源判断时不能用。
+    """
+    stripped_value = _strip_all_ws(str(value or "").strip())
+    return bool(stripped_value) and stripped_value in _strip_all_ws(source_text or "")
+
+
 def anchor_value(value: str | int | float | None, source_text: str) -> AnchorResult:
     """
     判断抽取值 value 是否能在 source_text 里命中，并给出命中质量。

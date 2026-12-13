@@ -1,117 +1,239 @@
 # 抽取后的律师规则把关 + 质保金断点（律师确认单第 5、8、9 题）
 import asyncio
+import copy
+from typing import get_args
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
-from app.services.extraction import apply_rule_guards
+from app.services import file_store
+from app.services.derived_fields import _defendant_seat_court
+from app.services.extraction import (
+    _CASE_DOC_TYPES,
+    _is_registry_file,
+    apply_registry_source_guard,
+    apply_rule_guards,
+    enrich_provenance,
+)
+from app.services.file_parser import DocType
+
+# ---- 被告住址 / 法定代表人只用工商登记信息（确认单第 5 题；参考地址见确认单（九）第 2 题选 C）----
+# 守卫在回原文锚定之后按实际命中的文件判断，不信模型自报的出处。材料与名称都是虚构的。
+_ADDR = "虚构市甲区虚构路1号"
+_CONTRACT_TEXT = f"电梯安装合同\n甲方：虚构建设有限公司\n注册地址：{_ADDR}\n法定代表人：虚构甲"
 
 
-def test_defendant_address_from_approval_form_dropped():
+def _file(name: str, doc_type: str, text: str) -> dict:
+    return {"filename": name, "identified_type": doc_type, "is_scanned": False, "text": text,
+            "pages": [{"page": 1, "text": text}]}
+
+
+_CONTRACT = _file("电梯安装合同.pdf", "合同", _CONTRACT_TEXT)
+_QCC_OTHER = _file("被告企查查信息.pdf", "未知", "住所 虚构市乙区另一路9号\n法定代表人 虚构乙")
+_QCC_SAME = _file("被告企查查信息.pdf", "未知", f"住所 {_ADDR}\n法定代表人 虚构甲")
+_APPROVAL = _file("AH9000001虚构建设有限公司诉讼审批表.pdf", "审批表", "买方单位地址\n虚构市丙区审批路3号")
+
+
+def _anchor_and_guard(fields: dict, files: list[dict]) -> dict:
+    """与抽取节点同序：先回原文锚定，再按锚定结果把关。"""
+    enrich_provenance(fields, files)
+    apply_registry_source_guard(fields, files)
+    return fields
+
+
+def test_case_doc_types_match_file_parser():
+    # 已知案卷类型与上传页的文件类型取值一致：新增类型时守卫要跟着认
+    assert _CASE_DOC_TYPES == set(get_args(DocType)) - {"未知"}
+
+
+def test_cited_registry_but_value_only_in_contract_dropped():
+    # 模型出处写企查查，值实际只在合同里命中：按命中的文件判，清空，合同地址挪到参考地址
     fields = {
-        "defendant_address": {
-            "value": "南京市秦淮区某路",
-            "src": "《诉讼审批表.pdf》买方单位地址",
-        },
-        "defendant_legal_rep": {"value": "某人", "src": "《诉讼审批表.pdf》法定代表人"},
+        "defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《被告企查查信息.pdf》第1页法定代表人"},
     }
-    apply_rule_guards(fields)
+    _anchor_and_guard(fields, [_CONTRACT, _QCC_OTHER])
     assert fields["defendant_address"]["value"] is None
     assert "工商登记" in fields["defendant_address"]["src"]
     assert fields["defendant_legal_rep"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _ADDR
+    assert "电梯安装合同.pdf" in fields["defendant_address_ref"]["src"]
 
 
-def test_defendant_address_from_other_source_moved_to_reference():
-    # 确认单第 5 题：被告住址只用工商登记信息。验收报告上的「使用单位地址」不写进起诉状、不推断法院，
-    # 挪到参考地址供审核页查看（确认单（九）第 2 题选 C）
+def test_no_filename_with_registry_words_in_src_dropped():
+    # 出处没写文件名、只带「工商注册地址」字样：不看出处文字，值命中的是合同 → 清空
+    fields = {"defendant_address": {"value": _ADDR, "src": "合同首部甲方工商注册地址"}}
+    _anchor_and_guard(fields, [_CONTRACT, _QCC_OTHER])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _ADDR
+
+
+def test_approval_form_address_dropped_to_reference():
     fields = {
-        "defendant_address": {"value": "南京市雨花台区某路", "src": "《电梯监督检验报告1.pdf》第1页使用单位地址"}
+        "defendant_address": {"value": "虚构市丙区审批路3号", "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"},
     }
-    apply_rule_guards(fields)
+    _anchor_and_guard(fields, [_APPROVAL, _CONTRACT])
     assert fields["defendant_address"]["value"] is None
-    assert "工商登记" in fields["defendant_address"]["src"]
-    assert fields["defendant_address_ref"] == {
-        "value": "南京市雨花台区某路",
-        "src": "《电梯监督检验报告1.pdf》第1页使用单位地址",
-    }
+    assert fields["defendant_address_ref"]["value"] == "虚构市丙区审批路3号"
 
 
-def test_defendant_address_from_contract_stamp_page_moved_to_reference():
-    # 合同盖章页的甲方地址也不是工商登记信息：清空，挪到参考地址
-    fields = {
-        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "《电梯安装合同.pdf》第6页盖章页甲方地址"},
-        "defendant_legal_rep": {"value": "王某某", "src": "《电梯安装合同.pdf》第6页甲方法定代表人"},
-    }
-    apply_rule_guards(fields)
+@pytest.mark.parametrize(
+    ("name", "doc_type"),
+    [
+        ("虚构工商贸有限公司电梯安装合同.pdf", "合同"),  # 被告名称里的「工商贸」
+        ("AH9000001虚构工商贸有限公司诉讼流程.pdf", "审批表"),
+        ("合同及营业执照.pdf", "合同"),  # 营业执照与合同合并成一份：按整份认作合同
+        ("电梯监督检验报告（虚构市市场监督管理局）.pdf", "验收报告"),  # 已知案卷类型，关键词不算
+    ],
+)
+def test_case_documents_with_registry_like_names_dropped(name, doc_type):
+    fields = {"defendant_address": {"value": _ADDR, "src": f"《{name}》甲方地址"}}
+    _anchor_and_guard(fields, [_file(name, doc_type, _CONTRACT_TEXT)])
     assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_address_ref"]["value"] == "虚构市虚构区某路1号"
-    # 法定代表人同样只用工商登记信息，合同上的清空（法定代表人没有参考栏）
-    assert fields["defendant_legal_rep"]["value"] is None
-    assert "工商登记" in fields["defendant_legal_rep"]["src"]
+    assert fields["defendant_address_ref"]["value"] == _ADDR
 
 
-def test_defendant_address_without_source_dropped():
-    # 说不出来源的值不能当工商登记信息
-    fields = {"defendant_address": {"value": "虚构市虚构区某路1号", "src": ""}}
-    apply_rule_guards(fields)
-    assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_address_ref"]["value"] == "虚构市虚构区某路1号"
+@pytest.mark.parametrize(
+    "name", ["虚构工商贸有限公司资料.pdf", "虚构工商业广场项目说明.pdf", "工商银行付款回单.pdf", "被告信息.png"]
+)
+def test_registry_keywords_are_narrow(name):
+    # 单独的「工商」不算：工商贸、工商业广场、工商银行；没有关键词的文件名也不算
+    assert not _is_registry_file(_file(name, "未知", ""))
 
 
-def test_defendant_info_from_business_registry_query_kept():
-    # 工商查询结果 / 截图（企查查、爱企查、启信宝、天眼查、公示系统）与营业执照算工商登记信息，照留
-    for filename in (
+@pytest.mark.parametrize(
+    "name",
+    [
         "被告企查查信息.pdf",
-        "虚构置业有限公司（爱企查）.png",
+        "虚构建设有限公司（爱企查）.png",
         "启信宝截图.jpg",
-        "天眼查工商信息.pdf",
+        "天眼查截图.pdf",
         "国家企业信用信息公示系统查询结果.pdf",
         "被告营业执照.pdf",
         "被告工商登记信息.docx",
-    ):
-        fields = {
-            "defendant_address": {"value": "虚构市虚构区某路1号", "src": f"《{filename}》第1页住所"},
-            "defendant_legal_rep": {"value": "王某某", "src": f"《{filename}》第1页法定代表人"},
-        }
-        apply_rule_guards(fields)
-        assert fields["defendant_address"]["value"] == "虚构市虚构区某路1号", filename
-        assert fields["defendant_legal_rep"]["value"] == "王某某", filename
-        assert "defendant_address_ref" not in fields, filename
-
-
-def test_registry_keyword_outside_filename_does_not_count():
-    # 出处带文件名时只看文件名：模型在合同出处后面写「工商登记」字样不算工商登记来源；
-    # 文件名里的「工商银行」（付款回单）也不算
+        "工商查询结果.pdf",
+        "虚构市市场监督管理局登记信息.pdf",
+    ],
+)
+def test_value_hit_in_registry_material_kept(name):
+    registry = _file(name, "未知", f"住所 {_ADDR}\n法定代表人 虚构甲")
     fields = {
-        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "《电梯安装合同.pdf》甲方地址（与工商登记一致）"},
-        "defendant_legal_rep": {"value": "王某某", "src": "《工商银行付款回单.pdf》付款人"},
+        "defendant_address": {"value": _ADDR, "src": f"《{name}》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": f"《{name}》第1页法定代表人"},
     }
-    apply_rule_guards(fields)
-    assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_legal_rep"]["value"] is None
-
-
-def test_lawyer_written_defendant_info_kept():
-    # 律师写回的值（出处以「律师」开头）不清空，哪怕律师照抄的是合同上的地址
-    fields = {
-        "defendant_address": {"value": "虚构市虚构区某路1号", "src": "律师人工确认修改"},
-        "defendant_legal_rep": {"value": "王某某", "src": "律师确认修改"},
-    }
-    apply_rule_guards(fields)
-    assert fields["defendant_address"] == {"value": "虚构市虚构区某路1号", "src": "律师人工确认修改"}
-    assert fields["defendant_legal_rep"] == {"value": "王某某", "src": "律师确认修改"}
+    _anchor_and_guard(fields, [registry, _APPROVAL])
+    assert fields["defendant_address"]["value"] == _ADDR
+    assert fields["defendant_legal_rep"]["value"] == "虚构甲"
     assert "defendant_address_ref" not in fields
 
 
-def test_other_source_address_does_not_overwrite_existing_reference():
-    # 已有参考地址（审批表买方地址）时，合同地址不覆盖它，照样从被告住址里清掉
-    fields = {
-        "defendant_address": {"value": "某省某市甲区某路1号", "src": "《电梯安装合同.pdf》第6页盖章页甲方地址"},
-        "defendant_address_ref": {"value": "某省某市乙区某路2号", "src": "《审批表.pdf》买方单位地址"},
-    }
-    apply_rule_guards(fields)
+def test_number_in_registry_page_does_not_keep_contract_address():
+    # 锚定把门牌号当金额：企查查页面里有「12」（日期、注册资本）也会算命中。按字面看，合同地址不在企查查里 → 清空
+    addr = "虚构市甲区虚构路12号"
+    contract = _file("电梯安装合同.pdf", "合同", f"甲方：虚构建设有限公司\n注册地址：{addr}")
+    qcc = _file("被告企查查信息.pdf", "未知", "注册资本 1200万元\n成立日期 2012-03-12\n住所 虚构市乙区另一路9号")
+    fields = {"defendant_address": {"value": addr, "src": "《被告企查查信息.pdf》第1页住所"}}
+    _anchor_and_guard(fields, [contract, qcc])
     assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_address_ref"] == {"value": "某省某市乙区某路2号", "src": "《审批表.pdf》买方单位地址"}
+    assert fields["defendant_address_ref"]["value"] == addr
+
+
+def test_registry_text_with_line_break_inside_value_kept():
+    # 工商截图识别出的地址中间断行、合同里是整行：工商材料按字面（去空白）有这个值就保留
+    qcc = _file("被告企查查信息.pdf", "未知", "住所 虚构市甲区\n虚构路1号")
+    fields = {"defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"}}
+    _anchor_and_guard(fields, [_CONTRACT, qcc])
+    assert fields["defendant_address"]["value"] == _ADDR
+
+
+def test_value_tied_between_contract_and_registry_kept():
+    # 合同与企查查写着同一地址：命中并列（source_file 为 None），候选里有工商登记材料 → 保留
+    fields = {"defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"}}
+    _anchor_and_guard(fields, [_CONTRACT, _QCC_SAME])
+    assert fields["defendant_address"]["source_file"] is None
+    assert fields["defendant_address"]["value"] == _ADDR
+
+
+def test_value_not_found_in_materials_dropped():
+    # 原文未找到（候选为空）：哪怕出处写企查查也清空
+    fields = {"defendant_address": {"value": "虚构市丁区不存在路8号", "src": "《被告企查查信息.pdf》第1页住所"}}
+    _anchor_and_guard(fields, [_CONTRACT, _QCC_OTHER])
+    assert fields["defendant_address"]["value"] is None
+
+
+def test_lawyer_written_and_unanchored_values_untouched():
+    lawyer = {"value": _ADDR, "src": "律师人工确认修改", "source_file": "电梯安装合同.pdf",
+              "source_candidates": ["电梯安装合同.pdf"], "verified": True}
+    unanchored = {"value": "虚构甲", "src": "《电梯安装合同.pdf》法定代表人"}  # 还没锚定：等锚定后的那次
+    fields = {"defendant_address": dict(lawyer), "defendant_legal_rep": dict(unanchored)}
+    apply_registry_source_guard(fields, [_CONTRACT])
+    assert fields == {"defendant_address": lawyer, "defendant_legal_rep": unanchored}
+
+
+def test_existing_reference_not_overwritten_and_idempotent():
+    fields = {
+        "defendant_address": {"value": _ADDR, "src": "《电梯安装合同.pdf》第1页甲方注册地址"},
+        "defendant_address_ref": {"value": "虚构市丙区审批路3号", "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"},
+    }
+    files = [_CONTRACT, _APPROVAL]
+    _anchor_and_guard(fields, files)
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == "虚构市丙区审批路3号"
+    once = copy.deepcopy(fields)
+    apply_registry_source_guard(fields, files)
+    assert fields == once
+
+
+def test_rule_guards_leave_defendant_fields_to_anchored_check():
+    # 锚定前的把关不再按模型自报的出处判断被告住址（出处会被锚定改写）
+    fields = {"defendant_address": {"value": _ADDR, "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"}}
+    apply_rule_guards(fields)
+    assert fields["defendant_address"]["value"] == _ADDR
+
+
+def test_extract_node_drops_contract_address_cited_as_registry(monkeypatch):
+    # 经抽取节点：模型出处写企查查、值在合同 → 被告住址留空，不推被告住所地法院
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value={
+        "defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《被告企查查信息.pdf》第1页法定代表人"},
+    }))
+    files = [copy.deepcopy(_CONTRACT), copy.deepcopy(_QCC_OTHER)]
+    f = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    assert f["defendant_address"]["value"] is None
+    assert f["defendant_legal_rep"]["value"] is None
+    assert f["defendant_address_ref"]["value"] == _ADDR
+    court, note = _defendant_seat_court(f, "约定被告所在地法院")
+    assert court is None and "工商登记" in note
+
+
+def test_ocr_augment_reanchor_tie_with_registry_kept(monkeypatch):
+    # 抽取时只有企查查命中；按需读出扫描合同、合同写着同一地址，重新锚定后并列 → 不误清
+    fields = {
+        "defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "payment_clause_text": {"value": None, "src": ""},
+    }
+    qcc = copy.deepcopy(_QCC_SAME)
+    enrich_provenance(fields, [qcc])
+    apply_registry_source_guard(fields, [qcc])
+    assert fields["defendant_address"]["source_file"] == "被告企查查信息.pdf"
+
+    async def fake_ocr(_pdf, n):
+        return f"{_CONTRACT_TEXT}\n第三条 付款方式：验收后支付至100%" if n == 1 else "第八条 其他"
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake_ocr))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value={
+        "payment_clause_text": {"value": "验收后支付至100%", "src": "《扫描合同.pdf》第三条"},
+    }))
+    scanned = {"filename": "扫描合同.pdf", "identified_type": "合同", "is_scanned": True, "text": "", "pages": [],
+               "page_count": 2, "file_id": file_store.put(b"%PDF-fake")}
+    state = {"extracted_fields": fields, "files": [qcc, scanned]}
+    f = asyncio.run(nodes_mod.ocr_augment_node(state))["extracted_fields"]
+    assert set(f["defendant_address"]["source_candidates"]) == {"被告企查查信息.pdf", "扫描合同.pdf"}
+    assert f["defendant_address"]["value"] == _ADDR
+
+
 
 
 def test_payment_summary_marked_ai():
@@ -162,27 +284,6 @@ def test_no_retention_no_pause(monkeypatch):
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is None
     assert state.extracted_fields["payable_ratio"]["value"] == "100%"
-
-
-def test_approval_defendant_address_kept_as_reference():
-    # 审批表买方地址不写进起诉状、也不推断法院，只挪到 defendant_address_ref 供审核页参考（确认单（九）第 2 题选 C）
-    from app.services.extraction import apply_rule_guards
-
-    fields = {"defendant_address": {"value": "某省某市某区某路1号", "src": "《审批表.pdf》买方单位地址"}}
-    apply_rule_guards(fields)
-    assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_address_ref"]["value"] == "某省某市某区某路1号"
-
-
-def test_approval_defendant_address_does_not_overwrite_existing_reference():
-    # 已有参考地址（如合同盖章页甲方地址）时不被审批表地址覆盖；审批表地址照样从被告住址里清掉
-    fields = {
-        "defendant_address": {"value": "某省某市甲区某路1号", "src": "《审批表.pdf》买方单位地址"},
-        "defendant_address_ref": {"value": "某省某市乙区某路2号", "src": "《合同.pdf》第5页盖章页甲方地址"},
-    }
-    apply_rule_guards(fields)
-    assert fields["defendant_address"]["value"] is None
-    assert fields["defendant_address_ref"]["value"] == "某省某市乙区某路2号"
 
 
 def test_contacts_source_rule_lives_in_extraction_prompt():

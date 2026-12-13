@@ -48,6 +48,7 @@ from app.services.extraction import (
     STRATEGIC_LABEL,
     apply_dual_contract_amounts,
     apply_integrated_contract_amounts,
+    apply_registry_source_guard,
     apply_rule_guards,
     apply_strategic_dispute_ref,
     apply_strategic_guards,
@@ -333,7 +334,7 @@ async def extract_node(state: GraphState) -> dict:
     apply_dual_contract_amounts(fields, state.get("files", []))
     # 争议条款没抽到、主合同里写着「争议……按战略合同执行」：代码补上这句及条款位置（#126）
     apply_strategic_dispute_ref(fields, state.get("files", []))
-    # 律师规则把关：被告住址只用工商登记信息、AI 归纳的付款条款标待核实
+    # 律师规则把关：合同当事人只取合同、AI 归纳的付款条款标待核实等
     apply_rule_guards(fields)
     # 战略 / 框架合同只提供条款；主合同争议条款只转引战略合同时，留给按需读取去战略合同找
     apply_strategic_guards(fields, state.get("files", []))
@@ -341,6 +342,8 @@ async def extract_node(state: GraphState) -> dict:
     enrich_provenance(fields, state.get("files", []))
     # 锚定可能把出处改成实际命中的战略合同：按实际来源再把关一次（#56 评审）
     apply_strategic_guards(fields, state.get("files", []))
+    # 被告住址 / 法定代表人只用工商登记信息：锚定之后按值实际出现在哪份材料里判断（确认单第 5 题）
+    apply_registry_source_guard(fields, state.get("files", []))
     # 争议条款取自战略合作协议的补充协议、原文也上传了：清空，按需读取先读原文（#141）
     prefer_strategic_original(fields, state.get("files", []))
     return {"extracted_fields": fields}
@@ -748,6 +751,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
         # 有新 OCR 文本：重新逐页锚定，令条款字段拿到真实页码 + channel=ocr
         enrich_provenance(fields, files)
         apply_strategic_guards(fields, files)  # 按锚定后的实际来源再把关
+        apply_registry_source_guard(fields, files)
     if hit_limit:
         _mark_ocr_budget_hit(fields, missing, need_warranty, _all_main_clause_sections_read(contracts))
     if not did_ocr and not hit_limit:

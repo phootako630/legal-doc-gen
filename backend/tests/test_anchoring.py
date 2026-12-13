@@ -1,5 +1,5 @@
 # anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉
-from app.services.anchoring import anchor_value
+from app.services.anchoring import anchor_value, literal_hit
 
 
 def test_exact_substring_hit():
@@ -65,3 +65,12 @@ def test_fullwidth_normalization():
     r = anchor_value("ABC123", "编号：ＡＢＣ１２３")
     assert r.hit is True
     assert r.quality == "exact"
+
+
+def test_literal_hit_ignores_amount_equivalence():
+    # 按来源判断用字面命中：门牌号不按金额等价算命中；全角、断行照样认
+    page = "注册资本 1200万元\n成立日期 2012-03-12\n住所 虚构市乙区\n另一路９号"
+    assert anchor_value("虚构市甲区虚构路12号", page).hit is True  # 锚定按金额等价「命中」
+    assert literal_hit("虚构市甲区虚构路12号", page) is False
+    assert literal_hit("虚构市乙区另一路9号", page) is True
+    assert literal_hit("", page) is False
