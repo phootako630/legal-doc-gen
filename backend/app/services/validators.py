@@ -140,13 +140,15 @@ def check_elevator_qty(
     vge_qty: object = None,
 ) -> ValidationCheck:
     """
-    台数三源比对。少于两源不适用；有验收报告时不算冲突（需律师留意），否则不一致即冲突。
+    台数三源比对。少于两源不适用；有验收报告、或律师已确认起诉状台数时不算冲突（需律师留意），
+    否则不一致即冲突。
 
     final_qty / final_src 为起诉状台数 elevator_qty 的取值与出处：出处以「律师」开头即律师已确认
     （qty_check 断点写「律师确认」、冲突断点写「律师确认修改」、审核页编辑写「律师人工确认修改」，
     与 nodes._qty_mismatch、derived_fields._lawyer_edited 同一判断），说明写「律师已确认按 N 台」，
-    不再写系统按哪一口径定（#208：律师选了合同台数后面板仍写「以验收报告为准」，与起诉状相反）；
-    没有验收报告、审批表与合同不一致时仍判冲突，说明写律师已选定、两源仍不一致。
+    不再写系统按哪一口径定（#208：律师选了合同台数后面板仍写「以验收报告为准」，与起诉状相反）。
+    没有验收报告、审批表与合同不一致时，律师确认即不算冲突（维护者决定，#213）：台数断点已请律师
+    选过，validate 不再因台数冲突再停一次，起诉状重算冲突时也不标高亮；律师清空了台数按未确认处理。
     vge_qty 为合同设备清单里 VGE 家用电梯台数（nodes.contract_scan_node 数出）。
 
     律师没确认时，说明与起诉状台数的取法一致（derived_fields.elevator_qty_field、nodes.qty_check_node）：
@@ -154,7 +156,7 @@ def check_elevator_qty(
     （补充确认单第 2 题），不写「以验收报告为准」；合同与报告一致、只有审批表不同时以验收报告为准
     （确认单第 3 题）；合同台数没读到时按验收报告写（律师未明确，待确认单（十一）第 11 题）。
     律师答复不同时，这里与 derived_fields.elevator_qty_field、nodes._qty_mismatch 一起改。
-    passed / needs_review 只看三个来源，律师确认与否不改状态。
+    律师确认只改「没有验收报告」时的 passed（冲突 → 通过、需律师留意），其余情况状态只看三个来源。
     """
     key = "qty_consistency"
     related = [
@@ -187,15 +189,11 @@ def check_elevator_qty(
     detail = "；".join(f"{name} {qty} 台" for name, qty in present.items())
     acceptance = present.get("验收报告")
     contract = present.get("合同")
-    if acceptance is None:
-        # 没有验收报告时冲突与否只看审批表与合同，律师选定台数后照样判冲突（passed 不随律师确认改），
-        # 说明写成「已选定、但两源仍不一致」，免得一边写「律师已确认」一边判冲突，读着自相矛盾（#212 评审）
-        tail = (
-            f"律师已选定起诉状按 {lawyer_qty} 台写，但审批表与合同台数仍不一致，请确认是否维持"
-            if lawyer_qty is not None
-            else "请律师核实以哪一口径为准"
+    if acceptance is None and not confirmed:
+        # 没有验收报告、律师也没定台数：审批表与合同不一致即冲突
+        return ValidationCheck(
+            key, False, f"台数不一致：{detail}。请律师核实以哪一口径为准。", related
         )
-        return ValidationCheck(key, False, f"台数不一致：{detail}。{tail}。", related)
     if confirmed:
         note = confirmed
     elif contract is not None and contract != acceptance:

@@ -116,6 +116,22 @@ def test_render_qty_without_acceptance_not_filled():
     assert "台数【待补充】台" in out
 
 
+def test_render_qty_without_acceptance_lawyer_confirmed_not_highlighted():
+    # 没有验收报告、审批表 6 台 vs 合同 5 台：律师确认过台数（含审核页手改）即不算冲突，
+    # 起诉状不标高亮冲突（维护者决定，#213）；律师清空台数时仍按未确认，留【待补充】
+    no_report = {
+        "elevator_qty_by_contract": {"value": 5, "src": "《合同》"},
+        "elevator_qty_by_acceptance": {"value": None, "src": ""},
+    }
+    for src in ("律师确认", "律师确认修改", "律师人工确认修改"):
+        out = render_complaint(
+            _fields(**no_report, elevator_qty={"value": "5", "src": src}), TEMPLATE
+        )
+        assert "台数5台" in out and "【高亮冲突" not in out
+    cleared = _fields(**no_report, elevator_qty={"value": None, "src": "律师人工确认修改"})
+    assert "台数【待补充】台" in render_complaint(cleared, TEMPLATE)
+
+
 def test_render_qty_follows_acceptance_report():
     # 律师规则：以验收报告台数为准；审批表与合同一致（6）而报告为 5 → 写 5 并标待核实
     out = render_complaint(

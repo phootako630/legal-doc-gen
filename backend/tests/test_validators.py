@@ -127,7 +127,7 @@ def test_qty_contract_missing_follows_report():
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
 def test_qty_lawyer_confirmed_contract_qty(src):
     # 合同 15、报告 12、律师在断点选了 15：面板写律师确认的台数，保留各来源明细，
-    # 不再写「以验收报告为准」（#208）；状态仍只看三个来源
+    # 不再写「以验收报告为准」（#208）
     c = check_elevator_qty(15, 15, 12, final_qty="15", final_src=src)
     assert "以验收报告" not in c.message
     assert c.message == "台数不一致：审批表 15 台；合同 15 台；验收报告 12 台。律师已确认按 15 台。"
@@ -138,18 +138,31 @@ def test_qty_lawyer_confirmed_other_cases():
     # 来源一致时附上律师确认的台数
     c = check_elevator_qty(12, 12, None, final_qty=10, final_src="律师人工确认修改")
     assert c.message == "台数一致：审批表、合同均为 12 台；律师已确认按 10 台。"
-    # 没有验收报告、审批表与合同不一致：仍是冲突（状态不随律师确认改），说明写律师已选定、两源仍不一致，
-    # 不写「律师已确认」以免与冲突自相矛盾（#212 评审）
-    c = check_elevator_qty(6, 5, None, final_qty=5, final_src="律师确认")
-    assert c.is_conflict is True
-    assert c.message == (
-        "台数不一致：审批表 6 台；合同 5 台。律师已选定起诉状按 5 台写，但审批表与合同台数仍不一致，请确认是否维持。"
-    )
     # 出处不是律师写的（派生 / 抽取值），或律师清空了台数：不算律师已确认
     derived = check_elevator_qty(15, 15, 12, final_qty=12, final_src="按验收报告台数；与合同 15 台不一致，待核实")
     assert "律师已确认" not in derived.message and "律师未选定台数" in derived.message
     cleared = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改")
     assert "律师已确认" not in cleared.message
+
+
+@pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
+def test_qty_no_acceptance_lawyer_confirmed_not_conflict(src):
+    # 没有验收报告、审批表与合同不一致：律师已定台数即不算冲突（维护者决定，#213），
+    # 保留需律师留意（橙色）与各来源台数明细
+    c = check_elevator_qty(6, 5, None, final_qty="5", final_src=src)
+    assert c.passed is True and c.is_conflict is False and c.needs_review is True
+    assert c.message == "台数不一致：审批表 6 台；合同 5 台。律师已确认按 5 台。"
+
+
+def test_qty_no_acceptance_unconfirmed_still_conflict():
+    # 律师没定台数：照旧判冲突，请律师核实
+    msg = "台数不一致：审批表 6 台；合同 5 台。请律师核实以哪一口径为准。"
+    c = check_elevator_qty(6, 5, None)
+    assert c.is_conflict is True and c.message == msg
+    # 出处不是律师写的，或律师清空了台数（出处是律师、值为空）：按未确认处理
+    for qty, src in ((5, "《审批表》"), (None, "律师人工确认修改"), ("", "律师确认修改")):
+        c = check_elevator_qty(6, 5, None, final_qty=qty, final_src=src)
+        assert c.is_conflict is True and c.message == msg
 
 
 def test_run_all_checks_passes_lawyer_confirmed_qty():

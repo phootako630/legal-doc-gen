@@ -35,3 +35,25 @@ def test_snapshot_export_readiness_uses_shared_function():
         "unpaid_amount": {"value": 300.0, "src": "x"},
     }
     assert sq.final_readiness(final) == readiness(final, run_all_checks(final))
+
+
+def _no_acceptance_qty(final: dict | None) -> dict:
+    # 没有验收报告，审批表 6 台、合同 5 台（虚构）
+    fields = {
+        "elevator_qty_by_approval": {"value": 6, "src": "《审批表》签约台数"},
+        "elevator_qty_by_contract": {"value": 5, "src": "《合同》第二条"},
+    }
+    if final is not None:
+        fields["elevator_qty"] = final
+    return fields
+
+
+def test_lawyer_confirmed_qty_not_conflict_key():
+    # 律师确认过台数（断点 / 冲突断点 / 审核页手改）：重算冲突时不再标 elevator_qty（维护者决定，#213）
+    for src in ("律师确认", "律师确认修改", "律师人工确认修改"):
+        fields = _no_acceptance_qty({"value": "5", "src": src})
+        assert "elevator_qty" not in conflict_keys(run_all_checks(fields))
+    # 律师没确认或清空了台数：仍标冲突
+    assert "elevator_qty" in conflict_keys(run_all_checks(_no_acceptance_qty(None)))
+    cleared = _no_acceptance_qty({"value": None, "src": "律师人工确认修改"})
+    assert "elevator_qty" in conflict_keys(run_all_checks(cleared))
