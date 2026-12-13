@@ -53,3 +53,6 @@ class CaseState(BaseModel):
     highlight_list: str = ""
     readiness: int = 0
     pending: PendingDecision | None = None
+    # 有暂存原件、可「查看原件」的扫描件文件名（含部分扫描的 PDF），与查看原件接口同一条件
+    # （is_scanned 且有 file_id）。审核页刷新后取回案件时据此显示按钮（#217）；不含 file_id
+    scanned_filenames: list[str] = []

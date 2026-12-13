@@ -1,4 +1,4 @@
-// 审核页「查看原件」（#111、#217）：出处点名的文件在上传文件列表里是扫描件、有页码，才显示原件按钮
+// 审核页「查看原件」（#111、#217）：出处点名的文件是扫描件（上传文件列表或取回的案件）、有页码，才显示原件按钮
 import { describe, expect, it, vi } from 'vitest';
 import { loadSourcePageUrl, scannedFileNames, sourcePageTarget } from './source-page';
 
@@ -53,14 +53,30 @@ describe('sourcePageTarget', () => {
 });
 
 describe('scannedFileNames', () => {
-  it('只收扫描件的文件名；没有文件列表 → 空集合', () => {
-    const files = [
-      { filename: '虚构安装合同.pdf', is_scanned: true },
-      { filename: '虚构审批表.pdf', is_scanned: false },
-      { filename: '虚构安装合同(2).pdf', is_scanned: true },
-    ];
-    expect([...scannedFileNames(files)]).toEqual(['虚构安装合同.pdf', '虚构安装合同(2).pdf']);
-    expect(scannedFileNames(undefined).size).toBe(0);
+  const files = [
+    { filename: '虚构安装合同.pdf', is_scanned: true },
+    { filename: '虚构审批表.pdf', is_scanned: false },
+    { filename: '虚构安装合同(2).pdf', is_scanned: true },
+  ];
+
+  it('新分析：取上传文件列表里的扫描件', () => {
+    expect([...scannedFileNames(files, null)]).toEqual(['虚构安装合同.pdf', '虚构安装合同(2).pdf']);
+  });
+
+  it('刷新页面后恢复案件（没有上传文件列表）→ 取自 CaseState（#217）', () => {
+    const restored = { scanned_filenames: ['虚构安装合同.pdf'] };
+    expect([...scannedFileNames(undefined, restored)]).toEqual(['虚构安装合同.pdf']);
+    expect(
+      sourcePageTarget(
+        { src: '《虚构安装合同.pdf》第三条（OCR识别，请核实）', page: 3 },
+        scannedFileNames(undefined, restored),
+      ),
+    ).toEqual({ file: '虚构安装合同.pdf', page: 3 });
+  });
+
+  it('都没有（旧后端取回的案件）→ 空集合', () => {
+    expect(scannedFileNames(undefined, {}).size).toBe(0);
+    expect(scannedFileNames(undefined, null).size).toBe(0);
   });
 });
 

@@ -202,6 +202,8 @@ export interface CaseState {
   highlight_list: string;
   readiness: number;
   pending: PendingDecision | null;
+  /** 可「查看原件」的扫描件文件名（刷新页面后取回案件时用，#217）；旧后端不返回 */
+  scanned_filenames?: string[];
 }
 
 /** POST /api/generate 的响应 */

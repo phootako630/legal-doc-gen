@@ -31,7 +31,7 @@ interface FieldRowProps {
   onFeedback?: (field: ReviewField) => void;
   /** 会话编号：有时出处是扫描件的字段可「查看原件」 */
   runId?: string;
-  /** 上传文件列表里扫描件的文件名：出处点名这些文件的字段才可「查看原件」 */
+  /** 可「查看原件」的扫描件文件名：出处点名这些文件的字段才可「查看原件」 */
   scannedFiles?: ReadonlySet<string>;
 }
 

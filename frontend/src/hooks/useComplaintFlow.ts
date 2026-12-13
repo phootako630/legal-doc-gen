@@ -1,9 +1,10 @@
 // 整体流程状态管理 hook：协调 upload → processing → review → preview 四步状态
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FlowStep, UploadResponse, CaseState } from '@/lib/types';
 import { newRequestKey } from '@/lib/request-key';
 import { clearCaseSession, saveAnalyzeSession, saveCaseSession } from '@/lib/case-session';
 import { setErrorContext } from '@/lib/error-report';
+import { scannedFileNames } from '@/lib/source-page';
 
 interface FlowState {
   step: FlowStep;
@@ -20,6 +21,8 @@ interface FlowState {
 }
 
 interface UseComplaintFlowReturn extends FlowState {
+  /** 审核页可「查看原件」的扫描件文件名：新分析取自上传文件列表，刷新后接回的案件取自 caseState */
+  scannedFiles: ReadonlySet<string>;
   goToStep: (step: FlowStep) => void;
   goBack: () => void;
   setUploadResult: (r: UploadResponse, internetAllowed: boolean) => void;
@@ -94,15 +97,29 @@ export function useComplaintFlow(): UseComplaintFlowReturn {
     setState((s) => ({ ...s, reviewEdits: edits }));
   const setComplaintText = (t: string) => setState((s) => ({ ...s, complaintText: t }));
   const setError = (msg: string | null) => setState((s) => ({ ...s, error: msg }));
+  // 接回的案件不沿用本页之前的上传结果：扫描件文件名改取自 caseState
   const restoreCase = (cs: CaseState, edits: Record<string, string>) =>
-    setState((s) => ({ ...s, caseState: cs, reviewEdits: edits, step: 'review', error: null }));
+    setState((s) => ({
+      ...s,
+      uploadResult: null,
+      caseState: cs,
+      reviewEdits: edits,
+      step: 'review',
+      error: null,
+    }));
   const reset = () => {
     clearCaseSession();
     setState(initialState);
   };
 
+  const scannedFiles = useMemo(
+    () => scannedFileNames(state.uploadResult?.files, state.caseState),
+    [state.uploadResult, state.caseState],
+  );
+
   return {
     ...state,
+    scannedFiles,
     goToStep,
     goBack,
     setUploadResult,

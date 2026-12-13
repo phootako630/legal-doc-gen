@@ -21,7 +21,7 @@ interface FieldTableProps {
   onEditsChange?: (edits: Record<string, string>) => void;
   /** 会话编号：出处是扫描件的字段据此「查看原件」 */
   runId?: string;
-  /** 上传文件列表里扫描件的文件名：判断字段能不能「查看原件」 */
+  /** 可「查看原件」的扫描件文件名：判断字段能不能「查看原件」 */
   scannedFiles?: ReadonlySet<string>;
 }
 

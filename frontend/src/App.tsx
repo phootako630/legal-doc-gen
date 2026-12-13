@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
-import { scannedFileNames } from '@/lib/source-page';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAuth } from '@/hooks/useAuth';
 import { LoginPage } from '@/components/auth/LoginPage';
@@ -118,8 +117,7 @@ export default function App() {
             caseState={flow.caseState}
             edits={flow.reviewEdits}
             onEditsChange={flow.setReviewEdits}
-            // 刷新页面后接回的案件没有上传文件列表，「查看原件」按钮不显示
-            scannedFiles={scannedFileNames(flow.uploadResult?.files)}
+            scannedFiles={flow.scannedFiles}
             onCaseStateChange={flow.setCaseState}
             // 按钮写的是「返回上传」：直接回上传页。若用 goBack 会退到处理页，
             // 同一请求编号的分析会立刻原样返回，又跳回审核页，看起来像按钮失灵

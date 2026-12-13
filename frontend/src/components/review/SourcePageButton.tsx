@@ -1,4 +1,4 @@
-// 审核页「原件第 N 页」按钮 + 弹窗（#111）：OCR 来源的字段直接对照扫描件原件，不用另开文件翻页。
+// 审核页「原件第 N 页」按钮 + 弹窗（#111）：出处是扫描件的字段直接对照原件，不用另开文件翻页。
 // 图片按需取（点开才请求），关闭即释放；点图片在「适应窗口 / 原始大小」之间切换，方便看清小字。
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';

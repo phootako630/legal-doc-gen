@@ -20,7 +20,7 @@ interface ReviewStepProps {
   /** 律师已做的字段修改（存在流程状态里，从预览页返回时恢复） */
   edits: Record<string, string>;
   onEditsChange: (edits: Record<string, string>) => void;
-  /** 上传文件列表里扫描件的文件名：出处点名这些文件的字段可「查看原件」（刷新页面后为空） */
+  /** 可「查看原件」的扫描件文件名：出处点名这些文件的字段显示原件按钮 */
   scannedFiles: ReadonlySet<string>;
   /** resume 后的新状态写回流程状态：返回审核页时不再弹已回答过的断点 */
   onCaseStateChange: (next: CaseState) => void;
