@@ -218,3 +218,84 @@ def test_cited_page_without_filename_ignored_when_file_is_ambiguous():
              "pages": _pages("乙方：虚构电梯工程有限公司", "", "乙方：虚构电梯工程有限公司")}
     prov = resolve_provenance("虚构电梯工程有限公司", "第3页", [other, _SEAL_CONTRACT])
     assert (prov.filename, prov.page) == ("虚构补充协议.pdf", 1)
+
+
+# ── 台数、地址回原文（#231）──────────────────────────────────────────────────────
+_REPORT = {
+    "filename": "电梯监督检验报告1.pdf", "is_scanned": False,
+    "pages": _pages("电梯监督检验报告\n设备代码 31103101202400000071", "批准：虚构检验员 日期：2024年3月7日"),
+}
+_APPROVAL = {
+    "filename": "审批表.pdf", "is_scanned": False,
+    "pages": _pages("签约台数\n3\n合同总额\n300,000.00\n买方单位地址\n虚构市甲区虚构路12号"),
+}
+
+
+def test_qty_matching_only_a_date_digit_is_unanchored():
+    # 模型说验收台数 3 出自报告，报告里只有日期「2024年3月7日」里的 3：未命中，标「原文未找到，待核实」，
+    # 不再显示成出自报告的正常值
+    fields = {"elevator_qty_by_acceptance": {"value": 3, "src": "《电梯监督检验报告1.pdf》"}}
+    enrich_provenance(fields, [_REPORT])
+    node = fields["elevator_qty_by_acceptance"]
+    assert node["verified"] is False and node["source_file"] is None
+    assert "原文未找到，待核实" in node["src"]
+
+
+def test_qty_resolves_to_file_with_unit_context():
+    # 同一个 3，审批表「签约台数 3」挨着「台」：来源是审批表，报告里日期的 3 不算候选
+    fields = {"elevator_qty_by_approval": {"value": "3台", "src": "《审批表.pdf》签约台数"}}
+    enrich_provenance(fields, [_REPORT, _APPROVAL])
+    node = fields["elevator_qty_by_approval"]
+    assert node["source_candidates"] == ["审批表.pdf"] and node["verified"] is True
+
+
+def test_code_counted_qty_keeps_count_note():
+    # 代码按设备代码数出来的台数：原文里没有「共 1 台」，不标原文未找到，计数说明也不被改写成别的文件
+    src = "《电梯监督检验报告1.pdf》按设备代码计数：共 1 个不同设备代码（代码计数）"
+    fields = {"elevator_qty_by_acceptance": {"value": 1, "src": src}}
+    enrich_provenance(fields, [_REPORT, _APPROVAL])
+    node = fields["elevator_qty_by_acceptance"]
+    assert node["src"] == src
+    assert "verified" not in node and "source_file" not in node
+
+
+def test_address_candidates_only_where_written():
+    # 地址只写在审批表：合同里有「12」（日期、条款号）不再算候选（#231 原例：参考地址候选混进 4 份文件）
+    contract = {"filename": "合同.pdf", "is_scanned": False, "pages": _pages("第12条 其他\n签订日期：2024年12月12日")}
+    fields = {"defendant_address_ref": {"value": "虚构市甲区虚构路12号", "src": "《合同.pdf》甲方地址"}}
+    enrich_provenance(fields, [contract, _APPROVAL, _REPORT])
+    node = fields["defendant_address_ref"]
+    assert node["source_candidates"] == ["审批表.pdf"] and node["source_file"] == "审批表.pdf"
+    assert node["src"].startswith("《审批表.pdf》")
+
+
+# ── 条款位置按条号核对、按条款处定页 ────────────────────────────────────────────────
+def test_clause_location_page_is_where_the_clause_number_is():
+    # 第 1 页的日期、金额里也有 4.1：不算，页码按条款 4.1 所在的第 2 页
+    contract = {"filename": "合同.pdf", "is_scanned": False, "pages": _pages(
+        "第一条 工程概况\n签订日期：2024.4.1\n合同总价4.1万元\n第四条 违约责任",
+        "4.1 甲方逾期付款的，按日万分之五支付利息。\n第五条 争议解决\n5.1 向工程所在地法院起诉。",
+    )}
+    fields = {
+        "breach_interest_clause_location": {"value": "第四条第4.1条", "src": "《合同.pdf》违约责任"},
+        "dispute_clause_location": {"value": "第五条5.1及第一条", "src": "《合同.pdf》争议解决"},
+    }
+    enrich_provenance(fields, [contract])
+    for key in fields:
+        node = fields[key]
+        assert node["verified"] is True and node["page"] == 2, key
+        assert "原文未找到" not in node["src"]
+
+
+def test_clause_location_not_in_contract_is_unanchored():
+    contract = {"filename": "合同.pdf", "is_scanned": False, "pages": _pages(
+        "第四条 违约责任\n4.1 甲方逾期付款的……\n签订日期：2024.4.3", "第五条 争议解决\n5.1 向法院起诉。",
+    )}
+    fields = {
+        "breach_interest_clause_location": {"value": "第四条第4.3条", "src": "《合同.pdf》违约责任"},
+        "dispute_clause_location": {"value": "第五条5.1", "src": "《合同.pdf》争议解决"},
+    }
+    enrich_provenance(fields, [contract])
+    assert fields["breach_interest_clause_location"]["verified"] is False
+    assert "原文未找到，待核实" in fields["breach_interest_clause_location"]["src"]
+    assert fields["dispute_clause_location"]["verified"] is True

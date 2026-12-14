@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from app.services.anchoring import AnchorQuality, anchor_value
+from app.services.anchoring import AnchorQuality, ValueKind, anchor_value, document_for
 from app.services.confidence import SourceChannel
 
 # 从 src 文本里取出第一个《文件名》，用于优先在该来源文件内定位
@@ -77,6 +77,7 @@ def resolve_provenance(
     value: str | int | float | None,
     src: str | None,
     files: list[dict],
+    kind: ValueKind = "text",
 ) -> Provenance:
     """
     在各文件逐页锚定 value，返回最佳命中的出处（文件名 + 页码 + 通道 + 质量）。
@@ -85,6 +86,8 @@ def resolve_provenance(
     那一页（值在封面和盖章页都出现时，模型说第 5 页就取第 5 页，#120），
     再按文件出现顺序、页码升序。src 没写文件名时，只有值仅出现在一份文件里（文件能唯一确定）
     才按 src 写的页优先；否则「第 5 页」说不清是哪份文件的，不据此挑页。
+    kind 是值的种类（`anchoring.field_value_kind`，台数传 "qty"、条款位置传 "clause_no"），原样交给
+    `anchor_value`；条款位置另把同一份文件的全文一并传过去。
     value 为空或全部未命中 → Provenance()（page/filename 皆 None，quality=none）。
     """
     if value is None or (isinstance(value, str) and value.strip() == ""):
@@ -104,8 +107,11 @@ def resolve_provenance(
         fname = file.get("filename")
         is_preferred = 1 if preferred and fname == preferred else 0
         channel: SourceChannel = "ocr" if file.get("is_scanned") else "text"
-        for pg in _file_pages(file):
-            result = anchor_value(value, pg.get("text", ""))
+        pages = _file_pages(file)
+        # 条款位置的上级条号、组合位置的后几段可以在同一份文件的别的页（见 anchoring._match_clause_no）
+        document = document_for(kind, pages)
+        for pg in pages:
+            result = anchor_value(value, pg.get("text", ""), kind, document)
             if not result.hit:
                 continue
             hits.append((

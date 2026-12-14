@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from app.services.derived_fields import _cn_int
+from app.services.cn_numerals import cn_int as _cn_int
 from app.services.extraction import strategic_ref_numbers
 from app.services.lawyer_source import is_lawyer_confirmed
 

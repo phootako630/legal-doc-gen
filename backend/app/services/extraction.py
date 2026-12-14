@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Literal
 
 from app.services.acceptance_report import latest_approved_date
-from app.services.anchoring import literal_hits
+from app.services.anchoring import field_value_kind, literal_hits
+from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -69,6 +70,9 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
             mark_ocr_fields(item, scanned_filenames)
 
 
+# 代码数出来的台数（验收报告设备代码 / 报告编号、合同 VGE 型号）出处末尾的标记：值不是从原文摘的，
+# 原文里没有「共 N 台」可核对，回原文锚定时不按「原文未找到」标，出处保留计数说明（enrich_provenance）
+CODE_COUNT_MARK = "（代码计数）"
 # 验收报告里的设备代码（每台电梯唯一）与报告编号（每台一份报告）
 _EQUIPMENT_CODE_RE = re.compile(r"设备代码\s*[:：]?\s*([0-9A-Za-z]{10,})")
 # 编号里可能带括号，如「WJ-TJ(3110)-2023-01211」（检验机构代号）；不认括号会一份都数不出来
@@ -167,11 +171,11 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     codes = set(_EQUIPMENT_CODE_RE.findall(text))
     if codes:
         note = uncoded_report_note(reports)
-        src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码（代码计数）"
+        src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码{CODE_COUNT_MARK}"
         return len(codes), src + (f"；{note}" if note else "")
     nos = set(_REPORT_NO_RE.findall(text))
     if nos:
-        return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号（代码计数）"
+        return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号{CODE_COUNT_MARK}"
     return None
 
 
@@ -1043,6 +1047,14 @@ _REGISTRY_SECTION_END_RE = re.compile(
 # 「负责人」「经营者」不认：分公司负责人不是法定代表人（AGENTS.md 术语约定），能不能这样填待律师确认
 _LEGAL_REP_LABEL = "法定代表人"
 _LEGAL_REP_MAX_GAP = 6
+# 被告住址在工商材料里命中处后面紧接着这些内容：工商登记的地址更长（「某路88号」后面还有「3幢501室」），
+# 抽取值可能只是前半截（合同常省略幢、室）。续接内容含中文数字（「三幢」「一单元」）、「-3」「#」「之一」「第三幢」
+# 「附1号」（「附近企业」是企查查页面上的栏目，不算）。
+# 表格下一行的序号、OCR 断行也会被当成续接，误报只多一个待核实。不认「（」：登记地址常带「（自主申报）」后缀
+_ADDRESS_TAIL_RE = re.compile(rf"\d|[A-Za-z]|[幢栋座室号层楼]|单元|[{CN_NUMERAL_CHARS}]|[-－—#之第]|附(?!近)")
+_REGISTRY_TRUNCATED_NOTE = "（工商登记材料里该地址后面还有内容（如幢、室号），可能不完整，请对照工商登记材料核对，待核实）"
+# 工商材料这一页上的命中：complete 是完整的当前登记项；truncated 只是被告住址的前半截（后面还有续接内容）
+RegistryHit = Literal["complete", "truncated"]
 
 
 def _change_sections(stripped: str) -> list[tuple[int, int]]:
@@ -1054,45 +1066,72 @@ def _change_sections(stripped: str) -> list[tuple[int, int]]:
     return sections
 
 
-def registry_current_hit(key: str, value: object, text: str) -> bool:
+def registry_current_hit(key: str, value: object, text: str) -> RegistryHit | None:
     """
     值是不是工商材料这一页上的当前登记项（不是变更记录、主要人员、股东栏里的旧值或他人）。在整页文本上逐处看
     命中位置，不按行切分（截图识别常把标签和值、地址中间断成几行）：
     - 命中处前 `_REGISTRY_HISTORY_WINDOW` 个字内有「变更 / 历史 / 曾用」的跳过；
     - 住址：其余命中都算。不要求前面有「住所 / 地址」标签：分公司营业执照写「营业场所」、个体户写「经营场所」，
       按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
+      命中处后面紧接着数字（含中文数字）、字母、「幢 / 栋 / 座 / 室 / 号 / 单元 / 层 / 楼」或「- / # / 之 / 第 / 附」
+      （`_ADDRESS_TAIL_RE`）的，
+      工商登记的地址比抽取值长，算 truncated（值保留、标待核实）；这一页另有一处后面没有续接的，算 complete；
     - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
       股东栏里常出现，只看字面会把旧法定代表人当成现任。
     - 变更信息区（`_CHANGE_SECTION_RE` 栏目标题或变更表表头起，到下一个栏目标题 `_REGISTRY_SECTION_END_RE`，
       找不到就到页末）里的命中整段不算：按栏列出的变更表第 2 行起，旧值前面没有「变更」字样。
+    返回 complete / truncated，不是当前登记项返回 None。
     已知遗留（都是往清空的方向，律师手填即可）：新住址只出现在变更记录「变更后」、基本信息栏里没有时会被清空；
     按列抽取的表格里法定代表人离标签太远，也会被清空；截图顶部栏目导航写着「变更记录」、后面的基本信息又没有
     栏目标题和「统一社会信用代码」时，或基本信息里出现「变更日期」等字样时，其后都算变更信息区。
+    已知遗留（往保留的方向）：法定代表人只是工商登记姓名的前半截（合同写「王某」、工商登记是「王某东」）时也算
+    命中：姓名后面几乎总紧接下一栏的汉字，没有可靠的边界可判断。住址后面续接的是楼宇名（「88号虚构大厦12楼」
+    「88号院」「88号（虚构大厦）」）时判不出，算 complete。
+    已知遗留（往多报待核实的方向）：按列抽取的表格里地址后面紧跟下一栏的「一般项目」或空栏「-」时，算 truncated，
+    后果只是多一个待核实。
     """
     stripped, hits = literal_hits(str(value or ""), text)
+    # 命中处的下标在去空白后的文本里，值的长度也按同样处理后算
+    value_len = len(re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(value or ""))))
     history = _change_sections(stripped)
+    found: RegistryHit | None = None
     for pos in hits:
         if any(start <= pos < end for start, end in history):
             continue
         if _REGISTRY_HISTORY_RE.search(stripped[max(0, pos - _REGISTRY_HISTORY_WINDOW) : pos]):
             continue
-        if key != "defendant_legal_rep":
-            return True
-        label_end = stripped.rfind(_LEGAL_REP_LABEL, 0, pos)
-        if label_end != -1 and pos - (label_end + len(_LEGAL_REP_LABEL)) <= _LEGAL_REP_MAX_GAP:
-            return True
-    return False
+        if key == "defendant_legal_rep":
+            label_end = stripped.rfind(_LEGAL_REP_LABEL, 0, pos)
+            if label_end != -1 and pos - (label_end + len(_LEGAL_REP_LABEL)) <= _LEGAL_REP_MAX_GAP:
+                return "complete"
+            continue
+        if not _ADDRESS_TAIL_RE.match(stripped, pos + value_len):
+            return "complete"
+        found = "truncated"
+    return found
 
 
-def _in_registry_material(key: str, value: object, files: list[dict]) -> bool:
-    """值是某份工商登记材料上的当前登记项（逐页看；没有逐页文本时看整份文本），见 `registry_current_hit`。"""
+def _registry_hit(key: str, value: object, files: list[dict], defendant_name: object) -> RegistryHit | None:
+    """
+    值在工商登记材料上的最好命中（逐页看；没有逐页文本时看整份文本），见 `registry_current_hit`：
+    任一页 complete 即 complete，否则有 truncated 即 truncated。
+    只认按字面（NFKC、去空白）出现被告名称的那几页：原告或第三方的营业执照、企查查页面上的值不是被告的登记信息。
+    被告名称没抽到时不做这一步（不因此多清空，照旧按其余规则判）。
+    """
+    name = str(defendant_name or "").strip()
+    found: RegistryHit | None = None
     for f in files:
         if not _is_registry_file(f):
             continue
         texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
-        if any(registry_current_hit(key, value, t) for t in texts):
-            return True
-    return False
+        for text in texts:
+            if name and not literal_hits(name, text)[1]:
+                continue
+            hit = registry_current_hit(key, value, text)
+            if hit == "complete":
+                return hit
+            found = hit or found
+    return found
 
 
 def _drop_non_registry(fields: dict, key: str) -> None:
@@ -1108,12 +1147,14 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
     """
     被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
     按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
-    - 值是某份工商登记材料（`_is_registry_file`）上的当前登记项（`registry_current_hit`：不算变更记录、
-      主要人员、股东栏里的旧值）才保留：合同与企查查截图写着同一地址时也保留。
-      不直接用锚定的 `source_candidates`：锚定对带数字的值做金额等价，地址「某路12号」会在任何含「12」的
-      材料里算命中（企查查页面满是日期、注册资本），候选就混进工商材料，合同地址会被误留；
-    - 只出现在合同、审批表、验收报告等其他材料里，或在工商材料里只是变更记录、主要人员里的旧值，或原文未找到
-      → 清空，住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
+    - 值是某份工商登记材料（`_is_registry_file`）上、写着被告名称的那一页上的当前登记项（`_registry_hit`、
+      `registry_current_hit`：不算变更记录、主要人员、股东栏里的旧值，也不算原告或第三方的工商材料）才保留：
+      合同与企查查截图写着同一地址时也保留。不直接用锚定的 `source_candidates`：候选只说值在哪份文件出现，
+      分不出是不是当前登记项、是不是被告那一页；
+    - 被告住址在工商材料里只命中前半截（后面紧接幢、室号、数字等，见 `registry_current_hit`）：值保留，出处注明
+      工商登记材料里地址后面还有内容、可能不完整，标待核实（`_REGISTRY_TRUNCATED_NOTE`）；
+    - 只出现在合同、审批表、验收报告等其他材料里，或在工商材料里只是变更记录、主要人员里的旧值，或所在那页没有
+      被告名称，或原文未找到 → 清空，住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
     - 律师写回的值（出处以「律师」开头）、还没锚定的值（没有 `source_file` 键）不动。
     只在律师断点之前调用（抽取节点、按需 OCR 节点的锚定之后）：`enrich_provenance` 会改写出处（在「律师…」前补
     文件名），律师写回的值再经锚定就认不出来，跳过律师值只在锚定前有效。重复调用结果不变。
@@ -1128,8 +1169,15 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
             or "source_file" not in node
         ):
             continue
-        if not _in_registry_material(key, node["value"], files):
+        name = fields.get("defendant_name")
+        hit = _registry_hit(key, node["value"], files, name.get("value") if isinstance(name, dict) else name)
+        src = str(node.get("src") or "").replace(_REGISTRY_TRUNCATED_NOTE, "")
+        if hit is None:
             _drop_non_registry(fields, key)
+        elif hit == "truncated":
+            node["src"] = f"{src}{_REGISTRY_TRUNCATED_NOTE}"
+        else:
+            node["src"] = src
 
 
 def _guard_contract_no(fields: dict) -> None:
@@ -1201,11 +1249,23 @@ def _guard_breach_rate(fields: dict, kept: str, dropped: str) -> None:
 
 # 原文里找不到的抽取值：保留但标「待核实」（审核页与起诉状都按 src 里的「待核实」判定状态）
 UNANCHORED_NOTE = "（原文未找到，待核实）"
-# 不是从原文摘抄的字段（AI 归纳 / 系统状态），找不到原文是正常的，不标
+# 不是从原文摘抄的字段（AI 归纳 / 系统状态），找不到原文是正常的，不标；代码计数的台数（出处带
+# CODE_COUNT_MARK）同理：台数回原文要挨着「台 / 部 / 数量」，报告里没有这样的字，按原文未找到标就成了误报，
+# 改写出处还会把计数说明换成碰巧写着同一数字的审批表（#231）
 _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
+# 只有这两个字段的出处是代码写的计数说明（count_acceptance_units、nodes 的 VGE 计数）；别的字段出处里出现同样字样
+# （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
+_CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
 # 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
 _KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
+
+
+def _is_anchored(key: str | None, node: dict) -> bool:
+    """这个字段值要不要回原文核对（不核对的不加「原文未找到」，也不改写出处）。"""
+    if key in _NOT_ANCHORED_KEYS:
+        return False
+    return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
 def _with_verified_source(src: str, prov) -> str:
@@ -1253,7 +1313,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     """
     if isinstance(data, dict):
         if "value" in data and "src" in data:
-            prov = resolve_provenance(data.get("value"), data.get("src"), files)
+            prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["channel"] = prov.channel
@@ -1266,7 +1326,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             has_value = value is not None and not (
                 isinstance(value, str) and value.strip() == ""
             )
-            if has_value and key not in _NOT_ANCHORED_KEYS:
+            if has_value and _is_anchored(key, data):
                 data["src"] = _with_verified_source(str(data.get("src") or ""), prov)
                 # 结构化出处（#60）：规则读这几项，不解析 src 文字；src 仍是给律师看的说明。
                 # 同一个值同等质量地命中几份文件时，来源说不清（选哪份只是按模型的 src 打破平局），

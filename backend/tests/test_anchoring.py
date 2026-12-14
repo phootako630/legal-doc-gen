@@ -1,5 +1,7 @@
-# anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉
-from app.services.anchoring import anchor_value, literal_hits
+# anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉/台数上下文
+import pytest
+
+from app.services.anchoring import anchor_value, document_for, field_value_kind, literal_hits
 
 
 def test_exact_substring_hit():
@@ -70,8 +72,221 @@ def test_fullwidth_normalization():
 def test_literal_hits_ignore_amount_equivalence():
     # 按来源判断用字面命中：门牌号不按金额等价算命中；全角、断行照样认，返回每一处命中位置
     page = "注册资本 1200万元\n成立日期 2012-03-12\n住所 虚构市乙区\n另一路９号\n变更后：虚构市乙区另一路9号"
-    assert anchor_value("虚构市甲区虚构路12号", page).hit is True  # 锚定按金额等价「命中」
     assert literal_hits("虚构市甲区虚构路12号", page)[1] == []
     stripped, hits = literal_hits("虚构市乙区另一路9号", page)
     assert len(hits) == 2 and all(stripped[h:].startswith("虚构市乙区另一路9号") for h in hits)
     assert literal_hits("", page)[1] == []
+
+
+# ── 金额 / 日期等价只给整段是金额、日期的值；台数要挨着「台 / 部 / 数量」（#231）──────────────────────
+# 虚构的企查查 / 审批表页面：到处是日期、注册资本、序号里的数字
+_NUMBER_PAGE = "注册资本 39万元\n成立日期 2012-03-12\n序号 88\n住所 虚构市乙区另一路9号\n验收日期：2024年3月7日"
+
+
+@pytest.mark.parametrize("value", ["虚构市甲区虚构大道39号", "虚构路88号", "第12条", "５％"])
+def test_value_with_digits_is_not_amount_matched(value):
+    # 地址、条款号、百分比里的数字不按金额等价：原文里有同一个数字不算命中
+    assert anchor_value(value, _NUMBER_PAGE).hit is False
+
+
+def test_address_still_matched_literally():
+    r = anchor_value("虚构市乙区另一路９号", _NUMBER_PAGE)
+    assert r.hit is True and r.quality == "exact"
+    assert anchor_value("虚构市乙区另一路9号", "住所：虚构市乙区\n另一路9号").quality == "fuzzy"
+
+
+@pytest.mark.parametrize(
+    "value", ["894,934.00元", "￥894,934.00", "人民币894934元", "894934.00", 894934]
+)
+def test_whole_amount_values_still_amount_matched(value):
+    r = anchor_value(value, "合同总价为 ￥894,934.00 元（大写：捌拾玖万肆仟玖佰叁拾肆元整）")
+    assert r.hit is True and r.quality == "exact"
+
+
+def test_date_inside_longer_text_is_not_date_matched():
+    # 整段值是日期才按日期等价；「签订于……」这类带别的字的值只按字面
+    assert anchor_value("2023年5月1日", "签订日期 2023/5/1").hit is True
+    assert anchor_value("签订于2023年5月1日", "签订日期 2023/5/1").hit is False
+
+
+def test_field_value_kind():
+    for key in ("elevator_qty", "elevator_qty_by_approval", "elevator_qty_by_contract",
+                "elevator_qty_by_acceptance", "elevator_qty_vge"):
+        assert field_value_kind(key) == "qty"
+    for key in ("total_amount", "defendant_address", "qty_consistency", None):
+        assert field_value_kind(key) == "text"
+
+
+@pytest.mark.parametrize("value", [3, "3", "3台", "3 部", 3.0])
+def test_qty_in_date_is_not_a_hit(value):
+    # 台数 3 不因验收报告日期「2024年3月7日」、条款号「第3条」里的 3 就算命中
+    page = "电梯监督检验报告\n第3条 检验依据\n批准：虚构检验员 日期：2024年3月7日"
+    assert anchor_value(value, page, "qty").hit is False
+
+
+def test_bare_number_outside_qty_fields_unchanged():
+    # 不是台数字段的整段数字照旧按数值等价（金额等）
+    assert anchor_value(3, "批准日期：2024年3月7日").hit is True
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["乙方负责安装电梯3台。", "电梯数量：3", "签约台数\n3\n实际履行台数", "共计 3 部", "设备 3\n台", "数量（台）３"],
+)
+def test_qty_next_to_unit_words_is_a_hit(page):
+    for value in (3, "3台"):
+        r = anchor_value(value, page, "qty")
+        assert r.hit is True and r.quality == "exact"
+
+
+@pytest.mark.parametrize("page", ["乙方负责安装电梯13台。", "电梯数量：3.5", "安装电梯30台", "共2台，2024年3月7日验收"])
+def test_qty_must_be_the_whole_number(page):
+    # 13、30、3.5 里的 3 不算；「2台」后面日期里的 3 离「台」太远
+    assert anchor_value(3, page, "qty").hit is False
+
+
+@pytest.mark.parametrize("page", ["乘客电梯 VGE 数量 2 300000", "数量\n2\n2023年5月1日"])
+def test_qty_not_glued_to_next_number(page):
+    # 整数按保留空白的原文取：去空白后「2300000」「22023」会把 2 和后面的数字拼成一个数
+    assert anchor_value(2, page, "qty").hit is True
+
+
+@pytest.mark.parametrize("page", ["签约台数共计：3", "电梯数量合计：3", "台数为3", "电梯总数：3"])
+def test_qty_after_total_words_is_a_hit(page):
+    # 标签和数字之间隔「共计 / 合计 / 为 / ：」不占窗口
+    assert anchor_value(3, page, "qty").hit is True
+
+
+@pytest.mark.parametrize("page", ["安装电梯2台，2024年3月7日验收", "签约台数共计：3月7日", "台数：3日内", "数量 3. 其他"])
+def test_qty_in_date_after_qty_still_not_a_hit(page):
+    # 数字后面紧跟「年 / 月 / 日 / .」的是日期或编号，不是台数
+    assert anchor_value(3, page, "qty").hit is False
+
+
+def test_qty_table_header_on_previous_line_known_miss():
+    # 已知遗留：表头「数量」和数值不在同一行，按字数窗口判不了，命不中（多报待核实）
+    assert anchor_value(2, "型号 数量 单价 总价\nVGE 2 150000 300000", "qty").hit is False
+
+
+def test_non_numeric_qty_falls_back_to_text():
+    assert anchor_value("两台", "乙方负责安装电梯两台。", "qty").hit is True
+
+
+# ── 条款位置按条号核对（clause_no）────────────────────────────────────────────────
+_CONTRACT_PAGE = (
+    "第四条 违约责任\n4.1 甲方逾期付款的，每逾期一日按应付未付款的万分之五支付逾期付款利息。\n"
+    "4.2 乙方逾期完工的，按合同价款的万分之三支付违约金。\n第五条 争议解决\n5.1 因本合同发生的争议，向工程所在地法院起诉。\n"
+    "5.2 争议期间合同其他部分继续履行。"
+)
+
+
+def test_clause_location_keys_are_clause_no():
+    for key in ("payment_clause_location", "breach_interest_clause_location", "dispute_clause_location",
+                "payment_cite_location"):
+        assert field_value_kind(key) == "clause_no"
+    assert field_value_kind("payment_clause_text") == "text"
+
+
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [
+        ("第四条第4.1条", _CONTRACT_PAGE),
+        ("第四条4.1", _CONTRACT_PAGE),
+        ("第五条5.1及第四条", _CONTRACT_PAGE),
+        ("第二条第2.2款", "一、总则\n二、合同价格及付款方式\n2.1 合同总价70,000元。\n2.2 电梯验收合格后15日内付清。"),
+        ("第12.1条", "第十二条 争议\n12.1所有因本合同引起的争议提交仲裁。"),
+        ("第十四条", "第十三条 保密\n第十四条 违约责任 甲方逾期付款的……"),
+        ("第2条", "1. 供货范围见附件。\n2. 本合同争议按战略合同执行。"),
+        ("第3条", "1 以下文件为本合同的组成部分：\n3 购货方逾期付款的，应按日支付利息"),
+        ("分包合同专用条件第19条", "19. 争端的解决\n本合同争议提交仲裁。"),
+        ("第四条（争议解决）", "三、违约责任\n四、争议解决\n4.1 向工程所在地法院起诉。"),
+        ("第五条5.1、5.2", _CONTRACT_PAGE),
+    ],
+)
+def test_clause_number_in_clause_form_hits(value, page):
+    r = anchor_value(value, page, "clause_no")
+    assert r.hit is True and r.quality == "exact"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "第四条 违约责任\n签订日期：2024.4.1\n合同总价4.1万元，逾期按4.1%计",  # 日期、金额、百分比里的 4.1
+        "第四条 违约责任\n规格 3.4.1 型\n第4.12条 其他",  # 4.1 连着别的数字
+    ],
+)
+def test_clause_number_inside_date_or_amount_is_not_a_hit(page):
+    # 同一个 4.1 不能只是一串数字；页上补上真正的条款 4.1 后才命中
+    assert anchor_value("第四条第4.1条", page, "clause_no").hit is False
+    assert anchor_value("第四条第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
+@pytest.mark.parametrize("page", ["规格 4.1 米 第4条", "规格\n4.1 米", "增长 4.1 %", "金额 4.1 万元", "第四条\n4.1米"])
+def test_clause_number_followed_by_unit_after_space_is_not_a_hit(page):
+    # 条号后面隔着空白、再往后是单位的，是数量不是条号（在行首也一样）
+    assert anchor_value("第4.1条", page, "clause_no").hit is False
+    assert anchor_value("第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [("第4.1条", "4.1\n日常维护"), ("第4.1条", "4.1 台数及型号"), ("第5.2条", "5.2 月度付款"), ("第4.1条", "4.1 年度检验")],
+)
+def test_clause_heading_starting_with_unit_word_is_a_hit(value, page):
+    # 单位字后面还接着汉字的是条款标题（「日常维护」「台数及型号」），下一行的字不往回看
+    assert anchor_value(value, page, "clause_no").hit is True
+
+
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [
+        ("第4.1条", "第4.1 条 甲方应于验收后付款。"),
+        ("第4.1条", "第 4.1 条 甲方应于验收后付款。"),
+        ("第4.1条", "第　4.1　条 甲方应于验收后付款。"),
+        ("第四条", "第四 条 违约责任"),
+    ],
+)
+def test_clause_number_with_spaces_inside_is_a_hit(value, page):
+    # 「第」与条号、条号与「条」之间隔着空格（文字版 PDF 常见）：同一行内跳过空白
+    r = anchor_value(value, page, "clause_no")
+    assert r.hit is True and r.quality == "exact"
+
+
+def test_clause_number_split_across_lines_falls_back_to_literal():
+    # 「第4.1」和「条」被断到两行：按条号不跨行核对不中，去空白后字面包含 → fuzzy
+    r = anchor_value("第4.1条", "第4.1\n条 甲方应于验收后付款。", "clause_no")
+    assert r.hit is True and r.quality == "fuzzy"
+    # 字面兜底不做金额 / 日期等价：「4.1 万元」「2024.4.1」照样不算
+    assert anchor_value("第4.1条", "金额 4.1 万元\n签订日期 2024.4.1", "clause_no").hit is False
+
+
+def test_clause_number_missing_from_page_is_not_a_hit():
+    # 原文没有 5.3、没有第六条 → 未命中；同页的 5.2 命中
+    assert anchor_value("第五条第5.2条", _CONTRACT_PAGE, "clause_no").hit is True
+    assert anchor_value("第五条第5.3条", _CONTRACT_PAGE, "clause_no").hit is False
+    assert anchor_value("第六条", _CONTRACT_PAGE, "clause_no").hit is False
+    # 中文数字条号也要找到：页上只有「4.1」没有第四条 / 四、
+    assert anchor_value("第四条第4.1条", "4.1 甲方逾期付款的……", "clause_no").hit is False
+    assert anchor_value("第4.1条", "4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
+def test_clause_location_with_unreadable_parts_checked_literally():
+    # 认不出的写法（「第（2）项」「第十九章」、条号后面的说明原文里没有）不按条号放宽
+    page = "第二条 付款\n(1) 预付30%；\n(2) 验收后付清。\n第五条 争议解决"
+    assert anchor_value("第2条第（2）项", page, "clause_no").hit is False
+    assert anchor_value("第五条及合同首部合同签订地约定", page, "clause_no").hit is False
+    assert anchor_value("第五条（争议解决）", page, "clause_no").hit is True
+
+
+def test_strategic_combo_location_not_widened():
+    # 「第2条及战略合同第10条」两个条号在两份文件里：逐页核对不了，按字面（同改动前，不放宽）
+    page = "第二条 本合同争议按战略合同执行。\n第十条 争议解决"
+    assert anchor_value("第2条及战略合同第10条", page, "clause_no").hit is False
+    assert anchor_value("第2条及框架协议第10条", page, "clause_no").hit is False
+    assert anchor_value("战略合同第十条第10.1条", "第十条 争议解决\n10.1 提交仲裁。", "clause_no").hit is True
+
+
+def test_document_for_only_clause_locations():
+    pages = [{"page": 1, "text": "第四条 付款"}, {"page": 2, "text": None}, {"page": 3, "text": "4.1 验收后付清"}]
+    assert document_for("clause_no", pages) == "第四条 付款\n\n4.1 验收后付清"
+    assert document_for("text", pages) is None and document_for("qty", pages) is None

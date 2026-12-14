@@ -2075,6 +2075,145 @@ def case_uncountable_text_reports() -> None:
         })
 
 
+def case_digits_not_anchored() -> None:
+    """回原文核对不把地址、台数里的数字按金额等价算命中（#231）：文字版合同第一条只写工程地点「虚构路18号」、
+    不写台数，审批表签约台数、实际履行台数空着，日期、条款号里有「2」「8」。**LLM 缓存是人为改过的**——工程地点
+    改成「虚构路8号」（模拟抽错门牌号），合同台数改成出处写合同第一条的 2 台（模拟按报告份数补了合同台数）→
+    两项回原文都找不到（台数要挨着「台 / 部 / 数量」），标「原文未找到，待核实」。改回按金额等价核对时，
+    「8」「2」在日期、条款号里就算命中，两项显示正常（静默错误），门槛失败。地名、名称都是虚构的。"""
+    case = "虚构门牌台数核对案AO"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "青禾虚构置业有限公司", "虚构省松溪市青禾区虚构路18号虚构苑"
+    _approval(case, f"AH9000041{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000141", "title": f"AH9000041{buyer}虚构苑项目",
+        "contract_no": "AH9000041", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构孙", "contact_phone": "13800000041",
+        "buyer_address": "", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-08-06", "qty": "", "qty_actual": "",
+        "total": "70,000.00", "paid": "35,000.00", "unpaid": "35,000.00",
+        "gov_accept": "2025-01-08", "last_pay_date": "2024-09-02", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "虚构苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000041
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方按甲方提供的设备清单负责电梯安装。
+
+第二条 合同价款
+本合同安装总价为人民币70,000元（大写：柒万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向甲方住所地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年8月6日""",
+    ])
+    for i, code in enumerate(["31103101202400000411", "31103101202400000412"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-41{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2025年1月2日", "approve_date": "2025年1月8日",
+            "site": site, "model": "HGP",
+        })
+
+
+def case_registry_prefix_and_other_company() -> None:
+    """被告住址 / 法定代表人的工商材料判定（#232）：《被告企查查信息.pdf》写着被告名称与住所「虚构大道66号3幢501室」，
+    没有法定代表人；律师还上传了总包单位的企查查《虚构总包企查查信息.pdf》（另一家公司，有法定代表人与住所）。
+    合同首部只写「虚构大道66号」。**LLM 缓存是人为改过的**——被告住址改成合同上的「虚构大道66号」、出处写被告企查查，
+    法定代表人改成总包企查查上的「虚构丁」（模拟模型把前半截地址、他人工商材料当成被告登记信息）→ 住址保留但标待核实、
+    出处注明工商登记材料里地址后面还有内容；法定代表人所在那页没有被告名称，清空、起诉状留【待补充】。
+    照旧按字面命中判时住址显示正常、法定代表人写成总包的法代（两处静默错误），门槛失败。地名、名称都是虚构的。"""
+    case = "虚构工商材料案AP"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "松溪虚构商业管理有限公司", "虚构省松溪市青禾区虚构街8号虚构广场"
+    seat = "虚构省松溪市青禾区虚构大道66号"
+    _approval(case, f"AH9000042{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000142", "title": f"AH9000042{buyer}虚构广场项目",
+        "contract_no": "AH9000042", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构周", "contact_phone": "13800000042",
+        "buyer_address": "", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-07-15", "qty": "2", "qty_actual": "2",
+        "total": "60,000.00", "paid": "30,000.00", "unpaid": "30,000.00",
+        "gov_accept": "2024-12-20", "last_pay_date": "2024-08-15", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "虚构广场项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000042
+甲方：{buyer}
+住所：{seat}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币60,000元（大写：陆万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年7月15日""",
+    ])
+    _text_pdf(os.path.join(ROOT, case, "materials", "被告企查查信息.pdf"), [
+        f"""企查查 企业信息
+{buyer}
+登记状态
+存续
+统一社会信用代码
+91990000MA0000042J
+住所
+{seat}3幢501室
+经营范围
+商业管理；物业管理""",
+    ])
+    _text_pdf(os.path.join(ROOT, case, "materials", "虚构总包企查查信息.pdf"), [
+        """企查查 企业信息
+虚构总包工程有限公司
+登记状态
+存续
+法定代表人
+虚构丁
+统一社会信用代码
+91990000MA0000043M
+住所
+虚构省松溪市青禾区虚构街9号
+经营范围
+建筑工程施工总承包""",
+    ])
+    for i, code in enumerate(["31103101202400000421", "31103101202400000422"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-42{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年12月13日", "approve_date": "2024年12月20日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2115,4 +2254,6 @@ if __name__ == "__main__":
     case_lawyer_confirmed_qty_no_report()
     case_contract_address_not_registry()
     case_uncountable_text_reports()
+    case_digits_not_anchored()
+    case_registry_prefix_and_other_company()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

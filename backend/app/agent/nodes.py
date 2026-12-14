@@ -44,6 +44,7 @@ from app.services.extraction import (
     apply_acceptance_count,
     apply_acceptance_date,
     count_acceptance_units,
+    CODE_COUNT_MARK,
     STRATEGIC_CLAUSE_KEYS,
     STRATEGIC_LABEL,
     apply_dual_contract_amounts,
@@ -1361,7 +1362,7 @@ async def contract_scan_node(state: GraphState) -> dict:
     if seen:
         fields["elevator_qty_vge"] = {
             "value": vge or None,
-            "src": "合同设备清单中 VGE 型号（家用电梯）台数（代码计数）"
+            "src": f"合同设备清单中 VGE 型号（家用电梯）台数{CODE_COUNT_MARK}"
             if vge
             else "合同中出现 VGE 型号，但设备清单台数未能自动识别，待核实",
         }
