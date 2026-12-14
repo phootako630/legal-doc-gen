@@ -106,6 +106,7 @@ def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
     loc["value"] = f"第{n}条{m.group(2)}"
     loc["src"] = f"{loc.get('src') or ''}（原写作「{raw}」，《{filename}》转引条款写作「{no}」，按代码核对改写）"
     loc.pop("anchor", None)
+    loc.pop("anchor_literal", None)
 
 
 def refine_clause_locations(fields: dict, files: list[dict]) -> None:
@@ -141,3 +142,4 @@ def refine_clause_locations(fields: dict, files: list[dict]) -> None:
         loc["value"] = value
         loc["src"] = f"{loc.get('src') or ''}（原写作「{raw}」，{why}，按代码核对改写）"
         loc.pop("anchor", None)
+        loc.pop("anchor_literal", None)

@@ -63,9 +63,10 @@ async def _material_locations(run_id: str, values: dict, validations: list[dict]
     return await add_boxes(run_id, locations, fields, files)
 
 
-def _case_from_values(run_id: str, values: dict, material_locations: dict) -> CaseState:
+def _case_from_values(
+    run_id: str, values: dict, validations: list[dict], material_locations: dict
+) -> CaseState:
     pending = values.get("pending")
-    validations = values.get("validations") or []
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
@@ -80,10 +81,13 @@ def _case_from_values(run_id: str, values: dict, material_locations: dict) -> Ca
 
 
 def _case_from_interrupt(
-    run_id: str, values: dict, payload: dict, material_locations: dict
+    run_id: str,
+    values: dict,
+    payload: dict,
+    validations: list[dict],
+    material_locations: dict,
 ) -> CaseState:
-    # interrupt 发生在校验节点内部，节点未返回，故 validations/readiness 取自 payload
-    validations = payload.get("validations") or []
+    # interrupt 发生在校验节点内部，节点未返回，故 validations（_collect 已取好）/ readiness 取自 payload
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
@@ -99,13 +103,13 @@ async def _collect(run_id: str, config: dict) -> CaseState:
     graph = await get_graph()
     snapshot = await graph.aget_state(config)
     payload = _interrupt_payload(snapshot)
-    # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload（同 _case_from_interrupt）
+    # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload；只在这里取一次，材料定位与案件结果共用
     validations = (payload or snapshot.values).get("validations") or []
     locations = await _material_locations(run_id, snapshot.values, validations)
     if payload:
-        case = _case_from_interrupt(run_id, snapshot.values, payload, locations)
+        case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
     else:
-        case = _case_from_values(run_id, snapshot.values, locations)
+        case = _case_from_values(run_id, snapshot.values, validations, locations)
     run_log.log_event(
         "run_state",
         run_id=run_id,

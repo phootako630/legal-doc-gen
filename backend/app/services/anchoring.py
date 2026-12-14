@@ -49,6 +49,10 @@ class AnchorResult:
     quality: AnchorQuality
     matched_text: str | None = None
     position: int | None = None
+    # 是否按字面命中（#252）：归一化后的子串（_exact_hit）或去空白后包含（_fuzzy_hit）为 True，matched_text 原样出现在
+    # 原文里；台数、条款号、金额、日期按等价规则命中为 False，matched_text 只是值本身，原文里不一定这样写。
+    # 只记录命中方式，不影响 hit / quality；审核工作区只给字面命中的值画框（services/material_highlight）
+    literal: bool = False
 
 
 # ── 文本归一化 ────────────────────────────────────────────────────────────────
@@ -440,7 +444,7 @@ def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:
     """第 1 步：归一化后精确子串包含 → exact；不中返回 None。"""
     norm_value = _normalize(raw_value)
     pos = _normalize(source_text).find(norm_value)
-    return AnchorResult(True, "exact", norm_value, pos) if pos != -1 else None
+    return AnchorResult(True, "exact", norm_value, pos, literal=True) if pos != -1 else None
 
 
 def _fuzzy_hit(raw_value: str, source_text: str) -> AnchorResult | None:
@@ -448,5 +452,7 @@ def _fuzzy_hit(raw_value: str, source_text: str) -> AnchorResult | None:
     stripped_source = _strip_all_ws(source_text)
     stripped_value = _strip_all_ws(raw_value)
     if stripped_value and stripped_value in stripped_source:
-        return AnchorResult(True, "fuzzy", raw_value, stripped_source.find(stripped_value))
+        return AnchorResult(
+            True, "fuzzy", raw_value, stripped_source.find(stripped_value), literal=True
+        )
     return None

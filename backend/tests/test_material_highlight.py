@@ -7,12 +7,13 @@ import json
 from unittest.mock import AsyncMock
 
 import fitz
+import pytest
 from fastapi.testclient import TestClient
 
 from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
-from app.services import auth_store, file_store, run_log
+from app.services import auth_store, file_store, material_highlight, run_log
 
 _SCAN = "虚构梧桐项目安装合同.pdf"
 _TEXT = "虚构审批表.pdf"
@@ -27,9 +28,17 @@ _TEXT_LINES = [
     (115, "长林路88号梧桐花园"),
     (145, "签订日期：2026年8月15日"),
     (175, "甲方：虚构梧桐置业有限公司（以下无正文）"),
+    # 以下几行让等价命中的值按字面能在别处搜到（#252 评审）：金额 90000 与账号、台数「3」与「13台」、
+    # 条款 4.1 与转引它的「按第4.1条」
+    (205, "合同总价：人民币90,000.00元（玖万元整）"),
+    (225, "乙方开户账号：6222 0219 0000 1234"),
+    (245, "签约台数：3"),
+    (265, "附件：虚构小区13台电梯报价单"),
+    (285, "4.1 甲方应于验收合格后付款"),
+    (305, "逾期付款按第4.1条约定计付"),
 ]
 _FONT_SIZE = 10
-_PAGE_H = 300
+_PAGE_H = 400
 
 
 def _image(page: fitz.Page, shade: int) -> None:
@@ -173,21 +182,21 @@ def test_value_wrapped_across_lines_gets_one_box_per_line(monkeypatch):
     assert _close_to(second, _line_box(3, "", "长林路88号梧桐花园")), second
 
 
-def test_text_page_value_not_found_by_coordinates_falls_back_to_page_and_logs(
-    monkeypatch,
-):
-    # 签订日期按日期等价命中（值 2026-08-15，原文「2026年8月15日」）：锚定片段原样在文字层里搜不中，
+def test_equivalent_date_on_text_page_falls_back_to_page_and_logs(monkeypatch):
+    # 签订日期按日期等价命中（值 2026-08-15，原文「2026年8月15日」）：命中片段只是值本身，不按字面搜坐标，
     # 退回只给页码；运行日志记一条退回（只记字段 key、页码、结果），不记取值和文件名
     body = _case(
         monkeypatch,
         contract_sign_date={"value": "2026-08-15", "src": f"《{_SCAN}》第2页"},
     )
+    assert body["extracted_fields"]["contract_sign_date"]["anchor_literal"] is False
+    assert body["extracted_fields"]["contract_no"]["anchor_literal"] is True
     loc = body["material_locations"]["contract_sign_date"]
     assert loc["page"] == 2 and loc["boxes"] == []
     events = {e["field"]: e for e in _highlight_events()}
     assert {k: (e["page"], e["result"]) for k, e in events.items()} == {
         "contract_no": (2, "boxed"),
-        "contract_sign_date": (2, "not_found"),
+        "contract_sign_date": (2, "equivalent"),
     }
     assert set(events["contract_sign_date"]) <= {
         "ts",
@@ -247,3 +256,134 @@ def test_switch_off_gives_no_boxes(monkeypatch):
     body = _case(monkeypatch, workspace=False, run_id=run_id)
     assert body["material_locations"] == {}
     assert _highlight_events() == []
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        # 金额等价命中（原文「90,000.00元」）：按字面搜「90000」会框到账号「6222 0219 0000 1234」
+        ("total_amount", "90000"),
+        # 台数只认「台数：3」；按字面搜「3台」会框到「13台」
+        ("elevator_qty_by_contract", "3台"),
+        # 条款号按「4.1 甲方……」命中；按字面搜「第4.1条」会框到转引它的「按第4.1条约定」
+        ("dispute_clause_location", "第4.1条"),
+    ],
+)
+def test_equivalent_match_is_never_boxed_elsewhere(monkeypatch, key, value):
+    body = _case(monkeypatch, **{key: {"value": value, "src": f"《{_SCAN}》第2页"}})
+    node = body["extracted_fields"][key]
+    assert node["verified"] is True and node["anchor_literal"] is False
+    loc = body["material_locations"][key]
+    assert loc["page"] == 2 and loc["boxes"] == []
+    results = {e["field"]: e["result"] for e in _highlight_events()}
+    assert results[key] == "equivalent"
+
+
+def test_value_with_extra_space_matched_ignoring_whitespace_is_boxed(monkeypatch):
+    # 值里多一个空格、去空白后命中（fuzzy）：与 literal_hits 同一口径，按字面命中，照样画框
+    body = _case(
+        monkeypatch,
+        delivery_place={"value": "长林路 88号梧桐花园", "src": f"《{_SCAN}》第2页"},
+    )
+    assert body["extracted_fields"]["delivery_place"]["anchor_literal"] is True
+    (box,) = body["material_locations"]["delivery_place"]["boxes"]
+    assert _close_to(box, _line_box(3, "", "长林路88号梧桐花园")), box
+
+
+def _strip_literal_flag(node: object) -> None:
+    if isinstance(node, dict):
+        node.pop("anchor_literal", None)
+        for v in node.values():
+            _strip_literal_flag(v)
+    elif isinstance(node, list):
+        for v in node:
+            _strip_literal_flag(v)
+
+
+def test_field_from_before_upgrade_without_literal_flag_gets_no_box(monkeypatch):
+    # 升级前的会话：字段出处没有 anchor_literal，分不清是不是字面命中，一律只跳页，日志结果记 legacy
+    anchored = nodes_mod.enrich_provenance
+
+    def enrich_like_before(fields, files):
+        anchored(fields, files)
+        _strip_literal_flag(fields)
+
+    monkeypatch.setattr(nodes_mod, "enrich_provenance", enrich_like_before)
+    body = _case(monkeypatch)
+    assert "anchor_literal" not in body["extracted_fields"]["contract_no"]
+    loc = body["material_locations"]["contract_no"]
+    assert loc["page"] == 2 and loc["boxes"] == []
+    results = {e["field"]: e["result"] for e in _highlight_events()}
+    assert results["contract_no"] == "legacy"
+
+
+def _broken_text_layer(page):
+    raise RuntimeError(f"模拟读文字层出错：{_SCAN} {_CONTRACT_NO}")
+
+
+def test_text_layer_error_keeps_case_and_page_without_boxes(monkeypatch):
+    # 读文字层出了意外的错：分析照常完成、取案件照常 200，这份材料的字段照常给页码、不给框；
+    # 日志只记字段 key 与异常类型名，不记异常原文、取值、文件名
+    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", True, raising=False)
+    monkeypatch.setattr(material_highlight, "_line_chars", _broken_text_layer)
+    body = _case(monkeypatch)
+    loc = body["material_locations"]["contract_no"]
+    assert loc["page"] == 2 and loc["boxes"] == []
+    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    failed = [
+        json.loads(line)
+        for line in raw.splitlines()
+        if '"material_highlight_failed"' in line
+    ]
+    assert failed and all(e["error"] == "RuntimeError" for e in failed)
+    assert all("contract_no" in e["fields"] for e in failed)
+    failed_lines = "\n".join(json.dumps(e, ensure_ascii=False) for e in failed)
+    for secret in ("模拟", _CONTRACT_NO, "虚构梧桐", ".pdf"):
+        assert secret not in failed_lines
+
+
+def _user_space_pdf(mediabox: str, cropbox: str | None, rotate: int) -> bytes:
+    """在 PDF 用户空间已知位置（x=100，基线 y=300）写一个词；页面框、裁剪框、旋转按参数改。"""
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    font = doc.get_new_xref()
+    doc.update_object(font, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+    content = doc.get_new_xref()
+    doc.update_object(content, "<<>>")
+    doc.update_stream(
+        content,
+        b"BT /F1 12 Tf 100 300 Td (TARGETWORD) Tj ET "
+        b"BT /F1 12 Tf 100 200 Td (OTHER LINE OF TEXT) Tj ET",
+    )
+    doc.xref_set_key(page.xref, "Contents", f"{content} 0 R")
+    doc.xref_set_key(page.xref, "Resources", f"<</Font<</F1 {font} 0 R>>>>")
+    doc.xref_set_key(page.xref, "MediaBox", mediabox)
+    if cropbox:
+        doc.xref_set_key(page.xref, "CropBox", cropbox)
+    doc.xref_set_key(page.xref, "Rotate", str(rotate))
+    return doc.tobytes()
+
+
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+@pytest.mark.parametrize(
+    ("mediabox", "cropbox"),
+    [
+        ("[0 0 595 842]", None),
+        ("[0 -200 595 642]", None),
+        ("[0 0 595 842]", "[50 100 500 700]"),
+        ("[0 -200 595 642]", "[50 -100 500 600]"),
+        ("[-30 -200 565 642]", "[20 -100 480 600]"),
+    ],
+)
+def test_box_is_in_pdf_user_space_whatever_the_page_boxes_and_rotation(
+    rotate, mediabox, cropbox
+):
+    # 框是 PDF 用户空间坐标：不随旋转变，也不因页面框原点为负、带裁剪框、横向偏移而错位
+    with fitz.open(
+        stream=_user_space_pdf(mediabox, cropbox, rotate), filetype="pdf"
+    ) as doc:
+        result, boxes = material_highlight._search_page(doc[0], "TARGETWORD")
+    assert result == "boxed"
+    (box,) = boxes
+    assert abs(box["x0"] - 100) < 1, box
+    assert 295 <= box["y0"] <= 300 and 305 <= box["y1"] <= 314, box

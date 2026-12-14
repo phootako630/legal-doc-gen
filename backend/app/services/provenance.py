@@ -33,6 +33,8 @@ class Provenance:
     channel: SourceChannel = "text"  # 来源通道：命中于扫描件→ocr，否则 text
     anchor_quality: AnchorQuality = "none"
     matched_text: str | None = None  # 命中片段（用于前端高亮/反幻觉比对）
+    # 命中片段是否按字面出现在原文里（AnchorResult.literal）；等价命中（金额、日期、台数、条款号）为 False
+    anchor_literal: bool = False
     # 与最佳命中同等质量命中的全部文件（#150 评审）：不止一份时，选哪份是按模型写的 src 打破平局，
     # 不是原文核实出的来源
     candidates: tuple[str, ...] = ()
@@ -123,6 +125,7 @@ def resolve_provenance(
                     channel=channel,
                     anchor_quality=result.quality,
                     matched_text=result.matched_text,
+                    anchor_literal=result.literal,
                 ),
             ))
     if not hits:

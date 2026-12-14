@@ -2797,6 +2797,7 @@ def _refined_payment_location(fields: dict) -> dict:
         + _source_risk_note(fields, "payment_clause_text", "付款条款")
     )
     node.pop("anchor", None)
+    node.pop("anchor_literal", None)
     return node
 
 

@@ -1,19 +1,24 @@
 # 审核工作区的高亮框（#252，规格 #251「材料定位（后端）」）：律师点一个出处在文字页上的字段，材料面板在命中位置画框。
 #
 # 画不画框（#252 维护者决定）：
-#   画框   —— 出处页是文字页（text_layer.page_kind 归为 text，与上传解析同一口径）、值在文字层里搜得到坐标。
+#   画框   —— 出处页是文字页（text_layer.page_kind 归为 text，与上传解析同一口径）、锚定按字面命中
+#             （字段出处 anchor_literal 为 True）、值在文字层里搜得到坐标。
 #   只跳页 —— 扫描页（没有文字层、扫描文字层、乱码文字层；扫描页上带「OCR识别，请核实」附注的字段也一样：
 #             扫描文字层是扫描仪认的字，不是原文，哪怕搜得到也不拿它定坐标，扫描页画框见 #249）；
-#             原文未找到的待核实字段（material_location 不给定位，到不了这里）；文字页上搜不中坐标的字段。
-#   文字页上搜不中时退回只给页码，运行日志记一条 material_highlight（只记字段 key、页码、结果，不记取值、
-#   文件名），画上框的也记一条，两者相除就是退回比例。
+#             原文未找到的待核实字段（material_location 不给定位，到不了这里）；
+#             等价命中的字段（金额、日期、台数、条款号按等价规则命中）：命中片段只是值本身，原文不这样写，按字面
+#             在页里搜会框到别处（金额 90000 框到账号「6222 0219 0000 1234」，「3台」框到「13台」，条款号框到
+#             转引它的那一行），所以不搜；升级前的字段没有 anchor_literal，同样只跳页；
+#             文字页上搜不中坐标的字段。
+#   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果，不记取值、文件名），
+#   结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
 #
 # 坐标怎么搜：只读文字层（get_text 的逐字坐标），不渲染页面。按锚定命中的片段（字段出处 anchor，即
 # Provenance.matched_text）在这一页的文字层里找，比对口径用锚定自己的 anchoring.literal_hits（NFKC 归一、去掉全部
 # 空白）：中文换行处文字层里没有空格，锚定照样算命中，PyMuPDF 的 search_for 却要原文在断行处有空格才搜得到，
 # 而且它另有一套大小写、空白处理，会与锚定结果对不上，所以不用它。
-# 搜不中的常见原因：锚定按金额 / 日期等价或条款号命中（片段是值本身，如 900000，原文写「900,000.00 元」）；
-# 片段在这一页出现不止一处（说不清锚定用的是哪一处，台数「6」这类短值尤甚），不乱框，同样退回只给页码。
+# 字面命中却搜不中、或不画框的常见原因：片段在这一页出现不止一处（说不清锚定用的是哪一处），不乱框，退回只给
+# 页码；逐字归一与整段归一结果不同（组合字符等），对不准坐标。
 #
 # 不用 PDF.js 在浏览器里搜文字（这条不是「可以简化」的地方）：PDF.js 与 PyMuPDF 提取文字的方式不同（字序、空白、
 # 连字、私有区字符），浏览器搜到的位置会和后端锚定的结果对不上——律师看到的框必须是锚定核实过的那处原文。
@@ -42,8 +47,9 @@ _HIGHLIGHT_POOL = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="material-highlight"
 )
 
-# 文字页上搜坐标的结果：boxed 画上框；not_found 搜不中；multiple 这一页出现不止一处。后两种退回只给页码
-TextPageResult = Literal["boxed", "not_found", "multiple"]
+# 文字页上的结果：boxed 画上框；not_found 搜不中；multiple 这一页出现不止一处；equivalent 等价命中、不搜；
+# legacy 升级前的字段没有 anchor_literal、不搜。除 boxed 外都退回只给页码
+TextPageResult = Literal["boxed", "not_found", "multiple", "equivalent", "legacy"]
 
 
 @dataclass(frozen=True)
@@ -122,10 +128,11 @@ def _search_page(
 
 
 def search_boxes(
-    pdf_path: str, wanted: dict[str, tuple[int, str | None]]
+    pdf_path: str, wanted: dict[str, tuple[int, str | None, bool | None]]
 ) -> dict[str, BoxSearch]:
     """
-    一份暂存 PDF 上各字段的搜索结果：wanted 是 字段 key → (页码, 锚定片段)。同步，在 _HIGHLIGHT_POOL 里跑。
+    一份暂存 PDF 上各字段的搜索结果：wanted 是 字段 key → (页码, 锚定片段, 是否字面命中)；是否字面命中为 None 指
+    升级前的字段没有记。只有字面命中的才搜坐标。同步，在 _HIGHLIGHT_POOL 里跑。
     同一页只归类一次；页码越界的字段不出现在结果里。暂存文件恰好被过期清理删掉、或打不开时一个框都不给
     （只跳页；材料面板自己会提示材料打不开），不让案件结果因画框出错。
     """
@@ -136,7 +143,7 @@ def search_boxes(
         return out
     with doc:
         kinds: dict[int, PageKind] = {}
-        for key, (page_no, anchor) in wanted.items():
+        for key, (page_no, anchor, literal) in wanted.items():
             if not 1 <= page_no <= doc.page_count:
                 continue
             page = doc[page_no - 1]
@@ -145,8 +152,15 @@ def search_boxes(
             if kinds[page_no] != "text":
                 out[key] = BoxSearch(text_page=False)
                 continue
-            result, boxes = _search_page(page, anchor) if anchor else ("not_found", ())
-            out[key] = BoxSearch(text_page=True, result=result, boxes=boxes)
+            if literal is None:
+                out[key] = BoxSearch(text_page=True, result="legacy")
+            elif not literal:
+                out[key] = BoxSearch(text_page=True, result="equivalent")
+            else:
+                result, boxes = (
+                    _search_page(page, anchor) if anchor else ("not_found", ())
+                )
+                out[key] = BoxSearch(text_page=True, result=result, boxes=boxes)
     return out
 
 
@@ -156,16 +170,19 @@ async def add_boxes(
     """
     给材料定位（material_location.locate_fields 的结果）补上高亮框 boxes：画得上框的给框列表，其余为空列表、只给页码。
     文字页上的每个字段记一条 material_highlight 运行日志（字段 key、页码、结果）。
+    画框是辅助：读某份材料的文字层出了任何错，这份材料都不给框、照常给页码，不能让取案件、分析、续审跟着失败。
     """
-    by_file: dict[str, dict[str, tuple[int, str | None]]] = {}
+    by_file: dict[str, dict[str, tuple[int, str | None, bool | None]]] = {}
     for key, loc in locations.items():
         file_id = find_material(run_id, loc["material"], files)
-        node = fields.get(key)
-        anchor = node.get("anchor") if isinstance(node, dict) else None
+        node = fields.get(key) if isinstance(fields.get(key), dict) else {}
+        anchor = node.get("anchor")
+        literal = node.get("anchor_literal")
         if file_id:
             by_file.setdefault(file_id, {})[key] = (
                 loc["page"],
                 anchor if isinstance(anchor, str) else None,
+                literal if isinstance(literal, bool) else None,
             )
     loop = asyncio.get_running_loop()
     found: dict[str, BoxSearch] = {}
@@ -173,9 +190,18 @@ async def add_boxes(
         path = file_store.path(file_id)
         if path is None:
             continue  # 暂存的材料已清除：材料面板本身也打不开，这里不必再记
-        found.update(
-            await loop.run_in_executor(_HIGHLIGHT_POOL, search_boxes, path, wanted)
-        )
+        try:
+            found.update(
+                await loop.run_in_executor(_HIGHLIGHT_POOL, search_boxes, path, wanted)
+            )
+        except Exception as exc:  # noqa: BLE001 — 画框是尽力而为，不能挡住案件结果
+            # 只记字段 key 与异常类型名：异常原文可能带文件路径或原文片段
+            run_log.log_event(
+                "material_highlight_failed",
+                run_id=run_id,
+                fields=sorted(wanted),
+                error=type(exc).__name__,
+            )
     out: dict[str, dict] = {}
     for key, loc in locations.items():
         hit = found.get(key)
