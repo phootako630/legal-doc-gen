@@ -1,0 +1,62 @@
+// 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
+// 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
+import type { CaseState } from './types';
+
+export interface WorkspaceInput {
+  caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
+  /** 律师修改（字段 key → 值）。本片不影响材料面板，修改标注见 #256 */
+  edits: Record<string, string>;
+  selectedKey: string | null;
+}
+
+/** 材料面板显示的内容：上传材料的某一页 */
+export interface MaterialPageView {
+  kind: 'page';
+  fieldKey: string;
+  /** 材料下载接口地址：只含会话编号与不透明材料引用，不含文件名 */
+  materialUrl: string;
+  page: number;
+}
+
+/** 材料面板不显示材料页，只显示提示文字 */
+export interface MaterialEmptyView {
+  kind: 'empty';
+  message: string;
+}
+
+// 后续各片在这里扩展：高亮框（#252）、文字版 PDF / Word（#253）、缺失 / 待核实提示（#254）、冲突来源（#255）、
+// 律师修改与派生标注（#256）、键盘切换（#258）
+export type MaterialPanelView = MaterialPageView | MaterialEmptyView;
+
+/** 没有定位的字段（文字版材料、缺失、待核实、冲突、派生等，后续片补定位）显示的提示 */
+export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
+
+/** 还没有选中字段时的提示 */
+export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
+
+export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
+  if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
+  const loc = caseState.material_locations?.[selectedKey];
+  if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  const run = encodeURIComponent(caseState.run_id);
+  return {
+    kind: 'page',
+    fieldKey: selectedKey,
+    materialUrl: `/api/case/${run}/material/${encodeURIComponent(loc.material)}`,
+    page: loc.page,
+  };
+}
+
+/** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
+export interface FieldSelection {
+  selectedKey: string;
+  reportField: string | null;
+}
+
+/**
+ * 每次选中一个字段报一次「查看字段材料」（#244 统计用，只带字段 key）；再点已选中的字段（如点值去编辑）不算新的
+ * 一次。事件与材料下载分开：PDF.js 对一份材料发多次分段请求，不影响计数。
+ */
+export function selectField(current: string | null, next: string): FieldSelection {
+  return { selectedKey: next, reportField: next === current ? null : next };
+}

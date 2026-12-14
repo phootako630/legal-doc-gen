@@ -2,17 +2,16 @@
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TriangleAlert, ArrowLeft } from 'lucide-react';
 import { FieldTable, type FieldTableHandle } from './FieldTable';
-import { ValidationReport } from './ValidationReport';
-import { HighlightList } from './HighlightList';
+import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingResolver } from './PendingResolver';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
-import { generateComplaint, resumeCase } from '@/lib/api';
+import { generateComplaint, reportMaterialView, resumeCase } from '@/lib/api';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
+import { materialPanelView, selectField } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
 
 interface ReviewStepProps {
@@ -24,6 +23,8 @@ interface ReviewStepProps {
   sourcePageFiles: ReadonlySet<string>;
   /** resume 后的新状态写回流程状态：返回审核页时不再弹已回答过的断点 */
   onCaseStateChange: (next: CaseState) => void;
+  /** 审核工作区功能开关（#246，后端 GET /api/features）；关闭时审核页与旧版一致 */
+  reviewWorkspace: boolean;
   onBack: () => void;
   onDone: (complaintText: string) => void;
 }
@@ -34,6 +35,7 @@ export function ReviewStep({
   onEditsChange,
   sourcePageFiles,
   onCaseStateChange,
+  reviewWorkspace,
   onBack,
   onDone,
 }: ReviewStepProps) {
@@ -49,6 +51,16 @@ export function ReviewStep({
   const openFeedback = (target: FeedbackTarget | null) => {
     setFeedbackTarget(target);
     setFeedbackOpen(true);
+  };
+
+  // 审核工作区（开关打开时）：选中的字段与右侧当前标签
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('report');
+  const handleSelect = (key: string) => {
+    const next = selectField(selectedKey, key);
+    setSelectedKey(next.selectedKey);
+    setSidebarTab('material');
+    if (next.reportField) void reportMaterialView(current.run_id, next.reportField);
   };
 
   const pending = current.pending;
@@ -133,7 +145,13 @@ export function ReviewStep({
 
       {/* 主体：字段表固定一屏高、在卡片内滚动；宽屏（≥1280）校验面板在右侧同高并排，
           更窄时排到表格下方，把宽度留给值列 */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div
+        className={
+          reviewWorkspace
+            ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px] 2xl:grid-cols-[minmax(0,1fr)_640px]'
+            : 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]'
+        }
+      >
         <section
           aria-label="字段审核"
           className="flex h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px] flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10"
@@ -146,6 +164,8 @@ export function ReviewStep({
             onEditsChange={onEditsChange}
             runId={current.run_id}
             sourcePageFiles={sourcePageFiles}
+            selectedKey={reviewWorkspace ? selectedKey : undefined}
+            onSelect={reviewWorkspace ? handleSelect : undefined}
             onFeedback={(f) =>
               openFeedback({
                 key: f.key,
@@ -156,23 +176,18 @@ export function ReviewStep({
           />
         </section>
 
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 xl:h-[calc(100vh-var(--spacing-header)-9rem)] xl:min-h-[520px]">
-          <Tabs defaultValue="report" className="flex min-h-0 flex-1 flex-col">
-            <TabsList className="w-full">
-              <TabsTrigger value="report" className="flex-1 text-xs">校验报告</TabsTrigger>
-              <TabsTrigger value="highlight" className="flex-1 text-xs">高亮列表</TabsTrigger>
-            </TabsList>
-            <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">
-              <ValidationReport
-                report={current.validation_report}
-                validations={current.validations}
-              />
-            </TabsContent>
-            <TabsContent value="highlight" className="mt-3 min-h-0 flex-1 overflow-y-auto">
-              <HighlightList highlightList={current.highlight_list} />
-            </TabsContent>
-          </Tabs>
-        </aside>
+        <ReviewSidebar
+          caseState={current}
+          workspace={
+            reviewWorkspace
+              ? {
+                  tab: sidebarTab,
+                  onTabChange: setSidebarTab,
+                  material: materialPanelView({ caseState: current, edits, selectedKey }),
+                }
+              : undefined
+          }
+        />
       </div>
 
       <ReviewActionBar

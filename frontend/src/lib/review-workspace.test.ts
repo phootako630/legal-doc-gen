@@ -1,0 +1,73 @@
+// 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
+import { describe, expect, it } from 'vitest';
+import { materialPanelView, selectField } from './review-workspace';
+import type { CaseState } from './types';
+
+const RUN_ID = 'a'.repeat(32);
+const MATERIAL = 'b'.repeat(32);
+
+function caseWith(locations?: CaseState['material_locations']): Pick<
+  CaseState,
+  'run_id' | 'material_locations'
+> {
+  return { run_id: RUN_ID, material_locations: locations };
+}
+
+describe('materialPanelView', () => {
+  it('选中扫描件里定位到的字段 → 这份上传材料的对应页', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ contract_no: { material: MATERIAL, page: 2, reason: 'normal' } }),
+      edits: {},
+      selectedKey: 'contract_no',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'contract_no',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 2,
+    });
+  });
+
+  it('选中的字段没有定位 → 「暂无可查看的材料页」', () => {
+    const empty = { kind: 'empty', message: '暂无可查看的材料页' };
+    const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
+    // 文字版材料、缺失等字段后端不给定位
+    expect(
+      materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: 'total_amount' }),
+    ).toEqual(empty);
+    // 功能开关关闭时后端定位为空；旧后端不返回该字段
+    expect(
+      materialPanelView({ caseState: caseWith({}), edits: {}, selectedKey: 'contract_no' }),
+    ).toEqual(empty);
+    expect(
+      materialPanelView({ caseState: caseWith(undefined), edits: {}, selectedKey: 'contract_no' }),
+    ).toEqual(empty);
+  });
+
+  it('还没有选中字段 → 提示点左侧字段查看材料', () => {
+    const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
+    expect(
+      materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: null }),
+    ).toEqual({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' });
+  });
+});
+
+describe('selectField', () => {
+  it('选中一个新字段 → 选中它并报一次「查看字段材料」（只带字段 key）', () => {
+    expect(selectField(null, 'contract_no')).toEqual({
+      selectedKey: 'contract_no',
+      reportField: 'contract_no',
+    });
+    expect(selectField('contract_no', 'total_amount')).toEqual({
+      selectedKey: 'total_amount',
+      reportField: 'total_amount',
+    });
+  });
+
+  it('再点已选中的字段（如点值去编辑）→ 不重复上报', () => {
+    expect(selectField('contract_no', 'contract_no')).toEqual({
+      selectedKey: 'contract_no',
+      reportField: null,
+    });
+  });
+});

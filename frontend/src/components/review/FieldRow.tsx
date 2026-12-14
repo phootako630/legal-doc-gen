@@ -33,6 +33,10 @@ interface FieldRowProps {
   runId?: string;
   /** 能「查看原件」的文件名：出处点名这些文件的字段才可「查看原件」 */
   sourcePageFiles?: ReadonlySet<string>;
+  /** 审核工作区（#246）：该行是否选中 */
+  selected?: boolean;
+  /** 审核工作区（#246）：点这一行选中字段，右侧「材料」显示所在页；传了就不显示「原件」弹窗按钮 */
+  onSelect?: (key: string) => void;
 }
 
 const NO_FILES: ReadonlySet<string> = new Set();
@@ -44,6 +48,8 @@ export function FieldRow({
   onFeedback,
   runId,
   sourcePageFiles = NO_FILES,
+  selected = false,
+  onSelect,
 }: FieldRowProps) {
   const displayValue = field.editedValue !== undefined ? field.editedValue : field.value;
   const [editing, setEditing] = useState(false);
@@ -67,14 +73,20 @@ export function FieldRow({
   const cfg = STATUS_CONFIG[field.status];
   const bg  = ROW_BG[field.status];
   const isEdited = field.editedValue !== undefined;
-  const pageTarget = runId ? sourcePageTarget(field, sourcePageFiles) : null;
+  // 审核工作区打开时材料在右侧面板看，不再弹「原件」窗口
+  const pageTarget = runId && !onSelect ? sourcePageTarget(field, sourcePageFiles) : null;
 
   return (
     <tr
       className={cn(
         'group border-b border-border/60 transition-colors last:border-0',
         isEven ? bg.even : bg.odd,
+        onSelect && 'cursor-pointer',
+        selected &&
+          'shadow-[inset_3px_0_0_var(--color-primary)] outline outline-1 -outline-offset-1 outline-primary/40',
       )}
+      onClick={onSelect ? () => onSelect(field.key) : undefined}
+      aria-selected={onSelect ? selected : undefined}
     >
       {/* 字段名 */}
       <td className="py-2 pl-4 pr-3 align-top">
@@ -147,7 +159,7 @@ export function FieldRow({
                 variant="outline"
                 className="w-fit shrink-0 border-sky-200 bg-sky-50 px-1.5 py-0 text-xs font-normal text-sky-700"
               >
-                第 {field.page} 页
+                {onSelect ? `材料第 ${field.page} 页` : `第 ${field.page} 页`}
               </Badge>
             )}
           </div>
