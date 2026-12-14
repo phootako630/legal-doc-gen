@@ -43,7 +43,7 @@ export function ReviewSidebar({ caseState, live, workspace }: ReviewSidebarProps
         />
       </TabsContent>
       <TabsContent value="highlight" className="mt-3 min-h-0 flex-1 overflow-y-auto">
-        <HighlightList highlightList={caseState.highlight_list} />
+        <HighlightList highlightList={caseState.highlight_list} edited={live.edited} />
       </TabsContent>
     </>
   );

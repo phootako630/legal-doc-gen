@@ -10,6 +10,9 @@ export const RECHECK_DELAY_MS = 500;
 /** 律师改过字段后，「说明」段上方的提示（说明是分析时模型写的，不随修改重写） */
 export const REPORT_OUTDATED_NOTE = '以下说明基于分析时的数据，修改字段后以上方系统校验为准';
 
+/** 律师改过字段后，「高亮列表」上方的提示（列表也是分析时模型写的，不随修改重写） */
+export const HIGHLIGHT_OUTDATED_NOTE = '以下内容基于分析时的数据，修改字段后以系统校验为准';
+
 /** 重算失败时面板上的提示 */
 export const RECHECK_FAILED_NOTE =
   '校验结果可能不是最新：重新校验没有成功，以下为上一次的结论。可以继续审核或生成起诉状';

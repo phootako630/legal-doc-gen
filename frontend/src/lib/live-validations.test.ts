@@ -3,10 +3,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HighlightList } from '@/components/review/HighlightList';
 import { ValidationReport } from '@/components/review/ValidationReport';
 import { recheckValidations } from './api';
 import { applyEdits, buildReviewFields, withValidations } from './build-review-fields';
 import {
+  HIGHLIGHT_OUTDATED_NOTE,
   RECHECK_DELAY_MS,
   RECHECK_FAILED_NOTE,
   REPORT_OUTDATED_NOTE,
@@ -327,5 +329,20 @@ describe('recheckValidations', () => {
       vi.fn(async () => new Response(JSON.stringify({ detail: '请先登录' }), { status: 401 })),
     );
     await expect(recheckValidations(FIELDS, undefined)).rejects.toThrow('请先登录');
+  });
+});
+
+describe('高亮列表', () => {
+  it('律师改过字段后上方加提示，列表内容不重写；没改时不加', () => {
+    const edited = renderToStaticMarkup(
+      createElement(HighlightList, { highlightList: '- 金额不一致', edited: true }),
+    );
+    expect(edited).toContain(HIGHLIGHT_OUTDATED_NOTE);
+    expect(edited.indexOf(HIGHLIGHT_OUTDATED_NOTE)).toBeLessThan(edited.indexOf('金额不一致'));
+    const plain = renderToStaticMarkup(
+      createElement(HighlightList, { highlightList: '- 金额不一致' }),
+    );
+    expect(plain).toContain('金额不一致');
+    expect(plain).not.toContain(HIGHLIGHT_OUTDATED_NOTE);
   });
 });
