@@ -104,7 +104,7 @@ python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/bas
 用法与细节见各脚本文件头；涉及真实案卷的产物（导出的案卷，裁判校准的配对、标注表与报告）同样**只放服务器 / 会话临时目录，不进仓库**。
 
 - 线上案件导出（#157）：`scripts/export_snapshots.py` 把律师导出过起诉状的线上案件从快照库导出成与真实案卷集同样的目录（标准答案 = 律师最终字段），严格回放即零费用复现律师当时看到的结果，律师改过的字段判「错误」就是系统出错的地方
-- 抽取质量信号（#74）：`scripts/snapshot_quality.py` 不导出、不回放，直接从快照库统计律师改得最多的字段、静默错误、断点选择、就绪度；报告只有字段 key 与计数，不含取值
+- 抽取质量信号（#74）：`scripts/snapshot_quality.py` 不导出、不回放，直接从快照库统计律师改得最多的字段、静默错误、断点选择、就绪度，并按 run_id 读运行日志统计审核时长与点开材料后是否修改（#244）；报告只有字段 key 与计数，不含取值
 - 裁判校准（#90 第 3 步）：`scripts/judge_calibrate.py` 用人工标注的「律师句 / 系统句」配对算裁判的一致率、Cohen's kappa 与混淆矩阵
 - 链路追踪（`eval_cases.py --langfuse`，`scripts/case_eval/tracing.py`）：每个案件一条 Langfuse trace；trace 含案卷内容，只许发自托管实例（部署见 `deploy/langfuse/README.md`）
 - LLM 输入长度：每次 eval 自动按长度分档列准确率（`scripts/case_eval/context_length.py`）；线上真实输入 token 分布用 `scripts/prompt_length_report.py`

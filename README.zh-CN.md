@@ -274,7 +274,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 - **LLM 裁判**（[#90](https://github.com/phootako630/legal-doc-gen/issues/90)）：规则拼接的整句（管辖句、违约条款引用句等）律师写法不一，逐字比对会误判。这类字段可交给裁判模型判断「与律师写法法律意义上是否一致」，只给「一致 / 不一致 / 无法判断」+ 理由。只有白名单字段能交给裁判，主体、金额、日期、条款原文等一律逐字比对。裁判用国内模型（DashScope 通义千问），与抽取模型不同，调用同样录制回放；CI 里裁判结论变化只提示、不让 CI 失败。正在与律师的人工判断做校准，校准前不计入准确率。
 - **链路追踪**：`--langfuse` 把每个案件记成一条 trace，逐次看 LLM / OCR / 裁判调用的提示词和返回，逐字段结论写成 score，便于追查一个错误是 OCR 读错、模型抽错还是规则问题。trace 含案卷内容，只许发到自托管实例（发往 Langfuse Cloud 默认拒绝），部署见 [deploy/langfuse/README.md](./deploy/langfuse/README.md)。
 - **线上案件 → eval**（[#157](https://github.com/phootako630/legal-doc-gen/issues/157)）：律师导出过起诉状的线上案件，用 `scripts/export_snapshots.py` 导出成与真实案卷集同样的目录（原件、这个案件自己的调用返回、律师最终字段作标准答案），严格回放即可零费用复现律师当时看到的结果；律师改过的字段判「错误」，就是系统出错的地方。
-- **抽取质量信号**（[#74](https://github.com/phootako630/legal-doc-gen/issues/74)）：`scripts/snapshot_quality.py` 不用导出，直接从快照统计各字段的补填 / 清空 / 修改次数、静默错误（审核页标「正常」、律师却改了）、审核页状态 / 来源通道 / confidence 分段与改动率的对照、断点处律师选了第几个候选，以及交付时与导出时的就绪度。报告只有字段名和计数，不含取值。
+- **抽取质量信号**（[#74](https://github.com/phootako630/legal-doc-gen/issues/74)）：`scripts/snapshot_quality.py` 不用导出，直接从快照统计各字段的补填 / 清空 / 修改次数、静默错误（审核页标「正常」、律师却改了）、审核页状态 / 来源通道 / confidence 分段与改动率的对照、断点处律师选了第几个候选，以及交付时与导出时的就绪度；另按 run_id 读运行日志（[#244](https://github.com/phootako630/legal-doc-gen/issues/244)），统计审核时长（中位数、P90，从第一次交到审核页到第一次生成起诉状）和各字段点开材料页后是否修改。报告只有字段名和计数，不含取值。
 
 ## 部署（UAT / 生产）
 
