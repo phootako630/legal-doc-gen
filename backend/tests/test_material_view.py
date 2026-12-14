@@ -146,6 +146,41 @@ def test_material_download_supports_range(monkeypatch):
     assert "no-store" in res.headers["cache-control"]
 
 
+def test_multi_range_request_gets_whole_file(monkeypatch):
+    # PDF.js 只发单段 Range；多段 Range 忽略，按没有 Range 返回整份（避开多段合并的高开销解析）
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    res = client.get(url, headers={"Range": "bytes=0-9,20-29,40-49"})
+    assert res.status_code == 200
+    assert res.content == whole
+    assert "content-range" not in res.headers
+    assert "no-store" in res.headers["cache-control"]
+    assert client.get(url, headers={"Range": "bytes=0-9"}).status_code == 206
+
+
+def test_material_removed_by_cleanup_before_sending_gets_404(monkeypatch):
+    # 过期清理恰好在「查到暂存文件」之后、发送之前删掉文件：回同一句 404 并禁止缓存，不是 500
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    missing = client.get(f"/api/case/{run_id}/material/{'0' * 32}").json()
+    found = file_store.path
+
+    def path_then_cleanup(file_id):
+        full = found(file_id)
+        if full is not None:
+            os.remove(full)
+        return full
+
+    monkeypatch.setattr(file_store, "path", path_then_cleanup)
+    res = client.get(url)
+    assert res.status_code == 404
+    assert res.json() == missing
+    assert "no-store" in res.headers["cache-control"]
+
+
 def test_other_account_gets_404(monkeypatch):
     run_id = _start_case(monkeypatch)
     url = _material_url(_client(monkeypatch, "lawyer01"), run_id)
