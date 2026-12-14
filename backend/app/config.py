@@ -120,7 +120,7 @@ BRANCH_TABLE_STALE_DAYS = 90
 
 # ── 案件状态持久化（均在 backend/data/ 下，不进 git）────────────────────────────
 # agent 的 checkpoint（含 interrupt 断点）存 SQLite，服务重启后律师仍可 resume；
-# 扫描件原始字节落盘到 UPLOAD_DIR，供按需 OCR 取回。
+# 扫描件原始字节落盘到 UPLOAD_DIR，供按需 OCR 取回（文字版 PDF 见下方 TEXT_PDF_STAGING_ENABLED）。
 CHECKPOINT_DB_PATH = os.getenv(
     "CHECKPOINT_DB_PATH", os.path.join(_DATA_DIR, "checkpoints.sqlite")
 )
@@ -128,6 +128,10 @@ UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(_DATA_DIR, "uploads"))
 # 案件数据（checkpoint 里的字段与原文、上传的原始文件）保留天数，超期自动清除。
 # 这些是客户机密：保留期应由律所明确，此处先给保守默认值。
 CASE_RETENTION_DAYS = int(os.getenv("CASE_RETENTION_DAYS", "7"))
+# 文字版 PDF 暂存（#245）：上传时像扫描件一样存进 UPLOAD_DIR，保留期同 CASE_RETENTION_DAYS，
+# 供审核时在页面上查看上传材料。律所书面确认（暂存内容、用途、保留 7 天、只有发起案件的账号能看）前默认关闭。
+# 不借用线上案件快照：快照保留 180 天，律所同意的用途只限评测与质量统计。
+TEXT_PDF_STAGING_ENABLED = os.getenv("TEXT_PDF_STAGING_ENABLED", "0") == "1"
 # 线上案件快照（#157）：LLM / OCR 调用的返回与律师导出时的案件快照，供导出成 eval 案卷回放分析。
 # 内容是案卷原文，与案件数据同一套保密要求；保留期由律所同意为半年，超期自动清除。
 SNAPSHOT_ENABLED = os.getenv("SNAPSHOT_ENABLED", "0") == "1"
