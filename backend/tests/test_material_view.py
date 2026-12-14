@@ -37,8 +37,10 @@ def _scan_pdf(pages: int) -> bytes:
     return doc.tobytes()
 
 
-def _start_case(monkeypatch, owner: str | None = "lawyer01") -> str:
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS]))
+def _start_case(
+    monkeypatch, owner: str | None = "lawyer01", fields: dict | None = None
+) -> str:
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields or _FIELDS]))
     files = [
         {
             "filename": _TEXT,
@@ -88,16 +90,31 @@ def test_workspace_switch_off_by_default(monkeypatch):
 
 
 def test_scanned_normal_field_located_to_material_page(monkeypatch):
-    # 出处为扫描件、值在原文命中的字段：给出材料引用和页码；文字版材料的字段本片不给定位（#253）
-    run_id = _start_case(monkeypatch)
+    # 出处为扫描件、值在原文命中、审核页显示「正常」的字段：给出材料引用和页码；文字版材料的字段本片不给定位（#253）。
+    # 模型出处没写文件名时系统不补标 OCR 附注（补出处时才写上命中的扫描件），审核页显示「正常」
+    fields = {**_FIELDS, "contract_no": {"value": _CONTRACT_NO, "src": "第2页"}}
+    run_id = _start_case(monkeypatch, fields=fields)
     res = _client(monkeypatch, "lawyer01").get(f"/api/case/{run_id}")
     assert res.status_code == 200
-    locations = res.json()["material_locations"]
+    body = res.json()
+    assert body["extracted_fields"]["contract_no"]["src"] == f"《{_SCAN}》第2页"
+    locations = body["material_locations"]
     loc = locations["contract_no"]
     assert loc["reason"] == "normal"
     assert loc["page"] == 2
     assert isinstance(loc["material"], str) and loc["material"]
     assert "total_amount" not in locations
+
+
+def test_ocr_annotated_scanned_field_located_as_ocr_uncertain(monkeypatch):
+    # 扫描件来源的出处由系统补标「（OCR识别，请核实）」，审核页显示「待核实」：照常跳页，
+    # 但定位依据与审核页状态一致，记为 ocr_uncertain（给不给框留给 #252 / #254）
+    run_id = _start_case(monkeypatch)
+    body = _client(monkeypatch, "lawyer01").get(f"/api/case/{run_id}").json()
+    assert "OCR识别，请核实" in body["extracted_fields"]["contract_no"]["src"]
+    loc = body["material_locations"]["contract_no"]
+    assert loc["reason"] == "ocr_uncertain"
+    assert loc["page"] == 2
 
 
 def _material_url(client: TestClient, run_id: str, key: str = "contract_no") -> str:

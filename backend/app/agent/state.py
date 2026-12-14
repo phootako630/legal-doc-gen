@@ -49,8 +49,10 @@ class MaterialLocation(BaseModel):
     # 会话内的不透明材料引用，材料下载接口 GET /api/case/{run_id}/material/{material} 用；不含文件名、不是暂存编号
     material: str
     page: int  # 材料第 N 页（1 起）
-    # 定位依据：本片只有「正常」（值在这一页命中）；缺失 / 待核实 / 冲突 / 派生见 #254–#256
-    reason: Literal["normal"] = "normal"
+    # 定位依据，与审核页显示的状态一致（值都在这一页命中）：normal 审核页显示「正常」；ocr_uncertain 审核页显示
+    # 「待核实」（扫描件出处补标了「OCR识别，请核实」，见 services/material_location._reason）。
+    # 缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
+    reason: Literal["normal", "ocr_uncertain"] = "normal"
 
 
 class CaseState(BaseModel):

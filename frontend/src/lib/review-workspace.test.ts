@@ -28,6 +28,22 @@ describe('materialPanelView', () => {
     });
   });
 
+  it('选中审核页显示「待核实」的扫描件字段（OCR 识别）→ 同样跳到这份上传材料的对应页', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_no: { material: MATERIAL, page: 3, reason: 'ocr_uncertain' },
+      }),
+      edits: {},
+      selectedKey: 'contract_no',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'contract_no',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+    });
+  });
+
   it('选中的字段没有定位 → 「暂无可查看的材料页」', () => {
     const empty = { kind: 'empty', message: '暂无可查看的材料页' };
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };

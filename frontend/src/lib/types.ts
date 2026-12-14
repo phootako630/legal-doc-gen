@@ -208,14 +208,20 @@ export interface CaseState {
   material_locations?: Record<string, MaterialLocation>;
 }
 
+/** 材料定位依据（后端 MaterialLocation.reason，口径同 build-review-fields 的 inferStatus） */
+export type MaterialLocationReason = 'normal' | 'ocr_uncertain';
+
 /** 审核字段的材料定位（#246）：材料面板跳到哪份上传材料的第几页 */
 export interface MaterialLocation {
   /** 会话内的不透明材料引用（材料下载接口用）；不含文件名 */
   material: string;
   /** 材料第 N 页（1 起） */
   page: number;
-  /** 定位依据：本片只有「正常」；缺失 / 待核实 / 冲突 / 派生见 #254–#256 */
-  reason: 'normal';
+  /**
+   * 定位依据，与审核页显示的状态一致（值都在这一页命中）：normal 显示「正常」；ocr_uncertain 显示「待核实」
+   * （扫描件出处补标了「OCR识别，请核实」）。缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
+   */
+  reason: MaterialLocationReason;
 }
 
 /** POST /api/generate 的响应 */

@@ -28,7 +28,7 @@ export interface MaterialEmptyView {
 // 律师修改与派生标注（#256）、键盘切换（#258）
 export type MaterialPanelView = MaterialPageView | MaterialEmptyView;
 
-/** 没有定位的字段（文字版材料、缺失、待核实、冲突、派生等，后续片补定位）显示的提示 */
+/** 没有定位的字段（文字版材料、缺失、原文未找到、冲突、派生等，后续片补定位）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 还没有选中字段时的提示 */
@@ -38,6 +38,7 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  // normal 与 ocr_uncertain 本片都只跳页；按 loc.reason 区分高亮框与提示留给 #252 / #254
   const run = encodeURIComponent(caseState.run_id);
   return {
     kind: 'page',

@@ -5,9 +5,10 @@
 # 文件名常含公司名），也不出现暂存编号——客户端拿不到暂存编号，也不能拿暂存编号来取文件；引用只在本会话的材料里
 # 比对，借别的会话的引用对不上任何材料。
 #
-# 本片只给「正常」字段定位：值回原文命中（verified）、只命中一份材料、有页码、出处是暂存了文件的扫描件。
-# 「正常」按结构化出处判断，与审核页按出处文字标的「待核实」（扫描件补标的「OCR识别，请核实」）不是一回事：
-# 规格里的待核实指「原文未找到」，扫描件字段命中了原文就照常跳页。
+# 本片只给值回原文命中的字段定位：值回原文命中（verified）、只命中一份材料、有页码、出处是暂存了文件的扫描件。
+# 能否定位按结构化出处判断；定位依据 reason 与审核页显示的状态对齐（#246 维护者决定）：扫描件来源的出处由系统补标
+# 「（OCR识别，请核实）」，审核页显示「待核实」，这类字段照常跳页，reason 记 "ocr_uncertain"；审核页显示「正常」的
+# 记 "normal"。给不给框、显示什么提示留给 #252 / #254。
 # 缺失、原文未找到、冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#254–#256），
 # 前端没有定位时显示「暂无可查看的材料页」。文字版材料（#245 暂存、#253 显示）同样暂不定位：扫描件的判断同时看
 # is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
@@ -18,6 +19,7 @@ import hashlib
 from typing import Any
 
 from app.services.lawyer_source import is_lawyer_confirmed
+from app.services.ocr_source import is_ocr_src
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -50,7 +52,8 @@ def _conflict_keys(validations: list[dict]) -> set[str]:
     return keys
 
 
-def _is_normal(node: Any) -> bool:
+def _locatable(node: Any) -> bool:
+    """值回原文命中、出处唯一且有页码的字段（审核页显示「正常」或扫描件补标的「待核实」）。"""
     if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
         return False
     src = str(node.get("src") or "")
@@ -66,6 +69,16 @@ def _is_normal(node: Any) -> bool:
     )
 
 
+def _reason(node: dict) -> str:
+    """
+    定位依据，与审核页显示的状态一致：口径同前端 build-review-fields 的 inferStatus——出处在《文件名》之外写了
+    OCR / 扫描（ocr-source.isOcrSource ↔ is_ocr_src），或写了「待核实」，审核页显示「待核实」→ "ocr_uncertain"；
+    其余显示「正常」→ "normal"。缺失、冲突的字段在 _locatable 已排除，不到这里。
+    """
+    src = str(node.get("src") or "")
+    return "ocr_uncertain" if is_ocr_src(src) or "待核实" in src else "normal"
+
+
 def locate_fields(
     run_id: str, fields: dict, files: list[dict], validations: list[dict]
 ) -> dict[str, dict]:
@@ -76,7 +89,7 @@ def locate_fields(
     conflicts = _conflict_keys(validations)
     out: dict[str, dict] = {}
     for key, node in fields.items():
-        if key in conflicts or not _is_normal(node):
+        if key in conflicts or not _locatable(node):
             continue
         same_name = by_name.get(node["source_file"]) or []
         # 升级前的会话可能有同名材料：分不清是哪一份，不定位，免得律师核对错材料
@@ -85,6 +98,6 @@ def locate_fields(
         out[key] = {
             "material": material_ref(run_id, same_name[0]["file_id"]),
             "page": node["page"],
-            "reason": "normal",
+            "reason": _reason(node),
         }
     return out
