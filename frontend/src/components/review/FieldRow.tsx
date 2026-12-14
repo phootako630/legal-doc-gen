@@ -179,7 +179,11 @@ export function FieldRow({
         {onFeedback && (
           <button
             type="button"
-            onClick={() => onFeedback(field)}
+            onClick={(e) => {
+              // 点「反馈」不算选中字段：不切到「材料」标签，也不报「查看字段材料」（#246）
+              e.stopPropagation();
+              onFeedback(field);
+            }}
             title={`反馈「${field.label}」的问题`}
             aria-label={`反馈「${field.label}」的问题`}
             className="flex items-center gap-0.5 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"

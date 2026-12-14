@@ -1,6 +1,6 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
-import { materialPanelView, selectField } from './review-workspace';
+import { materialLoadErrorMessage, materialPanelView, selectField } from './review-workspace';
 import type { CaseState } from './types';
 
 const RUN_ID = 'a'.repeat(32);
@@ -85,5 +85,33 @@ describe('selectField', () => {
       selectedKey: 'contract_no',
       reportField: null,
     });
+  });
+});
+
+describe('materialLoadErrorMessage', () => {
+  it('材料下载接口回 404（会话过期或不是本人的材料）→ 提示会话可能已过期', () => {
+    const notFound = Object.assign(new Error('Unexpected server response (404)'), {
+      name: 'ResponseException',
+      status: 404,
+    });
+    expect(materialLoadErrorMessage(notFound)).toBe(
+      '上传材料加载失败：会话可能已过期，请刷新页面后重试',
+    );
+  });
+
+  it('其他失败（服务器出错、网络中断、文件损坏）→ 提示网络或文件问题，请重试', () => {
+    const retry = '上传材料加载失败（网络或文件问题），请重试';
+    const serverError = Object.assign(new Error('Unexpected server response (500)'), {
+      name: 'ResponseException',
+      status: 500,
+    });
+    const network = new TypeError('Failed to fetch');
+    const broken = Object.assign(new Error('Invalid PDF structure.'), {
+      name: 'InvalidPDFException',
+    });
+    expect(materialLoadErrorMessage(serverError)).toBe(retry);
+    expect(materialLoadErrorMessage(network)).toBe(retry);
+    expect(materialLoadErrorMessage(broken)).toBe(retry);
+    expect(materialLoadErrorMessage(undefined)).toBe(retry);
   });
 });

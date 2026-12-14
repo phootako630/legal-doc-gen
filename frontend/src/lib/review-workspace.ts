@@ -61,3 +61,18 @@ export interface FieldSelection {
 export function selectField(current: string | null, next: string): FieldSelection {
   return { selectedKey: next, reportField: next === current ? null : next };
 }
+
+/** 材料下载接口回 404（会话过期、不是本人的会话或材料已清除，接口不区分）时的提示 */
+export const MATERIAL_EXPIRED = '上传材料加载失败：会话可能已过期，请刷新页面后重试';
+
+/** 其他加载失败（服务器出错、网络中断、文件损坏）时的提示 */
+export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络或文件问题），请重试';
+
+/**
+ * 上传材料加载失败时材料面板显示的提示，按原因区分（报错写明原因）。PDF.js 把下载接口的非 2xx 响应报成
+ * ResponseException，带 HTTP 状态 status；这里按结构读 status，不引用 PDF.js，视图模型不把 PDF.js 带进入口 chunk。
+ */
+export function materialLoadErrorMessage(error: unknown): string {
+  const status = (error as { status?: unknown } | null | undefined)?.status;
+  return status === 404 ? MATERIAL_EXPIRED : MATERIAL_LOAD_FAILED;
+}

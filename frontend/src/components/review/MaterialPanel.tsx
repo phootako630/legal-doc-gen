@@ -5,14 +5,18 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { openPdf, pageWidth, renderPage, type PdfDocument } from '@/lib/pdf-document';
-import type { MaterialPageView, MaterialPanelView } from '@/lib/review-workspace';
+import {
+  materialLoadErrorMessage,
+  type MaterialPageView,
+  type MaterialPanelView,
+} from '@/lib/review-workspace';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
 type DocLoad =
   | { kind: 'loading' }
   | { kind: 'ok'; doc: PdfDocument }
-  | { kind: 'error' };
+  | { kind: 'error'; message: string };
 
 export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
   if (view.kind === 'empty') {
@@ -33,7 +37,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
     let alive = true;
     pdf.promise.then(
       (doc) => alive && setLoad({ kind: 'ok', doc }),
-      () => alive && setLoad({ kind: 'error' }),
+      (e: unknown) => alive && setLoad({ kind: 'error', message: materialLoadErrorMessage(e) }),
     );
     return () => {
       alive = false;
@@ -53,7 +57,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
     return (
       <div className="flex h-40 items-center justify-center gap-2 px-4 text-sm text-status-missing">
         <TriangleAlert className="h-4 w-4 shrink-0" />
-        上传材料加载失败：会话可能已过期，请刷新页面后重试
+        {load.message}
       </div>
     );
   }
