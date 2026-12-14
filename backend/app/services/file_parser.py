@@ -1,4 +1,5 @@
-# 文件解析调度：PDF 用 PyMuPDF、Word（.docx）用 python-docx；扫描件只暂存原件，交给 agent 按需 OCR
+# 文件解析调度：PDF 用 PyMuPDF、Word（.docx）用 python-docx；扫描件只暂存上传材料，交给 agent 按需 OCR；
+# 文字版 PDF 在开关 TEXT_PDF_STAGING_ENABLED 打开时也暂存（#245），Word 不暂存
 from __future__ import annotations
 
 import asyncio
@@ -9,6 +10,7 @@ from typing import Any, Literal
 
 from fastapi import UploadFile
 
+from app import config
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
 from app.services.error_category import UnsupportedFileError
@@ -253,7 +255,8 @@ async def _parse_pdf(
         "is_scanned": False,
         "page_count": page_count,
         "pages": pages,
-        "file_id": None,
+        # 文字版 PDF 暂存（#245）只供审核时查看，不改变按需 OCR：OCR 路径都同时判断 is_scanned 与 file_id
+        "file_id": file_store.put(content) if config.TEXT_PDF_STAGING_ENABLED else None,
         "unread_pages": [
             i + 1 for i, (_, kind) in enumerate(traced) if kind in ("scan_layer", "garbled")
         ],

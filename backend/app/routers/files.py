@@ -34,7 +34,8 @@ class ParsedFile(BaseModel):
     pages: list[PageText] = []
     # 扫描文字层页（#202）：扫描仪识别的文字，按需 OCR 读不到时才退回去用；旧客户端可不带
     scan_layer_pages: list[PageText] = []
-    # 扫描件暂存字节的引用，供 agent 按需逐页 OCR；非扫描件为 None
+    # 暂存字节的引用：扫描件供 agent 按需逐页 OCR；文字版 PDF 仅在 TEXT_PDF_STAGING_ENABLED 打开时有（#245，
+    # 供审核时查看，不送 OCR）；Word 恒为 None。判断是否扫描件看 is_scanned，不看它
     file_id: str | None = None
     # 线上案件快照（#157）：原件内容的 sha256，前端原样带回分析接口；未开启快照时为 None
     source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")

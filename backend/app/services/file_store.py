@@ -4,6 +4,8 @@
 #   上传时不再整份 OCR 扫描件，只把原始 PDF 字节存到 UPLOAD_DIR，返回一个 file_id；
 #   agent 在缺条款字段时凭 file_id 取回字节，对需要的页调用 ocr_page。
 #   落盘（而非内存）使服务重启后仍可 resume；超过保留期的文件由 purge_expired 清除。
+#   文字版 PDF 在开关 TEXT_PDF_STAGING_ENABLED 打开时也存在这里（#245，供审核时查看），保留期与清除方式相同；
+#   有 file_id 不等于是扫描件，按需 OCR 一律同时看 is_scanned。
 #   file_id 来自客户端请求，读取前必须校验格式，防止路径穿越。
 #   内容是客户的完整合同原件：目录 0700、文件 0600（不依赖 umask），且读取时也按保留期判过期，
 #   不依赖清理任务恰好跑过。
