@@ -1,7 +1,7 @@
 # anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉/台数上下文
 import pytest
 
-from app.services.anchoring import anchor_value, field_value_kind, literal_hits
+from app.services.anchoring import anchor_value, document_for, field_value_kind, literal_hits
 
 
 def test_exact_substring_hit():
@@ -151,14 +151,16 @@ def test_qty_not_glued_to_next_number(page):
     assert anchor_value(2, page, "qty").hit is True
 
 
-@pytest.mark.parametrize("page", ["签约台数共计：3", "电梯数量合计：3", "台数为3"])
+@pytest.mark.parametrize("page", ["签约台数共计：3", "电梯数量合计：3", "台数为3", "电梯总数：3"])
 def test_qty_after_total_words_is_a_hit(page):
     # 标签和数字之间隔「共计 / 合计 / 为 / ：」不占窗口
     assert anchor_value(3, page, "qty").hit is True
 
 
-def test_qty_in_date_after_qty_still_not_a_hit():
-    assert anchor_value(3, "安装电梯2台，2024年3月7日验收", "qty").hit is False
+@pytest.mark.parametrize("page", ["安装电梯2台，2024年3月7日验收", "签约台数共计：3月7日", "台数：3日内", "数量 3. 其他"])
+def test_qty_in_date_after_qty_still_not_a_hit(page):
+    # 数字后面紧跟「年 / 月 / 日 / .」的是日期或编号，不是台数
+    assert anchor_value(3, page, "qty").hit is False
 
 
 def test_qty_table_header_on_previous_line_known_miss():
@@ -226,6 +228,15 @@ def test_clause_number_followed_by_unit_after_space_is_not_a_hit(page):
     assert anchor_value("第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
 
 
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [("第4.1条", "4.1\n日常维护"), ("第4.1条", "4.1 台数及型号"), ("第5.2条", "5.2 月度付款"), ("第4.1条", "4.1 年度检验")],
+)
+def test_clause_heading_starting_with_unit_word_is_a_hit(value, page):
+    # 单位字后面还接着汉字的是条款标题（「日常维护」「台数及型号」），下一行的字不往回看
+    assert anchor_value(value, page, "clause_no").hit is True
+
+
 def test_clause_number_missing_from_page_is_not_a_hit():
     # 原文没有 5.3、没有第六条 → 未命中；同页的 5.2 命中
     assert anchor_value("第五条第5.2条", _CONTRACT_PAGE, "clause_no").hit is True
@@ -250,3 +261,9 @@ def test_strategic_combo_location_not_widened():
     assert anchor_value("第2条及战略合同第10条", page, "clause_no").hit is False
     assert anchor_value("第2条及框架协议第10条", page, "clause_no").hit is False
     assert anchor_value("战略合同第十条第10.1条", "第十条 争议解决\n10.1 提交仲裁。", "clause_no").hit is True
+
+
+def test_document_for_only_clause_locations():
+    pages = [{"page": 1, "text": "第四条 付款"}, {"page": 2, "text": None}, {"page": 3, "text": "4.1 验收后付清"}]
+    assert document_for("clause_no", pages) == "第四条 付款\n\n4.1 验收后付清"
+    assert document_for("text", pages) is None and document_for("qty", pages) is None

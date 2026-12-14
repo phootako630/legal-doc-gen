@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from app.services.anchoring import AnchorQuality, ValueKind, anchor_value
+from app.services.anchoring import AnchorQuality, ValueKind, anchor_value, document_for
 from app.services.confidence import SourceChannel
 
 # 从 src 文本里取出第一个《文件名》，用于优先在该来源文件内定位
@@ -109,7 +109,7 @@ def resolve_provenance(
         channel: SourceChannel = "ocr" if file.get("is_scanned") else "text"
         pages = _file_pages(file)
         # 条款位置的上级条号、组合位置的后几段可以在同一份文件的别的页（见 anchoring._match_clause_no）
-        document = "\n".join(pg.get("text") or "" for pg in pages) if kind == "clause_no" else None
+        document = document_for(kind, pages)
         for pg in pages:
             result = anchor_value(value, pg.get("text", ""), kind, document)
             if not result.hit:

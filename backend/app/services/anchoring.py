@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from app.services.cn_numerals import cn_int
+from app.services.cn_numerals import CN_NUMERAL_CHARS, cn_int
 
 AnchorQuality = Literal["exact", "fuzzy", "none"]
 # 值的种类：qty 是台数（字段 key 以 elevator_qty 开头），clause_no 是条款位置（*_clause_location、
@@ -145,11 +146,13 @@ def _match_date(value_key: tuple[int, int, int], source: str) -> int | None:
 # ── 台数匹配 ──────────────────────────────────────────────────────────────────
 # 台数是小整数：日期「2024年3月7日」、条款号、金额里到处有同一个数字。只认整数（前后不连着别的数字或小数），
 # 且去空白后前后 `_QTY_CONTEXT_WINDOW` 个字内有「台 / 部 / 数量」的（「3台」「数量：3」「签约台数 6」）；
-# 标签和数字之间隔着「共计 / 合计 / 总计 / 为 / ：」的不占窗口（「签约台数共计：3」）
+# 标签和数字之间隔着「共计 / 合计 / 总计 / 为 / ：」的不占窗口（「签约台数共计：3」）；数字后面紧跟「年 / 月 / 日 / .」
+# 的是日期，不算（「签约台数共计：3月7日」）
 _QTY_TOKEN_RE = re.compile(r"(?<!\d)(?<!\d\.)\d+(?!\d)(?!\.\d)")
-_QTY_CONTEXT_RE = re.compile(r"台|部|数量")
+_QTY_CONTEXT_RE = re.compile(r"台|部|数量|总数")
 _QTY_CONTEXT_WINDOW = 4
 _QTY_LINK_TAIL_RE = re.compile(r"(?:共计|合计|总计|为|[:：])+$")
+_QTY_DATE_NEXT = "年月日."
 # 前后文最多看这么多个原文字符（去空白前），够凑出窗口的字数
 _QTY_CONTEXT_SPAN = 40
 
@@ -168,6 +171,8 @@ def _match_qty(qty: int, source: str) -> int | None:
             continue
         before = _QTY_LINK_TAIL_RE.sub("", _strip_all_ws(norm[max(0, m.start() - _QTY_CONTEXT_SPAN) : m.start()]))
         after = _strip_all_ws(norm[m.end() : m.end() + _QTY_CONTEXT_SPAN])
+        if after[:1] and after[:1] in _QTY_DATE_NEXT:
+            continue
         if _QTY_CONTEXT_RE.search(before[-_QTY_CONTEXT_WINDOW:]) or _QTY_CONTEXT_RE.search(
             after[:_QTY_CONTEXT_WINDOW]
         ):
@@ -186,20 +191,19 @@ def _qty_of(raw: str) -> int | None:
 # 行首「4.1 甲方……」，按字面找不到。取出各级条款号，到原文里找「条款编号」形态的同一个号：
 #   - 「第N条 / 款 / 项」（中文或阿拉伯数字）；
 #   - 行首的「N.」「N、」「N 汉字」、中文标题「四、」；
-#   - 多级号「4.1」：「第4.1条」，或位于行首，或后面紧跟顿号、句点、冒号、空白、汉字；后面第一个非空白字是
-#     「万 / 元 / % / 米 / 年 / 月 / 日」等单位的不算（「4.1 万元」「4.1 米」是金额、数量，行首的也一样；代价是
-#     以单位字开头的条款标题「4.1 日常维护」认不出，多报待核实）。前后连着别的数字或小数点的不算（日期「2024.4.1」、
-#     「4.1.2」里的 4.1）。
+#   - 多级号「4.1」：「第4.1条」，或位于行首，或后面紧跟顿号、句点、冒号、空白、汉字；同一行内后面第一个非空白字是
+#     「万 / 元 / % / 米 / 年 / 月 / 日」等单位的不算（「4.1 万元」「4.1 米」是金额、数量，行首的也一样），单位字后面
+#     还紧接别的汉字的是条款标题（「4.1 日常维护」「4.1 台数及型号」），照算条号（`_unit_follows`）。前后连着别的数字
+#     或小数点的不算（日期「2024.4.1」、「4.1.2」里的 4.1）。
 # 最细一级的号必须找到；写成中文数字的条号（「第四条」）也要找到同一个条号。
-_CLAUSE_TOKEN_RE = re.compile(r"第?(\d+(?:\.\d+)+)[条款项]?|第([一二三四五六七八九十两零〇\d]+)[条款项]")
+_CLAUSE_TOKEN_RE = re.compile(rf"第?(\d+(?:\.\d+)+)[条款项]?|第([{CN_NUMERAL_CHARS}\d]+)[条款项]")
 # 组合位置：「第五条5.1及第一条」按「及」后面跟着条号的地方切开；「第二条（合同价格及付款方式）」不切
 _CLAUSE_PART_SPLIT_RE = re.compile(r"及(?=[^及]*第)")
 # 去掉条号后剩下的字里不许再有数字、「第」「章」「节」：「第（2）项」「第十九章」这类认不出的写法整段按字面核对
 _CLAUSE_LEFTOVER_BAD_RE = re.compile(r"[\d第章节]")
 _CLAUSE_PUNCT_RE = re.compile(r"[（）()【】〔〕\[\]、，,。.:：;；\s“”\"'‘’《》]")
-_CN_NUM = "一二三四五六七八九十两零〇"
-_ARTICLE_IN_TEXT_RE = re.compile(rf"第\s*([{_CN_NUM}\d]+)\s*[条款项]")
-_CN_HEADING_RE = re.compile(rf"(?m)^[ \t　]*([{_CN_NUM}]+)[ \t　]*、")
+_ARTICLE_IN_TEXT_RE = re.compile(rf"第\s*([{CN_NUMERAL_CHARS}\d]+)\s*[条款项]")
+_CN_HEADING_RE = re.compile(rf"(?m)^[ \t　]*([{CN_NUMERAL_CHARS}]+)[ \t　]*、")
 _UNIT_AFTER_NO = "万元%‰台年月日天个倍号米亿千百"
 
 
@@ -265,6 +269,20 @@ def _required(nos: list[_ClauseNo]) -> list[tuple[int, ...]]:
     return out
 
 
+def _unit_follows(text: str, end: int) -> bool:
+    """
+    多级号后面（同一行内跳过空白）是不是单位：「4.1米」「4.1 %」「4.1 万元」是数量，不是条号（在行首也一样）。
+    不跨换行（「4.1\n日常维护」的下一行是条款标题）；单位字后面还紧接别的汉字时是标题的头一个字，不算单位
+    （「台数及型号」「日常维护」「月度付款」「年度」），紧接的是另一个单位字（「万元」「个月」）仍算单位。
+    """
+    line_end = text.find("\n", end)
+    rest = text[end : line_end if line_end != -1 else len(text)].lstrip(" \t　")
+    if not rest or rest[0] not in _UNIT_AFTER_NO:
+        return False
+    following = rest[1:2]
+    return not ("一" <= following <= "鿿" and following not in _UNIT_AFTER_NO)
+
+
 def _find_clause_no(nums: tuple[int, ...], text: str) -> int | None:
     """条号 nums 以条款编号的形态出现在 text（已 NFKC）里的位置；没有返回 None。"""
     if len(nums) == 1:
@@ -284,9 +302,7 @@ def _find_clause_no(nums: tuple[int, ...], text: str) -> int | None:
         if m.group(1):
             ok = nxt in ("条", "款", "项")
         else:
-            # 后面第一个非空白字是单位的不算：「4.1米」「4.1 %」「4.1 万元」是数量，不是条号（在行首也一样）
-            after = text[m.end() :].lstrip()[:1]
-            ok = (after == "" or after not in _UNIT_AFTER_NO) and (
+            ok = not _unit_follows(text, m.end()) and (
                 text[line_start : m.start()].strip() == ""
                 or nxt in ("", "、", ".", ":", " ", "\t", "\n", "　")
                 or "一" <= nxt <= "鿿"
@@ -317,6 +333,17 @@ def _match_clause_no(
         if any(_find_clause_no(n, doc_n) is None for n in _required(nos) if n != finest_first):
             return None
     return pos
+
+
+def document_for(kind: ValueKind, pages: Iterable[dict]) -> str | None:
+    """
+    条款位置（kind="clause_no"）核对时要的同一份文件全文：各页文字按换行拼起来，作为 `anchor_value` 的
+    document_text（上级条号、组合位置的后几段可以在别的页）；别的种类不需要，返回 None。应用锚定
+    （provenance.resolve_provenance）与 eval 归因都用它，两边不会分叉。
+    """
+    if kind != "clause_no":
+        return None
+    return "\n".join(p.get("text") or "" for p in pages)
 
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────

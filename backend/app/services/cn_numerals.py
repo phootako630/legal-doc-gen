@@ -5,6 +5,8 @@ from __future__ import annotations
 
 CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
              "六": 6, "七": 7, "八": 8, "九": 9}
+# 中文数字字符集，放进正则字符类用（「[{CN_NUMERAL_CHARS}]」）：条款号「第四条」、地址续接「三幢」「一单元」
+CN_NUMERAL_CHARS = "一二三四五六七八九十两零〇"
 
 
 def cn_int(text: str) -> int | None:

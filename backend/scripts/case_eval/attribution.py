@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.anchoring import ValueKind, anchor_value, field_value_kind
+from app.services.anchoring import ValueKind, anchor_value, document_for, field_value_kind
 from app.services.ocr_source import is_ocr_src
 
 EXTRACT = "抽取错误"
@@ -69,7 +69,7 @@ def _hit_pages(expected: Any, f: dict, kind: ValueKind) -> list[dict]:
     """文件里能找到标准值的页。条款位置与应用锚定（provenance.resolve_provenance）一样，把整份文件的全文一并
     传给 anchor_value：上级条号、组合位置的后几段可以在别的页。"""
     pages = _pages(f)
-    document = "\n".join(p.get("text") or "" for p in pages) if kind == "clause_no" else None
+    document = document_for(kind, pages)
     return [p for p in pages if anchor_value(expected, p["text"], kind, document).hit]
 
 

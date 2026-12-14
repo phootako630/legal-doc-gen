@@ -318,7 +318,10 @@ def _address_from_contract(registry_text: str, name: str | None = None) -> dict:
 
 @pytest.mark.parametrize(
     "tail",
-    ["3幢501室", "2栋", "501室", "8号楼", "2单元", "12层", "3楼", "A座1201室", "三幢501室", "一单元", "-3", "之一"],
+    [
+        "3幢501室", "2栋", "501室", "8号楼", "2单元", "12层", "3楼", "A座1201室", "三幢501室", "一单元", "-3", "之一",
+        "第三幢", "附1号",
+    ],
 )
 def test_registry_address_with_tail_kept_but_flagged(tail):
     f = _address_from_contract(f"法定代表人 虚构甲\n住所 {_ADDR}{tail}\n经营范围 电梯安装")
@@ -328,9 +331,12 @@ def test_registry_address_with_tail_kept_but_flagged(tail):
     assert "defendant_address_ref" not in f
 
 
-def test_registry_address_followed_by_next_label_not_flagged():
-    # 标签挡在中间（住所栏后面是「经营范围」）：不算续接
-    f = _address_from_contract(f"住所 {_ADDR}\n经营范围 一般项目：电梯销售\n法定代表人 虚构甲")
+@pytest.mark.parametrize(
+    "after", ["\n经营范围 一般项目：电梯销售", "（自主申报）", " 附近企业 查看地图", "\n统一社会信用代码 91990000MA0000042J", "。"]
+)
+def test_registry_address_followed_by_next_label_not_flagged(after):
+    # 标签挡在中间（住所栏后面是「经营范围」）、「（自主申报）」后缀、企查查的「附近企业」：不算续接
+    f = _address_from_contract(f"住所 {_ADDR}{after}\n法定代表人 虚构甲")
     assert f["defendant_address"]["value"] == _ADDR
     assert _TRUNCATED_NOTE_WORDS not in f["defendant_address"]["src"]
 

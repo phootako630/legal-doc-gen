@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from app.services.acceptance_report import latest_approved_date
 from app.services.anchoring import field_value_kind, literal_hits
+from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -1047,9 +1048,10 @@ _REGISTRY_SECTION_END_RE = re.compile(
 _LEGAL_REP_LABEL = "法定代表人"
 _LEGAL_REP_MAX_GAP = 6
 # 被告住址在工商材料里命中处后面紧接着这些内容：工商登记的地址更长（「某路88号」后面还有「3幢501室」），
-# 抽取值可能只是前半截（合同常省略幢、室）。续接内容含中文数字（「三幢」「一单元」）、「-3」「#」「之一」。
+# 抽取值可能只是前半截（合同常省略幢、室）。续接内容含中文数字（「三幢」「一单元」）、「-3」「#」「之一」「第三幢」
+# 「附1号」（「附近企业」是企查查页面上的栏目，不算）。
 # 表格下一行的序号、OCR 断行也会被当成续接，误报只多一个待核实。不认「（」：登记地址常带「（自主申报）」后缀
-_ADDRESS_TAIL_RE = re.compile(r"\d|[A-Za-z]|[幢栋座室号层楼]|单元|[一二三四五六七八九十零〇两]|[-－—#之]")
+_ADDRESS_TAIL_RE = re.compile(rf"\d|[A-Za-z]|[幢栋座室号层楼]|单元|[{CN_NUMERAL_CHARS}]|[-－—#之第]|附(?!近)")
 _REGISTRY_TRUNCATED_NOTE = "（工商登记材料里该地址后面还有内容（如幢、室号），可能不完整，请对照工商登记材料核对，待核实）"
 # 工商材料这一页上的命中：complete 是完整的当前登记项；truncated 只是被告住址的前半截（后面还有续接内容）
 RegistryHit = Literal["complete", "truncated"]
@@ -1071,7 +1073,7 @@ def registry_current_hit(key: str, value: object, text: str) -> RegistryHit | No
     - 命中处前 `_REGISTRY_HISTORY_WINDOW` 个字内有「变更 / 历史 / 曾用」的跳过；
     - 住址：其余命中都算。不要求前面有「住所 / 地址」标签：分公司营业执照写「营业场所」、个体户写「经营场所」，
       按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
-      命中处后面紧接着数字（含中文数字）、字母、「幢 / 栋 / 座 / 室 / 号 / 单元 / 层 / 楼」或「- / # / 之」
+      命中处后面紧接着数字（含中文数字）、字母、「幢 / 栋 / 座 / 室 / 号 / 单元 / 层 / 楼」或「- / # / 之 / 第 / 附」
       （`_ADDRESS_TAIL_RE`）的，
       工商登记的地址比抽取值长，算 truncated（值保留、标待核实）；这一页另有一处后面没有续接的，算 complete；
     - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
