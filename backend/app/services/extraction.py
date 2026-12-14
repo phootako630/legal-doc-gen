@@ -8,7 +8,7 @@ import unicodedata
 from typing import Any
 
 from app.services.acceptance_report import latest_approved_date
-from app.services.anchoring import literal_hits
+from app.services.anchoring import field_value_kind, literal_hits
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -69,6 +69,9 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
             mark_ocr_fields(item, scanned_filenames)
 
 
+# 代码数出来的台数（验收报告设备代码 / 报告编号、合同 VGE 型号）出处末尾的标记：值不是从原文摘的，
+# 原文里没有「共 N 台」可核对，回原文锚定时不按「原文未找到」标，出处保留计数说明（enrich_provenance）
+CODE_COUNT_MARK = "（代码计数）"
 # 验收报告里的设备代码（每台电梯唯一）与报告编号（每台一份报告）
 _EQUIPMENT_CODE_RE = re.compile(r"设备代码\s*[:：]?\s*([0-9A-Za-z]{10,})")
 # 编号里可能带括号，如「WJ-TJ(3110)-2023-01211」（检验机构代号）；不认括号会一份都数不出来
@@ -167,11 +170,11 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     codes = set(_EQUIPMENT_CODE_RE.findall(text))
     if codes:
         note = uncoded_report_note(reports)
-        src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码（代码计数）"
+        src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码{CODE_COUNT_MARK}"
         return len(codes), src + (f"；{note}" if note else "")
     nos = set(_REPORT_NO_RE.findall(text))
     if nos:
-        return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号（代码计数）"
+        return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号{CODE_COUNT_MARK}"
     return None
 
 
@@ -1110,8 +1113,7 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
     按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
     - 值是某份工商登记材料（`_is_registry_file`）上的当前登记项（`registry_current_hit`：不算变更记录、
       主要人员、股东栏里的旧值）才保留：合同与企查查截图写着同一地址时也保留。
-      不直接用锚定的 `source_candidates`：锚定对带数字的值做金额等价，地址「某路12号」会在任何含「12」的
-      材料里算命中（企查查页面满是日期、注册资本），候选就混进工商材料，合同地址会被误留；
+      不直接用锚定的 `source_candidates`：候选只说值在哪份文件出现，分不出是不是变更记录里的旧值；
     - 只出现在合同、审批表、验收报告等其他材料里，或在工商材料里只是变更记录、主要人员里的旧值，或原文未找到
       → 清空，住址挪到 `defendant_address_ref`（已有参考地址时不覆盖），只在审核页供律师参考，不写进起诉状、也不推断法院（确认单（九）第 2 题选 C）；
     - 律师写回的值（出处以「律师」开头）、还没锚定的值（没有 `source_file` 键）不动。
@@ -1201,11 +1203,18 @@ def _guard_breach_rate(fields: dict, kept: str, dropped: str) -> None:
 
 # 原文里找不到的抽取值：保留但标「待核实」（审核页与起诉状都按 src 里的「待核实」判定状态）
 UNANCHORED_NOTE = "（原文未找到，待核实）"
-# 不是从原文摘抄的字段（AI 归纳 / 系统状态），找不到原文是正常的，不标
+# 不是从原文摘抄的字段（AI 归纳 / 系统状态），找不到原文是正常的，不标；代码计数的台数（出处带
+# CODE_COUNT_MARK）同理：台数回原文要挨着「台 / 部 / 数量」，报告里没有这样的字，按原文未找到标就成了误报，
+# 改写出处还会把计数说明换成碰巧写着同一数字的审批表（#231）
 _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
 # 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
 _KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
+
+
+def _is_anchored(key: str | None, node: dict) -> bool:
+    """这个字段值要不要回原文核对（不核对的不加「原文未找到」，也不改写出处）。"""
+    return key not in _NOT_ANCHORED_KEYS and CODE_COUNT_MARK not in str(node.get("src") or "")
 
 
 def _with_verified_source(src: str, prov) -> str:
@@ -1253,7 +1262,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     """
     if isinstance(data, dict):
         if "value" in data and "src" in data:
-            prov = resolve_provenance(data.get("value"), data.get("src"), files)
+            prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["channel"] = prov.channel
@@ -1266,7 +1275,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             has_value = value is not None and not (
                 isinstance(value, str) and value.strip() == ""
             )
-            if has_value and key not in _NOT_ANCHORED_KEYS:
+            if has_value and _is_anchored(key, data):
                 data["src"] = _with_verified_source(str(data.get("src") or ""), prov)
                 # 结构化出处（#60）：规则读这几项，不解析 src 文字；src 仍是给律师看的说明。
                 # 同一个值同等质量地命中几份文件时，来源说不清（选哪份只是按模型的 src 打破平局），

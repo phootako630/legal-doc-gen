@@ -131,7 +131,7 @@ def test_value_hit_in_registry_material_kept(name):
 
 
 def test_number_in_registry_page_does_not_keep_contract_address():
-    # 锚定把门牌号当金额：企查查页面里有「12」（日期、注册资本）也会算命中。按字面看，合同地址不在企查查里 → 清空
+    # 企查查页面里满是「12」（日期、注册资本）：门牌号不按金额算命中，按字面看合同地址不在企查查里 → 清空
     addr = "虚构市甲区虚构路12号"
     contract = _file("电梯安装合同.pdf", "合同", f"甲方：虚构建设有限公司\n注册地址：{addr}")
     qcc = _file("被告企查查信息.pdf", "未知", "注册资本 1200万元\n成立日期 2012-03-12\n住所 虚构市乙区另一路9号")

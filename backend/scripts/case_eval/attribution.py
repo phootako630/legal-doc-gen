@@ -1,8 +1,8 @@
 # eval 错误归因（#108）：错了的扫描件字段，是 OCR 把字认错了，还是 OCR 文本里有正确值、抽取 / 规则取错了。
 #
 # 扫描件的「原文」就是 OCR 文本：OCR 认错时 LLM 照着错字抽，回原文锚定照样精确命中，锚定发现不了。
-# 这里用确定性代码在 OCR 文本里找标准值（与应用锚定同一个 anchor_value：金额按数值、日期按日期、
-# 文本去空白），只用已录制的 OCR 结果，不发任何请求：
+# 这里用确定性代码在 OCR 文本里找标准值（与应用锚定同一个 anchor_value：整段是金额的按数值、整段是日期的按日期、
+# 台数要挨着「台 / 部 / 数量」、文本去空白），只用已录制的 OCR 结果，不发任何请求：
 #   - 抽取错误：系统所引那一页（没引页码则任一已识别页）的 OCR 文本里有标准值；
 #   - 其他页有标准值：引用页没有、别的已识别页有——金额、日期在合同里常出现多次，不能直接算抽取错误；
 #   - 疑似 OCR 错误：扫描件的页全部识别过，哪一页都找不到标准值；
@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.anchoring import anchor_value
+from app.services.anchoring import ValueKind, anchor_value, field_value_kind
 from app.services.ocr_source import is_ocr_src
 
 EXTRACT = "抽取错误"
@@ -65,8 +65,8 @@ def _unread(f: dict) -> bool:
     return bool(count) and len(done) < count
 
 
-def _hit(expected: Any, text: str) -> bool:
-    return anchor_value(expected, text).hit
+def _hit(expected: Any, text: str, kind: ValueKind) -> bool:
+    return anchor_value(expected, text, kind).hit
 
 
 def attribute(
@@ -88,6 +88,7 @@ def attribute(
     cited = next((f for f in files if m and f.get("filename") == m.group(1)), None)
     if cited is not None and not cited.get("is_scanned") and not from_ocr:
         return NOT_OCR
+    kind = field_value_kind(key)
 
     if cited is not None:
         candidates = [cited]
@@ -99,7 +100,7 @@ def attribute(
         # 系统的值来自 OCR：只看扫描件，文字版材料里碰巧有同样的金额 / 日期不能掩盖识别错误（#115 评审）
         candidates = [f for f in candidates if f.get("is_scanned")] or [f for f in files if f.get("is_scanned")]
     elif any(
-        not f.get("is_scanned") and any(_hit(expected, p["text"]) for p in _pages(f)) for f in candidates
+        not f.get("is_scanned") and any(_hit(expected, p["text"], kind) for p in _pages(f)) for f in candidates
     ):
         return NOT_OCR
     scanned = [f for f in candidates if f.get("is_scanned")]
@@ -107,7 +108,7 @@ def attribute(
         return NOT_OCR
 
     page = node.get("page") if cited is not None and cited.get("is_scanned") else None
-    found_pages = [p.get("page") for f in scanned for p in _pages(f) if _hit(expected, p["text"])]
+    found_pages = [p.get("page") for f in scanned for p in _pages(f) if _hit(expected, p["text"], kind)]
     if found_pages:
         return EXTRACT if page is None or page in found_pages else OTHER_PAGE
     return UNREAD if any(_unread(f) for f in scanned) else OCR_SUSPECT

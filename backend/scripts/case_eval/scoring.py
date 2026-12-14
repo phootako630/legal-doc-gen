@@ -17,6 +17,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.anchoring import field_value_kind
 from app.services.ocr_source import is_ocr_src
 from app.services.provenance import resolve_provenance
 from app.services.validators import parse_amount, parse_date
@@ -274,7 +275,7 @@ def score_field(
     unanchored = False
     if parsed["source"] and not _blank(actual):
         # 来源以回原文实际命中的文件为准（与应用锚定同一套逻辑），不信 src 里写的文件名
-        prov = resolve_provenance(actual, src, files or [])
+        prov = resolve_provenance(actual, src, files or [], field_value_kind(key))
         result.expected_source = parsed["source"]
         result.verified_source = prov.filename
         unanchored = prov.filename is None
