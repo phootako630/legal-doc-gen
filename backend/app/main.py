@@ -38,9 +38,11 @@ from app.routers import (  # noqa: E402
     branches,
     client_errors,
     extract,
+    features,
     feedback,
     files,
     generate,
+    material,
     resume,
     source_page,
 )
@@ -92,6 +94,8 @@ app.include_router(branches.router, prefix="/api")
 app.include_router(feedback.router, prefix="/api")
 app.include_router(client_errors.router, prefix="/api")
 app.include_router(source_page.router, prefix="/api")
+app.include_router(features.router, prefix="/api")
+app.include_router(material.router, prefix="/api")
 
 
 

@@ -13,10 +13,12 @@ from datetime import datetime, timezone
 
 from langgraph.types import Command
 
+from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
+from app.services.material_location import find_material, locate_fields
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
 
@@ -50,29 +52,42 @@ def _source_page_filenames(values: dict) -> list[str]:
     ]
 
 
+def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
+    """审核工作区的材料定位（#246）；功能开关关闭时不给，响应与旧版一致。"""
+    if not config.REVIEW_WORKSPACE_ENABLED:
+        return {}
+    return locate_fields(
+        run_id, values.get("extracted_fields") or {}, values.get("files") or [], validations
+    )
+
+
 def _case_from_values(run_id: str, values: dict) -> CaseState:
     pending = values.get("pending")
+    validations = values.get("validations") or []
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
-        validations=values.get("validations") or [],
+        validations=validations,
         validation_report=values.get("validation_report") or "",
         highlight_list=values.get("highlight_list") or "",
         readiness=values.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
         source_page_filenames=_source_page_filenames(values),
+        material_locations=_material_locations(run_id, values, validations),
     )
 
 
 def _case_from_interrupt(run_id: str, values: dict, payload: dict) -> CaseState:
     # interrupt 发生在校验节点内部，节点未返回，故 validations/readiness 取自 payload
+    validations = payload.get("validations") or []
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
-        validations=payload.get("validations") or [],
+        validations=validations,
         readiness=payload.get("readiness") or 0,
         pending=PendingDecision(**payload["pending"]),
         source_page_filenames=_source_page_filenames(values),
+        material_locations=_material_locations(run_id, values, validations),
     )
 
 
@@ -369,6 +384,18 @@ async def case_files(run_id: str, filename: str, user: str | None = None) -> lis
     graph = await get_graph()
     snapshot = await graph.aget_state(_config(run_id))
     return [f for f in (snapshot.values or {}).get("files") or [] if f.get("filename") == filename]
+
+
+async def case_material(run_id: str, ref: str, user: str | None = None) -> str | None:
+    """
+    材料下载接口（#246）用：本会话材料里与不透明引用 ref 对应的暂存编号。只在本会话的材料里比对，
+    客户端传不进暂存编号，借别的会话的引用也对不上。会话过期、不存在、不是该账号发起的，或对不上任何材料，返回 None。
+    """
+    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
+        return None
+    graph = await get_graph()
+    snapshot = await graph.aget_state(_config(run_id))
+    return find_material(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
 async def _analyze_and_remember(

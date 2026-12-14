@@ -43,6 +43,16 @@ class PendingDecision(BaseModel):
     field_options: dict[str, list[dict[str, str]]] = {}
 
 
+class MaterialLocation(BaseModel):
+    """审核字段的材料定位（#246）：律师点字段时材料面板跳到哪份上传材料的第几页。"""
+
+    # 会话内的不透明材料引用，材料下载接口 GET /api/case/{run_id}/material/{material} 用；不含文件名、不是暂存编号
+    material: str
+    page: int  # 材料第 N 页（1 起）
+    # 定位依据：本片只有「正常」（值在这一页命中）；缺失 / 待核实 / 冲突 / 派生见 #254–#256
+    reason: Literal["normal"] = "normal"
+
+
 class CaseState(BaseModel):
     """agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。"""
 
@@ -57,3 +67,6 @@ class CaseState(BaseModel):
     # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
     # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
     source_page_filenames: list[str] = []
+    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation}；没有定位的字段不出现。
+    # 功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
+    material_locations: dict[str, MaterialLocation] = {}
