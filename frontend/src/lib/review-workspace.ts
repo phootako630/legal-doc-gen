@@ -1,0 +1,88 @@
+// 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
+// 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
+import type { CaseState } from './types';
+
+export interface WorkspaceInput {
+  caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
+  /** 律师修改（字段 key → 值）。本片不影响材料面板，修改标注见 #256 */
+  edits: Record<string, string>;
+  selectedKey: string | null;
+}
+
+/** 材料面板显示的内容：上传材料的某一页 */
+export interface MaterialPageView {
+  kind: 'page';
+  fieldKey: string;
+  /** 材料下载接口地址：只含会话编号与不透明材料引用，不含文件名 */
+  materialUrl: string;
+  page: number;
+}
+
+/** 材料面板不显示材料页，只显示提示文字 */
+export interface MaterialEmptyView {
+  kind: 'empty';
+  message: string;
+}
+
+// 后续各片在这里扩展：高亮框（#252）、文字版 PDF / Word（#253）、缺失 / 待核实提示（#254）、冲突来源（#255）、
+// 律师修改与派生标注（#256）、键盘切换（#258）
+export type MaterialPanelView = MaterialPageView | MaterialEmptyView;
+
+/** 没有定位的字段（文字版材料、缺失、原文未找到、冲突、派生等，后续片补定位）显示的提示 */
+export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
+
+/** 还没有选中字段时的提示 */
+export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
+
+export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
+  if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
+  const loc = caseState.material_locations?.[selectedKey];
+  if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  // normal 与 ocr_uncertain 本片都只跳页；按 loc.reason 区分高亮框与提示留给 #252 / #254
+  const run = encodeURIComponent(caseState.run_id);
+  return {
+    kind: 'page',
+    fieldKey: selectedKey,
+    materialUrl: `/api/case/${run}/material/${encodeURIComponent(loc.material)}`,
+    page: loc.page,
+  };
+}
+
+/** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
+export interface FieldSelection {
+  selectedKey: string;
+  reportField: string | null;
+}
+
+/**
+ * 每次选中一个字段报一次「查看字段材料」（#244 统计用，只带字段 key）；再点已选中的字段（如点值去编辑）不算新的
+ * 一次。事件与材料下载分开：PDF.js 对一份材料发多次分段请求，不影响计数。
+ */
+export function selectField(current: string | null, next: string): FieldSelection {
+  return { selectedKey: next, reportField: next === current ? null : next };
+}
+
+/** 材料下载接口回 404（会话过期、不是本人的会话或材料已清除，接口不区分）时的提示 */
+export const MATERIAL_EXPIRED = '上传材料加载失败：会话可能已过期，请刷新页面后重试';
+
+/** 材料下载接口回 5xx 时的提示 */
+export const MATERIAL_SERVER_ERROR = '服务器出错，请稍后重试';
+
+/** PDF.js 解析不了下载到的文件（InvalidPDFException）时的提示 */
+export const MATERIAL_UNREADABLE = '上传材料无法打开';
+
+/** 其他加载失败（网络中断等）时的提示 */
+export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络问题），请重试';
+
+/**
+ * 上传材料加载失败时材料面板显示的提示，按原因区分（报错写明原因）。PDF.js 把下载接口的非 2xx 响应报成
+ * ResponseException，带 HTTP 状态 status；文件解析不了报成 name 为 InvalidPDFException 的错误。这里按结构读
+ * status / name，不引用 PDF.js，视图模型不把 PDF.js 带进入口 chunk。
+ */
+export function materialLoadErrorMessage(error: unknown): string {
+  const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown };
+  if (status === 404) return MATERIAL_EXPIRED;
+  if (typeof status === 'number' && status >= 500) return MATERIAL_SERVER_ERROR;
+  if (name === 'InvalidPDFException') return MATERIAL_UNREADABLE;
+  return MATERIAL_LOAD_FAILED;
+}

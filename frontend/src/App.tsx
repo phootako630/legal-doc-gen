@@ -7,6 +7,7 @@ import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAuth } from '@/hooks/useAuth';
+import { useFeatures } from '@/hooks/useFeatures';
 import { LoginPage } from '@/components/auth/LoginPage';
 import { AppSidebar } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
@@ -21,6 +22,7 @@ import { UploadGuide } from '@/components/upload/UploadGuide';
 export default function App() {
   const flow = useComplaintFlow();
   const auth = useAuth();
+  const features = useFeatures(auth.phase === 'ready');
   const [view, setView] = useState<'flow' | 'branches'>('flow');
   // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
   const [savedCase, setSavedCase] = useState(loadCaseSession);
@@ -119,6 +121,7 @@ export default function App() {
             onEditsChange={flow.setReviewEdits}
             sourcePageFiles={flow.sourcePageFiles}
             onCaseStateChange={flow.setCaseState}
+            reviewWorkspace={features.reviewWorkspace}
             // 按钮写的是「返回上传」：直接回上传页。若用 goBack 会退到处理页，
             // 同一请求编号的分析会立刻原样返回，又跳回审核页，看起来像按钮失灵
             onBack={() => flow.goToStep('upload')}

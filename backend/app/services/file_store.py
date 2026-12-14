@@ -41,17 +41,31 @@ def put(data: bytes) -> str:
     return file_id
 
 
-def get(file_id: str | None) -> bytes | None:
-    """取回字节；file_id 为空、格式不合法、已过期清除或不存在时返回 None（调用方据此优雅降级）。"""
+def path(file_id: str | None) -> str | None:
+    """
+    暂存文件的磁盘路径；file_id 为空、格式不合法、已过期清除或不存在时返回 None。
+    材料下载接口（#246）按 Range 分段读，不必把几十 MB 的扫描件整份读进内存。
+    """
     if not file_id or not _ID_RE.match(file_id):
         return None
-    path = os.path.join(UPLOAD_DIR, file_id)
+    full = os.path.join(UPLOAD_DIR, file_id)
     try:
-        if os.path.getmtime(path) < time.time() - CASE_RETENTION_DAYS * 86400:
+        if os.path.getmtime(full) < time.time() - CASE_RETENTION_DAYS * 86400:
             # 过期即视为不存在，并顺手删除，不等清理任务
-            os.remove(path)
+            os.remove(full)
             return None
-        with open(path, "rb") as f:
+    except OSError:
+        return None
+    return full
+
+
+def get(file_id: str | None) -> bytes | None:
+    """取回字节；file_id 为空、格式不合法、已过期清除或不存在时返回 None（调用方据此优雅降级）。"""
+    full = path(file_id)
+    if full is None:
+        return None
+    try:
+        with open(full, "rb") as f:
             return f.read()
     except OSError:
         return None

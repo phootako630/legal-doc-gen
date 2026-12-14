@@ -23,6 +23,10 @@ interface FieldTableProps {
   runId?: string;
   /** 能「查看原件」的文件名：判断字段能不能「查看原件」 */
   sourcePageFiles?: ReadonlySet<string>;
+  /** 审核工作区（#246）：当前选中的字段；开关关闭时不传 */
+  selectedKey?: string | null;
+  /** 审核工作区（#246）：律师点某行时选中该字段；传了即开关打开，不再显示「原件」弹窗按钮 */
+  onSelect?: (key: string) => void;
 }
 
 function collectEdits(rows: ReviewField[]): Record<string, string> {
@@ -41,6 +45,8 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
       onEditsChange,
       runId,
       sourcePageFiles,
+      selectedKey,
+      onSelect,
     },
     ref,
   ) {
@@ -151,6 +157,8 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
                     onFeedback={onFeedback}
                     runId={runId}
                     sourcePageFiles={sourcePageFiles}
+                    selected={selectedKey === row.key}
+                    onSelect={onSelect}
                   />
                 ))}
               </tbody>

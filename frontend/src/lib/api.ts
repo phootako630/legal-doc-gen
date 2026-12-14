@@ -207,6 +207,22 @@ export async function fetchSourcePage(
   return res.blob();
 }
 
+/**
+ * 审核工作区（#246）：律师选中一个字段时报一次「查看字段材料」，只带字段 key，供 #244 统计。
+ * 统计用的小请求，失败不打扰律师（不抛错）；登录失效、5xx 照常经 safeFetch 处理。
+ */
+export async function reportMaterialView(runId: string, field: string): Promise<void> {
+  try {
+    await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}/material-view`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ field }),
+    });
+  } catch {
+    // 网络失败：少记一次统计，不影响审核
+  }
+}
+
 /** 调用 LLM 生成起诉状全文 */
 export async function generateComplaint(
   validatedJson: ExtractedFields,
