@@ -62,7 +62,10 @@ from app.services.extraction import (
     format_checks_for_llm,
     mark_ocr_fields,
     mark_supplement_agreements,
+    incomplete_tail,
+    pop_uncounted_hint,
     uncoded_report_note,
+    unread_scan_note,
 )
 from app.services.derived_fields import (
     DISPUTE_ABSENT_NOTE,
@@ -247,6 +250,13 @@ def _unread_pages(f: dict, pdf: bytes) -> list[int]:
     known = _known_pages(f)
     total = f.get("page_count") or pdf_page_count(pdf)
     return [n for n in range(1, total + 1) if n not in known]
+
+
+def _read_all_pages(f: dict) -> bool:
+    """原件取不到时判断这份扫描件是否已经读完：页数已知且每页都有文字（扫描文字层兜底页不算）。页数未知按没读完。"""
+    total = f.get("page_count")
+    known = _known_pages(f)
+    return bool(total) and all(n in known for n in range(1, total + 1))
 
 
 def _merge_pages(f: dict, new_pages: list[dict]) -> None:
@@ -1040,43 +1050,43 @@ async def report_ocr_node(state: GraphState) -> dict:
     再读其余页），再按**全部**验收报告汇总——文本报告已抽到的批准日期与 OCR 读到的取最晚
     （确认单第 10 题，_merge_acceptance_date），台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
-    预算用尽或有页识别失败时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：不把子集当全案结论）；
-    一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明，页数用完的另写 OCR_BUDGET_HINT。
+    预算用尽、有页识别失败或扫描报告原件取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
+    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、原件取不到的点名哪几份（与签署栏复核的
+    「合同原件不可用」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
     """
     fields = state.get("extracted_fields", {})
     files = copy.deepcopy(state.get("files", []))
     reports = [f for f in files if f.get("identified_type") == "验收报告"]
     # 还有没读过的页就补读（部分扫描的报告 text 不为空，按页判断，#79 评审）
-    scanned = [
-        f
-        for f in reports
-        if f.get("is_scanned")
-        and f.get("file_id")
-        and (pdf := file_store.get(f["file_id"])) is not None
-        and _unread_pages(f, pdf)
-    ]
-    if not scanned:
+    scanned: list[dict] = []
+    pdfs: dict[int, bytes] = {}
+    lost: list[str] = []  # 原件取不到（字节已淘汰 / 丢失）、又没读完的扫描报告：不能静默略过
+    for f in reports:
+        if not f.get("is_scanned"):
+            continue
+        pdf = file_store.get(f["file_id"]) if f.get("file_id") else None
+        if pdf is None:
+            if not _read_all_pages(f):
+                lost.append(f"《{f.get('filename', '验收报告')}》")
+        elif _unread_pages(f, pdf):
+            pdfs[len(scanned)] = pdf
+            scanned.append(f)
+    if not scanned and not lost:
         return {}
     used = state.get("ocr_pages_used") or 0
     budget = min(AGENT_MAX_REPORT_OCR_PAGES, _total_left(used))
-    incomplete = False
+    incomplete = bool(lost)
     budget_hit = False  # 因页数上限没读完（区别于 OCR 本身失败）
     ocr_reports: list[tuple[str, list[dict]]] = []
     ocr_files: list[dict] = []
     # 逐份读到底时，8 份 7 页的报告读到第 5 份就用完 30 页，后 3 份一页没读、台数少数
     # （新案卷核对：8 台数成 6 台）；改为按轮次排页，见 REPORT_HEAD_PAGES
-    pdfs: dict[int, bytes] = {}
     # 第 1 轮：每份的第 1 页；第 2 轮：每份的第 2 页；之后才是其余页（报告份数超过预算一半时，
     # 先保证每份的首页都读到，#168 评审）
     rounds: list[list[tuple[int, int]]] = [[] for _ in range(REPORT_HEAD_PAGES)]
     rest: list[tuple[int, int]] = []
     for i, f in enumerate(scanned):
-        pdf = file_store.get(f.get("file_id"))
-        if pdf is None:
-            incomplete = True
-            continue
-        pdfs[i] = pdf
-        unread = _unread_pages(f, pdf)
+        unread = _unread_pages(f, pdfs[i])
         for r, n in enumerate(unread[:REPORT_HEAD_PAGES]):
             rounds[r].append((i, n))
         rest += [(i, n) for n in unread[REPORT_HEAD_PAGES:]]
@@ -1088,8 +1098,8 @@ async def report_ocr_node(state: GraphState) -> dict:
     for i, n in planned:
         plan.setdefault(i, []).append(n)
     for i, f in enumerate(scanned):
-        pdf = pdfs.get(i)
-        todo = sorted(plan.get(i, [])) if pdf is not None else []
+        pdf = pdfs[i]
+        todo = sorted(plan.get(i, []))
         pages: list[dict] = []
         for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
             batch = todo[start : start + OCR_MAX_CONCURRENCY]
@@ -1108,22 +1118,28 @@ async def report_ocr_node(state: GraphState) -> dict:
         _merge_pages(f, [*rest, *pages])  # 文字层的页一起参与日期 / 台数 / 安装地点汇总
         ocr_reports.append((f.get("filename", "验收报告"), f["pages"]))
         ocr_files.append(f)
+    # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），原件取不到的点名哪几份；
+    # 识别失败没有更具体的原因可写
+    reasons = [OCR_BUDGET_HINT] if budget_hit else []
+    if lost:
+        reasons.append(f"{'、'.join(lost)}原件不可用")
     if not ocr_reports:
         if not incomplete:
             return {"ocr_pages_used": used}
-        # 一页扫描报告都没读到（页数已用完或 OCR 不可用）：已有的验收日期 / 台数只来自其余材料，
-        # 出处注明可能不全，不当作全案结论（#85 评审）
+        # 一页扫描报告都没读到（页数已用完、OCR 不可用或原件全都取不到）：已有的验收日期 / 台数只来自
+        # 其余材料，出处注明可能不全，不当作全案结论（#85 评审）
         fields = copy.deepcopy(fields)
-        reason = f"{OCR_BUDGET_HINT}，" if budget_hit else ""
-        note = f"扫描验收报告未识别（{reason}可能不全），待核实"
         for key in ("acceptance_latest_date", "elevator_qty_by_acceptance", "elevator_qty"):
-            _note_incomplete(fields, key, note)
+            # 文字版报告数不出台数的提醒去掉后并进这一句，整段只留一个「待核实」
+            _note_incomplete(fields, key, unread_scan_note(reasons, pop_uncounted_hint(fields, key)))
         return {"extracted_fields": fields, "ocr_pages_used": used}
 
     fields = copy.deepcopy(fields)
-    partial = "；部分扫描报告未识别，可能不全，待核实" if incomplete else ""
-    _merge_acceptance_date(fields, ocr_reports, partial)
-    _merge_acceptance_qty(fields, reports, ocr_files, partial)
+    missed = ""  # 扫描报告没读全的说明（不带「可能不全，待核实」，台数汇总时与其他原因并成一句）
+    if incomplete:
+        missed = "部分扫描报告未识别" + (f"（{'；'.join(reasons)}）" if reasons else "")
+    _merge_acceptance_date(fields, ocr_reports, incomplete_tail(missed))
+    _merge_acceptance_qty(fields, reports, ocr_files, missed)
     if _is_missing(fields, "install_address"):
         for filename, pages in ocr_reports:
             found = first_install_address(pages)
@@ -1189,7 +1205,7 @@ def _merge_acceptance_qty(
     fields: dict,
     reports: list[dict],
     ocr_files: list[dict],
-    partial: str,
+    missed: str,
 ) -> None:
     """
     验收台数 = 文本报告计数（设备代码 / 报告编号）+ 扫描报告计数。扫描报告先按首页（「设备品种」栏）
@@ -1197,6 +1213,7 @@ def _merge_acceptance_qty(
     合并版与单份报告同时上传，见 acceptance_report.report_first_page_ids），读不到标识的首页照算。
     某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
     仍数不出就在出处注明「有报告数不出台数，可能不全，待核实」，不静默保留旧的子集数（宁缺勿造）。
+    missed 是扫描报告没读全的说明（没有为空串）；与「有报告数不出台数」并成一句，只留一个「可能不全，待核实」。
     """
     parts: list[str] = []
     total = 0
@@ -1236,17 +1253,17 @@ def _merge_acceptance_qty(
             parts.append(
                 f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{uncoded_report_note([f], parenthesized=True)}"
             )
-    if uncounted:
-        partial += "；有报告数不出台数，可能不全，待核实"
     if not total:
         if not _is_missing(fields, "elevator_qty_by_acceptance"):
+            # 文字版报告数不出台数时抽取阶段已注明（extraction.apply_acceptance_count）：去掉后并进下面这句
+            uncounted = pop_uncounted_hint(fields, "elevator_qty_by_acceptance") or uncounted
             node = dict(fields["elevator_qty_by_acceptance"])
-            node["src"] = f"{node.get('src') or ''}（扫描报告未数出台数{partial}）"
+            node["src"] = f"{node.get('src') or ''}（扫描报告未数出台数{incomplete_tail(missed, uncounted)}）"
             fields["elevator_qty_by_acceptance"] = node
         return
     fields["elevator_qty_by_acceptance"] = {
         "value": total,
-        "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{partial}）",
+        "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{incomplete_tail(missed, uncounted)}）",
         "channel": "ocr",
     }
 

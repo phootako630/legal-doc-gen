@@ -118,3 +118,133 @@ def test_report_without_code_hint_kept_when_merged_with_scanned(monkeypatch):
     assert node["value"] == 3
     assert node["src"].startswith("文本报告 2 台（《9号梯监检报告.pdf》报告编号 1 个、设备代码 0 个，")
     assert node["src"].count("台数可能不全，待核实") == 1
+
+
+# 文字版报告的设备代码、报告编号都没认出（版式不同，虚构）：代码数不出台数
+_UNCOUNTABLE_REPORT = (
+    "电梯监督检验报告\n设备注册代码 3110 4401 0020 2400 0007\n检验结论：合格\n批准：王某某 日期：2024年3月7日\n"
+)
+
+
+def test_text_report_uncountable_keeps_llm_qty_with_hint(monkeypatch):
+    # 只有文字版报告、代码数不出台数：保留抽取的台数，出处与扫描报告汇总时同样注明可能不全、待核实，
+    # 审核页与起诉状台数都提醒律师
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import apply_derived_fields
+    from app.services.extraction import UNCOUNTED_REPORT_HINT
+
+    files = [_text_file("7号梯监检报告.pdf", _UNCOUNTABLE_REPORT)]
+    llm = {"elevator_qty_by_acceptance": {"value": 1, "src": "《7号梯监检报告.pdf》"}}
+    f = _extract(monkeypatch, llm, files)
+    node = f["elevator_qty_by_acceptance"]
+    assert node["value"] == 1
+    assert node["src"].startswith("《7号梯监检报告.pdf》") and node["src"].count(UNCOUNTED_REPORT_HINT) == 1
+    apply_derived_fields(f)
+    assert "可能不全，待核实" in f["elevator_qty"]["src"]
+    assert "⚠️ 待核实：1台电梯均于" in render_complaint(f)
+
+
+def test_uncountable_hint_kept_when_llm_qty_anchors_elsewhere(monkeypatch):
+    # 保留的抽取台数在报告里找不到、回原文锚定在审批表命中（多是签约台数）：出处改成审批表，提醒照留
+    from app.services.extraction import UNCOUNTED_REPORT_HINT
+
+    approval = "电梯项目审批表\n签约台数：6台\n合同总额：600000元\n"
+    files = [
+        _text_file("7号梯监检报告.pdf", _UNCOUNTABLE_REPORT),
+        {"filename": "审批表.pdf", "identified_type": "审批表", "is_scanned": False, "text": approval,
+         "pages": [{"page": 1, "text": approval}], "file_id": None},
+    ]
+    llm = {"elevator_qty_by_acceptance": {"value": 6, "src": "《7号梯监检报告.pdf》"}}
+    node = _extract(monkeypatch, llm, files)["elevator_qty_by_acceptance"]
+    assert node["src"] == f"《审批表.pdf》；{UNCOUNTED_REPORT_HINT}"
+
+
+def test_text_report_uncountable_without_llm_qty_not_noted(monkeypatch):
+    # 模型也没给台数：不另写提醒（台数由派生规则写待补充），与扫描报告汇总时一致
+    f = _extract(monkeypatch, {}, [_text_file("7号梯监检报告.pdf", _UNCOUNTABLE_REPORT)])
+    assert "elevator_qty_by_acceptance" not in f or f["elevator_qty_by_acceptance"].get("value") is None
+    assert "数不出台数" not in str((f.get("elevator_qty_by_acceptance") or {}).get("src") or "")
+
+
+def test_uncountable_hint_once_when_merged_with_scanned(monkeypatch):
+    # 文字版数不出台数、扫描报告也没数出（首页没读到「设备品种」）：提醒只出现一次；
+    # 扫描报告数出台数时汇总出处同样带这条提醒
+    from app.services.extraction import UNCOUNTED_REPORT_HINT
+
+    # 扫描报告没数出：保留抽取的 1 台；数出 1 份首页：文字版 0 + 扫描 1 = 1 台
+    for ocr_text in (
+        "拍照模糊，只认出：检验结论 合格",
+        "电梯监督检验报告 | 设备品种 | 曳引驱动乘客电梯 | 批准 | 李某 | 日期：2024年6月2日",
+    ):
+        monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(return_value=ocr_text))
+        monkeypatch.setattr(nodes_mod, "chat", AsyncMock(
+            return_value={"elevator_qty_by_acceptance": {"value": 1, "src": "《7号梯监检报告.pdf》"}}
+        ))
+        scanned = {"filename": "5号梯报告照片.pdf", "identified_type": "验收报告", "is_scanned": True,
+                   "text": "", "pages": [], "page_count": 1, "file_id": file_store.put(b"%PDF-fake")}
+        files = [_text_file("7号梯监检报告.pdf", _UNCOUNTABLE_REPORT), scanned]
+        fields = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+        out = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": fields, "files": files}))
+        node = out["extracted_fields"]["elevator_qty_by_acceptance"]
+        assert node["value"] == 1
+        assert node["src"].count(UNCOUNTED_REPORT_HINT) == 1
+
+
+_SCANNED_HEAD = "电梯监督检验报告 | 设备品种 | 曳引驱动乘客电梯 | 批准 | 李某 | 日期：2024年6月2日"
+
+
+def _uncountable_then_report_ocr(monkeypatch, ocr, pages=1, lost=False, used=0, report_cap=None):
+    """文字版报告数不出台数（模型给了 2 台）+ 一份扫描报告，跑抽取与 report_ocr，返回台数出处。"""
+    import os
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(
+        return_value={"elevator_qty_by_acceptance": {"value": 2, "src": "《7号梯监检报告.pdf》"}}
+    ))
+    if report_cap is not None:
+        monkeypatch.setattr(nodes_mod, "AGENT_MAX_REPORT_OCR_PAGES", report_cap)
+    scanned = {"filename": "8号梯报告照片.pdf", "identified_type": "验收报告", "is_scanned": True,
+               "text": "", "pages": [], "page_count": pages, "file_id": file_store.put(b"%PDF-fake")}
+    if lost:
+        os.remove(os.path.join(file_store.UPLOAD_DIR, scanned["file_id"]))
+    files = [_text_file("7号梯监检报告.pdf", _UNCOUNTABLE_REPORT), scanned]
+    fields = asyncio.run(nodes_mod.extract_node({"files": files, "checklist": {}}))["extracted_fields"]
+    state = {"extracted_fields": fields, "files": files, "ocr_pages_used": used}
+    return asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]["elevator_qty_by_acceptance"]
+
+
+def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
+    # 文字版数不出台数、扫描报告一页没读到（原件全丢 / 识别全失败 / 页数已用完）：两条并成一段，扫描报告
+    # 没读到的原因在括号里、「有报告数不出台数」在括号外，台数出处只有一个「待核实」，具体原因照写
+    from app.services.complaint_renderer import OCR_BUDGET_HINT
+
+    cases = (
+        (dict(lost=True), "《8号梯报告照片.pdf》原件不可用"),
+        (dict(ocr=AsyncMock(side_effect=RuntimeError("OCR 不可用"))), ""),
+        (dict(used=nodes_mod.AGENT_MAX_TOTAL_OCR_PAGES), OCR_BUDGET_HINT),
+    )
+    for kwargs, reason in cases:
+        kwargs.setdefault("ocr", AsyncMock(return_value="不应调用"))
+        node = _uncountable_then_report_ocr(monkeypatch, **kwargs)
+        assert node["value"] == 2
+        assert node["src"].count("待核实") == 1, node["src"]
+        assert reason in node["src"] and "有报告数不出台数" in node["src"]
+        # 「有报告数不出台数」说的是文字版报告，放在扫描报告原因的括号外
+        why = f"（{reason}）" if reason else ""
+        assert node["src"] == f"《7号梯监检报告.pdf》；扫描验收报告未识别{why}；有报告数不出台数，可能不全，待核实"
+
+
+def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
+    # 扫描报告读了一部分就碰到页数上限：扫描报告没数出（保留模型的 2 台）或数出 1 份首页，
+    # 「部分扫描报告未识别（页数上限）」与「有报告数不出台数」并成一句，只有一个「待核实」
+    from app.services.complaint_renderer import OCR_BUDGET_HINT
+
+    tail = f"部分扫描报告未识别（{OCR_BUDGET_HINT}）；有报告数不出台数，可能不全，待核实）"
+    for ocr_text, value, head in (
+        ("拍照模糊，只认出：检验结论 合格", 2, "《7号梯监检报告.pdf》（扫描报告未数出台数；"),
+        (_SCANNED_HEAD, 1, "《8号梯报告照片.pdf》按报告首页计数 1 份，共 1 台（OCR识别，请核实；"),
+    ):
+        node = _uncountable_then_report_ocr(monkeypatch, AsyncMock(return_value=ocr_text), pages=2, report_cap=1)
+        assert node["value"] == value
+        assert node["src"] == head + tail
+        assert node["src"].count("待核实") == 1

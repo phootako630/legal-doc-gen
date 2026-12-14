@@ -1,5 +1,6 @@
 # 扫描验收报告 OCR 后取值（批准日期 / 安装地点 / 台数）与 report_ocr 节点单测（虚构数据）
 import asyncio
+import os
 from unittest.mock import AsyncMock
 
 import pytest
@@ -184,6 +185,77 @@ def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch)
         assert f[key]["src"].endswith("扫描验收报告未识别（可能不全），待核实")
         assert OCR_BUDGET_HINT not in f[key]["src"]
     assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
+
+
+def test_budget_hit_after_partial_read_names_limit(monkeypatch):
+    # 读了一部分就碰到页数上限：出处写明是页数上限，不只写「部分扫描报告未识别」（成本上限触发要注明）
+    from app.services.complaint_renderer import OCR_BUDGET_HINT
+
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_REPORT_OCR_PAGES", 2)
+
+    async def fake(_pdf, n):
+        return _report_page(f"0{n}", "2022年12月20日")
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    f = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": [_scanned_report(5)]}))[
+        "extracted_fields"
+    ]
+    assert f["elevator_qty_by_acceptance"]["value"] == 2  # 值照旧，只补原因
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert f"部分扫描报告未识别（{OCR_BUDGET_HINT}），可能不全，待核实" in f[key]["src"]
+
+
+def _lost_report(name: str = "丢失报告.pdf", page_count: int | None = 2) -> dict:
+    # 原件字节已淘汰 / 丢失：file_id 合法但文件已不在
+    report = {**_scanned_report(page_count or 1), "filename": name, "page_count": page_count}
+    os.remove(os.path.join(file_store.UPLOAD_DIR, report["file_id"]))
+    return report
+
+
+def test_lost_report_original_marks_incomplete(monkeypatch):
+    # 两份扫描报告，一份原件取不到：读到的那份照常汇总，出处点名丢失的那份、可能不全、待核实
+    async def fake(_pdf, n):
+        return _report_page(f"0{n}", f"2022年12月{20 + n}日")
+
+    ocr = AsyncMock(side_effect=fake)
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    state = {"extracted_fields": {}, "files": [_scanned_report(3), _lost_report()]}
+    f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
+    assert ocr.await_count == 3
+    assert f["elevator_qty_by_acceptance"]["value"] == 3
+    assert f["acceptance_latest_date"]["value"] == "2022年12月23日"
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert "部分扫描报告未识别（《丢失报告.pdf》原件不可用），可能不全，待核实" in f[key]["src"]
+
+
+def test_all_report_originals_lost_still_marks(monkeypatch):
+    # 扫描报告原件全都取不到：不静默返回，已有的日期 / 台数只来自其余材料，出处注明，起诉状标待核实
+    from app.services.complaint_renderer import render_complaint
+
+    ocr = AsyncMock(return_value="不应调用")
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    fields = {
+        "acceptance_latest_date": {"value": "2024年1月1日", "src": "《文本报告.pdf》批准日期"},
+        "elevator_qty_by_acceptance": {"value": 1, "src": "《文本报告.pdf》设备代码计数"},
+    }
+    state = {"extracted_fields": fields, "files": [_text_report("2024年1月1日"), _lost_report()]}
+    out = asyncio.run(nodes_mod.report_ocr_node(state))
+    ocr.assert_not_called()
+    f = out["extracted_fields"]
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert f[key]["src"].endswith("扫描验收报告未识别（《丢失报告.pdf》原件不可用，可能不全），待核实")
+    assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
+    assert f["elevator_qty_by_acceptance"]["value"] == 1
+    assert "⚠️ 待核实：2024年1月1日" in render_complaint(f)
+
+
+def test_lost_report_already_read_not_marked(monkeypatch):
+    # 原件取不到、但每页都已有文字（已读完）：没有漏读，不提醒
+    report = _lost_report(page_count=2)
+    report["pages"] = [{"page": n, "text": f"已 OCR 过的第{n}页文本，长度足够算作有文字的页"} for n in (1, 2)]
+    report["text"] = "\n\n".join(p["text"] for p in report["pages"])
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock())
+    assert asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": [report]})) == {}
 
 
 def test_approval_fallback_date_replaced_even_if_later(monkeypatch):

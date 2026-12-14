@@ -76,6 +76,50 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})
 # 按设备代码计数、但有报告没认出设备代码时附在台数出处里（#209）：台数不变，出处带「待核实」，
 # 审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）
 UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
+# 有验收报告但代码数不出台数（设备代码、报告编号都没认出）时附在台数出处里：文字版报告（apply_acceptance_count）
+# 与扫描报告汇总（nodes._merge_acceptance_qty）同一措辞，标待核实（宁缺勿造）。与扫描报告没读全的原因
+# 并成一句时只取原因 UNCOUNTED_REPORT_REASON，整段只留一个「可能不全，待核实」（incomplete_tail）
+UNCOUNTED_REPORT_REASON = "有报告数不出台数"
+
+
+def incomplete_tail(missed: str = "", uncounted: bool = False) -> str:
+    """
+    验收日期 / 台数出处里的「；……，可能不全，待核实」：扫描报告没读全的说明 missed 与「有报告数不出台数」
+    （uncounted）并成一句，只留一个「可能不全，待核实」；都没有为空串。
+    """
+    why = [w for w in (missed, UNCOUNTED_REPORT_REASON if uncounted else "") if w]
+    return f"；{'；'.join(why)}，可能不全，待核实" if why else ""
+
+
+UNCOUNTED_REPORT_HINT = incomplete_tail(uncounted=True).removeprefix("；")
+
+
+def pop_uncounted_hint(fields: dict, key: str) -> bool:
+    """
+    出处里已有文字版报告数不出台数的提醒（apply_acceptance_count）时去掉它并返回 True，
+    由调用方把原因并进自己的说明：同一出处不连写两段「可能不全，待核实」。
+    """
+    node = fields.get(key)
+    src = str(node.get("src") or "") if isinstance(node, dict) else ""
+    if UNCOUNTED_REPORT_HINT not in src:
+        return False
+    fields[key] = {
+        **node, "src": src.replace(f"；{UNCOUNTED_REPORT_HINT}", "").replace(UNCOUNTED_REPORT_HINT, ""),
+    }
+    return True
+
+
+def unread_scan_note(reasons: list[str], uncounted: bool) -> str:
+    """
+    扫描验收报告一页都没读到时追加在验收日期 / 台数出处里的说明，reasons 是没读到的原因（页数上限、原件不可用；
+    识别失败为空）。出处里原有「有报告数不出台数」（uncounted）时把它放在括号外另成一条：括号里只写扫描报告
+    没读到的原因，说的是文字版报告的那条不混进去；整段只留一个「待核实」。
+    """
+    if uncounted:
+        why = f"（{'；'.join(reasons)}）" if reasons else ""
+        return f"扫描验收报告未识别{why}{incomplete_tail(uncounted=True)}"
+    why = f"{'；'.join(reasons)}，" if reasons else ""
+    return f"扫描验收报告未识别（{why}可能不全），待核实"
 
 
 def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:
@@ -411,9 +455,20 @@ def apply_integrated_contract_amounts(fields: dict, files: list[dict]) -> None:
 
 
 def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
-    """用代码计数覆盖 LLM 给的验收口径台数；数不出来则保留 LLM 的值。"""
+    """
+    用代码计数覆盖 LLM 给的验收口径台数。有带文字的验收报告却数不出来时保留 LLM 的值，出处注明
+    UNCOUNTED_REPORT_HINT、标待核实，与扫描报告汇总时数不出台数的提醒一致；LLM 也没给台数时不另写
+    （与 nodes._merge_acceptance_qty 一样：没有值的台数由派生规则写待补充）。
+    """
     counted = count_acceptance_units(files)
     if counted is None:
+        has_report = any(f.get("identified_type") == "验收报告" and f.get("text") for f in files)
+        node = fields.get("elevator_qty_by_acceptance")
+        if has_report and isinstance(node, dict) and node.get("value") not in (None, ""):
+            src = str(node.get("src") or "")
+            fields["elevator_qty_by_acceptance"] = {
+                **node, "src": f"{src}；{UNCOUNTED_REPORT_HINT}" if src else UNCOUNTED_REPORT_HINT,
+            }
         return
     qty, src = counted
     fields["elevator_qty_by_acceptance"] = {"value": qty, "src": src}
@@ -1148,6 +1203,9 @@ def _guard_breach_rate(fields: dict, kept: str, dropped: str) -> None:
 UNANCHORED_NOTE = "（原文未找到，待核实）"
 # 不是从原文摘抄的字段（AI 归纳 / 系统状态），找不到原文是正常的，不标
 _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
+# 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
+# 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
+_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
 
 
 def _with_verified_source(src: str, prov) -> str:
@@ -1163,9 +1221,11 @@ def _with_verified_source(src: str, prov) -> str:
     if cited is not None and cited != prov.filename:
         # 模型写的是 A 文件，实际在 B 文件命中：来源改成 B，避免出现「审批表第 2 页」这种
         # 文件名与页码对不上的出处。原位置描述属于 A 文件，一并去掉
+        kept = [note for note in _KEPT_ON_RELOCATE if note in src]
         src = f"《{prov.filename}》"
         if prov.channel == "ocr":
             src += "（OCR识别，请核实）"
+        src += "".join(f"；{note}" for note in kept)
     elif cited is None:
         # 模型没写文件名（如「合同签订页」）：补上实际命中的文件，出处可追溯，
         # 战略合同把关等按文件判断的规则也能认出来源（#56 复审）

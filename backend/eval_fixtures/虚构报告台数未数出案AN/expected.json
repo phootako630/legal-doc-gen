@@ -1,0 +1,26 @@
+{
+  "title": "虚构报告台数未数出案 AN（两份文字版验收报告，设备代码分组印、编号栏不叫「报告编号」→ 代码数不出台数，保留抽取的 2 台、出处注明可能不全、标待核实）",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "扬州虚构置业有限公司",
+    "contract_sign_date": "2024年5月22日",
+    "total_amount": 80000,
+    "paid_amount": 40000,
+    "unpaid_amount": 40000,
+    "elevator_qty": {
+      "value": 2,
+      "review": "待核实",
+      "note": "两份报告各一台、合同与审批表都写 2 台；代码按设备代码、报告编号都数不出，暂按抽取的台数写（complaint-rules「台数」：开发口径，出处注明「可能不全」、标待核实），审核页与起诉状须标待核实，否则即静默错误"
+    },
+    "acceptance_latest_date": "2024年11月23日",
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "penalty_amount": 4000,
+    "court_district": "扬州市邗江区",
+    "addressee": {
+      "value": "扬州市邗江区人民法院",
+      "match": "contains"
+    }
+  }
+}
