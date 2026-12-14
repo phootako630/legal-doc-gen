@@ -44,6 +44,44 @@ describe('materialPanelView', () => {
     });
   });
 
+  it('定位带高亮框（文字页上搜得到坐标）→ 跳到这一页并输出框，跨行的框都给', () => {
+    const boxes = [
+      { x0: 70, y0: 190, x1: 160, y1: 202 },
+      { x0: 20, y0: 175, x1: 110, y1: 187 },
+    ];
+    const view = materialPanelView({
+      caseState: caseWith({
+        install_address: { material: MATERIAL, page: 2, reason: 'ocr_uncertain', boxes },
+      }),
+      edits: {},
+      selectedKey: 'install_address',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'install_address',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 2,
+      boxes,
+    });
+  });
+
+  it('定位没有框（扫描页、坐标搜不中）→ 只输出页码，不输出框', () => {
+    const pageOnly = {
+      kind: 'page',
+      fieldKey: 'contract_no',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+    };
+    for (const boxes of [[], undefined]) {
+      const view = materialPanelView({
+        caseState: caseWith({ contract_no: { material: MATERIAL, page: 3, reason: 'normal', boxes } }),
+        edits: {},
+        selectedKey: 'contract_no',
+      });
+      expect(view).toStrictEqual(pageOnly);
+    }
+  });
+
   it('选中的字段没有定位 → 「暂无可查看的材料页」', () => {
     const empty = { kind: 'empty', message: '暂无可查看的材料页' };
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };

@@ -1,15 +1,25 @@
-// 审核页右侧「材料」标签（#246）：按视图模型的输出显示上传材料的某一页，只做翻页、缩放。
+// 审核页右侧「材料」标签（#246）：按视图模型的输出显示上传材料的某一页，只做翻页、缩放；视图模型给了高亮框（#252）
+// 时在字段所在页的命中位置叠加框，缩放时跟着页面一起变。框只用后端给的坐标，不用 PDF.js 搜文字（理由见
+// lib/pdf-document.ts 的 boxesOnPage）。
 // 本组件由 ReviewSidebar 动态加载（React.lazy），PDF.js 跟着它单独成 chunk，登录页、上传页不加载。
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { openPdf, pageWidth, renderPage, type PdfDocument } from '@/lib/pdf-document';
+import {
+  boxesOnPage,
+  openPdf,
+  pageWidth,
+  renderPage,
+  type PdfDocument,
+  type ScreenRect,
+} from '@/lib/pdf-document';
 import {
   materialLoadErrorMessage,
   type MaterialPageView,
   type MaterialPanelView,
 } from '@/lib/review-workspace';
+import type { HighlightBox } from '@/lib/types';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
@@ -62,14 +72,31 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
     );
   }
   // key：换字段时重置到该字段所在页
-  return <PageCanvas key={`${view.fieldKey}:${view.page}`} doc={load.doc} startPage={view.page} />;
+  return (
+    <PageCanvas
+      key={`${view.fieldKey}:${view.page}`}
+      doc={load.doc}
+      startPage={view.page}
+      boxes={view.boxes}
+    />
+  );
 }
 
-function PageCanvas({ doc, startPage }: { doc: PdfDocument; startPage: number }) {
+function PageCanvas({
+  doc,
+  startPage,
+  boxes,
+}: {
+  doc: PdfDocument;
+  startPage: number;
+  /** 字段所在页（startPage）上的高亮框；翻到别的页不显示 */
+  boxes?: readonly HighlightBox[];
+}) {
   const total = doc.numPages;
   const [page, setPage] = useState(Math.min(Math.max(startPage, 1), total));
   const [zoom, setZoom] = useState(2); // ZOOMS 下标；1 倍 = 适应面板宽度
   const [failed, setFailed] = useState(false);
+  const [marks, setMarks] = useState<ScreenRect[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -80,13 +107,22 @@ function PageCanvas({ doc, startPage }: { doc: PdfDocument; startPage: number })
     let cancelled = false;
     let cancelRender: (() => void) | null = null;
     setFailed(false);
+    setMarks([]);
     (async () => {
       const fit = Math.max(box.clientWidth - 16, 200) / (await pageWidth(doc, page));
       if (cancelled) return;
-      const task = await renderPage(doc, page, fit * ZOOMS[zoom], canvas);
+      const scale = fit * ZOOMS[zoom];
+      const task = await renderPage(doc, page, scale, canvas);
       cancelRender = () => task.cancel();
       if (cancelled) return task.cancel();
       await task.promise;
+      // 框与页面按同一 scale 换算：缩放后重新算，位置仍对得上
+      if (page === startPage && boxes?.length) {
+        const rects = await boxesOnPage(doc, page, scale, boxes);
+        if (cancelled) return;
+        setMarks(rects);
+        revealMark(box, canvas, rects[0]);
+      }
     })().catch((e: unknown) => {
       if (!cancelled && (e as { name?: string })?.name !== 'RenderingCancelledException') {
         setFailed(true);
@@ -96,7 +132,7 @@ function PageCanvas({ doc, startPage }: { doc: PdfDocument; startPage: number })
       cancelled = true;
       cancelRender?.();
     };
-  }, [doc, page, zoom]);
+  }, [doc, page, zoom, startPage, boxes]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -131,12 +167,38 @@ function PageCanvas({ doc, startPage }: { doc: PdfDocument; startPage: number })
         {failed && (
           <p className="py-10 text-center text-sm text-status-missing">材料第 {page} 页显示失败</p>
         )}
-        <canvas
-          ref={canvasRef}
-          aria-label={`上传材料第 ${page} 页`}
-          className={failed ? 'hidden' : 'mx-auto block bg-white shadow-sm'}
-        />
+        <div className={failed ? 'hidden' : 'relative mx-auto w-fit'}>
+          <canvas
+            ref={canvasRef}
+            aria-label={`上传材料第 ${page} 页`}
+            className="block bg-white shadow-sm"
+          />
+          {marks.map((r, i) => (
+            <div
+              key={i}
+              data-testid="material-highlight"
+              aria-hidden
+              className="pointer-events-none absolute rounded-sm border-2 border-amber-500 bg-amber-300/25"
+              style={{ left: r.left - 2, top: r.top - 2, width: r.width + 4, height: r.height + 4 }}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );
+}
+
+/** 第一个框不在面板可见区域里时，只滚动面板（不滚动整页）把它移到可见处，放大后框常在可见区域外 */
+function revealMark(box: HTMLElement, canvas: HTMLElement, mark: ScreenRect | undefined) {
+  if (!mark) return;
+  const view = box.getBoundingClientRect();
+  const page = canvas.getBoundingClientRect();
+  const top = page.top + mark.top;
+  const left = page.left + mark.left;
+  if (top < view.top || top + mark.height > view.bottom) {
+    box.scrollTop += top - view.top - view.height / 3;
+  }
+  if (left < view.left || left + mark.width > view.right) {
+    box.scrollLeft += left - view.left - 16;
+  }
 }

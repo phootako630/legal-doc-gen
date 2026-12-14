@@ -1,5 +1,5 @@
-// 材料面板（#246）的 PDF.js 封装：打开上传材料、把一页画到 canvas 上。只用 PDF.js 渲染核心（pdfjs-dist），
-// 不用官方完整阅读器；只做翻页、缩放，不做搜索、打印、下载。
+// 材料面板（#246）的 PDF.js 封装：打开上传材料、把一页画到 canvas 上、把后端给的高亮框（#252）换成页面上的位置。
+// 只用 PDF.js 渲染核心（pdfjs-dist），不用官方完整阅读器；只做翻页、缩放、高亮框，不做搜索、打印、下载。
 //
 // 本模块只由材料面板（MaterialPanel，审核页动态加载）引用，登录页、上传页的构建产物不含 PDF.js。
 // 用 legacy 构建：律所电脑上的浏览器内核可能较旧（如国产双核浏览器），legacy 构建兼容面更宽。
@@ -12,6 +12,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import type { HighlightBox } from './types';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -69,5 +70,39 @@ export async function renderPage(
     canvas,
     viewport,
     transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
+  });
+}
+
+/** 高亮框在渲染出的页面上的位置（CSS px，相对 canvas 左上角） */
+export interface ScreenRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 把后端给的高亮框（PDF 用户空间坐标）换成第 pageNumber 页按 scale 渲染时在 canvas 上的位置。与 renderPage
+ * 用同一个 scale，缩放后框跟着页面一起变；页面旋转、裁剪框偏移由 PDF.js 的 viewport 换算。
+ *
+ * 这里只换算坐标，框的位置只认后端给的：不要改成用 PDF.js 在浏览器里搜文字找位置（看似能省掉后端那一步，
+ * 其实不行）——PDF.js 与后端（PyMuPDF）提取文字的方式不同（字序、空白、连字、私有区字符），浏览器搜到的位置
+ * 会和后端锚定核实过的那处原文对不上。
+ */
+export async function boxesOnPage(
+  doc: PdfDocument,
+  pageNumber: number,
+  scale: number,
+  boxes: readonly HighlightBox[],
+): Promise<ScreenRect[]> {
+  const viewport = (await doc.getPage(pageNumber)).getViewport({ scale });
+  return boxes.map(({ x0, y0, x1, y1 }) => {
+    const [ax, ay, bx, by] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
+    return {
+      left: Math.min(ax, bx),
+      top: Math.min(ay, by),
+      width: Math.abs(bx - ax),
+      height: Math.abs(by - ay),
+    };
   });
 }

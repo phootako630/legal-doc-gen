@@ -108,7 +108,7 @@ def test_scanned_normal_field_located_to_material_page(monkeypatch):
 
 def test_ocr_annotated_scanned_field_located_as_ocr_uncertain(monkeypatch):
     # 扫描件来源的出处由系统补标「（OCR识别，请核实）」，审核页显示「待核实」：照常跳页，
-    # 但定位依据与审核页状态一致，记为 ocr_uncertain（给不给框留给 #252 / #254）
+    # 但定位依据与审核页状态一致，记为 ocr_uncertain（给不给框看出处页是不是文字页，见 test_material_highlight.py）
     run_id = _start_case(monkeypatch)
     body = _client(monkeypatch, "lawyer01").get(f"/api/case/{run_id}").json()
     assert "OCR识别，请核实" in body["extracted_fields"]["contract_no"]["src"]

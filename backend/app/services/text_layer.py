@@ -180,3 +180,16 @@ def classify_page(layer: PageTextLayer) -> PageKind:
     if layer.garbled_share >= GARBLED_SHARE:
         return "garbled"
     return "text"
+
+
+def page_kind(page: Any, text: str | None = None) -> PageKind:
+    """
+    一页 PyMuPDF Page 的文字层归类：上传解析（file_parser）与审核工作区画框（material_highlight）共用这一个口径，
+    「文字页 / 扫描页」不另立判断。字数不到扫描页阈值的页不必细看，直接是 no_text。
+    text 是调用方已取到的 page.get_text()，不给则现取。同步：调用方放自己的专用线程池里跑。
+    """
+    if text is None:
+        text = page.get_text()
+    if len(text.strip()) < SCANNED_PAGE_TEXT_THRESHOLD:
+        return "no_text"
+    return classify_page(page_text_layer(page))
