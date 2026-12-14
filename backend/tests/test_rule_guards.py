@@ -304,6 +304,132 @@ def test_business_premises_address_kept():
     assert f["defendant_address"]["value"] == _NEW_ADDR
 
 
+# 被告住址只是工商登记地址的前半截（#232）：合同写「虚构路1号」，工商登记是「虚构路1号3幢501室」→ 值保留、标待核实
+_TRUNCATED_NOTE_WORDS = "后面还有内容"
+
+
+def _address_from_contract(registry_text: str, name: str | None = None) -> dict:
+    fields = {"defendant_address": {"value": _ADDR, "src": "《电梯安装合同.pdf》第1页甲方注册地址"}}
+    if name is not None:
+        fields["defendant_name"] = {"value": name, "src": "《电梯安装合同.pdf》第1页甲方"}
+    return _anchor_and_guard(fields, [_CONTRACT, _registry(registry_text)])
+
+
+@pytest.mark.parametrize("tail", ["3幢501室", "2栋", "501室", "8号楼", "2单元", "12层", "3楼", "A座1201室"])
+def test_registry_address_with_tail_kept_but_flagged(tail):
+    f = _address_from_contract(f"法定代表人 虚构甲\n住所 {_ADDR}{tail}\n经营范围 电梯安装")
+    node = f["defendant_address"]
+    assert node["value"] == _ADDR
+    assert _TRUNCATED_NOTE_WORDS in node["src"] and "待核实" in node["src"]
+    assert "defendant_address_ref" not in f
+
+
+def test_registry_address_tail_across_line_break_flagged():
+    # 截图识别把「3幢501室」断到下一行：去空白后照样算续接
+    f = _address_from_contract(f"住所 {_ADDR}\n3幢501室\n法定代表人 虚构甲")
+    assert _TRUNCATED_NOTE_WORDS in f["defendant_address"]["src"]
+
+
+def test_complete_hit_on_same_page_wins_over_prefix():
+    # 同一页上另有一处后面没有续接（如登记机关栏下方的「通信地址」）：按完整命中，不标
+    f = _address_from_contract(f"住所 {_ADDR}3幢501室\n通信地址 {_ADDR}\n法定代表人 虚构甲")
+    assert f["defendant_address"]["value"] == _ADDR
+    assert _TRUNCATED_NOTE_WORDS not in f["defendant_address"]["src"]
+
+
+def test_truncated_flag_is_idempotent_and_cleared_on_complete_hit():
+    files = [_CONTRACT, _registry(f"住所 {_ADDR}3幢501室\n法定代表人 虚构甲")]
+    fields = _anchor_and_guard(
+        {"defendant_address": {"value": _ADDR, "src": "《电梯安装合同.pdf》第1页甲方注册地址"}}, files
+    )
+    once = copy.deepcopy(fields)
+    _anchor_and_guard(fields, files)
+    assert fields == once
+    assert fields["defendant_address"]["src"].count(_TRUNCATED_NOTE_WORDS) == 1
+    # 补上完整的工商材料页后再跑：不再标
+    _anchor_and_guard(fields, [*files, _file("被告营业执照.pdf", "未知", f"住所 {_ADDR}\n法定代表人 虚构甲")])
+    assert _TRUNCATED_NOTE_WORDS not in fields["defendant_address"]["src"]
+
+
+def test_registry_current_hit_kinds():
+    assert registry_current_hit("defendant_address", _ADDR, f"住所 {_ADDR}\n成立日期") == "complete"
+    assert registry_current_hit("defendant_address", _ADDR, f"住所 {_ADDR}5号楼") == "truncated"
+    assert registry_current_hit("defendant_address", _ADDR, "住所 虚构市乙区另一路9号") is None
+    # 法定代表人不看续接：姓名后面总紧接下一栏的字（姓名前缀是已知遗留）
+    assert registry_current_hit("defendant_legal_rep", "虚构甲", "法定代表人 虚构甲东\n住所") == "complete"
+
+
+def test_truncated_registry_address_flagged_in_complaint():
+    # 审核页与起诉状都按出处里的「待核实」提醒：被告住址写成「⚠️ 待核实：……」
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import apply_derived_fields
+
+    f = _address_from_contract(f"住所 {_ADDR}3幢501室\n法定代表人 虚构甲")
+    apply_derived_fields(f)
+    assert f"⚠️ 待核实：{_ADDR}" in render_complaint(f)
+
+
+# 他人的工商材料（#232）：工商材料那一页要按字面写着被告名称，才算被告的登记信息
+_DEFENDANT = "虚构建设有限公司"
+
+
+def test_registry_page_without_defendant_name_dropped():
+    # 律师上传的是原告 / 第三方的企查查：页上没有被告名称 → 不算被告登记信息，清空，住址挪到参考地址
+    third_party = _file("虚构总包企查查信息.pdf", "未知", f"企业名称 虚构总包工程有限公司\n法定代表人 虚构甲\n住所 {_ADDR}")
+    fields = {
+        "defendant_name": {"value": _DEFENDANT, "src": "《电梯安装合同.pdf》甲方"},
+        "defendant_address": {"value": _ADDR, "src": "《虚构总包企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《虚构总包企查查信息.pdf》第1页法定代表人"},
+    }
+    _anchor_and_guard(fields, [_CONTRACT, third_party])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _ADDR
+
+
+def test_registry_page_with_defendant_name_kept():
+    # 被告名称按字面（NFKC、去空白）出现：全角括号、断行都认
+    name = "虚构建设（集团）有限公司"
+    qcc = _registry(f"企业名称 虚构建设(集团)\n有限公司\n法定代表人 虚构甲\n住所 {_ADDR}")
+    fields = {
+        "defendant_name": {"value": name, "src": "《电梯安装合同.pdf》甲方"},
+        "defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《被告企查查信息.pdf》第1页法定代表人"},
+    }
+    _anchor_and_guard(fields, [qcc])
+    assert fields["defendant_address"]["value"] == _ADDR
+    assert fields["defendant_legal_rep"]["value"] == "虚构甲"
+
+
+def test_defendant_name_checked_per_page():
+    # 同一份企查查导出两页：被告名称只在第 1 页，第 2 页（另一家公司的信息）上的值不算
+    qcc = {"filename": "企查查导出.pdf", "identified_type": "未知", "is_scanned": False, "text": "",
+           "pages": [{"page": 1, "text": f"企业名称 {_DEFENDANT}\n住所 {_NEW_ADDR}"},
+                     {"page": 2, "text": f"企业名称 虚构关联有限公司\n法定代表人 虚构甲\n住所 {_ADDR}"}]}
+    fields = {
+        "defendant_name": {"value": _DEFENDANT, "src": "《电梯安装合同.pdf》甲方"},
+        "defendant_address": {"value": _ADDR, "src": "《企查查导出.pdf》第2页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《企查查导出.pdf》第2页法定代表人"},
+    }
+    _anchor_and_guard(fields, [qcc])
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_legal_rep"]["value"] is None
+
+
+@pytest.mark.parametrize("name_node", [None, {"value": None, "src": ""}, {"value": "  ", "src": ""}])
+def test_missing_defendant_name_keeps_existing_behaviour(name_node):
+    # 被告名称没抽到：不按名称判（不因此多清空），工商材料上的当前登记值照留
+    fields = {
+        "defendant_address": {"value": _ADDR, "src": "《被告企查查信息.pdf》第1页住所"},
+        "defendant_legal_rep": {"value": "虚构甲", "src": "《被告企查查信息.pdf》第1页法定代表人"},
+    }
+    if name_node is not None:
+        fields["defendant_name"] = name_node
+    _anchor_and_guard(fields, [_QCC_SAME])
+    assert fields["defendant_address"]["value"] == _ADDR
+    assert fields["defendant_legal_rep"]["value"] == "虚构甲"
+
+
 def test_value_not_found_in_materials_dropped():
     # 原文未找到（候选为空）：哪怕出处写企查查也清空
     fields = {"defendant_address": {"value": "虚构市丁区不存在路8号", "src": "《被告企查查信息.pdf》第1页住所"}}
