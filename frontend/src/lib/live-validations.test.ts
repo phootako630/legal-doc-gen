@@ -1,5 +1,5 @@
 // 审核页改字段后重算校验（#216）：防抖调接口、更新面板与冲突标记、旧响应不覆盖新响应、失败保留原结论并提示、
-// 没有修改不调接口。数据全部虚构
+// 没有修改不调接口；改过字段后「说明」与高亮列表上方加提示。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

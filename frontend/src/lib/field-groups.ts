@@ -1,4 +1,5 @@
-// 审核表格的字段分组：57 个字段按律师核对的顺序分成当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书
+// 审核表格的字段分组：审核字段按律师核对的顺序分成当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书；
+// 以及哪些字段需处理、「只看需处理的」筛选列哪些行（attentionView，#216）
 import type { FieldStatus, ReviewField } from './types';
 
 export interface FieldGroup {
@@ -76,9 +77,14 @@ export function groupReviewFields(rows: ReviewField[]): FieldGroup[] {
   );
 }
 
+/** 需要律师处理的状态：缺失、冲突、待核实 */
+export function statusNeedsAttention(status: FieldStatus): boolean {
+  return status !== 'normal';
+}
+
 /** 需要律师处理的字段：缺失、冲突、待核实 */
 export function needsAttention(row: ReviewField): boolean {
-  return row.status !== 'normal';
+  return statusNeedsAttention(row.status);
 }
 
 /** 「只看需处理的」开关与表格要列的行 */
@@ -104,7 +110,7 @@ export function attentionView(
   const attentionCount = shown.filter(needsAttention).length;
   const keep = (r: ReviewField) =>
     needsAttention(r) ||
-    (initialStatusByKey.get(r.key) ?? 'normal') !== 'normal' ||
+    statusNeedsAttention(initialStatusByKey.get(r.key) ?? 'normal') ||
     r.editedValue !== undefined;
   return {
     attentionCount,
