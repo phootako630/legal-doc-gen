@@ -5,6 +5,7 @@ from app.services.derived_fields import (
     LPR_INTEREST_BASIS,
     apply_derived_fields,
     derive_court_district,
+    elevator_qty_contract_field,
     is_lump_sum_penalty,
 )
 
@@ -953,3 +954,12 @@ def test_loan_rate_cap_is_not_adjustment(clause):
     fields = apply_derived_fields(_f(breach_interest_rate_text=None, breach_clause_text=clause))
     assert fields["interest_term"]["value"] == "逾期付款利息"
     assert fields["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+
+
+def test_contract_qty_derived_node_keeps_anchor_literal():
+    # 「约定原告负责安装 N 台」沿用合同台数的出处：命中片段与是否字面命中成对带上（#252），
+    # 以后给派生字段定位时不会被当成升级前没有记的字段
+    base = {"value": 3, "src": "《虚构合同.pdf》第2页", "page": 2, "anchor": "3台", "channel": "text"}
+    for literal in (True, False):
+        node = elevator_qty_contract_field({"elevator_qty_by_contract": {**base, "anchor_literal": literal}})
+        assert node["anchor"] == "3台" and node["anchor_literal"] is literal

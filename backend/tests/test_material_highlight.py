@@ -4,6 +4,7 @@
 # 第 3 页是整页图片上叠隐形文字（带扫描文字层的扫描页）。扫描页的识别文字直接放进 pages。
 import asyncio
 import json
+from collections.abc import Callable
 from unittest.mock import AsyncMock
 
 import fitz
@@ -81,7 +82,12 @@ def _fields(**extra: dict) -> dict:
     return {**base, **extra}
 
 
-def _start_case(monkeypatch, fields: dict) -> str:
+def _start_case(
+    monkeypatch, fields: dict, text_page: Callable[[str], str] | None = None
+) -> str:
+    """
+    text_page 改写第 2 页交给 agent 的逐页文字（默认就是文字层原文），用来模拟锚定所用文字与文字层不一致。
+    """
     # 第一次是抽取，第二次（没有断点时）是校验报告
     report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
@@ -102,7 +108,10 @@ def _start_case(monkeypatch, fields: dict) -> str:
             "page_count": 3,
             "pages": [
                 {"page": 1, "text": "虚构安装合同（封面）"},
-                {"page": 2, "text": _text_page_layer(pdf)},
+                {
+                    "page": 2,
+                    "text": (text_page or (lambda t: t))(_text_page_layer(pdf)),
+                },
                 {"page": 3, "text": f"项目名称：{_SITE}"},
             ],
             "file_id": file_store.put(pdf),
@@ -112,10 +121,14 @@ def _start_case(monkeypatch, fields: dict) -> str:
 
 
 def _case(
-    monkeypatch, workspace: bool = True, run_id: str | None = None, **fields: dict
+    monkeypatch,
+    workspace: bool = True,
+    run_id: str | None = None,
+    text_page: Callable[[str], str] | None = None,
+    **fields: dict,
 ) -> dict:
     monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
-    run_id = run_id or _start_case(monkeypatch, _fields(**fields))
+    run_id = run_id or _start_case(monkeypatch, _fields(**fields), text_page)
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
     monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
@@ -213,6 +226,45 @@ def test_equivalent_date_on_text_page_falls_back_to_page_and_logs(monkeypatch):
     )
     for secret in ("2026-08-15", "2026年8月15日", _CONTRACT_NO, "虚构梧桐", ".pdf"):
         assert secret not in highlight_lines
+
+
+def test_ocr_misread_on_text_page_falls_back_to_page_and_logs(monkeypatch):
+    # 字面命中、但在文字层里搜不中坐标：退回只给页码，日志记 not_found（#252 验收「搜不中退回只给页码并记日志」）。
+    # 真实路径：整份文字不到 SCANNED_PDF_TEXT_THRESHOLD 的 PDF 上传时判为扫描件，其中的文字页也被按需 OCR；
+    # 锚定比的是 OCR 文字（这里 OCR 把 0 认成 O），搜坐标用的是文字层，page_kind 却把这页判为文字页
+    misread = _CONTRACT_NO.replace("20260815", "2026O815")
+    body = _case(
+        monkeypatch,
+        text_page=lambda layer: layer.replace(_CONTRACT_NO, misread),
+        contract_no={"value": misread, "src": f"《{_SCAN}》第2页"},
+    )
+    node = body["extracted_fields"]["contract_no"]
+    assert node["verified"] is True and node["anchor_literal"] is True
+    loc = body["material_locations"]["contract_no"]
+    assert loc["page"] == 2 and loc["boxes"] == []
+    event = {e["field"]: e for e in _highlight_events()}["contract_no"]
+    assert (event["page"], event["result"]) == (2, "not_found")
+    assert set(event) <= {"ts", "run_id", "event", "field", "page", "result", "user"}
+    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    highlight_lines = "\n".join(
+        line for line in raw.splitlines() if '"material_highlight"' in line
+    )
+    for secret in (misread, _CONTRACT_NO, "虚构梧桐", ".pdf"):
+        assert secret not in highlight_lines
+
+
+def test_combining_characters_on_text_page_are_not_boxed():
+    # 文字层里是分解形式的重音字符（e + U+0301）：整段 NFKC 会合成一个字、逐字归一不会，处理后的原文与逐字坐标
+    # 对不上，宁可不画框（not_found），不画到偏了的位置
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_font(fontname="F0", fontbuffer=fitz.Font("cjk").buffer)
+    page.insert_text((20, 40), "合同编号：WTGH20260901", fontname="F0", fontsize=10)
+    page.insert_text(
+        (20, 70), "供货方：虚构Socie\u0301te\u0301电梯", fontname="F0", fontsize=10
+    )
+    assert "\u0301" in page.get_text()
+    assert material_highlight._search_page(page, "WTGH20260901") == ("not_found", ())
 
 
 def test_value_appearing_twice_on_text_page_falls_back_to_page(monkeypatch):
