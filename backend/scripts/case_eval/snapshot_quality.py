@@ -199,8 +199,12 @@ def final_readiness(final: dict[str, Any]) -> int | None:
 #     其余结果（会话过期 / 别的账号 not_found、同名歧义、文字版、页码越界）律师只看到一条报错，不算点开。
 #     只算律师最后一次导出（快照 generated_at）之前的点开：之后再点开影响不到 final。
 # 运行日志保留 RUN_LOG_RETENTION_DAYS（默认 90 天），短于快照（180 天），也可能被 RUN_LOG_ENABLED=0 关掉。
-# 日志按天切分、从最旧的一天删起，所以同时读到「交到审核页」与「生成起诉状」两条的案件，中间的点开记录
-# 也都在。缺任一条的案件算「读不到日志」，单独计数：不计入审核时长，也不当作「没点开」。
+# 日志完整以 run_start 为锚：它只在分析开始时记一次（runner._run_analyze），早于第一条 run_state。
+# 日志按 UTC 天切分、从最旧的一天整天删起，读到 run_start 就说明之后的记录（交付、点开、生成）都在；
+# 读不到时，刷新、续审留下的 run_state 会被误当成交到审核页（#244 评审），所以不能只看有没有 run_state。
+# 前提是中途没有关闭过运行日志（RUN_LOG_ENABLED=0）：关闭期间的缺口识别不了。
+# 读不到 run_start、交付或生成任一条，或时长无效（生成早于交付，如时钟回拨）的案件算「读不到日志」，
+# 单独计数：不计入审核时长，也不当作「没点开」。
 GENERATE_EVENTS = ("lawyer_edits", "lawyer_edits_unavailable")
 
 
@@ -208,13 +212,14 @@ GENERATE_EVENTS = ("lawyer_edits", "lawyer_edits_unavailable")
 class ReviewLog:
     """一个案件在运行日志里的审核记录：只有时间与字段 key。"""
 
+    started: bool = False  # 读到了分析开始（run_start）：之后的记录都在
     delivered_at: float | None = None  # 第一次交到审核页
     generated_at: float | None = None  # 第一次生成起诉状
     views: list[tuple[float, str]] = field(default_factory=list)  # (时间, 字段 key)，只含 outcome=ok
 
     @property
     def complete(self) -> bool:
-        return self.delivered_at is not None and self.generated_at is not None
+        return self.started and self.delivered_at is not None and self.generated_at is not None
 
 
 def _earliest(current: float | None, ts: float) -> float:
@@ -234,7 +239,9 @@ def review_logs(lines: Iterable[str], run_ids: set[str]) -> dict[str, ReviewLog]
         if run_id not in run_ids:
             continue
         log = logs.setdefault(run_id, ReviewLog())
-        if event == "run_state":
+        if event == "run_start":
+            log.started = True
+        elif event == "run_state":
             log.delivered_at = _earliest(log.delivered_at, ts)
         elif event in GENERATE_EVENTS:
             log.generated_at = _earliest(log.generated_at, ts)
@@ -253,7 +260,7 @@ def load_review_logs(run_ids: set[str], path: str | None = None) -> dict[str, Re
 
 
 def review_seconds(log: ReviewLog | None) -> float | None:
-    """交到审核页到第一次生成起诉状的秒数；日志不全为 None。"""
+    """交到审核页到第一次生成起诉状的秒数；日志不全或生成早于交付为 None。"""
     if log is None or not log.complete:
         return None
     seconds = log.generated_at - log.delivered_at  # type: ignore[operator]
@@ -284,12 +291,12 @@ def review_summary(cases: list[dict[str, Any]], logs: dict[str, ReviewLog]) -> d
     for case in cases:
         log = logs.get(case.get("run_id") or "")
         obs = field_observations(case)
-        if log is None or not log.complete:
+        seconds = review_seconds(log)
+        if log is None or seconds is None:  # 日志不全或时长无效：点开记录同样不可信
             no_log += 1
             silent["no_log"] += sum(1 for o in obs if is_silent_error(o))
             continue
-        if (seconds := review_seconds(log)) is not None:
-            durations.append(seconds)
+        durations.append(seconds)
         views = opened_fields(case, log)
         for o in obs:
             if views[o.key]:
@@ -385,7 +392,7 @@ def _minutes(seconds: float) -> str:
 
 
 def _no_log_note(s: dict[str, Any]) -> str:
-    return (f"另有 {s['no_log']} 个案件读不到运行日志（超过运行日志保留期或日志未开启），"
+    return (f"另有 {s['no_log']} 个案件读不到完整的运行日志（超过运行日志保留期、日志未开启或时间对不上），"
             "不计入审核时长，也不当作「没点开」。") if s["no_log"] else ""
 
 
@@ -433,7 +440,7 @@ def _opened_lines(s: dict[str, Any]) -> list[str]:
     sv = s["silent_views"]
     lines += ["", f"- 静默错误中律师点开过材料页的：{sv['opened']} / {sv['logged']} 个（{_pct(sv['opened'], sv['logged'])}）"]
     if s["no_log"]:
-        lines.append(f"- 另有 {s['no_log']} 个案件读不到运行日志，未计入本节（其中静默错误 {sv['no_log']} 个），"
+        lines.append(f"- 另有 {s['no_log']} 个案件读不到完整的运行日志，未计入本节（其中静默错误 {sv['no_log']} 个），"
                      "不当作「没点开」。")
     return lines
 

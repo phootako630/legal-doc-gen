@@ -2,8 +2,9 @@
 # 审核时长与点开材料后是否修改（#244，读运行日志）。全部虚构数据。
 import asyncio
 import json
+import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import fitz
@@ -257,6 +258,7 @@ def test_opened_fields_and_silent_errors(snap):
     _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})  # 日志已清：一条都没有
     not_exported = _save({"delivered": DELIVERED, "final": None})
     lines = [
+        _event(opened, "run_start", T0 - 120),
         _event(opened, "run_state", T0),
         _view(opened, T0 + 60, "defendant_name"),  # 静默错误字段，点开两次后被改
         _view(opened, T0 + 90, "defendant_name"),
@@ -264,10 +266,13 @@ def test_opened_fields_and_silent_errors(snap):
         _view(opened, T0 + 130, "contract_no", outcome="not_found"),  # 没看到材料页：不算点开
         _event(opened, "lawyer_edits", T0 + 600),
         _view(opened, T0 + 6000, "elevator_qty"),  # 最后一次导出之后：不算
+        _event(unopened, "run_start", T0 - 120),
         _event(unopened, "run_state", T0),
         _event(unopened, "lawyer_edits", T0 + 1200),
+        _event(no_generate, "run_start", T0 - 120),
         _event(no_generate, "run_state", T0),
         _view(no_generate, T0 + 60, "defendant_name"),
+        _event(not_exported, "run_start", T0 - 120),
         _event(not_exported, "run_state", T0),
         _event(not_exported, "lawyer_edits", T0 + 30),
     ]
@@ -291,8 +296,8 @@ def test_opened_fields_and_silent_errors(snap):
     assert "| `total_amount` | 1 | 1 | 0 | 0% |" in report
     assert "`contract_no` | 1 |" not in report and "`elevator_qty` | 1 |" not in report
     assert "静默错误中律师点开过材料页的：1 / 2 个（50%）" in report
-    assert "另有 2 个案件读不到运行日志（超过运行日志保留期或日志未开启），不计入审核时长" in report
-    assert "另有 2 个案件读不到运行日志，未计入本节（其中静默错误 2 个）" in report
+    assert "另有 2 个案件读不到完整的运行日志（超过运行日志保留期、日志未开启或时间对不上），不计入审核时长" in report
+    assert "另有 2 个案件读不到完整的运行日志，未计入本节（其中静默错误 2 个）" in report
     for value in SECRET_VALUES:
         assert value not in report
 
@@ -308,13 +313,15 @@ def test_without_run_log_every_case_is_unknown(snap):
 
 def test_cli_reads_run_log(snap, tmp_path, monkeypatch, capsys):
     run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
-    _write_log(run_log.RUN_LOG_PATH, [_event(run_id, "run_state", T0), _event(run_id, "lawyer_edits", T0 + 600)])
+    _write_log(run_log.RUN_LOG_PATH, [_event(run_id, "run_start", T0 - 120), _event(run_id, "run_state", T0),
+                                      _event(run_id, "lawyer_edits", T0 + 600)])
     monkeypatch.setattr("sys.argv", ["x", str(snap)])  # 默认读 RUN_LOG_PATH
     cli.main()
     assert "中位数 10.0 分钟" in capsys.readouterr().out
     elsewhere = tmp_path / "别处" / "run_log.jsonl"
     elsewhere.parent.mkdir()
-    _write_log(elsewhere, [_event(run_id, "run_state", T0), _event(run_id, "lawyer_edits", T0 + 1200)])
+    _write_log(elsewhere, [_event(run_id, "run_start", T0 - 120), _event(run_id, "run_state", T0),
+                           _event(run_id, "lawyer_edits", T0 + 1200)])
     monkeypatch.setattr("sys.argv", ["x", str(snap), "--run-log", str(elsewhere)])
     cli.main()
     assert "中位数 20.0 分钟" in capsys.readouterr().out
@@ -353,6 +360,7 @@ def test_review_log_from_live_flow(snap, monkeypatch):
     states = [datetime.fromisoformat(r["ts"]).timestamp() for r in raw
               if r["event"] == "run_state" and r["run_id"] == run_id]
     assert len(states) == 3  # 交付、刷新、续审各一条
+    assert sum(1 for r in raw if r["event"] == "run_start" and r["run_id"] == run_id) == 1  # 日志完整的锚点
     cases = sq.load_cases(str(snap))
     logs = sq.load_review_logs({run_id})
     assert logs[run_id].delivered_at == min(states)
@@ -360,3 +368,89 @@ def test_review_log_from_live_flow(snap, monkeypatch):
     assert len(s["durations"]) == 1 and s["no_log"] == 0
     assert dict(s["opened"]) == {"defendant_name": {"cases": 1, "views": 1, "edited": 1}}
     assert dict(s["silent_views"]) == {"logged": 1, "opened": 1}
+
+
+# ── 日志完整以 run_start 为锚（#244 评审）：刷新、续审也记 run_state，交付当天的日志被清掉时不能拿它们顶替 ──
+
+
+def test_refresh_without_run_start_is_no_log(snap):
+    """只读到后来刷新留下的 run_state 与生成：交付那条已不在，不能当成交到审核页。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    lines = [
+        _event(run_id, "run_state", T0 + 86400),  # 第 1 天刷新
+        _view(run_id, T0 + 86400 + 60, "contract_no"),
+        _event(run_id, "lawyer_edits", T0 + 2 * 86400),  # 第 2 天生成
+    ]
+    s = sq.summarize(sq.load_cases(str(snap)), sq.review_logs(lines, {run_id}))
+    assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
+
+
+def _write_days(path: str, days: dict) -> None:
+    """按「UTC 日期 → 日志行」写按天切分的日志文件（命名同 run_log 的切分规则）。"""
+    stem, ext = os.path.splitext(path)
+    for day, lines in days.items():
+        _write_log(f"{stem}-{day.isoformat()}{ext}", lines)
+
+
+def _at(day, hour: int) -> float:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp()
+
+
+def test_purged_delivery_day_is_no_log(snap, tmp_path):
+    """真实的 run_log.purge_old 删掉交付当天的日志后，案件算读不到日志；不删时按交付当天计时。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    path = str(tmp_path / "logs" / "run_log.jsonl")
+    os.makedirs(os.path.dirname(path))
+    today = datetime.now(timezone.utc).date()
+    d0, d1, d2 = (today - timedelta(days=n) for n in (91, 90, 89))
+    _write_days(path, {
+        d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),
+             _view(run_id, _at(d0, 3), "contract_no")],
+        d1: [_event(run_id, "run_state", _at(d1, 2))],  # 刷新
+        d2: [_event(run_id, "lawyer_edits", _at(d2, 2))],
+    })
+    cases = sq.load_cases(str(snap))
+    s = sq.summarize(cases, sq.load_review_logs({run_id}, path))
+    assert s["durations"] == [48 * 3600] and s["no_log"] == 0
+    assert dict(s["opened"]) == {"contract_no": {"cases": 1, "views": 1, "edited": 1}}
+
+    assert run_log.purge_old(90, path) == 1  # 只删最旧那一整天：交付当天
+    s = sq.summarize(cases, sq.load_review_logs({run_id}, path))
+    assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
+
+
+def test_purged_first_generate_is_no_log(snap, tmp_path):
+    """第一次生成也落在被删的那天，之后刷新、重新导出：读到的只有后来的记录，同样算读不到日志。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    path = str(tmp_path / "logs" / "run_log.jsonl")
+    os.makedirs(os.path.dirname(path))
+    today = datetime.now(timezone.utc).date()
+    d0, d1 = today - timedelta(days=91), today - timedelta(days=90)
+    _write_days(path, {
+        d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),
+             _event(run_id, "lawyer_edits", _at(d0, 3))],
+        d1: [_event(run_id, "run_state", _at(d1, 2)), _event(run_id, "lawyer_edits", _at(d1, 3))],
+    })
+    run_log.purge_old(90, path)
+    s = sq.summarize(sq.load_cases(str(snap)), sq.load_review_logs({run_id}, path))
+    assert s["no_log"] == 1 and s["durations"] == []
+
+
+def test_invalid_duration_is_no_log(snap):
+    """第一次生成早于记到的第一条 run_state（时钟回拨等）：时长无效，算读不到日志，点开也不计入。"""
+    bad = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    good = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    lines = [
+        _event(bad, "run_start", T0),
+        _event(bad, "lawyer_edits", T0 + 100),
+        _event(bad, "run_state", T0 + 600),
+        _view(bad, T0 + 50, "defendant_name"),
+        _event(good, "run_start", T0),
+        _event(good, "run_state", T0 + 60),
+        _event(good, "lawyer_edits", T0 + 660),
+    ]
+    cases = sq.load_cases(str(snap))
+    s = sq.summarize(cases, sq.review_logs(lines, {bad, good}))
+    assert s["durations"] == [600] and s["no_log"] == 1 and not s["opened"]
+    assert len(s["durations"]) + s["no_log"] == len(cases)
+    assert dict(s["silent_views"]) == {"logged": 1, "opened": 0, "no_log": 1}
