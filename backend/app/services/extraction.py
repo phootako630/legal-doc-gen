@@ -78,9 +78,48 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})
 UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
 # 有验收报告但代码数不出台数（设备代码、报告编号都没认出）时附在台数出处里：文字版报告（apply_acceptance_count）
 # 与扫描报告汇总（nodes._merge_acceptance_qty）同一措辞，标待核实（宁缺勿造）。与扫描报告没读全的原因
-# 并成一句时只取原因 UNCOUNTED_REPORT_REASON，整段只留一个「可能不全，待核实」
+# 并成一句时只取原因 UNCOUNTED_REPORT_REASON，整段只留一个「可能不全，待核实」（incomplete_tail）
 UNCOUNTED_REPORT_REASON = "有报告数不出台数"
-UNCOUNTED_REPORT_HINT = f"{UNCOUNTED_REPORT_REASON}，可能不全，待核实"
+
+
+def incomplete_tail(missed: str = "", uncounted: bool = False) -> str:
+    """
+    验收日期 / 台数出处里的「；……，可能不全，待核实」：扫描报告没读全的说明 missed 与「有报告数不出台数」
+    （uncounted）并成一句，只留一个「可能不全，待核实」；都没有为空串。
+    """
+    why = [w for w in (missed, UNCOUNTED_REPORT_REASON if uncounted else "") if w]
+    return f"；{'；'.join(why)}，可能不全，待核实" if why else ""
+
+
+UNCOUNTED_REPORT_HINT = incomplete_tail(uncounted=True).removeprefix("；")
+
+
+def pop_uncounted_hint(fields: dict, key: str) -> bool:
+    """
+    出处里已有文字版报告数不出台数的提醒（apply_acceptance_count）时去掉它并返回 True，
+    由调用方把原因并进自己的说明：同一出处不连写两段「可能不全，待核实」。
+    """
+    node = fields.get(key)
+    src = str(node.get("src") or "") if isinstance(node, dict) else ""
+    if UNCOUNTED_REPORT_HINT not in src:
+        return False
+    fields[key] = {
+        **node, "src": src.replace(f"；{UNCOUNTED_REPORT_HINT}", "").replace(UNCOUNTED_REPORT_HINT, ""),
+    }
+    return True
+
+
+def unread_scan_note(reasons: list[str], uncounted: bool) -> str:
+    """
+    扫描验收报告一页都没读到时追加在验收日期 / 台数出处里的说明，reasons 是没读到的原因（页数上限、原件不可用；
+    识别失败为空）。出处里原有「有报告数不出台数」（uncounted）时把它放在括号外另成一条：括号里只写扫描报告
+    没读到的原因，说的是文字版报告的那条不混进去；整段只留一个「待核实」。
+    """
+    if uncounted:
+        why = f"（{'；'.join(reasons)}）" if reasons else ""
+        return f"扫描验收报告未识别{why}{incomplete_tail(uncounted=True)}"
+    why = f"{'；'.join(reasons)}，" if reasons else ""
+    return f"扫描验收报告未识别（{why}可能不全），待核实"
 
 
 def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:

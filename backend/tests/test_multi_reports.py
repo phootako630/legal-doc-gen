@@ -214,8 +214,8 @@ def _uncountable_then_report_ocr(monkeypatch, ocr, pages=1, lost=False, used=0, 
 
 
 def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
-    # 文字版数不出台数、扫描报告一页没读到（原件全丢 / 识别全失败 / 页数已用完）：「有报告数不出台数」
-    # 并进同一个括号，台数出处只有一个「待核实」，具体原因照写
+    # 文字版数不出台数、扫描报告一页没读到（原件全丢 / 识别全失败 / 页数已用完）：两条并成一段，扫描报告
+    # 没读到的原因在括号里、「有报告数不出台数」在括号外，台数出处只有一个「待核实」，具体原因照写
     from app.services.complaint_renderer import OCR_BUDGET_HINT
 
     cases = (
@@ -229,7 +229,9 @@ def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
         assert node["value"] == 2
         assert node["src"].count("待核实") == 1, node["src"]
         assert reason in node["src"] and "有报告数不出台数" in node["src"]
-        assert node["src"].endswith(f"扫描验收报告未识别（{reason + '；' if reason else ''}有报告数不出台数，可能不全），待核实")
+        # 「有报告数不出台数」说的是文字版报告，放在扫描报告原因的括号外
+        why = f"（{reason}）" if reason else ""
+        assert node["src"] == f"《7号梯监检报告.pdf》；扫描验收报告未识别{why}；有报告数不出台数，可能不全，待核实"
 
 
 def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
