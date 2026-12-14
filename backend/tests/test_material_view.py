@@ -117,6 +117,23 @@ def test_ocr_annotated_scanned_field_located_as_ocr_uncertain(monkeypatch):
     assert loc["page"] == 2
 
 
+def test_scanned_field_with_pending_verification_note_located_as_ocr_uncertain(
+    monkeypatch,
+):
+    # 出处没有 OCR 附注、但写了「待核实」（如签署栏未复核）的扫描件字段：审核页显示「待核实」，
+    # 照常跳页，定位依据记 ocr_uncertain
+    src = "第2页（签署栏未复核：虚构的复核说明），待核实"
+    fields = {**_FIELDS, "contract_no": {"value": _CONTRACT_NO, "src": src}}
+    run_id = _start_case(monkeypatch, fields=fields)
+    body = _client(monkeypatch, "lawyer01").get(f"/api/case/{run_id}").json()
+    shown = body["extracted_fields"]["contract_no"]["src"]
+    assert shown.startswith(f"《{_SCAN}》第2页")
+    assert "待核实" in shown and "OCR" not in shown
+    loc = body["material_locations"]["contract_no"]
+    assert loc["reason"] == "ocr_uncertain"
+    assert loc["page"] == 2
+
+
 def _material_url(client: TestClient, run_id: str, key: str = "contract_no") -> str:
     loc = client.get(f"/api/case/{run_id}").json()["material_locations"][key]
     return f"/api/case/{run_id}/material/{loc['material']}"
