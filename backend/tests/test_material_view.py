@@ -181,6 +181,84 @@ def test_material_removed_by_cleanup_before_sending_gets_404(monkeypatch):
     assert "no-store" in res.headers["cache-control"]
 
 
+def _cleanup_when_response_starts(monkeypatch) -> None:
+    """过期清理在路由已交出响应、还没发出响应头时删掉文件（purge_expired 在线程里并发）。"""
+    from app.routers import material as material_router
+
+    cls = material_router._SingleRangeFileResponse
+    send_response = cls.__call__
+
+    async def cleanup_then_send(self, scope, receive, send):
+        os.remove(self.path)
+        await send_response(self, scope, receive, send)
+
+    monkeypatch.setattr(cls, "__call__", cleanup_then_send)
+
+
+def test_material_removed_when_response_starts_gets_404(monkeypatch):
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    missing = client.get(f"/api/case/{run_id}/material/{'0' * 32}").json()
+    _cleanup_when_response_starts(monkeypatch)
+    res = client.get(url)
+    assert res.status_code == 404
+    assert res.json() == missing
+    assert "no-store" in res.headers["cache-control"]
+
+
+def test_range_request_for_material_removed_when_response_starts_gets_404(monkeypatch):
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    missing = client.get(f"/api/case/{run_id}/material/{'0' * 32}").json()
+    _cleanup_when_response_starts(monkeypatch)
+    res = client.get(url, headers={"Range": "bytes=100-299"})
+    assert res.status_code == 404
+    assert res.json() == missing
+    assert "no-store" in res.headers["cache-control"]
+
+
+def _cleanup_once_headers_sent(monkeypatch) -> None:
+    """过期清理在响应头已发出、正文还没发时删掉文件。"""
+    from app.routers import material as material_router
+
+    cls = material_router._SingleRangeFileResponse
+    send_response = cls.__call__
+
+    async def cleanup_after_headers(self, scope, receive, send):
+        async def send_then_cleanup(message):
+            await send(message)
+            if message["type"] == "http.response.start":
+                os.remove(self.path)
+
+        await send_response(self, scope, receive, send_then_cleanup)
+
+    monkeypatch.setattr(cls, "__call__", cleanup_after_headers)
+
+
+def test_material_removed_after_headers_sent_still_arrives_whole(monkeypatch):
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    _cleanup_once_headers_sent(monkeypatch)
+    res = client.get(url)
+    assert res.status_code == 200
+    assert res.content == whole
+
+
+def test_range_of_material_removed_after_headers_sent_still_arrives_whole(monkeypatch):
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    _cleanup_once_headers_sent(monkeypatch)
+    res = client.get(url, headers={"Range": "bytes=100-299"})
+    assert res.status_code == 206
+    assert res.content == whole[100:300]
+
+
 def test_other_account_gets_404(monkeypatch):
     run_id = _start_case(monkeypatch)
     url = _material_url(_client(monkeypatch, "lawyer01"), run_id)
