@@ -1,4 +1,5 @@
-// ExtractedFields → ReviewField[] 转换，以及将编辑结果写回 ExtractedFields
+// ExtractedFields → ReviewField[] 转换（各行状态）、律师改字段后按修改后的字段与重算结论刷新状态（withValidations，#216），
+// 以及将编辑结果写回 ExtractedFields
 import type {
   ExtractedFields,
   FieldStatus,
@@ -6,15 +7,20 @@ import type {
   SourceChannel,
   ValidationCheck,
 } from './types';
-import { fieldNameMap, reviewFieldKeys } from './field-map';
+import { fieldNameMap, optionalSentenceKeys, reviewFieldKeys } from './field-map';
 import { isOcrSource } from './ocr-source';
 
 // 用于绕过严格类型，按 key 动态访问 ExtractedFields
 type AnyFields = Record<string, unknown>;
 
-function inferStatus(value: string | number | null, src: string): FieldStatus {
-  // 空白串同缺失：起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）
-  if (value === null || (typeof value === 'string' && value.trim() === '')) return 'missing';
+const OPTIONAL_SENTENCE = new Set(optionalSentenceKeys);
+
+function inferStatus(key: string, value: string | number | null, src: string): FieldStatus {
+  // 空白串同缺失：起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）。可选句字段为空串是规则判定
+  // 「不写这句」（律师清空也是），起诉状整句不写、不标【待补充】，按出处判断；为 null 仍算缺失（如违约金上限
+  // 约定了但没识别出，提醒律师补）
+  const blank = typeof value === 'string' && value.trim() === '';
+  if (value === null || (blank && !OPTIONAL_SENTENCE.has(key))) return 'missing';
   const s = src.toLowerCase();
   if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
   // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
@@ -89,7 +95,7 @@ export function buildReviewFields(
     // 确定性冲突优先级最高（conflict > missing > ocr_uncertain > normal）
     const status: FieldStatus = conflictKeys.has(key)
       ? 'conflict'
-      : inferStatus(value, src ?? '');
+      : inferStatus(key, value, src ?? '');
     rows.push({
       key,
       label,

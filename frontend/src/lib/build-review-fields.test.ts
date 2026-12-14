@@ -1,4 +1,5 @@
-// 审核页字段状态：文件名含「扫描」「OCR」的文字版材料不标待核实，扫描件照样标（#205）。数据全部虚构
+// 审核页字段状态：文件名含「扫描」「OCR」的文字版材料不标待核实，扫描件照样标（#205）；空值与可选句字段的缺失判定；
+// 律师改字段后按提交的字段推状态（withValidations，#216）。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import { buildReviewFields, withValidations } from './build-review-fields';
 import type { ExtractedFields, ReviewField, ValidationCheck } from './types';
@@ -100,5 +101,37 @@ describe('withValidations 按修改后的字段推状态', () => {
     const fields = { defendant_name: { value: ' ', src: '《合同》' } } as unknown as ExtractedFields;
     const row = buildReviewFields(fields).find((f) => f.key === 'defendant_name');
     expect(row?.status).toBe('missing');
+  });
+});
+
+// 可选句 / 括注字段（与后端 complaint_renderer._OPTIONAL_KEYS 同一份）：空串是规则判定「不写这句」，起诉状整句不写
+describe('可选句字段的空值', () => {
+  const OPTIONAL = {
+    paid_note: { value: '', src: '按律师规则：默认不写占合同款比例' },
+    warranty_expiry_sentence: { value: '', src: '质保期届满日待律师核对诉请，待核实' },
+    penalty_cap: { value: '', src: '按律师规则：合同未约定违约金上限' },
+  } as unknown as ExtractedFields;
+
+  const statusOf = (fields: ExtractedFields, key: string) =>
+    buildReviewFields(fields).find((f) => f.key === key)?.status;
+
+  it('分析时派生为空串：不算缺失，按出处判断', () => {
+    expect(statusOf(OPTIONAL, 'paid_note')).toBe('normal');
+    expect(statusOf(OPTIONAL, 'warranty_expiry_sentence')).toBe('ocr_uncertain');
+  });
+
+  it('律师清空可选句：正常（起诉状整句不写）', () => {
+    const rows = buildReviewFields(OPTIONAL).map((r) =>
+      r.key === 'penalty_cap' ? { ...r, editedValue: '' } : r,
+    );
+    const row = withValidations(rows, OPTIONAL, []).find((r) => r.key === 'penalty_cap');
+    expect(row?.status).toBe('normal');
+  });
+
+  it('可选句为 null（约定了但没识别出）仍算缺失，提醒律师补', () => {
+    const fields = {
+      penalty_cap: { value: null, src: '合同约定了上限，但写法无法完整识别，请律师填写' },
+    } as unknown as ExtractedFields;
+    expect(statusOf(fields, 'penalty_cap')).toBe('missing');
   });
 });
