@@ -10,7 +10,8 @@
 #   格式对齐律师诉状模板：金额只出阿拉伯数字（模板自带「¥…元」），日期写 2024年2月26日。
 #   逾期利息标准、管辖法院辖区为派生字段（derived_fields），缺则渲染时补推。
 #   冲突状态由本模块重跑 validators.run_all_checks 自行判定（律师改后即时反映），
-#   不依赖前端传入，保证与审核页一致。
+#   不依赖前端传入；字段预处理（prepare_fields）与审核页重算校验（services/review_checks.py）共用，
+#   保证与审核页「系统自动校验」一致（#216）。
 from __future__ import annotations
 
 import re
@@ -181,7 +182,11 @@ def _uncertain_src(src: object) -> bool:
 
 
 def _conflict_field_keys(fields: dict) -> set[str]:
-    """重跑确定性校验，收集处于冲突的字段 key（与审核页口径一致）。"""
+    """
+    对已预处理（prepare_fields）的字段重跑确定性校验，收集处于冲突的字段 key。与审核页口径一致：
+    审核页重算（review_checks.recheck）同样先 prepare_fields 再 run_all_checks，
+    前端按同一规则（build-review-fields.ts 的 collectConflictKeys）标冲突。
+    """
     keys: set[str] = set()
     for c in run_all_checks(fields):
         if c.is_conflict:
@@ -343,13 +348,20 @@ _DAILY_CALC = (
 )
 
 
+def prepare_fields(fields: dict) -> dict:
+    """
+    渲染与审核页重算校验共用的字段预处理：在副本上按律师规则补推派生字段（原告、台数、利息、管辖、付款比例等），
+    不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）。
+    """
+    return apply_derived_fields(dict(fields))
+
+
 def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:
-    """渲染前准备：补推派生字段（在副本上做，不改调用方数据）；按违约金类型和是否仲裁换措辞。"""
+    """渲染前准备：补推派生字段（prepare_fields）；按违约金类型和是否仲裁换措辞。"""
     if template is None:
         # load_prompt 不传变量时原样返回模板（占位符保留）
         template = load_prompt("complaint-template.md")
-    # 派生字段（原告、台数、利息、管辖、付款比例等）按律师规则补推
-    fields = apply_derived_fields(dict(fields))
+    fields = prepare_fields(fields)
     if is_lump_sum_penalty(fields):
         template = template.replace(_PERIODIC_CALC, _LUMP_SUM_CALC)
     elif is_daily_amount_penalty(fields):

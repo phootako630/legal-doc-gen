@@ -120,7 +120,7 @@ def test_services_do_not_depend_on_the_orchestrator():
 # 校验、可信度、派生规则与起诉状渲染是确定性代码：不调 LLM / OCR（AGENTS.md 核心原则 ①②③④）
 _DETERMINISTIC = (
     "validators", "confidence", "derived_fields", "complaint_renderer", "complaint_readiness",
-    "payment_nodes", "clause_location", "anchoring", "materials", "conflict_options",
+    "payment_nodes", "clause_location", "anchoring", "materials", "conflict_options", "review_checks",
 )
 
 

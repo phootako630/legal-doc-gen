@@ -1,0 +1,58 @@
+# 审核页「系统自动校验」的结论：agent 校验节点（分析时）与 POST /api/validate（律师在审核页改字段后重算，#216）共用。
+#
+# 设计意图：面板结论要与起诉状一致。重算前的字段预处理与起诉状渲染判冲突用同一个函数
+# （complaint_renderer.prepare_fields），字段级校验同为 validators.run_all_checks；另几项提醒
+# （审批表未付款总金额、签约日期疑似识别有误、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
+# 律师确认的取值（出处以「律师」开头，如审核页改过的台数）由各校验按出处自行体现（「律师已确认按 N 台」）。
+from __future__ import annotations
+
+from app.services.complaint_renderer import prepare_fields
+from app.services.extraction import approval_sign_date, approval_unpaid_total
+from app.services.validators import (
+    ValidationCheck,
+    check_materials,
+    check_sign_date_ocr,
+    check_unpaid_total,
+    run_all_checks,
+)
+
+
+def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list[ValidationCheck]:
+    """字段校验 + 读材料原文的提醒 + 材料是否齐全（清点节点的结论，缺材料只提醒）。fields 须已补推派生字段。"""
+    checks = run_all_checks(fields)
+    # 审批表「未付款总金额」多于本次取的未付金额：只提醒（一体化合同审批表只列了买卖部分等）
+    unpaid = fields.get("unpaid_amount")
+    found = approval_unpaid_total(files, unpaid)
+    checks.append(
+        check_unpaid_total(
+            found[0] if found else None,
+            unpaid.get("value") if isinstance(unpaid, dict) else unpaid,
+            found[1] if found else "",
+        )
+    )
+    # 签约日期是扫描识别的、与审批表签约时间只差一位易混数字：疑似识别有误，只提醒
+    sign = fields.get("contract_sign_date") if isinstance(fields.get("contract_sign_date"), dict) else {}
+    approval_sign = approval_sign_date(files)
+    checks.append(
+        check_sign_date_ocr(
+            sign.get("value"), sign.get("src"),
+            approval_sign[0] if approval_sign else None, approval_sign[1] if approval_sign else "",
+        )
+    )
+    if checklist:  # 没跑过清点（如单测直接调校验节点）时不报「材料齐全」
+        checks.append(check_materials(checklist.get("missing") or [], checklist.get("notes") or ""))
+    return checks
+
+
+def recheck(
+    fields: dict, files: list[dict] | None = None, checklist: dict | None = None
+) -> list[ValidationCheck]:
+    """
+    审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算校验，不改调用方数据。
+    files 为 None（会话已过期等，拿不到材料原文）时只算字段级校验，即起诉状渲染判冲突的那一组；
+    其余提醒由前端保留分析时的结论。
+    """
+    prepared = prepare_fields(fields)
+    if files is None:
+        return run_all_checks(prepared)
+    return case_checks(prepared, files, checklist)

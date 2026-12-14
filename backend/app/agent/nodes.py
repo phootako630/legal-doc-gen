@@ -53,8 +53,6 @@ from app.services.extraction import (
     apply_rule_guards,
     apply_strategic_dispute_ref,
     apply_strategic_guards,
-    approval_sign_date,
-    approval_unpaid_total,
     is_strategic_supplement,
     mark_strategic_supplement,
     prefer_strategic_original,
@@ -86,15 +84,12 @@ from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
 from app.services.prompt_loader import load_prompt
+from app.services.review_checks import case_checks
 from app.services.validators import (
     ValidationCheck,
-    check_materials,
     check_to_dict,
-    check_sign_date_ocr,
-    check_unpaid_total,
     parse_date,
     parse_qty,
-    run_all_checks,
 )
 
 logger = logging.getLogger(__name__)
@@ -361,31 +356,8 @@ async def extract_node(state: GraphState) -> dict:
 
 
 def _all_checks(state: GraphState, fields: dict) -> list[ValidationCheck]:
-    """字段校验 + 材料是否齐全（清点节点的结论，缺材料只提醒）。"""
-    checks = run_all_checks(fields)
-    # 审批表「未付款总金额」多于本次取的未付金额：只提醒（一体化合同审批表只列了买卖部分等）
-    unpaid = fields.get("unpaid_amount")
-    found = approval_unpaid_total(state.get("files", []), unpaid)
-    checks.append(
-        check_unpaid_total(
-            found[0] if found else None,
-            unpaid.get("value") if isinstance(unpaid, dict) else unpaid,
-            found[1] if found else "",
-        )
-    )
-    # 签约日期是扫描识别的、与审批表签约时间只差一位易混数字：疑似识别有误，只提醒
-    sign = fields.get("contract_sign_date") if isinstance(fields.get("contract_sign_date"), dict) else {}
-    approval_sign = approval_sign_date(state.get("files", []))
-    checks.append(
-        check_sign_date_ocr(
-            sign.get("value"), sign.get("src"),
-            approval_sign[0] if approval_sign else None, approval_sign[1] if approval_sign else "",
-        )
-    )
-    checklist = state.get("checklist")
-    if checklist:  # 没跑过清点（如单测直接调本节点）时不报「材料齐全」
-        checks.append(check_materials(checklist.get("missing") or [], checklist.get("notes") or ""))
-    return checks
+    """字段校验 + 读材料原文的提醒 + 材料是否齐全；与审核页改字段后重算（/api/validate）同一组（#216）。"""
+    return case_checks(fields, state.get("files", []), state.get("checklist"))
 
 
 async def validate_node(state: GraphState) -> dict:

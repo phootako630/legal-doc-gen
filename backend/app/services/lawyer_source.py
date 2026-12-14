@@ -4,7 +4,7 @@
 # - 「律师确认」：断点里律师选定的值（nodes._ask_qty 台数确认、nodes.retention_node 支付比例；
 #   暂不确定时写「律师确认：暂不确定，待补充」，值为空）
 # - 「律师确认修改」：冲突断点律师给出的取值（nodes._apply_decisions）
-# - 「律师人工确认修改」：审核页律师编辑过的值（前端 frontend/src/lib/build-review-fields.ts 的 applyEdits）
+# - 「律师人工确认修改」：审核页律师编辑过的值（前端 frontend/src/lib/build-review-fields.ts 的 applyEditMap，生成起诉状与审核页重算校验共用）
 # 写回措辞改了（不再以「律师」开头）时，这里与上述写回处一起改。
 #
 # 只看出处，不看值：律师把值清空（审核页删掉、断点选「暂不确定」）也算律师已确认——派生字段不再覆盖、

@@ -367,6 +367,23 @@ async def delivered_state(run_id: str, user: str | None = None) -> dict | None:
     }
 
 
+async def review_materials(run_id: str, user: str | None = None) -> tuple[list[dict], dict | None] | None:
+    """
+    审核页重算校验（/api/validate，#216）要读的会话材料：(上传材料 files, 材料清点结论 checklist)。
+    会话过期 / 不存在 / 不是该账号发起的则 None，调用方只算字段级校验。
+    """
+    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
+        return None
+    graph = await get_graph()
+    snapshot = await graph.aget_state(_config(run_id))
+    values = snapshot.values or {}
+    files = values.get("files")
+    if not isinstance(files, list):
+        return None
+    checklist = values.get("checklist")
+    return files, checklist if isinstance(checklist, dict) else None
+
+
 async def delivered_fields(run_id: str, user: str | None = None) -> dict | None:
     """交给律师审核时的字段（见 delivered_state）。"""
     state = await delivered_state(run_id, user)
