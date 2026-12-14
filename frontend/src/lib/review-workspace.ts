@@ -65,14 +65,24 @@ export function selectField(current: string | null, next: string): FieldSelectio
 /** 材料下载接口回 404（会话过期、不是本人的会话或材料已清除，接口不区分）时的提示 */
 export const MATERIAL_EXPIRED = '上传材料加载失败：会话可能已过期，请刷新页面后重试';
 
-/** 其他加载失败（服务器出错、网络中断、文件损坏）时的提示 */
-export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络或文件问题），请重试';
+/** 材料下载接口回 5xx 时的提示 */
+export const MATERIAL_SERVER_ERROR = '服务器出错，请稍后重试';
+
+/** PDF.js 解析不了下载到的文件（InvalidPDFException）时的提示 */
+export const MATERIAL_UNREADABLE = '上传材料无法打开';
+
+/** 其他加载失败（网络中断等）时的提示 */
+export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络问题），请重试';
 
 /**
  * 上传材料加载失败时材料面板显示的提示，按原因区分（报错写明原因）。PDF.js 把下载接口的非 2xx 响应报成
- * ResponseException，带 HTTP 状态 status；这里按结构读 status，不引用 PDF.js，视图模型不把 PDF.js 带进入口 chunk。
+ * ResponseException，带 HTTP 状态 status；文件解析不了报成 name 为 InvalidPDFException 的错误。这里按结构读
+ * status / name，不引用 PDF.js，视图模型不把 PDF.js 带进入口 chunk。
  */
 export function materialLoadErrorMessage(error: unknown): string {
-  const status = (error as { status?: unknown } | null | undefined)?.status;
-  return status === 404 ? MATERIAL_EXPIRED : MATERIAL_LOAD_FAILED;
+  const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown };
+  if (status === 404) return MATERIAL_EXPIRED;
+  if (typeof status === 'number' && status >= 500) return MATERIAL_SERVER_ERROR;
+  if (name === 'InvalidPDFException') return MATERIAL_UNREADABLE;
+  return MATERIAL_LOAD_FAILED;
 }

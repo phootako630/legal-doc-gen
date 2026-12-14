@@ -99,19 +99,24 @@ describe('materialLoadErrorMessage', () => {
     );
   });
 
-  it('其他失败（服务器出错、网络中断、文件损坏）→ 提示网络或文件问题，请重试', () => {
-    const retry = '上传材料加载失败（网络或文件问题），请重试';
+  it('材料下载接口回 5xx → 提示服务器出错，请稍后重试', () => {
     const serverError = Object.assign(new Error('Unexpected server response (500)'), {
       name: 'ResponseException',
       status: 500,
     });
-    const network = new TypeError('Failed to fetch');
+    expect(materialLoadErrorMessage(serverError)).toBe('服务器出错，请稍后重试');
+  });
+
+  it('PDF.js 解析不了（文件损坏）→ 提示上传材料无法打开', () => {
     const broken = Object.assign(new Error('Invalid PDF structure.'), {
       name: 'InvalidPDFException',
     });
-    expect(materialLoadErrorMessage(serverError)).toBe(retry);
-    expect(materialLoadErrorMessage(network)).toBe(retry);
-    expect(materialLoadErrorMessage(broken)).toBe(retry);
+    expect(materialLoadErrorMessage(broken)).toBe('上传材料无法打开');
+  });
+
+  it('其他失败（网络中断等）→ 提示网络问题，请重试', () => {
+    const retry = '上传材料加载失败（网络问题），请重试';
+    expect(materialLoadErrorMessage(new TypeError('Failed to fetch'))).toBe(retry);
     expect(materialLoadErrorMessage(undefined)).toBe(retry);
   });
 });
