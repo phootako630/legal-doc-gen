@@ -136,10 +136,10 @@ def _approval(case: str, filename: str, v: dict) -> None:
 def _report(case: str, filename: str, v: dict) -> None:
     """
     仿电梯监督检验报告：封面（报告编号、设备代码）+ 首页表格（设备品种、安装地点）+ 结论页（批准日期）。
-    report_label 改报告编号的标签（默认「报告编号」）；units 有值时加在首页表格末尾（如注明本项目台数）。
+    report_label 改报告编号的标签（默认「报告编号」）；remark 有值时整段加在首页表格末尾（如「备注」栏注明本项目台数）。
     """
     label = v.get("report_label", "报告编号")
-    units = f"\n{v['units']}" if v.get("units") else ""
+    remark = f"\n{v['remark']}" if v.get("remark") else ""
     cover = f"""{label}：{v['report_no']}
 曳引驱动乘客电梯监督检验报告
 使用单位名称：
@@ -166,7 +166,7 @@ def _report(case: str, filename: str, v: dict) -> None:
 设备代码
 {v['device_code']}
 施工类别
-安装{units}
+安装{remark}
 检验结论
 合格"""
     conclusion = f"""检验结论：合格
@@ -2068,7 +2068,7 @@ def case_uncountable_text_reports() -> None:
     # 设备代码分组印刷、编号栏不叫「报告编号」：按设备代码、报告编号都数不出
     for i in (1, 2):
         _report(case, f"电梯监督检验报告{i}.pdf", {
-            "report_no": f"XG-DTJ-2024-940{i}", "report_label": "检验报告号", "units": f"备注\n本项目验收合格电梯共2台，本报告为其中第{i}台", "user": buyer,
+            "report_no": f"XG-DTJ-2024-940{i}", "report_label": "检验报告号", "remark": f"备注\n本项目验收合格电梯共2台，本报告为其中第{i}台", "user": buyer,
             "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"3110 3210 2024 0000 040{i}",
             "inspect_date": "2024年11月18日", "approve_date": f"2024年11月{21 + i}日",
             "site": site, "model": "HGP",
