@@ -6,6 +6,7 @@
 #   - 审核页状态、来源通道、confidence 分段与改动率的对照（confidence 权重是凭经验定的，用数据检验）
 #   - 断点处律师选了第几个候选还是自填（几乎总选同一个的断点，可以考虑改成规则少问一次）
 #   - 交付时与导出时的起诉状就绪度
+#   - 审核时长、点开材料页后是否修改（#244，审核工作区 #243 上线前的基线；口径见下文「审核时长与点开材料」）
 # 只输出字段 key、类别与计数，不输出任何取值：报告可以贴到 issue（只放汇总数字）。
 #
 # 字段状态按审核页口径还原（前端 lib/build-review-fields.ts）：值为空 → 缺失；出处写着冲突 / 不一致 → 冲突；
@@ -15,13 +16,15 @@
 # 里面还有审核页不显示的中间字段（三源台数、联网状态等），算进来会稀释改动率（#163 评审）。
 from __future__ import annotations
 
+import json
 import os
 from collections import Counter, defaultdict
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Iterable
 
 from app import config
-from app.services import case_snapshot
+from app.services import case_snapshot, run_log
 from app.services.complaint_readiness import conflict_keys, readiness
 from app.services.ocr_source import is_ocr_src
 from app.services.validators import run_all_checks
@@ -136,6 +139,11 @@ def field_observations(case: dict[str, Any]) -> list[FieldObs]:
     return out
 
 
+def is_silent_error(o: FieldObs) -> bool:
+    """静默错误：审核页标「正常」、律师却修改 / 清空了（补填不算：交付时就是空的）。"""
+    return o.status == "normal" and o.edit in ("修改", "清空")
+
+
 def _options(pending: dict[str, Any], key: str) -> list[Any]:
     per_field = (pending.get("field_options") or {}).get(key)
     if per_field:
@@ -176,7 +184,133 @@ def final_readiness(final: dict[str, Any]) -> int | None:
         return None
 
 
-def summarize(cases: list[dict[str, Any]]) -> dict[str, Any]:
+# ── 审核时长与点开材料（#244）──────────────────────────────────────────────────
+# 快照只记了分析开始（started_at）与最后一次导出（generated_at），没有「交到审核页」的时间；
+# checkpoint 的 run_meta.created_at 也是分析开始时间，且随案件 7 天清除。所以时间点与点开记录
+# 都按 run_id 从运行日志（services/run_log.py）读，不另加埋点、不加前端心跳：
+#   - 交到审核页：该 run_id 最早一条 run_state。runner._collect 每次把案件状态返回前端前记一条，
+#     分析完成、停在断点都记；停在断点时前端同样已进入审核页（App.tsx 处理页 onDone 一律进审核步），
+#     律师在审核页的 PendingResolver 里作答，所以断点作答算在审核时长里。之后刷新（GET /case、
+#     /analyze/result）、续审（resume）也会再记 run_state，取最早一条，不重新计时。
+#   - 生成起诉状：该 run_id 最早一条 lawyer_edits / lawyer_edits_unavailable（routers/generate.py
+#     每次生成记其中一条）。取第一次生成：律师第一次审完；之后从预览页返回再导出多半是小改或重新下载，
+#     中间可能隔夜，算进来会把审核时长拉长。
+#   - 点开：source_page_view 且 outcome=ok（routers/source_page.py）。只有 ok 是律师真的看到了材料页；
+#     其余结果（会话过期 / 别的账号 not_found、同名歧义、文字版、页码越界）律师只看到一条报错，不算点开。
+#     只算律师最后一次导出（快照 generated_at）之前的点开：之后再点开影响不到 final。
+# 运行日志保留 RUN_LOG_RETENTION_DAYS（默认 90 天），短于快照（180 天），也可能被 RUN_LOG_ENABLED=0 关掉。
+# 日志完整以 run_start 为锚：它只在分析开始时记一次（runner._run_analyze），早于第一条 run_state。
+# 日志按 UTC 天切分、从最旧的一天整天删起，读到 run_start 就说明之后的记录（交付、点开、生成）都在；
+# 读不到时，刷新、续审留下的 run_state 会被误当成交到审核页（#244 评审），所以不能只看有没有 run_state。
+# 前提是中途没有关闭过运行日志（RUN_LOG_ENABLED=0）：关闭期间的缺口识别不了。
+# 读不到 run_start、交付或生成任一条，或时长无效（生成早于交付，如时钟回拨）的案件算「读不到日志」，
+# 单独计数：不计入审核时长，也不当作「没点开」。
+GENERATE_EVENTS = ("lawyer_edits", "lawyer_edits_unavailable")
+
+
+@dataclass
+class ReviewLog:
+    """一个案件在运行日志里的审核记录：只有时间与字段 key。"""
+
+    started: bool = False  # 读到了分析开始（run_start）：之后的记录都在
+    delivered_at: float | None = None  # 第一次交到审核页
+    generated_at: float | None = None  # 第一次生成起诉状
+    views: list[tuple[float, str]] = field(default_factory=list)  # (时间, 字段 key)，只含 outcome=ok
+
+    @property
+    def complete(self) -> bool:
+        return self.started and self.delivered_at is not None and self.generated_at is not None
+
+
+def _earliest(current: float | None, ts: float) -> float:
+    return ts if current is None else min(current, ts)
+
+
+def review_logs(lines: Iterable[str], run_ids: set[str]) -> dict[str, ReviewLog]:
+    """从运行日志行里取出这些案件的审核记录；坏行、别的案件跳过。"""
+    logs: dict[str, ReviewLog] = {}
+    for line in lines:
+        try:
+            rec = json.loads(line)
+            ts = datetime.fromisoformat(rec["ts"]).timestamp()
+            run_id, event = rec.get("run_id"), rec.get("event")
+        except (ValueError, KeyError, TypeError):
+            continue
+        if run_id not in run_ids:
+            continue
+        log = logs.setdefault(run_id, ReviewLog())
+        if event == "run_start":
+            log.started = True
+        elif event == "run_state":
+            log.delivered_at = _earliest(log.delivered_at, ts)
+        elif event in GENERATE_EVENTS:
+            log.generated_at = _earliest(log.generated_at, ts)
+        elif event == "source_page_view" and rec.get("outcome") == "ok" and isinstance(rec.get("field"), str):
+            log.views.append((ts, rec["field"]))
+    return logs
+
+
+def load_review_logs(run_ids: set[str], path: str | None = None) -> dict[str, ReviewLog]:
+    """读运行日志（path 缺省为 RUN_LOG_PATH，按天切分出的旧日志一并读）里这些案件的审核记录。"""
+    def lines() -> Iterable[str]:
+        for file in run_log.log_files(path):
+            with open(file, encoding="utf-8") as fh:
+                yield from fh
+    return review_logs(lines(), run_ids)
+
+
+def review_seconds(log: ReviewLog | None) -> float | None:
+    """交到审核页到第一次生成起诉状的秒数；日志不全或生成早于交付为 None。"""
+    if log is None or not log.complete:
+        return None
+    seconds = log.generated_at - log.delivered_at  # type: ignore[operator]
+    return seconds if seconds >= 0 else None
+
+
+def opened_fields(case: dict[str, Any], log: ReviewLog) -> Counter:
+    """律师最后一次导出前点开过材料页的字段 → 点开次数。"""
+    until = case.get("generated_at")
+    return Counter(key for ts, key in log.views if not isinstance(until, (int, float)) or ts <= until)
+
+
+def percentile(values: list[float], q: float) -> float:
+    """线性插值的分位数（与 numpy 默认相同），q=0.5 即中位数。"""
+    xs = sorted(values)
+    pos = (len(xs) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
+def review_summary(cases: list[dict[str, Any]], logs: dict[str, ReviewLog]) -> dict[str, Any]:
+    """审核时长、按字段的「点开 / 点开后修改」、静默错误中点开过的；读不到日志的案件单独计数。"""
+    durations: list[float] = []
+    opened: dict[str, Counter] = defaultdict(Counter)
+    silent: Counter = Counter()
+    no_log = 0
+    for case in cases:
+        log = logs.get(case.get("run_id") or "")
+        obs = field_observations(case)
+        seconds = review_seconds(log)
+        if log is None or seconds is None:  # 日志不全或时长无效：点开记录同样不可信
+            no_log += 1
+            silent["no_log"] += sum(1 for o in obs if is_silent_error(o))
+            continue
+        durations.append(seconds)
+        views = opened_fields(case, log)
+        for o in obs:
+            if views[o.key]:
+                opened[o.key]["cases"] += 1
+                opened[o.key]["views"] += views[o.key]
+                opened[o.key]["edited"] += bool(o.edit)
+            if is_silent_error(o):
+                silent["logged"] += 1
+                silent["opened"] += bool(views[o.key])
+    return {"durations": durations, "no_log": no_log, "opened": opened, "silent_views": silent}
+
+
+def summarize(cases: list[dict[str, Any]], logs: dict[str, ReviewLog] | None = None) -> dict[str, Any]:
+    """logs 是 load_review_logs 读出的审核记录；不给时所有案件都算读不到运行日志。"""
     obs = [o for c in cases for o in field_observations(c)]
     per_key: dict[str, Counter] = defaultdict(Counter)
     for o in obs:
@@ -192,7 +326,7 @@ def summarize(cases: list[dict[str, Any]]) -> dict[str, Any]:
         if o.status is not None:
             by_status[o.status]["n"] += 1
             by_status[o.status]["edited"] += bool(o.edit)
-            if o.status == "normal" and o.edit in ("修改", "清空"):
+            if is_silent_error(o):
                 silent[o.key] += 1
         if o.delivered_blank:
             continue
@@ -213,6 +347,10 @@ def summarize(cases: list[dict[str, Any]]) -> dict[str, Any]:
     final_ready = [r for c in cases if (r := final_readiness(c["final"])) is not None]
     edits_per_case = [sum(1 for o in field_observations(c) if o.edit) for c in cases]
     return {
+        **review_summary(cases, logs or {}),
+        # 整体修改率：审核页展示的字段里律师改了（补填 / 清空 / 修改）的比例，上线前后对比用
+        "fields": len(obs),
+        "edited_fields": sum(1 for o in obs if o.edit),
         "cases": len(cases),
         "with_review": sum(1 for c in cases if isinstance(c.get("delivered_review"), dict)),
         "edits_per_case": edits_per_case,
@@ -249,6 +387,64 @@ def _ready_line(name: str, values: list[int]) -> str:
             f"100% 的 {full}/{len(values)} 个案件")
 
 
+def _minutes(seconds: float) -> str:
+    return f"{seconds / 60:.1f} 分钟"
+
+
+def _no_log_note(s: dict[str, Any]) -> str:
+    return (f"另有 {s['no_log']} 个案件读不到完整的运行日志（超过运行日志保留期、日志未开启或时间对不上），"
+            "不计入审核时长，也不当作「没点开」。") if s["no_log"] else ""
+
+
+def _comparison_lines(s: dict[str, Any]) -> list[str]:
+    """上线前后对比只用这三项（#244）。"""
+    durations = s["durations"]
+    duration = (f"中位数 {_minutes(percentile(durations, 0.5))}，P90 {_minutes(percentile(durations, 0.9))}"
+                f"（{len(durations)} 个案件）" if durations else "无数据")
+    lines = [
+        "## 上线前后对比（审核工作区 #243）",
+        "",
+        "上线前后只比这三项；「点开材料后是否修改」不比（见该节说明）。",
+        "",
+        f"- 整体修改率：审核页字段 {s['fields']} 个，律师改了（补填 / 清空 / 修改）{s['edited_fields']} 个，"
+        f"{_pct(s['edited_fields'], s['fields'])}",
+        f"- 被抓到的静默错误：{sum(s['silent'].values())} 个（{s['with_review']} 个记了校验结论的案件，明细见下文）",
+        f"- 审核时长：{duration}",
+        "",
+        "审核时长 = 案件第一次交到审核页（分析完成或停在断点，律师都已在审核页上）到律师第一次生成起诉状；"
+        "刷新、续审不重新计时。律师可能开着标签页去做别的事，所以只给中位数和 P90，不给平均数。",
+    ]
+    if note := _no_log_note(s):
+        lines.append(note)
+    return lines
+
+
+def _opened_lines(s: dict[str, Any]) -> list[str]:
+    """按字段的「点开材料页 / 点开后修改」与静默错误中点开过的占比。"""
+    lines = [
+        "## 点开材料后是否修改（仅作字段级参考，界面改版前后不可比）",
+        "",
+        "旧审核页只有出处是扫描件的字段有「原件第 N 页」按钮，要律师主动点开；审核工作区点字段就显示材料，"
+        "点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。",
+        "点开 = 律师最后一次导出前成功看到了这个字段的材料页（打开失败、只看到报错的不算）；"
+        "修改 = 补填 / 清空 / 修改。",
+        "",
+    ]
+    opened = s["opened"]
+    if opened:
+        lines += ["| 字段 | 点开过的案件数 | 点开次数 | 点开后修改 | 点开后修改率 |", "|---|---|---|---|---|"]
+        for key, c in sorted(opened.items(), key=lambda kc: (-kc[1]["cases"], kc[0])):
+            lines.append(f"| `{key}` | {c['cases']} | {c['views']} | {c['edited']} | {_pct(c['edited'], c['cases'])} |")
+    else:
+        lines.append("律师没有点开过任何字段的材料页。")
+    sv = s["silent_views"]
+    lines += ["", f"- 静默错误中律师点开过材料页的：{sv['opened']} / {sv['logged']} 个（{_pct(sv['opened'], sv['logged'])}）"]
+    if s["no_log"]:
+        lines.append(f"- 另有 {s['no_log']} 个案件读不到完整的运行日志，未计入本节（其中静默错误 {sv['no_log']} 个），"
+                     "不当作「没点开」。")
+    return lines
+
+
 def render(s: dict[str, Any]) -> str:
     """中文 Markdown 报告：只有字段 key、类别与计数。"""
     n = s["cases"]
@@ -260,6 +456,8 @@ def render(s: dict[str, Any]) -> str:
         f"- 案件：{n} 个（律师导出过起诉状）；其中 {s['with_review']} 个记了交付时的校验结论，能还原审核页状态",
         f"- 每个案件律师改的字段：平均 {sum(edits) / n:.1f} 个，最多 {max(edits)} 个，"
         f"一个都没改的 {sum(1 for e in edits if not e)} 个",
+        "",
+        *_comparison_lines(s),
         "",
         "## 律师改得最多的字段",
         "",
@@ -282,6 +480,8 @@ def render(s: dict[str, Any]) -> str:
         lines.append("没有。")
     if s["with_review"] < n:
         lines.append(f"\n另有 {n - s['with_review']} 个旧快照没记校验结论，还原不出审核页状态，未计入本节和下一节。")
+
+    lines += ["", *_opened_lines(s)]
 
     lines += ["", "## 审核页状态与改动率", ""]
     lines += _rate_table("状态", {STATUS_LABELS.get(k, k): v for k, v in s["by_status"].items()},

@@ -1,16 +1,21 @@
-# 线上快照 → 抽取质量信号（#74）：改动分类、审核页状态还原、静默错误、断点候选选择、就绪度、报告不含取值。
-# 全部虚构数据。
+# 线上快照 → 抽取质量信号（#74）：改动分类、审核页状态还原、静默错误、断点候选选择、就绪度、报告不含取值；
+# 审核时长与点开材料后是否修改（#244，读运行日志）。全部虚构数据。
 import asyncio
+import json
+import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
+import fitz
 import pytest
 
 from app import config
 from app.agent import nodes as nodes_mod
-from app.agent.runner import run_analyze, run_resume
+from app.agent.runner import get_case, run_analyze, run_resume
 from app.routers.generate import GenerateRequest, generate
-from app.services import case_snapshot, run_log
+from app.routers.source_page import SourcePageRequest, source_page
+from app.services import case_snapshot, file_store, run_log
 from scripts import snapshot_quality as cli
 from scripts.case_eval import snapshot_quality as sq
 
@@ -191,3 +196,261 @@ def test_final_readiness_counts_unresolved_conflicts():
     unresolved = sq.final_readiness(base)
     resolved = sq.final_readiness({**base, "unpaid_amount": {"value": 400.0, "src": "律师填写"}})
     assert unresolved is not None and resolved is not None and unresolved < resolved
+
+
+# ── 审核时长与点开材料（#244）：虚构快照 + 虚构运行日志 ─────────────────────────────
+T0 = 1_800_000_000
+
+
+def _event(run_id: str, event: str, at: float, **data) -> str:
+    ts = datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="milliseconds")
+    return json.dumps({"ts": ts, "run_id": run_id, "event": event, **data}, ensure_ascii=False)
+
+
+def _view(run_id: str, at: float, field: str, outcome: str = "ok") -> str:
+    return _event(run_id, "source_page_view", at, field=field, page=1, outcome=outcome)
+
+
+def _write_log(path, lines: list[str]) -> None:
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def test_review_duration_counts_from_first_delivery(snap, tmp_path):
+    """停在断点交到审核页即开始计时；续审、刷新再记的 run_state 不重新计时；取第一次生成起诉状。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    other = uuid.uuid4().hex
+    log = tmp_path / "logs" / "run_log.jsonl"
+    log.parent.mkdir()
+    # 按天切分出的旧日志与当天日志一并读取
+    _write_log(tmp_path / "logs" / "run_log-2027-01-15.jsonl", [
+        _event(run_id, "run_start", T0),
+        _event(run_id, "run_state", T0 + 100, pending_kind="conflict"),  # 停在断点：律师已在审核页作答
+        _event(other, "run_state", T0 + 50),  # 别的案件
+        "这一行不是 JSON",
+    ])
+    _write_log(log, [
+        _event(run_id, "resume", T0 + 400, decided_keys=["total_amount"]),
+        _event(run_id, "run_state", T0 + 400, pending_kind=None),  # 续审
+        _event(run_id, "run_state", T0 + 500, pending_kind=None),  # 刷新页面
+        _event(run_id, "lawyer_edits", T0 + 700, edited=4, fields={}),
+        _event(run_id, "lawyer_edits_unavailable", T0 + 9000),  # 之后再次导出：不算
+    ])
+    logs = sq.load_review_logs({run_id}, str(log))
+    assert set(logs) == {run_id}
+    assert sq.review_seconds(logs[run_id]) == 600
+    s = sq.summarize(sq.load_cases(str(snap)), logs)
+    assert s["durations"] == [600] and s["no_log"] == 0
+
+
+def test_percentiles():
+    minutes = [m * 60 for m in range(10, 0, -1)]
+    assert sq.percentile(minutes, 0.5) == 5.5 * 60
+    assert sq.percentile(minutes, 0.9) == pytest.approx(9.1 * 60)
+    assert sq.percentile([300], 0.5) == sq.percentile([300], 0.9) == 300
+
+
+def test_opened_fields_and_silent_errors(snap):
+    """点开后修改、点开后未改、未点开、读不到日志的案件单独计数、静默错误中点开过的占比；没导出的案件不计入。"""
+    opened = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW, "generated_at": T0 + 5000})
+    unopened = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW, "generated_at": T0 + 5000})
+    no_generate = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})  # 日志里缺生成
+    _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})  # 日志已清：一条都没有
+    not_exported = _save({"delivered": DELIVERED, "final": None})
+    lines = [
+        _event(opened, "run_start", T0 - 120),
+        _event(opened, "run_state", T0),
+        _view(opened, T0 + 60, "defendant_name"),  # 静默错误字段，点开两次后被改
+        _view(opened, T0 + 90, "defendant_name"),
+        _view(opened, T0 + 120, "total_amount"),  # 点开后没改
+        _view(opened, T0 + 130, "contract_no", outcome="not_found"),  # 没看到材料页：不算点开
+        _event(opened, "lawyer_edits", T0 + 600),
+        _view(opened, T0 + 6000, "elevator_qty"),  # 最后一次导出之后：不算
+        _event(unopened, "run_start", T0 - 120),
+        _event(unopened, "run_state", T0),
+        _event(unopened, "lawyer_edits", T0 + 1200),
+        _event(no_generate, "run_start", T0 - 120),
+        _event(no_generate, "run_state", T0),
+        _view(no_generate, T0 + 60, "defendant_name"),
+        _event(not_exported, "run_start", T0 - 120),
+        _event(not_exported, "run_state", T0),
+        _event(not_exported, "lawyer_edits", T0 + 30),
+    ]
+    cases = sq.load_cases(str(snap))
+    s = sq.summarize(cases, sq.review_logs(lines, {c["run_id"] for c in cases}))
+    assert s["cases"] == 4 and s["no_log"] == 2
+    assert sorted(s["durations"]) == [600, 1200]  # 没导出的案件不计入
+    assert dict(s["opened"]) == {
+        "defendant_name": {"cases": 1, "views": 2, "edited": 1},
+        "total_amount": {"cases": 1, "views": 1, "edited": 0},
+    }
+    # 静默错误（defendant_name，四个案件各一个）：有日志的两个里点开过一个；读不到日志的两个单独计数
+    assert dict(s["silent_views"]) == {"logged": 2, "opened": 1, "no_log": 2}
+
+    report = sq.render(s)
+    assert "整体修改率：审核页字段 28 个，律师改了（补填 / 清空 / 修改）16 个，57%" in report
+    assert "被抓到的静默错误：4 个" in report
+    assert "审核时长：中位数 15.0 分钟，P90 19.0 分钟（2 个案件）" in report
+    assert "## 点开材料后是否修改（仅作字段级参考，界面改版前后不可比）" in report
+    assert "| `defendant_name` | 1 | 2 | 1 | 100% |" in report
+    assert "| `total_amount` | 1 | 1 | 0 | 0% |" in report
+    assert "`contract_no` | 1 |" not in report and "`elevator_qty` | 1 |" not in report
+    assert "静默错误中律师点开过材料页的：1 / 2 个（50%）" in report
+    assert "另有 2 个案件读不到完整的运行日志（超过运行日志保留期、日志未开启或时间对不上），不计入审核时长" in report
+    assert "另有 2 个案件读不到完整的运行日志，未计入本节（其中静默错误 2 个）" in report
+    for value in SECRET_VALUES:
+        assert value not in report
+
+
+def test_without_run_log_every_case_is_unknown(snap):
+    _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    s = sq.summarize(sq.load_cases(str(snap)))
+    assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
+    report = sq.render(s)
+    assert "审核时长：无数据" in report and "律师没有点开过任何字段的材料页" in report
+    assert "静默错误中律师点开过材料页的：0 / 0 个（—）" in report
+
+
+def test_cli_reads_run_log(snap, tmp_path, monkeypatch, capsys):
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    _write_log(run_log.RUN_LOG_PATH, [_event(run_id, "run_start", T0 - 120), _event(run_id, "run_state", T0),
+                                      _event(run_id, "lawyer_edits", T0 + 600)])
+    monkeypatch.setattr("sys.argv", ["x", str(snap)])  # 默认读 RUN_LOG_PATH
+    cli.main()
+    assert "中位数 10.0 分钟" in capsys.readouterr().out
+    elsewhere = tmp_path / "别处" / "run_log.jsonl"
+    elsewhere.parent.mkdir()
+    _write_log(elsewhere, [_event(run_id, "run_start", T0 - 120), _event(run_id, "run_state", T0),
+                           _event(run_id, "lawyer_edits", T0 + 1200)])
+    monkeypatch.setattr("sys.argv", ["x", str(snap), "--run-log", str(elsewhere)])
+    cli.main()
+    assert "中位数 20.0 分钟" in capsys.readouterr().out
+
+
+def test_review_log_from_live_flow(snap, monkeypatch):
+    """线上流程真实写出的运行日志：停在断点交付、刷新、续审、查看原件、生成起诉状，统计能对上。"""
+    monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
+    fields = {
+        "defendant_name": {"value": "虚构甲乙置业有限公司", "src": "《审批表.pdf》"},
+        "total_amount": {"value": 1000.0, "src": "《审批表.pdf》"},
+        "paid_amount": {"value": 600.0, "src": "《审批表.pdf》"},
+        "unpaid_amount": {"value": 300.0, "src": "《审批表.pdf》"},  # 不勾稽 → 冲突断点
+    }
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]))
+    doc = fitz.open()
+    doc.new_page(width=200, height=200)
+    scan = {"filename": "虚构合同扫描件.pdf", "identified_type": "未知", "text": "", "is_scanned": True,
+            "page_count": 1, "file_id": file_store.put(doc.tobytes())}
+
+    async def go() -> str:
+        run_log.set_user("lawyer-a")
+        files = [{"filename": "审批表.pdf", "text": "审批表 虚构甲乙置业有限公司 1000 600 300"}, scan]
+        state = await run_analyze(files, True, "lawyer-a")
+        assert state.pending is not None  # 停在断点交付
+        await get_case(state.run_id, "lawyer-a")  # 刷新页面
+        resumed = await run_resume(state.run_id, {"total_amount": 900.0}, "lawyer-a")
+        await source_page(state.run_id, SourcePageRequest(file=scan["filename"], page=1, field="defendant_name"))
+        final = {k: dict(v) for k, v in resumed.extracted_fields.items()}
+        final["defendant_name"] = {"value": "虚构甲乙置业发展有限公司", "src": "律师填写"}
+        await generate(GenerateRequest(validated_json=final, run_id=state.run_id))
+        return state.run_id
+
+    run_id = asyncio.run(go())
+    raw = [json.loads(line) for line in open(run_log.RUN_LOG_PATH, encoding="utf-8")]
+    states = [datetime.fromisoformat(r["ts"]).timestamp() for r in raw
+              if r["event"] == "run_state" and r["run_id"] == run_id]
+    assert len(states) == 3  # 交付、刷新、续审各一条
+    assert sum(1 for r in raw if r["event"] == "run_start" and r["run_id"] == run_id) == 1  # 日志完整的锚点
+    cases = sq.load_cases(str(snap))
+    logs = sq.load_review_logs({run_id})
+    assert logs[run_id].delivered_at == min(states)
+    s = sq.summarize(cases, logs)
+    assert len(s["durations"]) == 1 and s["no_log"] == 0
+    assert dict(s["opened"]) == {"defendant_name": {"cases": 1, "views": 1, "edited": 1}}
+    assert dict(s["silent_views"]) == {"logged": 1, "opened": 1}
+
+
+# ── 日志完整以 run_start 为锚（#244 评审）：刷新、续审也记 run_state，交付当天的日志被清掉时不能拿它们顶替 ──
+
+
+def test_refresh_without_run_start_is_no_log(snap):
+    """只读到后来刷新留下的 run_state 与生成：交付那条已不在，不能当成交到审核页。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    lines = [
+        _event(run_id, "run_state", T0 + 86400),  # 第 1 天刷新
+        _view(run_id, T0 + 86400 + 60, "contract_no"),
+        _event(run_id, "lawyer_edits", T0 + 2 * 86400),  # 第 2 天生成
+    ]
+    s = sq.summarize(sq.load_cases(str(snap)), sq.review_logs(lines, {run_id}))
+    assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
+
+
+def _write_days(path: str, days: dict) -> None:
+    """按「UTC 日期 → 日志行」写按天切分的日志文件（命名同 run_log 的切分规则）。"""
+    stem, ext = os.path.splitext(path)
+    for day, lines in days.items():
+        _write_log(f"{stem}-{day.isoformat()}{ext}", lines)
+
+
+def _at(day, hour: int) -> float:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp()
+
+
+def test_purged_delivery_day_is_no_log(snap, tmp_path):
+    """真实的 run_log.purge_old 删掉交付当天的日志后，案件算读不到日志；不删时按交付当天计时。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    path = str(tmp_path / "logs" / "run_log.jsonl")
+    os.makedirs(os.path.dirname(path))
+    today = datetime.now(timezone.utc).date()
+    d0, d1, d2 = (today - timedelta(days=n) for n in (91, 90, 89))
+    _write_days(path, {
+        d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),
+             _view(run_id, _at(d0, 3), "contract_no")],
+        d1: [_event(run_id, "run_state", _at(d1, 2))],  # 刷新
+        d2: [_event(run_id, "lawyer_edits", _at(d2, 2))],
+    })
+    cases = sq.load_cases(str(snap))
+    s = sq.summarize(cases, sq.load_review_logs({run_id}, path))
+    assert s["durations"] == [48 * 3600] and s["no_log"] == 0
+    assert dict(s["opened"]) == {"contract_no": {"cases": 1, "views": 1, "edited": 1}}
+
+    assert run_log.purge_old(90, path) == 1  # 只删最旧那一整天：交付当天
+    s = sq.summarize(cases, sq.load_review_logs({run_id}, path))
+    assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
+
+
+def test_purged_first_generate_is_no_log(snap, tmp_path):
+    """第一次生成也落在被删的那天，之后刷新、重新导出：读到的只有后来的记录，同样算读不到日志。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    path = str(tmp_path / "logs" / "run_log.jsonl")
+    os.makedirs(os.path.dirname(path))
+    today = datetime.now(timezone.utc).date()
+    d0, d1 = today - timedelta(days=91), today - timedelta(days=90)
+    _write_days(path, {
+        d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),
+             _event(run_id, "lawyer_edits", _at(d0, 3))],
+        d1: [_event(run_id, "run_state", _at(d1, 2)), _event(run_id, "lawyer_edits", _at(d1, 3))],
+    })
+    run_log.purge_old(90, path)
+    s = sq.summarize(sq.load_cases(str(snap)), sq.load_review_logs({run_id}, path))
+    assert s["no_log"] == 1 and s["durations"] == []
+
+
+def test_invalid_duration_is_no_log(snap):
+    """第一次生成早于记到的第一条 run_state（时钟回拨等）：时长无效，算读不到日志，点开也不计入。"""
+    bad = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    good = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
+    lines = [
+        _event(bad, "run_start", T0),
+        _event(bad, "lawyer_edits", T0 + 100),
+        _event(bad, "run_state", T0 + 600),
+        _view(bad, T0 + 50, "defendant_name"),
+        _event(good, "run_start", T0),
+        _event(good, "run_state", T0 + 60),
+        _event(good, "lawyer_edits", T0 + 660),
+    ]
+    cases = sq.load_cases(str(snap))
+    s = sq.summarize(cases, sq.review_logs(lines, {bad, good}))
+    assert s["durations"] == [600] and s["no_log"] == 1 and not s["opened"]
+    assert len(s["durations"]) + s["no_log"] == len(cases)
+    assert dict(s["silent_views"]) == {"logged": 1, "opened": 0, "no_log": 1}
