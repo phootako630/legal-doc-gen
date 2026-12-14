@@ -2,7 +2,7 @@
 #
 # 扫描件的「原文」就是 OCR 文本：OCR 认错时 LLM 照着错字抽，回原文锚定照样精确命中，锚定发现不了。
 # 这里用确定性代码在 OCR 文本里找标准值（与应用锚定同一个 anchor_value：整段是金额的按数值、整段是日期的按日期、
-# 台数要挨着「台 / 部 / 数量」、文本去空白），只用已录制的 OCR 结果，不发任何请求：
+# 台数要挨着「台 / 部 / 数量」、条款位置按条号、文本去空白），只用已录制的 OCR 结果，不发任何请求：
 #   - 抽取错误：系统所引那一页（没引页码则任一已识别页）的 OCR 文本里有标准值；
 #   - 其他页有标准值：引用页没有、别的已识别页有——金额、日期在合同里常出现多次，不能直接算抽取错误；
 #   - 疑似 OCR 错误：扫描件的页全部识别过，哪一页都找不到标准值；
@@ -65,8 +65,12 @@ def _unread(f: dict) -> bool:
     return bool(count) and len(done) < count
 
 
-def _hit(expected: Any, text: str, kind: ValueKind) -> bool:
-    return anchor_value(expected, text, kind).hit
+def _hit_pages(expected: Any, f: dict, kind: ValueKind) -> list[dict]:
+    """文件里能找到标准值的页。条款位置与应用锚定（provenance.resolve_provenance）一样，把整份文件的全文一并
+    传给 anchor_value：上级条号、组合位置的后几段可以在别的页。"""
+    pages = _pages(f)
+    document = "\n".join(p.get("text") or "" for p in pages) if kind == "clause_no" else None
+    return [p for p in pages if anchor_value(expected, p["text"], kind, document).hit]
 
 
 def attribute(
@@ -100,7 +104,7 @@ def attribute(
         # 系统的值来自 OCR：只看扫描件，文字版材料里碰巧有同样的金额 / 日期不能掩盖识别错误（#115 评审）
         candidates = [f for f in candidates if f.get("is_scanned")] or [f for f in files if f.get("is_scanned")]
     elif any(
-        not f.get("is_scanned") and any(_hit(expected, p["text"], kind) for p in _pages(f)) for f in candidates
+        not f.get("is_scanned") and _hit_pages(expected, f, kind) for f in candidates
     ):
         return NOT_OCR
     scanned = [f for f in candidates if f.get("is_scanned")]
@@ -108,7 +112,7 @@ def attribute(
         return NOT_OCR
 
     page = node.get("page") if cited is not None and cited.get("is_scanned") else None
-    found_pages = [p.get("page") for f in scanned for p in _pages(f) if _hit(expected, p["text"], kind)]
+    found_pages = [p.get("page") for f in scanned for p in _hit_pages(expected, f, kind)]
     if found_pages:
         return EXTRACT if page is None or page in found_pages else OTHER_PAGE
     return UNREAD if any(_unread(f) for f in scanned) else OCR_SUSPECT

@@ -144,20 +144,33 @@ def _match_date(value_key: tuple[int, int, int], source: str) -> int | None:
 
 # ── 台数匹配 ──────────────────────────────────────────────────────────────────
 # 台数是小整数：日期「2024年3月7日」、条款号、金额里到处有同一个数字。只认整数（前后不连着别的数字或小数），
-# 且去空白后前后 `_QTY_CONTEXT_WINDOW` 个字内有「台 / 部 / 数量」的（「3台」「数量：3」「签约台数 6」）
+# 且去空白后前后 `_QTY_CONTEXT_WINDOW` 个字内有「台 / 部 / 数量」的（「3台」「数量：3」「签约台数 6」）；
+# 标签和数字之间隔着「共计 / 合计 / 总计 / 为 / ：」的不占窗口（「签约台数共计：3」）
 _QTY_TOKEN_RE = re.compile(r"(?<!\d)(?<!\d\.)\d+(?!\d)(?!\.\d)")
 _QTY_CONTEXT_RE = re.compile(r"台|部|数量")
 _QTY_CONTEXT_WINDOW = 4
+_QTY_LINK_TAIL_RE = re.compile(r"(?:共计|合计|总计|为|[:：])+$")
+# 前后文最多看这么多个原文字符（去空白前），够凑出窗口的字数
+_QTY_CONTEXT_SPAN = 40
 
 
-def _match_qty(qty: int, stripped_source: str) -> int | None:
-    """在去空白的原文里找等于 qty、且前后挨着台数字样的整数，返回其位置；没有返回 None。"""
-    for m in _QTY_TOKEN_RE.finditer(stripped_source):
+def _match_qty(qty: int, source: str) -> int | None:
+    """
+    在原文里找等于 qty、且前后挨着台数字样的整数，返回其（NFKC 原文里的）位置；没有返回 None。
+    整数按保留空白的原文取（「数量 2 300000」「数量\n2\n2023年…」里的 2 不和后面的数字拼成一个数），
+    前后文在去空白后的片段上看。
+    已知遗留（往多报待核实的方向）：表头和数值不在同一行的表格（「型号 数量 单价 总价\nVGE 2 150000 300000」）
+    按字数窗口判不了，命不中；断行拆开的数字（「1\n2台」原是 12 台）会按 2 看。
+    """
+    norm = unicodedata.normalize("NFKC", source)
+    for m in _QTY_TOKEN_RE.finditer(norm):
         if int(m.group()) != qty:
             continue
-        before = stripped_source[max(0, m.start() - _QTY_CONTEXT_WINDOW) : m.start()]
-        after = stripped_source[m.end() : m.end() + _QTY_CONTEXT_WINDOW]
-        if _QTY_CONTEXT_RE.search(before) or _QTY_CONTEXT_RE.search(after):
+        before = _QTY_LINK_TAIL_RE.sub("", _strip_all_ws(norm[max(0, m.start() - _QTY_CONTEXT_SPAN) : m.start()]))
+        after = _strip_all_ws(norm[m.end() : m.end() + _QTY_CONTEXT_SPAN])
+        if _QTY_CONTEXT_RE.search(before[-_QTY_CONTEXT_WINDOW:]) or _QTY_CONTEXT_RE.search(
+            after[:_QTY_CONTEXT_WINDOW]
+        ):
             return m.start()
     return None
 
@@ -173,8 +186,10 @@ def _qty_of(raw: str) -> int | None:
 # 行首「4.1 甲方……」，按字面找不到。取出各级条款号，到原文里找「条款编号」形态的同一个号：
 #   - 「第N条 / 款 / 项」（中文或阿拉伯数字）；
 #   - 行首的「N.」「N、」「N 汉字」、中文标题「四、」；
-#   - 多级号「4.1」：「第4.1条」，或位于行首，或后面紧跟顿号、句点、冒号、空白、汉字（「万 / 元 / % / 年 / 月 / 日」
-#     等单位除外：那是金额、日期）。前后连着别的数字或小数点的不算（日期「2024.4.1」、「4.1.2」里的 4.1）。
+#   - 多级号「4.1」：「第4.1条」，或位于行首，或后面紧跟顿号、句点、冒号、空白、汉字；后面第一个非空白字是
+#     「万 / 元 / % / 米 / 年 / 月 / 日」等单位的不算（「4.1 万元」「4.1 米」是金额、数量，行首的也一样；代价是
+#     以单位字开头的条款标题「4.1 日常维护」认不出，多报待核实）。前后连着别的数字或小数点的不算（日期「2024.4.1」、
+#     「4.1.2」里的 4.1）。
 # 最细一级的号必须找到；写成中文数字的条号（「第四条」）也要找到同一个条号。
 _CLAUSE_TOKEN_RE = re.compile(r"第?(\d+(?:\.\d+)+)[条款项]?|第([一二三四五六七八九十两零〇\d]+)[条款项]")
 # 组合位置：「第五条5.1及第一条」按「及」后面跟着条号的地方切开；「第二条（合同价格及付款方式）」不切
@@ -196,6 +211,15 @@ class _ClauseNo:
     cn: bool = False
 
 
+def _spans_other_contract(value: str) -> bool:
+    """
+    条款位置是不是跨了另一份合同（「第2条及战略合同第10条」「第2条及框架协议第10条」）：主合同条号与战略 / 框架
+    合同条号在两份文件里，逐页核对不了。只看条款位置里有没有「战略」「框架」字样，与争议条款原文是否只转引
+    战略合同（doc_search.refers_to_strategic）不是一回事。
+    """
+    return ("战略" in value or "框架" in value) and len(_CLAUSE_PART_SPLIT_RE.split(value)) > 1
+
+
 def _clause_parts(raw: str) -> list[tuple[list[_ClauseNo], str]] | None:
     """
     把条款位置拆成各段（「及」连接的组合位置），每段取出条号与条号后面的说明文字（「第一条总则」的「总则」）。
@@ -203,8 +227,8 @@ def _clause_parts(raw: str) -> list[tuple[list[_ClauseNo], str]] | None:
     「分包合同专用条件」）不核对：来源文件由锚定按页定。
     """
     value = _strip_all_ws(raw)
-    if "战略" in value and len(_CLAUSE_PART_SPLIT_RE.split(value)) > 1:
-        return None  # 主合同条号与战略合同条号在两份文件里，逐页核对不了：按字面（同改动前）
+    if _spans_other_contract(value):
+        return None  # 按字面（同改动前）
     parts = []
     for part in _CLAUSE_PART_SPLIT_RE.split(value):
         tokens = list(_CLAUSE_TOKEN_RE.finditer(part))
@@ -226,12 +250,17 @@ def _clause_parts(raw: str) -> list[tuple[list[_ClauseNo], str]] | None:
     return parts
 
 
+def _is_finest(nums: tuple[int, ...], others: list[tuple[int, ...]]) -> bool:
+    """nums 是不是最细一级：不是 others 里别的条号的上级（「4」是「4.1」的上级）。"""
+    return not any(len(o) > len(nums) and o[: len(nums)] == nums for o in others)
+
+
 def _required(nos: list[_ClauseNo]) -> list[tuple[int, ...]]:
-    """要在原文里找到的条号：最细一级（不是别的条号的上级），加上写成中文数字的条号；按值里的顺序。"""
+    """要在原文里找到的条号：最细一级，加上写成中文数字的条号；按值里的顺序。"""
+    all_nums = [o.nums for o in nos]
     out: list[tuple[int, ...]] = []
     for no in nos:
-        finest = not any(len(o.nums) > len(no.nums) and o.nums[: len(no.nums)] == no.nums for o in nos)
-        if (finest or no.cn) and no.nums not in out:
+        if (_is_finest(no.nums, all_nums) or no.cn) and no.nums not in out:
             out.append(no.nums)
     return out
 
@@ -253,12 +282,14 @@ def _find_clause_no(nums: tuple[int, ...], text: str) -> int | None:
         line_start = text.rfind("\n", 0, m.start()) + 1
         nxt = text[m.end() : m.end() + 1]
         if m.group(1):
-            ok = text[m.end() : m.end() + 1] in ("条", "款", "项")
+            ok = nxt in ("条", "款", "项")
         else:
-            ok = (
+            # 后面第一个非空白字是单位的不算：「4.1米」「4.1 %」「4.1 万元」是数量，不是条号（在行首也一样）
+            after = text[m.end() :].lstrip()[:1]
+            ok = (after == "" or after not in _UNIT_AFTER_NO) and (
                 text[line_start : m.start()].strip() == ""
                 or nxt in ("", "、", ".", ":", " ", "\t", "\n", "　")
-                or ("一" <= nxt <= "鿿" and nxt not in _UNIT_AFTER_NO)
+                or "一" <= nxt <= "鿿"
             )
         if ok:
             return m.start()
@@ -276,9 +307,7 @@ def _match_clause_no(
     doc_n = unicodedata.normalize("NFKC", document)
     doc_stripped = _strip_all_ws(document)
     first = _required(parts[0][0])
-    finest_first = next(
-        (n for n in first if not any(len(o) > len(n) and o[: len(n)] == n for o in first)), first[0]
-    )
+    finest_first = next((n for n in first if _is_finest(n, first)), first[0])
     pos = _find_clause_no(finest_first, page_n)
     if pos is None:
         return None
@@ -340,7 +369,7 @@ def anchor_value(
 
     qty = _qty_of(raw_value) if kind == "qty" else None
     if qty is not None:
-        pos = _match_qty(qty, _strip_all_ws(source_text))
+        pos = _match_qty(qty, source_text)
         if pos is None:
             return AnchorResult(hit=False, quality="none")
         return AnchorResult(True, "exact", raw_value, pos)

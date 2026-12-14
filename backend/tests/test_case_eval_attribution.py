@@ -110,3 +110,10 @@ def test_every_derived_field_is_classified():
     groups = [LITERAL_DERIVED, BRANCH_TABLE_DERIVED, RULE_DERIVED]
     assert set().union(*groups) == {k for k, _, _ in _DERIVERS}
     assert sum(len(g) for g in groups) == len(set().union(*groups))  # 不重复归类
+
+
+def test_clause_location_split_over_pages_is_extraction_error():
+    # 条款位置的上级条号「第四条」在第 1 页、4.1 在第 2 页：与应用锚定一样按整份文件核对，系统引的第 2 页有标准值
+    pages = [(1, "电梯安装合同\n第四条 付款方式"), (2, "4.1 甲方在验收合格后30日内付清。\n第五条 争议解决")]
+    node = _node("第五条", 2)
+    assert attribute("payment_clause_location", "第四条第4.1条", node, _files(pages)) == EXTRACT

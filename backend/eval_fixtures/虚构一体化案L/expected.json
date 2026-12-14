@@ -17,6 +17,7 @@
     "interest_term": "逾期付款利息",
     "court_district": "徐州市鼓楼区",
     "jurisdiction_text": {"value": "依据合同约定，争议向工程所在地法院起诉；工程位于徐州市鼓楼区，故原告向徐州市鼓楼区人民法院提起诉讼。", "match": "judge", "note": "LLM 裁判示例（#90）：律师写法与系统措辞不同"},
-    "handover_text": {"value": "电梯已全部移交给被告使用。", "match": "judge", "note": "LLM 裁判示例（#90）"}
+    "handover_text": {"value": "电梯已全部移交给被告使用。", "match": "judge", "note": "LLM 裁判示例（#90）"},
+    "dispute_clause_location": {"value": "第五条及第二条", "review": "正常", "note": "组合位置按条号核对：第五条争议解决，工程地点见第二条，两条都在同一份合同里；整段按字面核对会误标「原文未找到」"}
   }
 }

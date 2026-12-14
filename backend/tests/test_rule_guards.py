@@ -12,6 +12,7 @@ from app.services import file_store
 from app.services.derived_fields import _defendant_seat_court
 from app.services.extraction import (
     _CASE_DOC_TYPES,
+    CODE_COUNT_MARK,
     _is_registry_file,
     apply_registry_source_guard,
     apply_rule_guards,
@@ -315,13 +316,37 @@ def _address_from_contract(registry_text: str, name: str | None = None) -> dict:
     return _anchor_and_guard(fields, [_CONTRACT, _registry(registry_text)])
 
 
-@pytest.mark.parametrize("tail", ["3幢501室", "2栋", "501室", "8号楼", "2单元", "12层", "3楼", "A座1201室"])
+@pytest.mark.parametrize(
+    "tail",
+    ["3幢501室", "2栋", "501室", "8号楼", "2单元", "12层", "3楼", "A座1201室", "三幢501室", "一单元", "-3", "之一"],
+)
 def test_registry_address_with_tail_kept_but_flagged(tail):
     f = _address_from_contract(f"法定代表人 虚构甲\n住所 {_ADDR}{tail}\n经营范围 电梯安装")
     node = f["defendant_address"]
     assert node["value"] == _ADDR
     assert _TRUNCATED_NOTE_WORDS in node["src"] and "待核实" in node["src"]
     assert "defendant_address_ref" not in f
+
+
+def test_registry_address_followed_by_next_label_not_flagged():
+    # 标签挡在中间（住所栏后面是「经营范围」）：不算续接
+    f = _address_from_contract(f"住所 {_ADDR}\n经营范围 一般项目：电梯销售\n法定代表人 虚构甲")
+    assert f["defendant_address"]["value"] == _ADDR
+    assert _TRUNCATED_NOTE_WORDS not in f["defendant_address"]["src"]
+
+
+def test_code_count_mark_on_other_field_still_anchored():
+    # 「（代码计数）」只对代码写计数说明的台数字段跳过核对；模型照抄到别的字段的出处里，照样回原文核对
+    fields = {
+        "total_amount": {"value": "999999", "src": f"《电梯安装合同.pdf》第1页{CODE_COUNT_MARK}"},
+        "defendant_address": {"value": _ADDR, "src": f"《被告企查查信息.pdf》第1页住所{CODE_COUNT_MARK}"},
+    }
+    _anchor_and_guard(fields, [_CONTRACT, _QCC_OTHER])
+    assert fields["total_amount"]["value"] == "999999"
+    assert "原文未找到，待核实" in fields["total_amount"]["src"]
+    # 值只在合同里：照常按工商材料判定清空，合同地址挪进参考地址
+    assert fields["defendant_address"]["value"] is None
+    assert fields["defendant_address_ref"]["value"] == _ADDR
 
 
 def test_registry_address_tail_across_line_break_flagged():

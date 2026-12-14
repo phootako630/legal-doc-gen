@@ -145,6 +145,27 @@ def test_qty_must_be_the_whole_number(page):
     assert anchor_value(3, page, "qty").hit is False
 
 
+@pytest.mark.parametrize("page", ["乘客电梯 VGE 数量 2 300000", "数量\n2\n2023年5月1日"])
+def test_qty_not_glued_to_next_number(page):
+    # 整数按保留空白的原文取：去空白后「2300000」「22023」会把 2 和后面的数字拼成一个数
+    assert anchor_value(2, page, "qty").hit is True
+
+
+@pytest.mark.parametrize("page", ["签约台数共计：3", "电梯数量合计：3", "台数为3"])
+def test_qty_after_total_words_is_a_hit(page):
+    # 标签和数字之间隔「共计 / 合计 / 为 / ：」不占窗口
+    assert anchor_value(3, page, "qty").hit is True
+
+
+def test_qty_in_date_after_qty_still_not_a_hit():
+    assert anchor_value(3, "安装电梯2台，2024年3月7日验收", "qty").hit is False
+
+
+def test_qty_table_header_on_previous_line_known_miss():
+    # 已知遗留：表头「数量」和数值不在同一行，按字数窗口判不了，命不中（多报待核实）
+    assert anchor_value(2, "型号 数量 单价 总价\nVGE 2 150000 300000", "qty").hit is False
+
+
 def test_non_numeric_qty_falls_back_to_text():
     assert anchor_value("两台", "乙方负责安装电梯两台。", "qty").hit is True
 
@@ -198,6 +219,13 @@ def test_clause_number_inside_date_or_amount_is_not_a_hit(page):
     assert anchor_value("第四条第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
 
 
+@pytest.mark.parametrize("page", ["规格 4.1 米 第4条", "规格\n4.1 米", "增长 4.1 %", "金额 4.1 万元", "第四条\n4.1米"])
+def test_clause_number_followed_by_unit_after_space_is_not_a_hit(page):
+    # 条号后面隔着空白、再往后是单位的，是数量不是条号（在行首也一样）
+    assert anchor_value("第4.1条", page, "clause_no").hit is False
+    assert anchor_value("第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
 def test_clause_number_missing_from_page_is_not_a_hit():
     # 原文没有 5.3、没有第六条 → 未命中；同页的 5.2 命中
     assert anchor_value("第五条第5.2条", _CONTRACT_PAGE, "clause_no").hit is True
@@ -220,4 +248,5 @@ def test_strategic_combo_location_not_widened():
     # 「第2条及战略合同第10条」两个条号在两份文件里：逐页核对不了，按字面（同改动前，不放宽）
     page = "第二条 本合同争议按战略合同执行。\n第十条 争议解决"
     assert anchor_value("第2条及战略合同第10条", page, "clause_no").hit is False
+    assert anchor_value("第2条及框架协议第10条", page, "clause_no").hit is False
     assert anchor_value("战略合同第十条第10.1条", "第十条 争议解决\n10.1 提交仲裁。", "clause_no").hit is True

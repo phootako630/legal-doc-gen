@@ -1047,8 +1047,9 @@ _REGISTRY_SECTION_END_RE = re.compile(
 _LEGAL_REP_LABEL = "法定代表人"
 _LEGAL_REP_MAX_GAP = 6
 # 被告住址在工商材料里命中处后面紧接着这些内容：工商登记的地址更长（「某路88号」后面还有「3幢501室」），
-# 抽取值可能只是前半截（合同常省略幢、室）。表格下一行的序号、OCR 断行也会被当成续接，误报只多一个待核实
-_ADDRESS_TAIL_RE = re.compile(r"\d|[A-Za-z]|[幢栋座室号层楼]|单元")
+# 抽取值可能只是前半截（合同常省略幢、室）。续接内容含中文数字（「三幢」「一单元」）、「-3」「#」「之一」。
+# 表格下一行的序号、OCR 断行也会被当成续接，误报只多一个待核实。不认「（」：登记地址常带「（自主申报）」后缀
+_ADDRESS_TAIL_RE = re.compile(r"\d|[A-Za-z]|[幢栋座室号层楼]|单元|[一二三四五六七八九十零〇两]|[-－—#之]")
 _REGISTRY_TRUNCATED_NOTE = "（工商登记材料里该地址后面还有内容（如幢、室号），可能不完整，请对照工商登记材料核对，待核实）"
 # 工商材料这一页上的命中：complete 是完整的当前登记项；truncated 只是被告住址的前半截（后面还有续接内容）
 RegistryHit = Literal["complete", "truncated"]
@@ -1070,7 +1071,8 @@ def registry_current_hit(key: str, value: object, text: str) -> RegistryHit | No
     - 命中处前 `_REGISTRY_HISTORY_WINDOW` 个字内有「变更 / 历史 / 曾用」的跳过；
     - 住址：其余命中都算。不要求前面有「住所 / 地址」标签：分公司营业执照写「营业场所」、个体户写「经营场所」，
       按列抽取的表格（标签一列、值一列）里标签离值很远，按标签判会把这些当前地址误清；
-      命中处后面紧接着数字、字母或「幢 / 栋 / 座 / 室 / 号 / 单元 / 层 / 楼」（`_ADDRESS_TAIL_RE`）的，
+      命中处后面紧接着数字（含中文数字）、字母、「幢 / 栋 / 座 / 室 / 号 / 单元 / 层 / 楼」或「- / # / 之」
+      （`_ADDRESS_TAIL_RE`）的，
       工商登记的地址比抽取值长，算 truncated（值保留、标待核实）；这一页另有一处后面没有续接的，算 complete；
     - 法定代表人：还要求命中前 `_LEGAL_REP_MAX_GAP` 个字内紧跟「法定代表人」：两三个字的姓名在主要人员、
       股东栏里常出现，只看字面会把旧法定代表人当成现任。
@@ -1081,7 +1083,10 @@ def registry_current_hit(key: str, value: object, text: str) -> RegistryHit | No
     按列抽取的表格里法定代表人离标签太远，也会被清空；截图顶部栏目导航写着「变更记录」、后面的基本信息又没有
     栏目标题和「统一社会信用代码」时，或基本信息里出现「变更日期」等字样时，其后都算变更信息区。
     已知遗留（往保留的方向）：法定代表人只是工商登记姓名的前半截（合同写「王某」、工商登记是「王某东」）时也算
-    命中：姓名后面几乎总紧接下一栏的汉字，没有可靠的边界可判断。
+    命中：姓名后面几乎总紧接下一栏的汉字，没有可靠的边界可判断。住址后面续接的是楼宇名（「88号虚构大厦12楼」
+    「88号院」「88号（虚构大厦）」）时判不出，算 complete。
+    已知遗留（往多报待核实的方向）：按列抽取的表格里地址后面紧跟下一栏的「一般项目」或空栏「-」时，算 truncated，
+    后果只是多一个待核实。
     """
     stripped, hits = literal_hits(str(value or ""), text)
     # 命中处的下标在去空白后的文本里，值的长度也按同样处理后算
@@ -1246,6 +1251,9 @@ UNANCHORED_NOTE = "（原文未找到，待核实）"
 # CODE_COUNT_MARK）同理：台数回原文要挨着「台 / 部 / 数量」，报告里没有这样的字，按原文未找到标就成了误报，
 # 改写出处还会把计数说明换成碰巧写着同一数字的审批表（#231）
 _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
+# 只有这两个字段的出处是代码写的计数说明（count_acceptance_units、nodes 的 VGE 计数）；别的字段出处里出现同样字样
+# （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
+_CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
 # 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
 _KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
@@ -1253,7 +1261,9 @@ _KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
 
 def _is_anchored(key: str | None, node: dict) -> bool:
     """这个字段值要不要回原文核对（不核对的不加「原文未找到」，也不改写出处）。"""
-    return key not in _NOT_ANCHORED_KEYS and CODE_COUNT_MARK not in str(node.get("src") or "")
+    if key in _NOT_ANCHORED_KEYS:
+        return False
+    return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
 def _with_verified_source(src: str, prov) -> str:
