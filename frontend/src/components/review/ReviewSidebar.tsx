@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValidationReport } from './ValidationReport';
 import { HighlightList } from './HighlightList';
+import type { LiveValidations } from '@/lib/live-validations';
 import type { MaterialPanelView } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
 
@@ -22,17 +23,24 @@ export interface SidebarWorkspace {
 
 interface ReviewSidebarProps {
   caseState: CaseState;
+  /** 「系统自动校验」显示的结论：律师改字段后重算的（#216） */
+  live: LiveValidations;
   workspace?: SidebarWorkspace;
 }
 
 const ASIDE =
   'flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 xl:h-[calc(100vh-var(--spacing-header)-9rem)] xl:min-h-[520px]';
 
-export function ReviewSidebar({ caseState, workspace }: ReviewSidebarProps) {
+export function ReviewSidebar({ caseState, live, workspace }: ReviewSidebarProps) {
   const reportTabs = (
     <>
       <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">
-        <ValidationReport report={caseState.validation_report} validations={caseState.validations} />
+        <ValidationReport
+          report={caseState.validation_report}
+          validations={live.validations}
+          edited={live.edited}
+          stale={live.stale}
+        />
       </TabsContent>
       <TabsContent value="highlight" className="mt-3 min-h-0 flex-1 overflow-y-auto">
         <HighlightList highlightList={caseState.highlight_list} />

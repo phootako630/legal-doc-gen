@@ -11,6 +11,7 @@ export type ClientApi =
   | 'resume'
   | 'case'
   | 'generate'
+  | 'validate'
   | 'feedback'
   | 'extract'
   | 'progress'
@@ -47,7 +48,7 @@ export function apiName(url: string): ClientApi {
   if (path === 'branches' || path.startsWith('branches/')) return 'branches';
   if (path.startsWith('auth/')) return 'auth';
   if (path.startsWith('case/')) return 'case';
-  const known: ClientApi[] = ['upload', 'analyze', 'resume', 'generate', 'feedback', 'extract'];
+  const known: ClientApi[] = ['upload', 'analyze', 'resume', 'generate', 'validate', 'feedback', 'extract'];
   return known.find((k) => path === k) ?? 'other';
 }
 

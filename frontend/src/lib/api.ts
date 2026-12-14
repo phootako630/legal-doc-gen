@@ -1,10 +1,12 @@
-// 后端 API 客户端：封装 /api/upload、/api/extract、/api/generate 的 fetch 调用
+// 后端 API 客户端：封装 /api/upload、/api/extract、/api/generate、/api/validate 等接口的 fetch 调用
 import type {
   UploadResponse,
   UploadProgress,
   LlmProgress,
   ExtractResponse,
   GenerateResponse,
+  ValidateResponse,
+  ValidationCheck,
   ExtractedFields,
   ParsedFile,
   CaseState,
@@ -235,6 +237,26 @@ export async function generateComplaint(
   });
   if (!res.ok) throw await extractError(res, '起诉状生成失败');
   return res.json() as Promise<GenerateResponse>;
+}
+
+/**
+ * 审核页律师改字段后重算确定性校验（#216，不调模型）。validatedJson 与生成起诉状时提交的字段同一份；
+ * runId 让后端连同读材料原文的提醒一起重算。失败抛错，由调用方保留原结论并提示「可能不是最新」。
+ */
+export async function recheckValidations(
+  validatedJson: ExtractedFields,
+  runId: string | undefined,
+  signal?: AbortSignal,
+): Promise<ValidationCheck[]> {
+  const res = await safeFetch(`${BASE}/validate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ validated_json: validatedJson, run_id: runId }),
+    signal,
+  });
+  if (!res.ok) throw await extractError(res, '重新校验失败');
+  const body = (await res.json()) as ValidateResponse;
+  return body.validations;
 }
 
 /** 提交律师对某个字段（或整体）的问题反馈 */

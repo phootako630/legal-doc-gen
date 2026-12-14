@@ -2,7 +2,12 @@
 import { useState, useCallback, useImperativeHandle, useRef, forwardRef } from 'react';
 import { FieldRow } from './FieldRow';
 import { FieldTableToolbar } from './FieldTableToolbar';
-import { buildReviewFields, applyEdits } from '@/lib/build-review-fields';
+import {
+  applyEdits,
+  buildReviewFields,
+  collectEdits,
+  withValidations,
+} from '@/lib/build-review-fields';
 import { groupReviewFields, needsAttention } from '@/lib/field-groups';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
@@ -12,6 +17,7 @@ export interface FieldTableHandle {
 
 interface FieldTableProps {
   extractedFields: ExtractedFields;
+  /** 当前校验结论：律师改字段后重算的（#216），冲突标记随之刷新 */
   validations?: ValidationCheck[];
   /** 行内「反馈」按钮回调；不传则不显示 */
   onFeedback?: (field: ReviewField) => void;
@@ -27,12 +33,6 @@ interface FieldTableProps {
   selectedKey?: string | null;
   /** 审核工作区（#246）：律师点某行时选中该字段；传了即开关打开，不再显示「原件」弹窗按钮 */
   onSelect?: (key: string) => void;
-}
-
-function collectEdits(rows: ReviewField[]): Record<string, string> {
-  const edits: Record<string, string> = {};
-  for (const r of rows) if (r.editedValue !== undefined) edits[r.key] = r.editedValue;
-  return edits;
 }
 
 export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
@@ -69,14 +69,18 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
       getEditedFields: () => applyEdits(extractedFields, rows),
     }));
 
-    const counts = rows.reduce(
+    // 行状态按当前校验结论刷新冲突标记（律师改正后冲突消失、改出新冲突时标上）；rows 里留着分析时的状态
+    const shown = withValidations(rows, extractedFields, validations);
+    const counts = shown.reduce(
       (acc, r) => { acc[r.status] = (acc[r.status] ?? 0) + 1; return acc; },
       {} as Record<string, number>,
     );
-    const attentionCount = rows.filter(needsAttention).length;
-    // 只看缺失 / 冲突 / 待核实的字段。状态按分析结果定、律师修改后不变，行不会在编辑时消失
+    const attentionCount = shown.filter(needsAttention).length;
+    // 只看缺失 / 冲突 / 待核实的字段：分析时或当前需处理的都留着，律师改正冲突后行不会在编辑时消失
     const [onlyAttention, setOnlyAttention] = useState(false);
-    const groups = groupReviewFields(onlyAttention ? rows.filter(needsAttention) : rows);
+    const groups = groupReviewFields(
+      onlyAttention ? shown.filter((r, i) => needsAttention(r) || needsAttention(rows[i])) : shown,
+    );
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const theadRef = useRef<HTMLTableSectionElement>(null);
@@ -94,7 +98,7 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
     return (
       <div className="flex h-full min-h-0 flex-col">
         <FieldTableToolbar
-          total={rows.length}
+          total={shown.length}
           counts={counts}
           attentionCount={attentionCount}
           onlyAttention={onlyAttention}

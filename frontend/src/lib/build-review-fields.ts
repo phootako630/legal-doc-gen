@@ -109,15 +109,37 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
   return buildReviewFields(fields).every((f) => f.status === 'missing');
 }
 
-/** 将 ReviewField[] 中律师编辑的值写回 ExtractedFields（深拷贝） */
-export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[]): ExtractedFields {
+/**
+ * 字段表各行按当前校验结论（律师改字段后重算的，#216）刷新状态：冲突标记随结论变化，其余按分析时的值与出处，
+ * 与初次建表同一规则（buildReviewFields）。律师的修改（editedValue）原样保留。
+ */
+export function withValidations(
+  rows: ReviewField[],
+  fields: ExtractedFields,
+  validations: ValidationCheck[],
+): ReviewField[] {
+  const status = new Map(buildReviewFields(fields, validations).map((r) => [r.key, r.status]));
+  return rows.map((r) => {
+    const next = status.get(r.key) ?? r.status;
+    return next === r.status ? r : { ...r, status: next };
+  });
+}
+
+/**
+ * 把律师的修改（字段 key → 值）写回 ExtractedFields（深拷贝）。生成起诉状（/api/generate）与审核页重算校验
+ * （/api/validate）都用它组装字段，两边拿到的是同一份。联系人一栏不写回（展示串不是结构化数据）。
+ */
+export function applyEditMap(
+  original: ExtractedFields,
+  edits: Record<string, string>,
+): ExtractedFields {
   const result = structuredClone(original) as unknown as AnyFields;
 
-  for (const rf of reviewFields) {
-    if (rf.editedValue === undefined || rf.key === 'contacts') continue;
-    const fv = result[rf.key];
+  for (const [key, value] of Object.entries(edits)) {
+    if (key === 'contacts') continue;
+    const fv = result[key];
     if (fv && typeof fv === 'object' && 'value' in (fv as object)) {
-      (fv as Record<string, unknown>).value = rf.editedValue;
+      (fv as Record<string, unknown>).value = value;
       // 律师已人工核实修改，清除旧的 src（可能含"冲突"/"OCR"等提示词），
       // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
       (fv as Record<string, unknown>).src = '律师人工确认修改';
@@ -125,4 +147,16 @@ export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[
   }
 
   return result as unknown as ExtractedFields;
+}
+
+/** 表格各行里律师改过的值（字段 key → 值），由流程状态保存 */
+export function collectEdits(rows: ReviewField[]): Record<string, string> {
+  const edits: Record<string, string> = {};
+  for (const r of rows) if (r.editedValue !== undefined) edits[r.key] = r.editedValue;
+  return edits;
+}
+
+/** 将 ReviewField[] 中律师编辑的值写回 ExtractedFields（深拷贝） */
+export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[]): ExtractedFields {
+  return applyEditMap(original, collectEdits(reviewFields));
 }
