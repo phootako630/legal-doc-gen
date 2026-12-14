@@ -33,6 +33,7 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
+from app.services.cn_numerals import cn_int as _cn_int
 # 争议条款选项识别在 dispute_choice（#184 拆出）
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
@@ -1345,8 +1346,6 @@ _DAILY_RE = re.compile(
     r"每(?:逾期)?(?:一|1)?[日天]|按[日天]|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
 )
 _CN_TZ = timezone(timedelta(hours=8))
-_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
-              "六": 6, "七": 7, "八": 8, "九": 9}
 # 付款期限：「验收合格后30日内」「验收合格之日起两个月内」「验收合格后30个工作日内」
 _DUE_AFTER_ACCEPTANCE_RE = re.compile(
     r"验收合格(?:之日)?(?:后|起)的?\s*([0-9]+|[零一二两三四五六七八九十百]+)\s*个?\s*"
@@ -1363,21 +1362,6 @@ _PERIOD_TEXT_RE = re.compile(r"([0-9]+|[零一二两三四五六七八九十贰�
 def _today() -> date:
     """起诉状生成当日（北京时间）；单独成函数便于测试固定日期。"""
     return datetime.now(_CN_TZ).date()
-
-
-def _cn_int(text: str) -> int | None:
-    """「30」「三十」「二十四」「两」「贰」→ 整数；认不出返回 None。"""
-    text = text.replace("贰", "二").replace("叁", "三")
-    if text.isdigit():
-        return int(text)
-    if text == "十":
-        return 10
-    if "十" in text:
-        tens, _, ones = text.partition("十")
-        t = _CN_DIGITS.get(tens, None) if tens else 1
-        o = _CN_DIGITS.get(ones, None) if ones else 0
-        return None if t is None or o is None else t * 10 + o
-    return _CN_DIGITS.get(text) if len(text) == 1 else None
 
 
 def _add_months(d: date, months: int) -> date:

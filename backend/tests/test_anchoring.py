@@ -147,3 +147,77 @@ def test_qty_must_be_the_whole_number(page):
 
 def test_non_numeric_qty_falls_back_to_text():
     assert anchor_value("两台", "乙方负责安装电梯两台。", "qty").hit is True
+
+
+# ── 条款位置按条号核对（clause_no）────────────────────────────────────────────────
+_CONTRACT_PAGE = (
+    "第四条 违约责任\n4.1 甲方逾期付款的，每逾期一日按应付未付款的万分之五支付逾期付款利息。\n"
+    "4.2 乙方逾期完工的，按合同价款的万分之三支付违约金。\n第五条 争议解决\n5.1 因本合同发生的争议，向工程所在地法院起诉。\n"
+    "5.2 争议期间合同其他部分继续履行。"
+)
+
+
+def test_clause_location_keys_are_clause_no():
+    for key in ("payment_clause_location", "breach_interest_clause_location", "dispute_clause_location",
+                "payment_cite_location"):
+        assert field_value_kind(key) == "clause_no"
+    assert field_value_kind("payment_clause_text") == "text"
+
+
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [
+        ("第四条第4.1条", _CONTRACT_PAGE),
+        ("第四条4.1", _CONTRACT_PAGE),
+        ("第五条5.1及第四条", _CONTRACT_PAGE),
+        ("第二条第2.2款", "一、总则\n二、合同价格及付款方式\n2.1 合同总价70,000元。\n2.2 电梯验收合格后15日内付清。"),
+        ("第12.1条", "第十二条 争议\n12.1所有因本合同引起的争议提交仲裁。"),
+        ("第十四条", "第十三条 保密\n第十四条 违约责任 甲方逾期付款的……"),
+        ("第2条", "1. 供货范围见附件。\n2. 本合同争议按战略合同执行。"),
+        ("第3条", "1 以下文件为本合同的组成部分：\n3 购货方逾期付款的，应按日支付利息"),
+        ("分包合同专用条件第19条", "19. 争端的解决\n本合同争议提交仲裁。"),
+        ("第四条（争议解决）", "三、违约责任\n四、争议解决\n4.1 向工程所在地法院起诉。"),
+        ("第五条5.1、5.2", _CONTRACT_PAGE),
+    ],
+)
+def test_clause_number_in_clause_form_hits(value, page):
+    r = anchor_value(value, page, "clause_no")
+    assert r.hit is True and r.quality == "exact"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "第四条 违约责任\n签订日期：2024.4.1\n合同总价4.1万元，逾期按4.1%计",  # 日期、金额、百分比里的 4.1
+        "第四条 违约责任\n规格 3.4.1 型\n第4.12条 其他",  # 4.1 连着别的数字
+    ],
+)
+def test_clause_number_inside_date_or_amount_is_not_a_hit(page):
+    # 同一个 4.1 不能只是一串数字；页上补上真正的条款 4.1 后才命中
+    assert anchor_value("第四条第4.1条", page, "clause_no").hit is False
+    assert anchor_value("第四条第4.1条", f"{page}\n4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
+def test_clause_number_missing_from_page_is_not_a_hit():
+    # 原文没有 5.3、没有第六条 → 未命中；同页的 5.2 命中
+    assert anchor_value("第五条第5.2条", _CONTRACT_PAGE, "clause_no").hit is True
+    assert anchor_value("第五条第5.3条", _CONTRACT_PAGE, "clause_no").hit is False
+    assert anchor_value("第六条", _CONTRACT_PAGE, "clause_no").hit is False
+    # 中文数字条号也要找到：页上只有「4.1」没有第四条 / 四、
+    assert anchor_value("第四条第4.1条", "4.1 甲方逾期付款的……", "clause_no").hit is False
+    assert anchor_value("第4.1条", "4.1 甲方逾期付款的……", "clause_no").hit is True
+
+
+def test_clause_location_with_unreadable_parts_checked_literally():
+    # 认不出的写法（「第（2）项」「第十九章」、条号后面的说明原文里没有）不按条号放宽
+    page = "第二条 付款\n(1) 预付30%；\n(2) 验收后付清。\n第五条 争议解决"
+    assert anchor_value("第2条第（2）项", page, "clause_no").hit is False
+    assert anchor_value("第五条及合同首部合同签订地约定", page, "clause_no").hit is False
+    assert anchor_value("第五条（争议解决）", page, "clause_no").hit is True
+
+
+def test_strategic_combo_location_not_widened():
+    # 「第2条及战略合同第10条」两个条号在两份文件里：逐页核对不了，按字面（同改动前，不放宽）
+    page = "第二条 本合同争议按战略合同执行。\n第十条 争议解决"
+    assert anchor_value("第2条及战略合同第10条", page, "clause_no").hit is False
+    assert anchor_value("战略合同第十条第10.1条", "第十条 争议解决\n10.1 提交仲裁。", "clause_no").hit is True

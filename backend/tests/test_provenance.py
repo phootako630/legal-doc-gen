@@ -267,3 +267,35 @@ def test_address_candidates_only_where_written():
     node = fields["defendant_address_ref"]
     assert node["source_candidates"] == ["审批表.pdf"] and node["source_file"] == "审批表.pdf"
     assert node["src"].startswith("《审批表.pdf》")
+
+
+# ── 条款位置按条号核对、按条款处定页 ────────────────────────────────────────────────
+def test_clause_location_page_is_where_the_clause_number_is():
+    # 第 1 页的日期、金额里也有 4.1：不算，页码按条款 4.1 所在的第 2 页
+    contract = {"filename": "合同.pdf", "is_scanned": False, "pages": _pages(
+        "第一条 工程概况\n签订日期：2024.4.1\n合同总价4.1万元\n第四条 违约责任",
+        "4.1 甲方逾期付款的，按日万分之五支付利息。\n第五条 争议解决\n5.1 向工程所在地法院起诉。",
+    )}
+    fields = {
+        "breach_interest_clause_location": {"value": "第四条第4.1条", "src": "《合同.pdf》违约责任"},
+        "dispute_clause_location": {"value": "第五条5.1及第一条", "src": "《合同.pdf》争议解决"},
+    }
+    enrich_provenance(fields, [contract])
+    for key in fields:
+        node = fields[key]
+        assert node["verified"] is True and node["page"] == 2, key
+        assert "原文未找到" not in node["src"]
+
+
+def test_clause_location_not_in_contract_is_unanchored():
+    contract = {"filename": "合同.pdf", "is_scanned": False, "pages": _pages(
+        "第四条 违约责任\n4.1 甲方逾期付款的……\n签订日期：2024.4.3", "第五条 争议解决\n5.1 向法院起诉。",
+    )}
+    fields = {
+        "breach_interest_clause_location": {"value": "第四条第4.3条", "src": "《合同.pdf》违约责任"},
+        "dispute_clause_location": {"value": "第五条5.1", "src": "《合同.pdf》争议解决"},
+    }
+    enrich_provenance(fields, [contract])
+    assert fields["breach_interest_clause_location"]["verified"] is False
+    assert "原文未找到，待核实" in fields["breach_interest_clause_location"]["src"]
+    assert fields["dispute_clause_location"]["verified"] is True
