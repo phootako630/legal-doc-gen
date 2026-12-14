@@ -237,6 +237,29 @@ def test_clause_heading_starting_with_unit_word_is_a_hit(value, page):
     assert anchor_value(value, page, "clause_no").hit is True
 
 
+@pytest.mark.parametrize(
+    ("value", "page"),
+    [
+        ("第4.1条", "第4.1 条 甲方应于验收后付款。"),
+        ("第4.1条", "第 4.1 条 甲方应于验收后付款。"),
+        ("第4.1条", "第　4.1　条 甲方应于验收后付款。"),
+        ("第四条", "第四 条 违约责任"),
+    ],
+)
+def test_clause_number_with_spaces_inside_is_a_hit(value, page):
+    # 「第」与条号、条号与「条」之间隔着空格（文字版 PDF 常见）：同一行内跳过空白
+    r = anchor_value(value, page, "clause_no")
+    assert r.hit is True and r.quality == "exact"
+
+
+def test_clause_number_split_across_lines_falls_back_to_literal():
+    # 「第4.1」和「条」被断到两行：按条号不跨行核对不中，去空白后字面包含 → fuzzy
+    r = anchor_value("第4.1条", "第4.1\n条 甲方应于验收后付款。", "clause_no")
+    assert r.hit is True and r.quality == "fuzzy"
+    # 字面兜底不做金额 / 日期等价：「4.1 万元」「2024.4.1」照样不算
+    assert anchor_value("第4.1条", "金额 4.1 万元\n签订日期 2024.4.1", "clause_no").hit is False
+
+
 def test_clause_number_missing_from_page_is_not_a_hit():
     # 原文没有 5.3、没有第六条 → 未命中；同页的 5.2 命中
     assert anchor_value("第五条第5.2条", _CONTRACT_PAGE, "clause_no").hit is True

@@ -296,11 +296,12 @@ def _find_clause_no(nums: tuple[int, ...], text: str) -> int | None:
         m = re.search(rf"(?m)^[ \t　]*({n})(?:[、.:](?![ \t]?\d)|[ \t　]+(?=[一-鿿]))", text)
         return m.start(1) if m else None
     body = r"[ \t]?\.[ \t]?".join(str(x) for x in nums)
-    for m in re.finditer(rf"(?<![\d.])(第[ \t]?)?{body}(?!\d)(?![ \t]?\.[ \t]?\d)", text):
+    for m in re.finditer(rf"(?<![\d.])(第[ \t　]*)?{body}(?!\d)(?![ \t]?\.[ \t]?\d)", text):
         line_start = text.rfind("\n", 0, m.start()) + 1
         nxt = text[m.end() : m.end() + 1]
         if m.group(1):
-            ok = nxt in ("条", "款", "项")
+            # 「第4.1 条」「第 4.1 条」：同一行内跳过空白再看是不是条 / 款 / 项（不跨换行）
+            ok = text[m.end() :].lstrip(" \t　")[:1] in ("条", "款", "项")
         else:
             ok = not _unit_follows(text, m.end()) and (
                 text[line_start : m.start()].strip() == ""
@@ -382,8 +383,9 @@ def anchor_value(
     全部失败 → none（调用方据此反幻觉置空）。
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
-    kind="clause_no"（条款位置）且值里取得出条号时不走上面三步，按条号核对（`_match_clause_no`）→ exact：
+    kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`_match_clause_no`）→ exact：
     第一段最细一级的条号要在 source_text 这一页，其余条号在 document_text（同一份文件全文，缺省为这一页）里；
+    条号核对不中时再按字面兜底，只做第 1、3 步（精确子串 → exact，去空白后包含 → fuzzy），不做金额 / 日期等价。
     取不出条号的（「关于本战略合同争议的解决」）照上面三步按字面核对。
     空值 / 空文本一律 none。
     """
@@ -404,17 +406,17 @@ def anchor_value(
     parts = _clause_parts(raw_value) if kind == "clause_no" else None
     if parts is not None:
         pos = _match_clause_no(parts, source_text, document_text or source_text)
-        if pos is None:
-            return AnchorResult(hit=False, quality="none")
-        return AnchorResult(True, "exact", raw_value, pos)
+        if pos is not None:
+            return AnchorResult(True, "exact", raw_value, pos)
+        # 条号核对不中时按字面兜底（只做第 1、4 步，不做金额 / 日期等价）：原文就写着这几个字（「第4.1\n条」被断行）
+        return _exact_hit(raw_value, source_text) or _fuzzy_hit(raw_value, source_text) or AnchorResult(False, "none")
 
     norm_source = _normalize(source_text)
-    norm_value = _normalize(raw_value)
 
     # 1) 精确子串
-    pos = norm_source.find(norm_value)
-    if pos != -1:
-        return AnchorResult(True, "exact", norm_value, pos)
+    exact = _exact_hit(raw_value, source_text)
+    if exact is not None:
+        return exact
 
     # 2) 金额数值等价（整段值是金额才做）
     value_num = _to_number(raw_value) if _is_amount_value(raw_value) else None
@@ -431,9 +433,20 @@ def anchor_value(
             return AnchorResult(True, "exact", raw_value, pos)
 
     # 4) 去空白宽松包含
+    return _fuzzy_hit(raw_value, source_text) or AnchorResult(hit=False, quality="none")
+
+
+def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:
+    """第 1 步：归一化后精确子串包含 → exact；不中返回 None。"""
+    norm_value = _normalize(raw_value)
+    pos = _normalize(source_text).find(norm_value)
+    return AnchorResult(True, "exact", norm_value, pos) if pos != -1 else None
+
+
+def _fuzzy_hit(raw_value: str, source_text: str) -> AnchorResult | None:
+    """第 4 步：去掉全部空白后包含 → fuzzy；不中返回 None。"""
     stripped_source = _strip_all_ws(source_text)
     stripped_value = _strip_all_ws(raw_value)
     if stripped_value and stripped_value in stripped_source:
         return AnchorResult(True, "fuzzy", raw_value, stripped_source.find(stripped_value))
-
-    return AnchorResult(hit=False, quality="none")
+    return None
