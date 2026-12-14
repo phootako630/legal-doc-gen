@@ -13,7 +13,8 @@ import { isOcrSource } from './ocr-source';
 type AnyFields = Record<string, unknown>;
 
 function inferStatus(value: string | number | null, src: string): FieldStatus {
-  if (value === null) return 'missing';
+  // 空白串同缺失：起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）
+  if (value === null || (typeof value === 'string' && value.trim() === '')) return 'missing';
   const s = src.toLowerCase();
   if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
   // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
@@ -110,15 +111,17 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
 }
 
 /**
- * 字段表各行按当前校验结论（律师改字段后重算的，#216）刷新状态：冲突标记随结论变化，其余按分析时的值与出处，
- * 与初次建表同一规则（buildReviewFields）。律师的修改（editedValue）原样保留。
+ * 字段表各行按当前校验结论（律师改字段后重算的，#216）刷新状态。状态用提交的字段推（applyEditMap，与生成起诉状
+ * 同一份），规则同初次建表（buildReviewFields）：律师改过的行出处已是「律师人工确认修改」，原出处里的「不一致」
+ * 「OCR」等提示不再算，补填的缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。律师的修改（editedValue）原样保留。
  */
 export function withValidations(
   rows: ReviewField[],
   fields: ExtractedFields,
   validations: ValidationCheck[],
 ): ReviewField[] {
-  const status = new Map(buildReviewFields(fields, validations).map((r) => [r.key, r.status]));
+  const submitted = applyEditMap(fields, collectEdits(rows));
+  const status = new Map(buildReviewFields(submitted, validations).map((r) => [r.key, r.status]));
   return rows.map((r) => {
     const next = status.get(r.key) ?? r.status;
     return next === r.status ? r : { ...r, status: next };

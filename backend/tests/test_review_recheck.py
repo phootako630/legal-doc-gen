@@ -160,3 +160,23 @@ def test_recheck_does_not_change_caller_fields():
     snapshot = copy.deepcopy(fields)
     recheck(fields)
     assert fields == snapshot
+
+
+def test_derived_qty_with_mismatch_src_lawyer_edit_clears_marks():
+    # 台数出处带「与合同 6 台不一致，待核实」（台数断点律师没作答时会留到审核页，derived_fields.elevator_qty_field）：
+    # 律师在审核页改成 5 台后，面板写「律师已确认按 5 台」、不算冲突，起诉状台数不再标待核实
+    fields = {
+        **_CONFLICTED,
+        "total_amount": {"value": 894934, "src": "《审批表》"},
+        "elevator_qty_by_contract": {"value": 6, "src": "《合同》第二条"},
+        "elevator_qty_by_acceptance": {"value": 5, "src": "《验收报告》"},
+        "elevator_qty": {"value": 5, "src": "按验收报告台数；与合同 6 台不一致，待核实", "derived": True},
+    }
+    assert "⚠️ 待核实：5台电梯均于" in render_complaint(fields)
+
+    edited = _lawyer_edit(fields, "elevator_qty", "5")
+    qty = _check(_validate(edited).json()["validations"], "qty_consistency")
+    assert qty["is_conflict"] is False
+    assert "律师已确认按 5 台" in qty["message"]
+    text = render_complaint(edited)
+    assert "5台电梯均于" in text and "⚠️ 待核实：5台" not in text

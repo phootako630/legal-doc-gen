@@ -1,5 +1,5 @@
 // 审核表格的字段分组：57 个字段按律师核对的顺序分成当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书
-import type { ReviewField } from './types';
+import type { FieldStatus, ReviewField } from './types';
 
 export interface FieldGroup {
   title: string;
@@ -79,4 +79,36 @@ export function groupReviewFields(rows: ReviewField[]): FieldGroup[] {
 /** 需要律师处理的字段：缺失、冲突、待核实 */
 export function needsAttention(row: ReviewField): boolean {
   return row.status !== 'normal';
+}
+
+/** 「只看需处理的」开关与表格要列的行 */
+export interface AttentionView {
+  /** 当前需处理的字段数（开关文字里的 N） */
+  attentionCount: number;
+  /** 是否显示开关：有需处理的字段，或开关正勾着（勾着时始终给律师取消的入口） */
+  showToggle: boolean;
+  /** 表格列出的行 */
+  listed: ReviewField[];
+}
+
+/**
+ * 「只看需处理的」（#216：律师改字段后状态会随重算变化）。勾着时列出分析时需处理的、当前需处理的、律师改过的
+ * 三者之并：律师改正冲突后行留在原处、显示正常，不会在编辑时消失，也不会因冲突清零变成空表。
+ * 分析时的状态按字段 key 查。N 取当前需处理的数目，已改正的行不算。
+ */
+export function attentionView(
+  shown: ReviewField[],
+  initialStatusByKey: ReadonlyMap<string, FieldStatus>,
+  onlyAttention: boolean,
+): AttentionView {
+  const attentionCount = shown.filter(needsAttention).length;
+  const keep = (r: ReviewField) =>
+    needsAttention(r) ||
+    (initialStatusByKey.get(r.key) ?? 'normal') !== 'normal' ||
+    r.editedValue !== undefined;
+  return {
+    attentionCount,
+    showToggle: attentionCount > 0 || onlyAttention,
+    listed: onlyAttention ? shown.filter(keep) : shown,
+  };
 }

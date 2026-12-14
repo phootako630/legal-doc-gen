@@ -8,7 +8,7 @@ import {
   collectEdits,
   withValidations,
 } from '@/lib/build-review-fields';
-import { groupReviewFields, needsAttention } from '@/lib/field-groups';
+import { attentionView, groupReviewFields, needsAttention } from '@/lib/field-groups';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
 export interface FieldTableHandle {
@@ -55,6 +55,8 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
         initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
       ),
     );
+    // 分析时各字段的状态（「只看需处理的」据此保留分析时需处理的行）
+    const [initialStatus] = useState(() => new Map(rows.map((r) => [r.key, r.status])));
 
     const handleSave = useCallback(
       (key: string, value: string) => {
@@ -75,12 +77,10 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
       (acc, r) => { acc[r.status] = (acc[r.status] ?? 0) + 1; return acc; },
       {} as Record<string, number>,
     );
-    const attentionCount = shown.filter(needsAttention).length;
-    // 只看缺失 / 冲突 / 待核实的字段：分析时或当前需处理的都留着，律师改正冲突后行不会在编辑时消失
+    // 只看缺失 / 冲突 / 待核实的字段（规则见 attentionView）
     const [onlyAttention, setOnlyAttention] = useState(false);
-    const groups = groupReviewFields(
-      onlyAttention ? shown.filter((r, i) => needsAttention(r) || needsAttention(rows[i])) : shown,
-    );
+    const attention = attentionView(shown, initialStatus, onlyAttention);
+    const groups = groupReviewFields(attention.listed);
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const theadRef = useRef<HTMLTableSectionElement>(null);
@@ -100,7 +100,8 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
         <FieldTableToolbar
           total={shown.length}
           counts={counts}
-          attentionCount={attentionCount}
+          attentionCount={attention.attentionCount}
+          showToggle={attention.showToggle}
           onlyAttention={onlyAttention}
           onOnlyAttentionChange={setOnlyAttention}
           groups={groups.map((g) => ({ title: g.title, attention: g.rows.filter(needsAttention).length }))}
