@@ -1,8 +1,11 @@
 # derived_fields 单测：逾期利息常规话术 + 按工程所在地推定管辖法院 + 律师修改不被覆盖
+import re
+
 import pytest
 
 from app.services.derived_fields import (
     LPR_INTEREST_BASIS,
+    _strip_repeated_clause_no,
     apply_derived_fields,
     derive_court_district,
     elevator_qty_contract_field,
@@ -1075,3 +1078,142 @@ def test_breach_clause_sentence_drops_repeated_clause_no(location, clause, quote
     )
     sentence = breach_clause_sentence_field(fields)["value"]
     assert sentence == f"依据合同{finest_clause_no(location)}约定，{quoted}。"
+
+
+# ── 条号去重的用例矩阵（PR #286 第 2 轮评审）：只在条款常见开头词前去掉，宁可重复写条号也不删原文 ──
+# 应原样保留（去掉就是篡改原文）
+_STRIP_KEEP = [
+    # 单位、数量、期限
+    ("第9条", "9 工作日内付清"),
+    ("第9.2条", "9.2工作日内"),
+    ("第9.2条", "9.2亿元违约金"),
+    ("第9.2条", "9.2 美元"),
+    ("第9条", "9 名人员"),
+    ("第9.2条", "9.2 条件成就时，甲方"),
+    ("第9条", "9 条件"),
+    ("第9条", "9 日内甲方未付款的"),
+    ("第9.2条", "9.2 万元违约金由甲方承担"),
+    ("第10条", "10 日内甲方未付款的"),
+    ("第9条", "9 %的违约金由甲方按日计付"),
+    ("第9条", "9 倍于同期利息的违约金由甲方承担"),
+    ("第5条", "5日内甲方未付款的"),
+    ("第9.2条", "9.2 期满未付款的，甲方应支付违约金"),
+    ("第9条", "9 年度结算后甲方逾期付款的"),
+    # 别的号、子项
+    ("第9.2条", "9.21 甲方逾期付款的"),
+    ("第9条", "9.2 甲方逾期付款的"),
+    ("第9.2条", "9.2.1 甲方逾期付款的"),
+    # OCR 在小数点后插空格、数量词、编号列举、时刻
+    ("第9条", "9. 5万元违约金由甲方承担"),  # OCR 在小数点后插空格：9.5万 → 5万
+    ("第9条", "9 自然日内甲方未付款的"),
+    ("第9条", "9 （九）日内甲方未付款的"),
+    ("第9条", "9 个工作日内甲方未付款的"),
+    ("第9.2条", "9.2 米以上部分的安装费"),
+    ("第9.2条", "9.2m以上部分安装费"),
+    ("第9.2条", "9.2 吨货物款"),
+    ("第9.2条", "9.2 成的款项"),
+    ("第9条", "9 部电梯的安装款甲方逾期支付的"),
+    ("第9条", "9 层以上安装费甲方逾期支付的"),
+    ("第9条", "9 套设备款甲方逾期支付的"),
+    ("第9条", "9 份"),
+    ("第9条", "9 条电缆"),
+    ("第9条", "9条例"),
+    ("第9条", "9、10两个月的进度款甲方逾期支付的"),
+    ("第9条", "9：00前甲方未付款的"),
+    # 「第X条」前缀后面是正文、不是条文起始
+    ("第9.2条", "第9.2条款约定的期限届满后甲方逾期付款的"),
+    ("第9条", "第9条约定的款项甲方逾期支付的"),
+    ("第十一条", "第十一条约定的款项甲方逾期支付的"),
+    ("第9.2条", "第9.2条规定的付款期限届满，甲方仍未付款的"),
+    # 位置不是单一条号
+    ("第11.3条及第2条", "11.3 甲方逾期付款的"),
+    ("【待补充】", "9.2 甲方逾期付款的"),
+]
+
+# 应去掉条号
+_STRIP_DROP = [
+    ("第9.2条", "9.2 除不可抗力原因外，甲方应支付违约金", "除不可抗力原因外，甲方应支付违约金"),
+    ("第9.2条", "9.2除不可抗力原因外，甲方应支付违约金", "除不可抗力原因外，甲方应支付违约金"),
+    ("第9.2条", "9.2　甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9．2、甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9.2、甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9.2. 甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9.2：甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9.2条 甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "9.2条甲方逾期付款的", "甲方逾期付款的"),
+    ("第9条", "9 甲方逾期付款的", "甲方逾期付款的"),
+    ("第9条", "9　甲方逾期付款的", "甲方逾期付款的"),
+    ("第9条", "9. 甲方逾期付款的", "甲方逾期付款的"),
+    ("第9条", "9.甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "第9.2条 甲方逾期付款的", "甲方逾期付款的"),
+    ("第9.2条", "第9.2条：甲方逾期付款的", "甲方逾期付款的"),
+    ("第十一条", "第十一条 甲方逾期付款的", "甲方逾期付款的"),
+    ("第十一条", "第十一条　违约责任：甲方逾期付款的", "违约责任：甲方逾期付款的"),
+    ("第9.2条", "9.2 如甲方逾期付款", "如甲方逾期付款"),
+    ("第9.2条", "9.2 若甲方逾期付款", "若甲方逾期付款"),
+    ("第9.2条", "9.2 因甲方原因逾期付款", "因甲方原因逾期付款"),
+    ("第9.2条", "9.2 买方逾期付款的", "买方逾期付款的"),
+    ("第9.2条", "9.2 发包人逾期付款的", "发包人逾期付款的"),
+    ("第9.2条", "9.2 在合同履行过程中，甲方逾期付款的", "在合同履行过程中，甲方逾期付款的"),
+    ("第9.2条", "9.2 每逾期一日，甲方应支付违约金", "每逾期一日，甲方应支付违约金"),
+    ("第9.2条", "9.2 逾期付款的，甲方应支付违约金", "逾期付款的，甲方应支付违约金"),
+    ("第9.2条", "9.2 违约金为合同总价的5%", "违约金为合同总价的5%"),
+    ("第9.2条", "9.2 任何一方违约的", "任何一方违约的"),
+    ("第9.2条", "9.2 本合同生效后，甲方逾期付款的", "本合同生效后，甲方逾期付款的"),
+]
+
+# 开头词不在名单里：允许保留条号（重复写一遍），但不能删掉条号以外的原文
+_STRIP_TOLERATED_DUP = [
+    ("第9.2条", "9.2 （1）甲方逾期付款的"),
+    ("第9.2条", "9.2 “甲方”逾期付款的"),
+    ("第9.2条", "9.2 付款逾期的，甲方应支付违约金"),
+    ("第9.2条", "9.2 合同生效后，甲方逾期付款的"),
+]
+
+
+@pytest.mark.parametrize(("location", "text"), _STRIP_KEEP)
+def test_strip_clause_no_keeps_original(location, text):
+    assert _strip_repeated_clause_no(text, location) == text
+
+
+@pytest.mark.parametrize(("location", "text", "rest"), _STRIP_DROP)
+def test_strip_clause_no_drops_repeated_number(location, text, rest):
+    assert _strip_repeated_clause_no(text, location) == rest
+
+
+@pytest.mark.parametrize(("location", "text"), _STRIP_TOLERATED_DUP)
+def test_strip_clause_no_never_deletes_other_text(location, text):
+    out = _strip_repeated_clause_no(text, location)
+    assert out == text or (
+        text.endswith(out) and re.fullmatch(r"\s*9\.2[\s、.．:：]*", text[: len(text) - len(out)])
+    )
+
+
+def test_breach_clause_sentence_notes_dropped_clause_no():
+    # 去掉了原文开头的条号：出处写明，与照抄的原文区分开；没去掉时不写
+    from app.services.derived_fields import breach_clause_sentence_field
+
+    fields = _f(
+        breach_clause_text="9.2 除不可抗力原因外，甲方逾期付款的，按每日万分之五支付违约金",
+        breach_interest_rate_text="每日万分之五的标准",
+        breach_interest_clause_location="第九条第9.2条",
+    )
+    node = breach_clause_sentence_field(fields)
+    assert node["value"].startswith("依据合同第9.2条约定，除不可抗力原因外，被告逾期付款的")
+    assert "（原文开头「9.2」与引用条款号重复，未重复写）" in node["src"]
+    fields["breach_clause_text"]["value"] = "9 工作日内甲方未付款的，按每日万分之五支付违约金"
+    fields["breach_interest_clause_location"]["value"] = "第9条"
+    node = breach_clause_sentence_field(fields)
+    assert "9 工作日内被告未付款的" in node["value"] and "未重复写" not in node["src"]
+
+
+@pytest.mark.parametrize("rate", ["按星期按欠款的0.1%", "按星期计万分之二"])
+def test_by_week_wording_is_periodic_rate(rate):
+    fields = _f(breach_clause_text=f"甲方逾期付款的，{rate}支付违约金。", breach_interest_rate_text=rate)
+    assert not is_lump_sum_penalty(fields)
+    assert apply_derived_fields(fields)["interest_rate_basis"]["value"] == rate
+
+
+def test_by_cycle_settlement_still_lump_sum():
+    clause = "双方按周期结算，甲方逾期付款的，应支付合同总价5%的违约金。"
+    assert is_lump_sum_penalty(_f(breach_clause_text=clause, breach_interest_rate_text="合同总价5%"))

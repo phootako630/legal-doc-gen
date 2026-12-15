@@ -995,57 +995,49 @@ def breach_clause_sentence_field(fields: dict) -> dict:
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
         return {"value": "", "src": src or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
-    text = (_str_value(fields, "breach_clause_text") or _MISSING).rstrip("。；;，, ")
-    text = _to_litigant_terms(_strip_repeated_clause_no(text, location))
+    raw = (_str_value(fields, "breach_clause_text") or _MISSING).rstrip("。；;，, ")
+    text = _strip_repeated_clause_no(raw, location)
+    src = "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实"
+    if text != raw:
+        # 引用的原文与条款原文不完全一致：出处写明去掉了什么（归一化与原文区分开）
+        dropped = raw.lstrip()[: len(raw.lstrip()) - len(text)].strip(" \u3000、.．:：")
+        src += f"（原文开头「{dropped}」与引用条款号重复，未重复写）"
     return {
-        "value": f"依据合同{location}约定，{text}。",
-        "src": "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实",
+        "value": f"依据合同{location}约定，{_to_litigant_terms(text)}。",
+        "src": src,
         "channel": "text",
     }
 
 
 # 引用位置只是单一条款号（「第9.2条」「第十一条」）时取出条款号
 _SINGLE_LOCATION_RE = re.compile(r"第\s*(\d+(?:[.．]\d+)*|[一二三四五六七八九十百零〇两]+)\s*条")
-# 条款号后的分隔：空格、顿号、点、冒号
-_CLAUSE_NO_SEP_RE = re.compile(r"^[\s、.．:：]*")
-# 数字后接这些字是金额、比例、倍数或期限（「5日内」「9.2万元」「9 倍」「9 小时」），不是条款号
-_NUMBER_UNIT_RE = re.compile(r"^(?:[\d.．%％‰]|[万千百元日天周月年个台项条款倍次期]|小时|星期)")
+# 条款正文常见的开头词：条号后面接这些词才算条款开头。只收不会接在数字后面当单位、数量的词——
+# 「自」（9 自然日）、「对」（9 对）、「本」（9 本）、「（」（9（九）日）、裸「合同」（合同日）都不收
+_CLAUSE_START = (
+    r"(?:甲方|乙方|双方|任何一方|任一方|一方|买方|卖方|需方|供方|购货方|采购方|发包|承包|业主"
+    r"|除|如|若|因|凡|当|在|每|本合同|本协议|本条|逾期|违约)"
+)
 
 
 def _strip_repeated_clause_no(text: str, location: str) -> str:
     """
     违约条款原文开头带着与引用位置相同的条款号（「9.2 除不可抗力……」「第9.2条 甲方……」）时去掉，
-    免得写成「依据合同第9.2条约定，9.2 除不可抗力……」（#282）。只去掉与位置同号的前缀：开头是别的号
-    （「9.3」「9.21」「9.2.1」）、是金额或期限（「9 日内」「9.2 万元」「9 %」，数字与单位间隔了空格也算）、
-    位置不是单一条款号（「第11.3条及第2条」、【待补充】）时原样保留。
+    免得写成「依据合同第9.2条约定，9.2 除不可抗力……」（#282）。正面判断：条号（可带「条」，或写成「第X条」）
+    加可选分隔（空白、顿号、点、冒号）之后，只有正文以条款常见开头词（甲方、除、如、逾期……）起头时才去掉；
+    其余一律原样保留（「9 工作日内」「9.2亿元」「9. 5万元」「第9条约定的款项」），宁可重复写条号也不删原文。
+    开头是别的号（「9.21」「9.2.1」）、位置不是单一条款号（「第11.3条及第2条」、【待补充】）时同样不动。
     """
     m = _SINGLE_LOCATION_RE.fullmatch(location.strip())
     if not m:
         return text
     no = m.group(1)
     no_re = r"[.．]".join(re.escape(part) for part in re.split(r"[.．]", no))
+    numbered = rf"第\s*{no_re}\s*条"
+    if no[0].isdigit():
+        numbered = rf"(?:{numbered}|{no_re}(?:\s*条)?)"
     head = text.lstrip()
-    prefix = re.match(rf"第\s*{no_re}\s*条", head)
-    if not prefix and no[0].isdigit():
-        bare = re.match(rf"{no_re}(?:\s*条(?!款))?", head)
-        after = head[bare.end():] if bare else ""
-        nxt = after.lstrip()  # 空白（含全角空格）之后的正文
-        # 裸号后紧跟「、」「：」「.」（不接数字）是条号；后面是空白、或多级编号直接接正文（「9.2除不可抗力」）时，
-        # 还要看正文不以单位开头——「9 日内」「9.2 万元」里的数字是期限、金额，不是条号
-        if bare and (
-            bare.group(0).endswith("条")
-            or re.match(r"[、:：]|[.．](?!\d)", after)
-            or (
-                (re.match(r"\s", after) or re.search(r"[.．]", no))
-                and nxt
-                and not _NUMBER_UNIT_RE.match(nxt)
-            )
-        ):
-            prefix = bare
-    if not prefix:
-        return text
-    rest = _CLAUSE_NO_SEP_RE.sub("", head[prefix.end():])
-    return rest or text
+    hit = re.match(rf"{numbered}[\s、.．:：]*(?={_CLAUSE_START})", head)
+    return head[hit.end():] if hit else text
 
 
 # 「第十条第10.2条」「第10.2条」「10.2条」：取最细一级的数字编号
@@ -1082,7 +1074,7 @@ _RATE_RE = re.compile(r"万分之|千分之|百分之|‰|%|％|厘")
 _PERIOD_UNIT = r"(?:[日天月年]|周(?!期|年|转)|星期)"
 _PERIOD_RE = re.compile(
     rf"每(?:逾期|延期|迟延|延迟|拖延|延误)?(?:一|1)?(?:[（(]\s*1\s*[)）])?个?{_PERIOD_UNIT}"
-    r"|按(?:[日天月年]|周(?!期|年|转))|[日月年周](?:利率|息|万分之|千分之|百分之)"
+    rf"|按{_PERIOD_UNIT}|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|[元%％‰]\s*[/／]\s*{_PERIOD_UNIT}|元\s*每\s*{_PERIOD_UNIT}"
 )
 
