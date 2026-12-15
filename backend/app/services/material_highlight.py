@@ -116,10 +116,6 @@ def _search_page(
     """
     chars = _line_chars(page)
     stripped, hits = literal_hits(anchor, "".join(c for c, _, _ in chars))
-    # 片段本身按同一口径处理后的长度（片段当原文传进去，处理后的原文就是它自己）
-    length = len(literal_hits(anchor, anchor)[0])
-    # 与锚定同一数字边界（#278）：数字值在更长的数字串里（账号里的「90000」）不算命中，不框
-    hits = [h for h in hits if digit_bounded(stripped, h, h + length)]
     if not hits:
         return "not_found", (), 0
     # 处理后原文的第 i 个字来自文字层的哪个字：逐字做与 literal_hits 相同的 NFKC 归一、去空白
@@ -131,6 +127,17 @@ def _search_page(
     ]
     if len(owner) != len(stripped):
         # 逐字归一与整段归一结果不同（组合字符等），对不准坐标，整页不画框
+        return "not_found", (), 0
+    # 片段本身按同一口径处理后的长度（片段当原文传进去，处理后的原文就是它自己）
+    length = len(literal_hits(anchor, anchor)[0])
+    # 与锚定同一数字边界（#278）：数字值在更长的数字串里（账号里的「90000」）不算命中，不框。
+    # 看命中首尾在文字层里紧挨着的那个字（保留空白与行间换行）：与锚定第 1 步一样，换行、空格把数字隔开；
+    # 若按去空白后的文本看，行尾的「90000」会和下一行行首的「2」连成一串，锚定命中了这里却框不上
+    layer = "".join(c for c, _, _ in chars)
+    hits = [
+        h for h in hits if digit_bounded(layer, owner[h], owner[h + length - 1] + 1)
+    ]
+    if not hits:
         return "not_found", (), 0
     boxes: list[dict[str, float]] = []
     boxed_hits = 0

@@ -16,7 +16,7 @@ from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.services import auth_store, file_store, material_highlight, run_log
-from app.services.anchoring import literal_hits
+from app.services.anchoring import anchor_value, literal_hits
 
 _SCAN = "虚构梧桐项目安装合同.pdf"
 _TEXT = "虚构审批表.pdf"
@@ -370,6 +370,18 @@ def test_search_page_skips_hits_inside_longer_numbers():
     result, boxes, hits = material_highlight._search_page(page, "90000")
     assert (result, hits, len(boxes)) == ("boxed", 1, 1)
     assert boxes[0]["y0"] < 200 - 90  # 在第三行（PDF 坐标 y 向上）
+
+
+def test_amount_at_line_end_followed_by_digit_on_next_line_is_boxed():
+    # 行尾的金额、下一行行首是数字：两行之间断开，与锚定第 1 步（换行算空白）一致，照样画框（自评 Spec 1）
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((20, 40), "合同总价：90000", fontname="china-s", fontsize=10)
+    page.insert_text((20, 70), "2 付款方式", fontname="china-s", fontsize=10)
+    layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
+    assert anchor_value("90000", layer).literal is True
+    result, boxes, hits = material_highlight._search_page(page, "90000")
+    assert (result, hits, len(boxes)) == ("boxed", 1, 1)
 
 
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
