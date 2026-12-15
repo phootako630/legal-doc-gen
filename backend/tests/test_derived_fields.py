@@ -6,6 +6,7 @@ from app.services.derived_fields import (
     apply_derived_fields,
     derive_court_district,
     elevator_qty_contract_field,
+    finest_clause_no,
     is_lump_sum_penalty,
 )
 
@@ -963,3 +964,92 @@ def test_contract_qty_derived_node_keeps_anchor_literal():
     for literal in (True, False):
         node = elevator_qty_contract_field({"elevator_qty_by_contract": {**base, "anchor_literal": literal}})
         assert node["anchor"] == "3台" and node["anchor_literal"] is literal
+
+
+# ── 按周计的违约金费率（#282，确认单（七）第 2 题选 C）────────────────────────
+# 「每延误一（1）周……延误部分合同金额的万分之二，最高不得超过……万分之二」：与按日 / 月 / 年计的一样按合同费率写，
+# 上限照写在括号末尾（确认单（八）第 3 题），不当成一次性违约金留【待补充】。虚构条款。
+_WEEKLY_CLAUSE = (
+    "9.2 除不可抗力原因外，甲方未能按本合同规定支付款项，甲方应向乙方支付逾期违约金，其支付方法是："
+    "每延误一（1）周（不足一周的按一周计），违约金为延误部分合同金额的万分之二。"
+    "此违约金最高不得超过延误部分合同金额的万分之二。"
+)
+_WEEKLY_RATE = "每延误一（1）周（不足一周的按一周计），按延误部分合同金额的万分之二的标准"
+
+
+def _weekly(**kw):
+    return _f(
+        breach_clause_text=_WEEKLY_CLAUSE,
+        breach_interest_rate_text=_WEEKLY_RATE,
+        breach_interest_clause_location="第九条第9.2条",
+        unpaid_amount="45000",
+        **kw,
+    )
+
+
+def test_weekly_rate_penalty_uses_contract_rate_and_cap():
+    fields = apply_derived_fields(_weekly())
+    assert not is_lump_sum_penalty(fields)
+    assert fields["interest_term"]["value"] == "违约金"
+    basis = fields["interest_rate_basis"]
+    assert basis["value"] == _WEEKLY_RATE and "待核实" in basis["src"]
+    assert fields["penalty_cap"]["value"] == "，最高不得超过延误部分合同金额的万分之二"
+    assert "待核实" in fields["penalty_cap"]["src"]
+    assert "penalty_amount" not in fields  # 不是一次性违约金，不派生金额
+
+
+def test_weekly_rate_penalty_rendered_with_rate_and_cap():
+    from app.services.complaint_renderer import render_complaint
+
+    text = render_complaint(_weekly())
+    assert "支付违约金（以¥45000元为基数，自起诉之日起，按照⚠️ 待核实：" + _WEEKLY_RATE in text
+    assert "计至实际付清之日止⚠️ 待核实：，最高不得超过延误部分合同金额的万分之二）" in text
+    assert "违约金【待补充】" not in text
+
+
+@pytest.mark.parametrize(
+    "rate",
+    [
+        "每延误一周按延误部分合同金额的万分之二",
+        "每逾期一周按应付未付款的千分之一",
+        "按周万分之五",
+        "每周按欠款的0.1%",
+        "每延误一星期按延误部分合同金额的万分之二",
+        "按欠款0.1%/周",
+    ],
+)
+def test_weekly_period_counts_as_periodic_rate(rate):
+    fields = _f(breach_clause_text=f"甲方逾期付款的，{rate}支付违约金。", breach_interest_rate_text=rate)
+    assert not is_lump_sum_penalty(fields)
+    assert apply_derived_fields(fields)["interest_rate_basis"]["value"] == rate
+
+
+def test_one_week_trigger_without_rate_period_still_lump_sum():
+    # 「逾期超过一周的，支付合同总价5%的违约金」：一周只是触发期限，没有按周计的标准，仍是一次性违约金
+    clause = "甲方逾期付款超过一周的，应向乙方支付合同总价5%的违约金。"
+    assert is_lump_sum_penalty(_f(breach_clause_text=clause, breach_interest_rate_text="合同总价5%"))
+
+
+@pytest.mark.parametrize(
+    ("location", "clause", "quoted"),
+    [
+        # 原文开头的条号与「依据合同第9.2条约定，」重复：去掉
+        ("第九条第9.2条", "9.2 除不可抗力原因外，甲方应向乙方支付违约金", "除不可抗力原因外，被告应向原告支付违约金"),
+        ("第9.2条", "9．2、甲方逾期付款的，按每日万分之五支付违约金", "被告逾期付款的，按每日万分之五支付违约金"),
+        ("第十一条", "第十一条 甲方逾期付款的，按每日万分之五支付违约金", "被告逾期付款的，按每日万分之五支付违约金"),
+        # 开头是别的号、子项或期限：只去掉与位置相同的前缀，其余照抄
+        ("第9.2条", "9.21 甲方逾期付款的，按每日万分之五支付违约金", "9.21 被告逾期付款的，按每日万分之五支付违约金"),
+        ("第9条", "9.2 甲方逾期付款的，按每日万分之五支付违约金", "9.2 被告逾期付款的，按每日万分之五支付违约金"),
+        ("第5条", "5日内甲方未付款的，按每日万分之五支付违约金", "5日内被告未付款的，按每日万分之五支付违约金"),
+    ],
+)
+def test_breach_clause_sentence_drops_repeated_clause_no(location, clause, quoted):
+    from app.services.derived_fields import breach_clause_sentence_field
+
+    fields = _f(
+        breach_clause_text=clause,
+        breach_interest_rate_text="每日万分之五的标准",
+        breach_interest_clause_location=location,
+    )
+    sentence = breach_clause_sentence_field(fields)["value"]
+    assert sentence == f"依据合同{finest_clause_no(location)}约定，{quoted}。"
