@@ -10,11 +10,16 @@ import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingResolver } from './PendingResolver';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
+import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
 import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { generateComplaint, reportMaterialView, resumeCase } from '@/lib/api';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { materialPanelView, selectField } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
+
+/** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
+const TABLE_CARD =
+  'flex flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10';
 
 interface ReviewStepProps {
   caseState: CaseState;
@@ -58,10 +63,12 @@ export function ReviewStep({
   // 审核工作区（开关打开时）：选中的字段与右侧当前标签
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('report');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const handleSelect = (key: string) => {
     const next = selectField(selectedKey, key);
     setSelectedKey(next.selectedKey);
     setSidebarTab('material');
+    setDrawerOpen(true); // 抽屉档（<1280）点字段时滑出；并排档无效果，进入抽屉档时会先收起
     if (next.reportField) void reportMaterialView(current.run_id, next.reportField);
   };
 
@@ -133,6 +140,34 @@ export function ReviewStep({
 
   // ── 无待决：常规字段审核 + 生成 ────────────────────────────────────────────
   const allMissing = isAllFieldsMissing(current.extracted_fields);
+  const fieldTable = (
+    <FieldTable
+      ref={tableRef}
+      extractedFields={current.extracted_fields}
+      validations={live.validations}
+      initialEdits={edits}
+      onEditsChange={onEditsChange}
+      runId={current.run_id}
+      sourcePageFiles={sourcePageFiles}
+      selectedKey={reviewWorkspace ? selectedKey : undefined}
+      onSelect={reviewWorkspace ? handleSelect : undefined}
+      onFeedback={(f) =>
+        openFeedback({
+          key: f.key,
+          label: f.label,
+          value: f.editedValue !== undefined ? f.editedValue : f.value,
+        })
+      }
+    />
+  );
+  // 开关关闭时不算材料面板（不走新代码）
+  const workspace = reviewWorkspace
+    ? {
+        tab: sidebarTab,
+        onTabChange: setSidebarTab,
+        material: materialPanelView({ caseState: current, edits, selectedKey }),
+      }
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -147,53 +182,33 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {/* 主体：字段表固定一屏高、在卡片内滚动；宽屏（≥1280）校验面板在右侧同高并排，
-          更窄时排到表格下方，把宽度留给值列 */}
-      <div
-        className={
-          reviewWorkspace
-            ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px] 2xl:grid-cols-[minmax(0,1fr)_640px]'
-            : 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]'
-        }
-      >
-        <section
-          aria-label="字段审核"
-          className="flex h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px] flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10"
-        >
-          <FieldTable
-            ref={tableRef}
-            extractedFields={current.extracted_fields}
-            validations={live.validations}
-            initialEdits={edits}
-            onEditsChange={onEditsChange}
-            runId={current.run_id}
-            sourcePageFiles={sourcePageFiles}
-            selectedKey={reviewWorkspace ? selectedKey : undefined}
-            onSelect={reviewWorkspace ? handleSelect : undefined}
-            onFeedback={(f) =>
-              openFeedback({
-                key: f.key,
-                label: f.label,
-                value: f.editedValue !== undefined ? f.editedValue : f.value,
-              })
-            }
-          />
-        </section>
-
-        <ReviewSidebar
-          caseState={current}
-          live={live}
-          workspace={
-            reviewWorkspace
-              ? {
-                  tab: sidebarTab,
-                  onTabChange: setSidebarTab,
-                  material: materialPanelView({ caseState: current, edits, selectedKey }),
-                }
-              : undefined
+      {reviewWorkspace ? (
+        // 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉
+        <ReviewWorkspaceLayout
+          table={
+            <section aria-label="字段审核" className={`${TABLE_CARD} min-h-0 flex-1`}>
+              {fieldTable}
+            </section>
           }
+          sidebar={
+            <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />
+          }
+          drawerOpen={drawerOpen}
+          onDrawerOpenChange={setDrawerOpen}
         />
-      </div>
+      ) : (
+        // 主体：字段表固定一屏高、在卡片内滚动；宽屏（≥1280）校验面板在右侧同高并排，
+        // 更窄时排到表格下方，把宽度留给值列
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+          <section
+            aria-label="字段审核"
+            className={`${TABLE_CARD} h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px]`}
+          >
+            {fieldTable}
+          </section>
+          <ReviewSidebar caseState={current} live={live} />
+        </div>
+      )}
 
       <ReviewActionBar
         generating={genLoading}

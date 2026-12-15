@@ -1,5 +1,6 @@
-// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 原告信息表）、账号区与使用声明
-import { Building2, FileText } from 'lucide-react';
+// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 原告信息表）、账号区与使用声明。
+// 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
+import { Building2, FileText, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
@@ -17,9 +18,16 @@ interface AppSidebarProps {
   /** 开启登录时才有账号区 */
   username?: string | null;
   onLogout?: () => Promise<void>;
+  /** 收成图标栏（审核工作区较窄宽度下，把宽度让给字段表与材料面板） */
+  collapsed?: boolean;
 }
 
-export function AppSidebar({ view, onNavigate, username, onLogout }: AppSidebarProps) {
+const DISCLAIMER =
+  'v1.0 内部版 · 仅供内部律师团队使用。生成内容须经人工复核后方可使用，不构成法律意见。';
+
+export function AppSidebar(props: AppSidebarProps) {
+  if (props.collapsed) return <CollapsedSidebar {...props} />;
+  const { view, onNavigate, username, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-sidebar shrink-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
@@ -52,9 +60,51 @@ export function AppSidebar({ view, onNavigate, username, onLogout }: AppSidebarP
 
       <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border p-4">
         {username && onLogout && <UserMenu username={username} onLogout={onLogout} />}
-        <p className="text-[11px] leading-relaxed text-sidebar-foreground/60">
-          v1.0 内部版 · 仅供内部律师团队使用。生成内容须经人工复核后方可使用，不构成法律意见。
-        </p>
+        <p className="text-[11px] leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
+      </div>
+    </aside>
+  );
+}
+
+/** 图标栏：功能入口只留图标；账号区收成账号图标菜单，使用声明放进提示图标 */
+function CollapsedSidebar({ view, onNavigate, username, onLogout }: AppSidebarProps) {
+  return (
+    <aside className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center bg-sidebar text-sidebar-foreground">
+      <div className="flex h-header w-full items-center justify-center border-b border-sidebar-border">
+        <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
+      </div>
+
+      <nav aria-label="功能导航" className="flex flex-col items-center gap-1 py-3">
+        {NAV.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onNavigate(key)}
+            aria-current={view === key ? 'page' : undefined}
+            aria-label={label}
+            title={label}
+            className={cn(
+              'flex h-9 w-9 items-center justify-center rounded-md transition-colors',
+              view === key
+                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+            )}
+          >
+            <Icon className="h-4 w-4" />
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-auto flex flex-col items-center gap-2 border-t border-sidebar-border py-3">
+        {username && onLogout && <UserMenu username={username} onLogout={onLogout} compact />}
+        <span
+          role="img"
+          aria-label={DISCLAIMER}
+          title={DISCLAIMER}
+          className="flex h-9 w-9 items-center justify-center text-sidebar-foreground/60"
+        >
+          <Info className="h-4 w-4" />
+        </span>
       </div>
     </aside>
   );
