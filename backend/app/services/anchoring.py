@@ -10,6 +10,8 @@
 #   台数是小整数，到处都有同一个数字（日期、条款号），只认前后带「台 / 部 / 数量」的（ValueKind "qty"）。
 #   条款位置（「第四条第4.1条」）是系统拼的写法、原文里没有这几个字，按条款号是否以条款编号的形态出现核对
 #   （ValueKind "clause_no"）。
+#   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
+#   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实。
 from __future__ import annotations
 
 import re
@@ -351,12 +353,43 @@ def document_for(kind: ValueKind, pages: Iterable[dict]) -> str | None:
     return "\n".join(p.get("text") or "" for p in pages)
 
 
+# ── 数字边界 ──────────────────────────────────────────────────────────────────
+def _is_digit(ch: str) -> bool:
+    """半角或全角阿拉伯数字（按 NFKC 归一后是 0–9）。"""
+    return len(ch) == 1 and "0" <= unicodedata.normalize("NFKC", ch) <= "9"
+
+
+def digit_bounded(text: str, start: int, end: int) -> bool:
+    """
+    text[start:end] 这处命中守不守数字边界（#278）：片段首字是数字时，前一个字不能是数字；尾字是数字时，后一个字
+    不能是数字。全角、半角数字都算。text 要与命中用同一口径处理过（NFKC 归一、折叠或去掉空白）：去掉空白后
+    「6222 0219 0000」里的「90000」前后连着数字，不算。片段首尾不是数字时总是 True。
+    锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
+    """
+    if start >= end:
+        return True
+    if _is_digit(text[start]) and start > 0 and _is_digit(text[start - 1]):
+        return False
+    return not (_is_digit(text[end - 1]) and end < len(text) and _is_digit(text[end]))
+
+
+def _first_bounded(text: str, part: str) -> int | None:
+    """part 在 text 里第一处守数字边界的命中位置（前面的命中不守边界时接着往后找）；没有返回 None。"""
+    pos = text.find(part)
+    while pos != -1:
+        if digit_bounded(text, pos, pos + len(part)):
+            return pos
+        pos = text.find(part, pos + 1)
+    return None
+
+
 # ── 主入口 ────────────────────────────────────────────────────────────────────
 def literal_hits(value: str, source_text: str) -> tuple[str, list[int]]:
     """
     值按字面在原文里出现的各处位置：原文与值都做 NFKC 归一、去掉全部空白后比，返回（处理后的原文，各处命中的
     起始下标）。不做金额 / 日期等价，也不做 fuzzy 以外的放宽：按来源判断时要的是值本身在哪儿出现，
     调用方可按命中位置看前后文（如是不是变更记录里的旧值、后面还有没有幢室号）。值为空时没有命中。
+    不看数字边界（数字值也会命中在更长的数字串里）：要守边界的调用方用 `digit_bounded` 过滤命中位置。
     """
     stripped_value = _strip_all_ws(str(value or "").strip())
     stripped_source = _strip_all_ws(source_text or "")
@@ -380,7 +413,7 @@ def anchor_value(
     判断抽取值 value 是否能在 source_text 里命中，并给出命中质量。
 
     命中顺序（先严后宽，取第一个成功者）：
-      1. 归一化后精确子串包含        → exact
+      1. 归一化后精确子串包含        → exact（第 1、3 步都守数字边界，见 `digit_bounded`）
       2. 金额数值等价 / 日期等价      → exact（语义等价视为精确命中）；只在整段值本身是金额 / 日期时做，
          「某某大道39号」不因原文有「39」就命中
       3. 去空白后包含                → fuzzy
@@ -441,18 +474,16 @@ def anchor_value(
 
 
 def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:
-    """第 1 步：归一化后精确子串包含 → exact；不中返回 None。"""
+    """第 1 步：归一化后精确子串包含、且守数字边界（取第一处守边界的）→ exact；不中返回 None。"""
     norm_value = _normalize(raw_value)
-    pos = _normalize(source_text).find(norm_value)
-    return AnchorResult(True, "exact", norm_value, pos, literal=True) if pos != -1 else None
+    pos = _first_bounded(_normalize(source_text), norm_value)
+    return AnchorResult(True, "exact", norm_value, pos, literal=True) if pos is not None else None
 
 
 def _fuzzy_hit(raw_value: str, source_text: str) -> AnchorResult | None:
-    """第 4 步：去掉全部空白后包含 → fuzzy；不中返回 None。"""
-    stripped_source = _strip_all_ws(source_text)
+    """第 4 步：去掉全部空白后包含、且守数字边界（按去空白后的文本判断）→ fuzzy；不中返回 None。"""
     stripped_value = _strip_all_ws(raw_value)
-    if stripped_value and stripped_value in stripped_source:
-        return AnchorResult(
-            True, "fuzzy", raw_value, stripped_source.find(stripped_value), literal=True
-        )
-    return None
+    if not stripped_value:
+        return None
+    pos = _first_bounded(_strip_all_ws(source_text), stripped_value)
+    return AnchorResult(True, "fuzzy", raw_value, pos, literal=True) if pos is not None else None

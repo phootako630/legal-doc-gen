@@ -2214,6 +2214,63 @@ def case_registry_prefix_and_other_company() -> None:
         })
 
 
+def case_amount_inside_account() -> None:
+    """数字值不在更长的数字串里按字面命中（#278）：文字版合同首部先写乙方开户账号「6222021900001234」，
+    第二条写安装总价「人民币90000元」，签订日期写「2024-8-15」。合同总价 90000 回原文应命中第二条那一处
+    （账号里的「90000」不算），审核页显示正常。**LLM 缓存是人为改过的**——签约日期改成「2024-8-1」（模拟抽漏一位），
+    「2024-8-1」是「2024-8-15」的前半截、后面紧连数字 → 原文未找到，标待核实。改回不看数字边界时按字面就算命中，
+    签约日期显示正常（静默错误），门槛失败。账号、名称都是虚构的。"""
+    case = "虚构账号金额案AQ"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "桐林虚构置业有限公司", "虚构省松溪市桐林区虚构路28号虚构湾"
+    _approval(case, f"AH9000044{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000144", "title": f"AH9000044{buyer}虚构湾项目",
+        "contract_no": "AH9000044", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构吴", "contact_phone": "13800000044",
+        "buyer_address": "", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-08-15", "qty": "2", "qty_actual": "2",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2025-01-10", "last_pay_date": "2024-09-05", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "虚构湾项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000044
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+乙方开户行：虚构银行松溪支行
+乙方开户账号：6222021900001234
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币90000元（大写：玖万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024-8-15""",
+    ])
+    for i, code in enumerate(["31103101202400000441", "31103101202400000442"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-44{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2025年1月3日", "approve_date": "2025年1月10日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2256,4 +2313,5 @@ if __name__ == "__main__":
     case_uncountable_text_reports()
     case_digits_not_anchored()
     case_registry_prefix_and_other_company()
+    case_amount_inside_account()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
