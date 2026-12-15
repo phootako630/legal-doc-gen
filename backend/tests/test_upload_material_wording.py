@@ -53,7 +53,7 @@ def test_upload_file_hints_say_material_not_original():
     assert "请律师查看合同材料确定管辖法院" in msgs["争议条款未读到"]
     assert "请律师查看合同材料确定" in msgs["附录未读到"]
     assert f"（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）" in msgs["起诉状页数上限提醒"]
-    assert "验收合格的台数没有材料印证" in msgs["没有验收报告台数"]
+    assert "材料中没有验收报告，验收合格的台数无从印证" in msgs["没有验收报告台数"]
     assert "出处和查看材料按新名称区分" in msgs["上传页同名改称"]
     assert source_page.NOT_FOUND.startswith("材料页不存在")
 

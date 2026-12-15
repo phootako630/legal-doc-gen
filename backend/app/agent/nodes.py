@@ -1023,8 +1023,8 @@ async def report_ocr_node(state: GraphState) -> dict:
     再读其余页），再按**全部**验收报告汇总——文本报告已抽到的批准日期与 OCR 读到的取最晚
     （确认单第 10 题，_merge_acceptance_date），台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
-    预算用尽、有页识别失败或扫描报告原件取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
-    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、原件取不到的点名哪几份（与签署栏复核的
+    预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
+    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、材料取不到的点名哪几份（与签署栏复核的
     「合同材料不可用」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
     """
     fields = state.get("extracted_fields", {})
@@ -1426,7 +1426,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
         why = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
         head = "已上传验收报告，但没有数出验收台数" + (f"（{why}）" if why else "") + "。"
     else:
-        head = "材料中没有验收报告，验收合格的台数没有材料印证。"
+        head = "材料中没有验收报告，验收合格的台数无从印证。"
     lines = [head, *(text for _, text in sources)]
     lines.append("请核对后选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定可不选，该处留【待补充】。")
     options = list(dict.fromkeys(str(q) for q, _ in sources))

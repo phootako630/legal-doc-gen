@@ -1,8 +1,8 @@
 // 审核页「材料第 N 页」（#111）：判断字段能不能对照扫描件的那一页，能的话是哪份文件的哪一页。
 // 只对扫描件提供：后端只暂存了扫描件；文字版材料律师直接打开材料即可。
 // 界面文字说「材料」不说「原件」（#248，GLOSSARY.md：原件只指与复印件相对的证据原件）。
-// 能不能对照以后端 CaseState.source_page_filenames 为准（#217），与查看原件接口同一条件
-// （扫描件且暂存了原件），不看出处文字：系统会往文字版材料的出处里追加「扫描验收报告未识别…」
+// 能不能对照以后端 CaseState.source_page_filenames 为准（#217），与查看材料页接口同一条件
+// （扫描件且暂存了文件），不看出处文字：系统会往文字版材料的出处里追加「扫描验收报告未识别…」
 // 之类的提示，文件名本身也常含「扫描件」「(OCR)」。
 import type { CaseState, ReviewField } from './types';
 
@@ -14,7 +14,7 @@ export interface SourcePageTarget {
 const FILE_RE = /《([^》]+)》/;
 
 /**
- * 审核页能「查看原件」的文件名。新分析、resume 与刷新后取回案件的响应都带后端算好的列表，
+ * 审核页能看「材料第 N 页」的文件名。新分析、resume 与刷新后取回案件的响应都带后端算好的列表，
  * 前端不再按上传文件列表另算一遍。没有（旧后端）时为空集合，按钮不显示。
  */
 export function sourcePageFileSet(
@@ -23,7 +23,7 @@ export function sourcePageFileSet(
   return new Set(caseState?.source_page_filenames ?? []);
 }
 
-/** 出处带《文件名》、该文件能查看原件（扫描件）、有已验证页码的字段才可对照原件 */
+/** 出处带《文件名》、该文件能查看材料页（扫描件）、有已验证页码的字段才可对照 */
 export function sourcePageTarget(
   field: Pick<ReviewField, 'src' | 'page'>,
   sourcePageFiles: ReadonlySet<string>,
