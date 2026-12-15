@@ -1,0 +1,182 @@
+# 审核页改字段后重算校验（#216）：POST /api/validate 只跑确定性代码校验，返回最新 validations；
+# 与起诉状渲染判冲突用同一份预处理后的字段，面板结论与起诉状一致。主体、金额均为虚构，LLM 一律打桩。
+import asyncio
+import copy
+import re
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config
+from app.agent import nodes as nodes_mod
+from app.agent import runner
+from app.main import app
+from app.services import auth_store
+from app.services.complaint_renderer import _conflict_field_keys, prepare_fields, render_complaint
+from app.services.review_checks import recheck
+from app.services.validators import check_to_dict, run_all_checks
+
+# 金额不勾稽：900000 ≠ 638667.2 + 256266.8
+_CONFLICTED = {
+    "plaintiff_name_final": {"value": "某某电梯工程有限公司", "src": "《审批表》"},
+    "total_amount": {"value": 900000, "src": "《审批表》"},
+    "paid_amount": {"value": 638667.2, "src": "《审批表》"},
+    "unpaid_amount": {"value": 256266.8, "src": "《审批表》第1页（OCR识别，请核实）"},
+    "contract_sign_date": {"value": "2023年5月1日", "src": "《合同》"},
+}
+
+# 没有验收报告、审批表 6 台 vs 合同 5 台，律师在台数断点没选：判冲突
+_QTY_UNCONFIRMED = {
+    **_CONFLICTED,
+    "total_amount": {"value": 894934, "src": "《审批表》"},
+    "elevator_qty_by_approval": {"value": 6, "src": "《审批表》签约台数"},
+    "elevator_qty_by_contract": {"value": 5, "src": "《合同》第二条"},
+}
+
+
+def _validate(fields: dict, run_id: str | None = None, client: TestClient | None = None):
+    c = client or TestClient(app)
+    body: dict = {"validated_json": fields}
+    if run_id:
+        body["run_id"] = run_id
+    return c.post("/api/validate", json=body)
+
+
+def _check(validations: list[dict], key: str) -> dict:
+    return next(v for v in validations if v["key"] == key)
+
+
+def _lawyer_edit(fields: dict, key: str, value: object) -> dict:
+    """同前端 applyEditMap：律师在审核页改过的字段，出处写「律师人工确认修改」。"""
+    return {**fields, key: {**fields.get(key, {}), "value": value, "src": "律师人工确认修改"}}
+
+
+def _conflict_keys(validations: list[dict]) -> set[str]:
+    """同前端 build-review-fields.ts 的 collectConflictKeys：审核页据此把字段标为冲突。"""
+    keys: set[str] = set()
+    for v in validations:
+        if v["is_conflict"]:
+            keys.update(v["related_fields"])
+            if v["key"] == "qty_consistency":
+                keys.add("elevator_qty")
+    return keys
+
+
+def test_returns_latest_validations_in_state_format():
+    res = _validate(_CONFLICTED)
+    assert res.status_code == 200
+    validations = res.json()["validations"]
+    # 与分析结果里的 validations 同一序列化格式（check_to_dict），字段级校验一项不少
+    assert [v["key"] for v in validations] == [c.key for c in run_all_checks(_CONFLICTED)]
+    assert all(set(v) == set(check_to_dict(run_all_checks({})[0])) for v in validations)
+    amount = _check(validations, "amount_reconcile")
+    assert amount["is_conflict"] is True
+    assert "差 5,066.00 元" in amount["message"]
+
+
+def test_lawyer_fixes_amount_conflict_disappears():
+    fixed = _lawyer_edit(_CONFLICTED, "total_amount", "894934")
+    validations = _validate(fixed).json()["validations"]
+    amount = _check(validations, "amount_reconcile")
+    assert amount["is_conflict"] is False and amount["passed"] is True
+    assert amount["message"] == "金额勾稽通过：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
+    assert not _conflict_keys(validations)
+
+
+def test_lawyer_confirmed_qty_shows_in_recheck():
+    before = _validate(_QTY_UNCONFIRMED).json()["validations"]
+    assert _check(before, "qty_consistency")["is_conflict"] is True
+
+    # 律师在审核页把台数改成 6 台（#212 / #213：律师确认即不算冲突，面板写「律师已确认按 N 台」）
+    after = _validate(_lawyer_edit(_QTY_UNCONFIRMED, "elevator_qty", "6")).json()["validations"]
+    qty = _check(after, "qty_consistency")
+    assert qty["is_conflict"] is False and qty["needs_review"] is True
+    assert qty["message"] == "台数不一致：审批表 6 台；合同 5 台。律师已确认按 6 台。"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        _CONFLICTED,
+        _lawyer_edit(_CONFLICTED, "total_amount", "894934"),
+        _QTY_UNCONFIRMED,
+        _lawyer_edit(_QTY_UNCONFIRMED, "elevator_qty", "6"),
+        # 律师把台数清空：按未确认处理，仍是冲突
+        _lawyer_edit(_QTY_UNCONFIRMED, "elevator_qty", ""),
+    ],
+)
+def test_recheck_agrees_with_rendered_complaint(fields):
+    """同一份字段：面板判冲突的字段，正是起诉状渲染时判冲突、标【高亮冲突】的那些。"""
+    conflicts = _conflict_keys(_validate(fields).json()["validations"])
+    assert conflicts == _conflict_field_keys(prepare_fields(fields))
+
+    text = render_complaint(fields)
+    assert ("仅支付了¥【高亮冲突：" in text) == ("paid_amount" in conflicts)
+    if "【待补充】台电梯均于" not in text:  # 台数为空时起诉状写【待补充】，不另标冲突
+        assert bool(re.search(r"【高亮冲突：[^】]*】台电梯均于", text)) == ("elevator_qty" in conflicts)
+
+
+def test_case_reminders_recomputed_with_run_materials(monkeypatch):
+    # 带 run_id：连同读材料原文的提醒（审批表未付款总金额）与材料是否齐全一起重算，项目与分析时相同
+    files = [{"filename": "审批表.pdf", "identified_type": "审批表", "text": "未付款总金额：300000元"}]
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=dict(_CONFLICTED)))
+    case = asyncio.run(runner.run_analyze(files, True, owner="lawyer01"))
+    keys = [v["key"] for v in case.validations]
+    assert "materials" in keys and "unpaid_total_match" in keys
+
+    validations = _validate(case.extracted_fields, case.run_id).json()["validations"]
+    assert [v["key"] for v in validations] == keys
+    assert _check(validations, "unpaid_total_match")["needs_review"] is True
+
+    # 律师把未付金额改成审批表的未付款总金额：提醒随之消失
+    edited = _lawyer_edit(case.extracted_fields, "unpaid_amount", "300000")
+    after = _validate(edited, case.run_id).json()["validations"]
+    assert _check(after, "unpaid_total_match")["applicable"] is False
+
+
+def test_other_accounts_run_only_gets_field_checks(monkeypatch):
+    # 别人的会话：不读它的材料，只算字段级校验（不泄露材料提醒）
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=dict(_CONFLICTED)))
+    files = [{"filename": "审批表.pdf", "identified_type": "审批表", "text": "未付款总金额：300000元"}]
+    case = asyncio.run(runner.run_analyze(files, True, owner="lawyer01"))
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    auth_store.create_user("lawyer02", "correct-horse-2")
+    c = TestClient(app)
+    c.post("/api/auth/login", json={"username": "lawyer02", "password": "correct-horse-2"})
+    validations = _validate(case.extracted_fields, case.run_id, client=c).json()["validations"]
+    assert [v["key"] for v in validations] == [ch.key for ch in run_all_checks(case.extracted_fields)]
+
+
+def test_requires_login(monkeypatch):
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    res = _validate(_CONFLICTED)
+    assert res.status_code == 401
+    assert res.json()["detail"] == "请先登录"
+
+
+def test_recheck_does_not_change_caller_fields():
+    fields = _lawyer_edit(_QTY_UNCONFIRMED, "elevator_qty", "6")
+    snapshot = copy.deepcopy(fields)
+    recheck(fields)
+    assert fields == snapshot
+
+
+def test_derived_qty_with_mismatch_src_lawyer_edit_clears_marks():
+    # 台数出处带「与合同 6 台不一致，待核实」（台数断点律师没作答时会留到审核页，derived_fields.elevator_qty_field）：
+    # 律师在审核页改成 5 台后，面板写「律师已确认按 5 台」、不算冲突，起诉状台数不再标待核实
+    fields = {
+        **_CONFLICTED,
+        "total_amount": {"value": 894934, "src": "《审批表》"},
+        "elevator_qty_by_contract": {"value": 6, "src": "《合同》第二条"},
+        "elevator_qty_by_acceptance": {"value": 5, "src": "《验收报告》"},
+        "elevator_qty": {"value": 5, "src": "按验收报告台数；与合同 6 台不一致，待核实", "derived": True},
+    }
+    assert "⚠️ 待核实：5台电梯均于" in render_complaint(fields)
+
+    edited = _lawyer_edit(fields, "elevator_qty", "5")
+    qty = _check(_validate(edited).json()["validations"], "qty_consistency")
+    assert qty["is_conflict"] is False
+    assert "律师已确认按 5 台" in qty["message"]
+    text = render_complaint(edited)
+    assert "5台电梯均于" in text and "⚠️ 待核实：5台" not in text

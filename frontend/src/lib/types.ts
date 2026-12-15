@@ -229,6 +229,11 @@ export interface GenerateResponse {
   complaint_text: string;
 }
 
+/** POST /api/validate 的响应：审核页改字段后重算的确定性校验结论（#216），格式同 CaseState.validations */
+export interface ValidateResponse {
+  validations: ValidationCheck[];
+}
+
 /**
  * 起诉状文档：LLM 生成的起诉状全文（含【高亮缺失】/【高亮冲突】/⚠️ 待核实 等审核期标记）。
  * 这些标记仅用于屏幕预览着色（见 ComplaintPreview.tsx），Word 导出时会被清理为纯文本。

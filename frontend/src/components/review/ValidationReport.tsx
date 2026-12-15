@@ -1,18 +1,31 @@
-// 校验报告：顶部为确定性代码校验结论（权威），下方为 LLM 生成的自然语言说明
+// 校验报告：顶部为确定性代码校验结论（权威，律师改字段后重算，#216），下方为 LLM 生成的自然语言说明（分析时写的，不重写）
+import { RECHECK_FAILED_NOTE, REPORT_OUTDATED_NOTE } from '@/lib/live-validations';
 import type { ValidationCheck } from '@/lib/types';
 
 interface ValidationReportProps {
   report: string;
   validations?: ValidationCheck[];
+  /** 律师改过字段：「说明」上方提示它基于分析时的数据 */
+  edited?: boolean;
+  /** 重算失败：提示结论可能不是最新（仍显示上一次的结论） */
+  stale?: boolean;
 }
 
 /** 确定性校验结论小面板：绿=通过，琥珀=通过但需留意，橙=冲突，灰=信息不足未校验 */
-function DeterministicChecks({ checks }: { checks: ValidationCheck[] }) {
+function DeterministicChecks({ checks, stale }: { checks: ValidationCheck[]; stale: boolean }) {
   if (checks.length === 0) return null;
 
   return (
     <section className="mb-4">
       <p className="mb-2 text-xs font-semibold text-muted-foreground">系统自动校验（代码判定）</p>
+      {stale && (
+        <p
+          role="status"
+          className="mb-2 rounded-md bg-status-review-bg px-2 py-1.5 text-xs text-status-review"
+        >
+          {RECHECK_FAILED_NOTE}
+        </p>
+      )}
       <ul className="flex flex-col gap-1.5">
         {checks.map((c) => {
           const color = !c.applicable
@@ -39,7 +52,12 @@ function DeterministicChecks({ checks }: { checks: ValidationCheck[] }) {
   );
 }
 
-export function ValidationReport({ report, validations = [] }: ValidationReportProps) {
+export function ValidationReport({
+  report,
+  validations = [],
+  edited = false,
+  stale = false,
+}: ValidationReportProps) {
   const hasReport = report.trim().length > 0;
 
   if (!hasReport && validations.length === 0) {
@@ -48,9 +66,10 @@ export function ValidationReport({ report, validations = [] }: ValidationReportP
 
   return (
     <div>
-      <DeterministicChecks checks={validations} />
+      <DeterministicChecks checks={validations} stale={stale} />
       {hasReport && (
         <section className="border-t border-border pt-3">
+          {edited && <p className="mb-2 text-xs text-status-review">{REPORT_OUTDATED_NOTE}</p>}
           <p className="mb-2 text-xs font-semibold text-muted-foreground">说明</p>
           <p className="whitespace-pre-wrap text-sm text-foreground/85">{report}</p>
         </section>

@@ -120,7 +120,7 @@ def test_services_do_not_depend_on_the_orchestrator():
 # 校验、可信度、派生规则与起诉状渲染是确定性代码：不调 LLM / OCR（AGENTS.md 核心原则 ①②③④）
 _DETERMINISTIC = (
     "validators", "confidence", "derived_fields", "complaint_renderer", "complaint_readiness",
-    "payment_nodes", "clause_location", "anchoring", "materials", "conflict_options",
+    "payment_nodes", "clause_location", "anchoring", "materials", "conflict_options", "review_checks",
 )
 
 
@@ -326,6 +326,14 @@ def test_review_fields_match_between_backend_and_frontend():
 
     review, _, _ = _field_contract()
     assert list(REVIEW_FIELD_KEYS) == review
+
+
+def test_optional_sentence_keys_match_between_backend_and_frontend():
+    """可选句字段（为空时起诉状整句不写）前后端同一份：字段表据此不把规则判定「不写」的空串标缺失（#216）。"""
+    from app.services import complaint_renderer as r
+
+    field_map = (FRONTEND_SRC / "lib" / "field-map.ts").read_text(encoding="utf-8")
+    assert set(_ts_string_array(field_map, "optionalSentenceKeys")) == set(r._OPTIONAL_KEYS)
 
 
 def test_every_review_field_has_a_chinese_label_and_a_type():

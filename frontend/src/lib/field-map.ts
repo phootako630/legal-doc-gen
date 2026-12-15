@@ -154,3 +154,17 @@ export const reviewFieldKeys: string[] = [
   'arbitration_institution',
   'addressee',
 ];
+
+/**
+ * 可选句 / 括注字段：起诉状里值为空时整句不写，不写【待补充】、不计入就绪度。
+ * 与后端 complaint_renderer._OPTIONAL_KEYS 同一份（backend/tests/test_repo_rules.py 核对）。
+ */
+export const optionalSentenceKeys: string[] = [
+  'breach_clause_sentence',
+  'paid_note',
+  'unpaid_note',
+  'penalty_cap',
+  'warranty_expiry_sentence',
+  'supplement_sentence',
+  'contract_total_breakdown',
+];

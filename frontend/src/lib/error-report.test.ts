@@ -101,6 +101,7 @@ describe('上报内容', () => {
     expect(apiName('/api/upload/progress?progress_id=x')).toBe('progress');
     expect(apiName('/api/branches/preview')).toBe('branches');
     expect(apiName('/api/auth/me')).toBe('auth');
+    expect(apiName('/api/validate')).toBe('validate');
     expect(apiName('/api/somewhere-new')).toBe('other');
   });
 });

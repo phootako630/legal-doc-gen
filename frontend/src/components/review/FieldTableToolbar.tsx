@@ -10,6 +10,8 @@ interface FieldTableToolbarProps {
   total: number;
   counts: Record<string, number>;
   attentionCount: number;
+  /** 是否显示「只看需处理的」开关（勾着时即使已无需处理的也显示，见 field-groups.attentionView） */
+  showToggle: boolean;
   onlyAttention: boolean;
   onOnlyAttentionChange: (v: boolean) => void;
   groups: GroupJump[];
@@ -26,6 +28,7 @@ export function FieldTableToolbar({
   total,
   counts,
   attentionCount,
+  showToggle,
   onlyAttention,
   onOnlyAttentionChange,
   groups,
@@ -64,7 +67,7 @@ export function FieldTableToolbar({
             )}
           </button>
         ))}
-        {attentionCount > 0 && (
+        {showToggle && (
           <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
             <input
               type="checkbox"

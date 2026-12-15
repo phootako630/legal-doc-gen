@@ -1,5 +1,6 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
+// 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示。
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -9,6 +10,7 @@ import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingResolver } from './PendingResolver';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
+import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { generateComplaint, reportMaterialView, resumeCase } from '@/lib/api';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { materialPanelView, selectField } from '@/lib/review-workspace';
@@ -64,6 +66,8 @@ export function ReviewStep({
   };
 
   const pending = current.pending;
+  // 律师改字段后重算的校验结论；没有修改时就是分析时的
+  const live = useLiveValidations(current, edits);
 
   const handleResume = async (decisions: Record<string, string>) => {
     setResumeLoading(true);
@@ -159,7 +163,7 @@ export function ReviewStep({
           <FieldTable
             ref={tableRef}
             extractedFields={current.extracted_fields}
-            validations={current.validations}
+            validations={live.validations}
             initialEdits={edits}
             onEditsChange={onEditsChange}
             runId={current.run_id}
@@ -178,6 +182,7 @@ export function ReviewStep({
 
         <ReviewSidebar
           caseState={current}
+          live={live}
           workspace={
             reviewWorkspace
               ? {

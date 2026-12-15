@@ -1,4 +1,5 @@
-// ExtractedFields → ReviewField[] 转换，以及将编辑结果写回 ExtractedFields
+// ExtractedFields → ReviewField[] 转换（各行状态）、律师改字段后按修改后的字段与重算结论刷新状态（withValidations，#216），
+// 以及将编辑结果写回 ExtractedFields
 import type {
   ExtractedFields,
   FieldStatus,
@@ -6,14 +7,20 @@ import type {
   SourceChannel,
   ValidationCheck,
 } from './types';
-import { fieldNameMap, reviewFieldKeys } from './field-map';
+import { fieldNameMap, optionalSentenceKeys, reviewFieldKeys } from './field-map';
 import { isOcrSource } from './ocr-source';
 
 // 用于绕过严格类型，按 key 动态访问 ExtractedFields
 type AnyFields = Record<string, unknown>;
 
-function inferStatus(value: string | number | null, src: string): FieldStatus {
-  if (value === null) return 'missing';
+const OPTIONAL_SENTENCE = new Set(optionalSentenceKeys);
+
+function inferStatus(key: string, value: string | number | null, src: string): FieldStatus {
+  // 空白串同缺失：起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）。可选句字段为空串是规则判定
+  // 「不写这句」（律师清空也是），起诉状整句不写、不标【待补充】，按出处判断；为 null 仍算缺失（如违约金上限
+  // 约定了但没识别出，提醒律师补）
+  const blank = typeof value === 'string' && value.trim() === '';
+  if (value === null || (blank && !OPTIONAL_SENTENCE.has(key))) return 'missing';
   const s = src.toLowerCase();
   if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
   // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
@@ -88,7 +95,7 @@ export function buildReviewFields(
     // 确定性冲突优先级最高（conflict > missing > ocr_uncertain > normal）
     const status: FieldStatus = conflictKeys.has(key)
       ? 'conflict'
-      : inferStatus(value, src ?? '');
+      : inferStatus(key, value, src ?? '');
     rows.push({
       key,
       label,
@@ -109,15 +116,39 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
   return buildReviewFields(fields).every((f) => f.status === 'missing');
 }
 
-/** 将 ReviewField[] 中律师编辑的值写回 ExtractedFields（深拷贝） */
-export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[]): ExtractedFields {
+/**
+ * 字段表各行按当前校验结论（律师改字段后重算的，#216）刷新状态。状态用提交的字段推（applyEditMap，与生成起诉状
+ * 同一份），规则同初次建表（buildReviewFields）：律师改过的行出处已是「律师人工确认修改」，原出处里的「不一致」
+ * 「OCR」等提示不再算，补填的缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。律师的修改（editedValue）原样保留。
+ */
+export function withValidations(
+  rows: ReviewField[],
+  fields: ExtractedFields,
+  validations: ValidationCheck[],
+): ReviewField[] {
+  const submitted = applyEditMap(fields, collectEdits(rows));
+  const status = new Map(buildReviewFields(submitted, validations).map((r) => [r.key, r.status]));
+  return rows.map((r) => {
+    const next = status.get(r.key) ?? r.status;
+    return next === r.status ? r : { ...r, status: next };
+  });
+}
+
+/**
+ * 把律师的修改（字段 key → 值）写回 ExtractedFields（深拷贝）。生成起诉状（/api/generate）与审核页重算校验
+ * （/api/validate）都用它组装字段，两边拿到的是同一份。联系人一栏不写回（展示串不是结构化数据）。
+ */
+export function applyEditMap(
+  original: ExtractedFields,
+  edits: Record<string, string>,
+): ExtractedFields {
   const result = structuredClone(original) as unknown as AnyFields;
 
-  for (const rf of reviewFields) {
-    if (rf.editedValue === undefined || rf.key === 'contacts') continue;
-    const fv = result[rf.key];
+  for (const [key, value] of Object.entries(edits)) {
+    if (key === 'contacts') continue;
+    const fv = result[key];
     if (fv && typeof fv === 'object' && 'value' in (fv as object)) {
-      (fv as Record<string, unknown>).value = rf.editedValue;
+      (fv as Record<string, unknown>).value = value;
       // 律师已人工核实修改，清除旧的 src（可能含"冲突"/"OCR"等提示词），
       // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
       (fv as Record<string, unknown>).src = '律师人工确认修改';
@@ -125,4 +156,16 @@ export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[
   }
 
   return result as unknown as ExtractedFields;
+}
+
+/** 表格各行里律师改过的值（字段 key → 值），由流程状态保存 */
+export function collectEdits(rows: ReviewField[]): Record<string, string> {
+  const edits: Record<string, string> = {};
+  for (const r of rows) if (r.editedValue !== undefined) edits[r.key] = r.editedValue;
+  return edits;
+}
+
+/** 将 ReviewField[] 中律师编辑的值写回 ExtractedFields（深拷贝） */
+export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[]): ExtractedFields {
+  return applyEditMap(original, collectEdits(reviewFields));
 }

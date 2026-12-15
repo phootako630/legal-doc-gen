@@ -1,4 +1,5 @@
-// 高亮列表：解析后端 highlight_list 文本，按关键词分色显示
+// 高亮列表：解析后端 highlight_list 文本（分析时模型写的，不重写），按关键词分色显示；律师改过字段后上方加提示（#216）
+import { HIGHLIGHT_OUTDATED_NOTE } from '@/lib/live-validations';
 import { cn } from '@/lib/utils';
 
 function classifyLine(line: string): string {
@@ -20,9 +21,11 @@ function classifyLine(line: string): string {
 
 interface HighlightListProps {
   highlightList: string;
+  /** 律师改过字段：提示列表基于分析时的数据 */
+  edited?: boolean;
 }
 
-export function HighlightList({ highlightList }: HighlightListProps) {
+export function HighlightList({ highlightList, edited = false }: HighlightListProps) {
   const lines = highlightList
     .split('\n')
     .map((l) => l.replace(/^[-*]\s*/, '').trim())
@@ -33,22 +36,25 @@ export function HighlightList({ highlightList }: HighlightListProps) {
   }
 
   return (
-    <ul className="flex flex-col gap-2">
-      {lines.map((line, idx) => {
-        const colorClass = classifyLine(line);
-        return (
-          <li
-            key={idx}
-            className={cn(
-              'relative pl-4 text-sm leading-relaxed',
-              "before:absolute before:left-0 before:top-[7px] before:h-1.5 before:w-1.5 before:rounded-full before:content-['']",
-              colorClass,
-            )}
-          >
-            {line}
-          </li>
-        );
-      })}
-    </ul>
+    <div>
+      {edited && <p className="mb-2 text-xs text-status-review">{HIGHLIGHT_OUTDATED_NOTE}</p>}
+      <ul className="flex flex-col gap-2">
+        {lines.map((line, idx) => {
+          const colorClass = classifyLine(line);
+          return (
+            <li
+              key={idx}
+              className={cn(
+                'relative pl-4 text-sm leading-relaxed',
+                "before:absolute before:left-0 before:top-[7px] before:h-1.5 before:w-1.5 before:rounded-full before:content-['']",
+                colorClass,
+              )}
+            >
+              {line}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

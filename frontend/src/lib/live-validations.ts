@@ -1,0 +1,122 @@
+// 审核页改字段后重算「系统自动校验」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
+// 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
+// 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
+import { applyEditMap } from './build-review-fields';
+import type { ExtractedFields, ValidationCheck } from './types';
+
+/** 律师停顿多久后重算（毫秒） */
+export const RECHECK_DELAY_MS = 500;
+
+/** 律师改过字段后，「说明」段上方的提示（说明是分析时模型写的，不随修改重写） */
+export const REPORT_OUTDATED_NOTE = '以下说明基于分析时的数据，修改字段后以上方系统校验为准';
+
+/** 律师改过字段后，「高亮列表」上方的提示（列表也是分析时模型写的，不随修改重写） */
+export const HIGHLIGHT_OUTDATED_NOTE = '以下内容基于分析时的数据，修改字段后以系统校验为准';
+
+/** 重算失败时面板上的提示 */
+export const RECHECK_FAILED_NOTE =
+  '校验结果可能不是最新：重新校验没有成功，以下为上一次的结论。可以继续审核或生成起诉状';
+
+/** 审核页面板与字段表用的校验结论 */
+export interface LiveValidations {
+  validations: ValidationCheck[];
+  /** 律师改过字段：「说明」上方提示说明基于分析时的数据 */
+  edited: boolean;
+  /** 最近一次重算失败：结论可能不是最新 */
+  stale: boolean;
+}
+
+/** 某次分析结论（base）之上最近一次重算的结果；base 变了（换了案件 / 断点往返后）即作废 */
+export interface RecheckOutcome {
+  base: ValidationCheck[];
+  validations: ValidationCheck[];
+  failed: boolean;
+}
+
+export function hasEdits(edits: Record<string, string>): boolean {
+  return Object.keys(edits).length > 0;
+}
+
+/**
+ * 重算结论并入分析时的结论：同 key 的换成新结论、保持原顺序；后端这次没算的项（会话过期、拿不到材料原文时的
+ * 审批表未付款总金额、材料是否齐全等提醒）保留分析时的结论；新出现的项接在后面。
+ */
+export function mergeValidations(
+  base: ValidationCheck[],
+  fresh: ValidationCheck[],
+): ValidationCheck[] {
+  const byKey = new Map(fresh.map((c) => [c.key, c]));
+  const merged = base.map((c) => byKey.get(c.key) ?? c);
+  const known = new Set(base.map((c) => c.key));
+  return [...merged, ...fresh.filter((c) => !known.has(c.key))];
+}
+
+/** 当前该显示的结论：没有修改时就是分析时的；有修改时取最近一次成功重算的，失败则标「可能不是最新」 */
+export function liveValidationsView(
+  base: ValidationCheck[],
+  edits: Record<string, string>,
+  outcome: RecheckOutcome | null,
+): LiveValidations {
+  if (!hasEdits(edits)) return { validations: base, edited: false, stale: false };
+  const current = outcome && outcome.base === base ? outcome : null;
+  return {
+    validations: current?.validations ?? base,
+    edited: true,
+    stale: current?.failed ?? false,
+  };
+}
+
+/** 成功：新结论并入 base；失败：保留上一次的结论（同一 base 下），标失败 */
+export function nextOutcome(
+  previous: RecheckOutcome | null,
+  base: ValidationCheck[],
+  fresh: ValidationCheck[] | null,
+): RecheckOutcome {
+  if (fresh) return { base, validations: mergeValidations(base, fresh), failed: false };
+  const kept = previous && previous.base === base ? previous.validations : base;
+  return { base, validations: kept, failed: true };
+}
+
+export interface RecheckRequest {
+  /** 分析结果里的字段（不含律师修改） */
+  original: ExtractedFields;
+  /** 律师的修改（字段 key → 值） */
+  edits: Record<string, string>;
+  recheck: (validatedJson: ExtractedFields, signal: AbortSignal) => Promise<ValidationCheck[]>;
+  onDone: (fresh: ValidationCheck[]) => void;
+  onFail: () => void;
+  delayMs?: number;
+}
+
+/**
+ * 防抖后发一次重算，返回取消函数；没有修改时什么都不发。提交的字段与生成起诉状时同一组装方式（applyEditMap），
+ * 面板结论与起诉状一致。律师再改字段时由调用方先取消上一次：没发出的不再发，已发出的中止请求，
+ * 晚到的响应（成功或失败）一律丢弃，不覆盖较新修改的结论。
+ */
+export function scheduleRecheck({
+  original,
+  edits,
+  recheck,
+  onDone,
+  onFail,
+  delayMs = RECHECK_DELAY_MS,
+}: RecheckRequest): () => void {
+  if (!hasEdits(edits)) return () => {};
+  let cancelled = false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    recheck(applyEditMap(original, edits), controller.signal).then(
+      (fresh) => {
+        if (!cancelled) onDone(fresh);
+      },
+      () => {
+        if (!cancelled) onFail();
+      },
+    );
+  }, delayMs);
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+    controller.abort();
+  };
+}

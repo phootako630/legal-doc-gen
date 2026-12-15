@@ -45,6 +45,7 @@ from app.routers import (  # noqa: E402
     material,
     resume,
     source_page,
+    validate,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,7 @@ app.include_router(extract.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")
 app.include_router(resume.router, prefix="/api")
 app.include_router(generate.router, prefix="/api")
+app.include_router(validate.router, prefix="/api")
 app.include_router(branches.router, prefix="/api")
 app.include_router(feedback.router, prefix="/api")
 app.include_router(client_errors.router, prefix="/api")
