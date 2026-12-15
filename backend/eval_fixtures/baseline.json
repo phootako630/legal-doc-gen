@@ -1669,7 +1669,7 @@
         "verdict": "正确"
       }
     },
-    "虚构按周违约金案AQ": {
+    "虚构按周违约金案AR": {
       "acceptance_latest_date": {
         "silent": false,
         "source_ok": null,
@@ -2471,6 +2471,64 @@
       "total_amount": {
         "silent": false,
         "source_ok": null,
+        "verdict": "正确"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      }
+    },
+    "虚构账号金额案AQ": {
+      "acceptance_latest_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "错误"
+      },
+      "defendant_name": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_term": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "paid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payable_ratio": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "plaintiff_name_final": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": true,
         "verdict": "正确"
       },
       "unpaid_amount": {
