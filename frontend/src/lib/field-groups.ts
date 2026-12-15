@@ -77,12 +77,15 @@ export function groupReviewFields(rows: ReviewField[]): FieldGroup[] {
   );
 }
 
-/** 需要律师处理的状态：缺失、冲突、待核实 */
+/**
+ * 按状态判断是否需律师处理（缺失、冲突、待核实都算）。
+ * 供只有状态、没有行的地方用，如按 key 查分析时的状态。
+ */
 export function statusNeedsAttention(status: FieldStatus): boolean {
   return status !== 'normal';
 }
 
-/** 需要律师处理的字段：缺失、冲突、待核实 */
+/** 按行判断是否需律师处理：取 row.status 转给 statusNeedsAttention */
 export function needsAttention(row: ReviewField): boolean {
   return statusNeedsAttention(row.status);
 }
