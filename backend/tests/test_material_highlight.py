@@ -42,6 +42,8 @@ _TEXT_LINES = [
     (330, "收货地址：虚构青桐大道99号"),
     (350, "备注：另送至虚构青桐"),
     (365, "大道99号仓库"),
+    # 「1212」在「HT-1212121」里能从第 4、6 个字各命中一次，两次重叠，只算一处
+    (385, "设备编号：HT-1212121"),
 ]
 _FONT_SIZE = 10
 _PAGE_H = 400
@@ -183,11 +185,15 @@ def _highlight_events() -> list[dict]:
 
 def test_single_line_value_on_text_page_gets_one_box(monkeypatch):
     # 合同编号在文字页第 2 行：一个框，PDF 坐标（左下角原点、单位 pt）落在这一行的「合同编号：」之后。
-    # 扫描件来源的出处照样补标了 OCR 附注，但出处页是文字页、值在文字层里搜得到，照样画框
+    # 文字页上的 OCR 字段照样画框（#252 维护者决定）：整份文字很少、按扫描件处理的 PDF 里，字段通道是 ocr、
+    # 出处带「OCR识别，请核实」附注；出处页是文字页、值在文字层里逐字命中就画框——框只说明原文这里写着这个值，
+    # 附注照常保留，律师照常核实
     body = _case(monkeypatch)
-    assert "OCR识别，请核实" in body["extracted_fields"]["contract_no"]["src"]
+    node = body["extracted_fields"]["contract_no"]
+    assert node["channel"] == "ocr"
+    assert "OCR识别，请核实" in node["src"]
     loc = body["material_locations"]["contract_no"]
-    assert loc["page"] == 2
+    assert loc["page"] == 2 and loc["reason"] == "ocr_uncertain"
     (box,) = loc["boxes"]
     assert _close_to(box, _line_box(1, "合同编号：", _CONTRACT_NO)), box
 
@@ -305,18 +311,27 @@ def test_hits_on_one_line_and_across_lines_each_get_their_boxes(monkeypatch):
     assert (event["result"], event["hits"]) == ("multiple", 2)
 
 
-def test_ocr_field_on_text_page_is_boxed_and_keeps_ocr_note(monkeypatch):
-    # 文字页上的 OCR 字段（#252 维护者决定）：整份文字很少、按扫描件处理的 PDF 里，文字页也按需 OCR，字段通道是
-    # ocr、出处带「OCR识别，请核实」附注。OCR 文字与文字层一致、值在文字层里逐字命中时照样画框——框只说明原文
-    # 这里写着这个值，附注照常保留，律师照常核实
-    body = _case(monkeypatch, text_page=lambda layer: layer)
-    node = body["extracted_fields"]["contract_no"]
-    assert node["channel"] == "ocr"
-    assert "OCR识别，请核实" in node["src"]
-    loc = body["material_locations"]["contract_no"]
-    assert loc["page"] == 2 and loc["reason"] == "ocr_uncertain"
-    (box,) = loc["boxes"]
-    assert _close_to(box, _line_box(1, "合同编号：", _CONTRACT_NO)), box
+def test_overlapping_hits_count_as_one(monkeypatch):
+    # 「1212」在「HT-1212121」里重叠命中两次：同一串字只框一处，结果 boxed、hits 为 1、只有一个框
+    body = _case(
+        monkeypatch, project_site={"value": "1212", "src": f"《{_SCAN}》第2页"}
+    )
+    (box,) = body["material_locations"]["project_site"]["boxes"]
+    assert _close_to(box, _line_box(15, "设备编号：HT-", "1212")), box
+    event = {e["field"]: e for e in _highlight_events()}["project_site"]
+    assert (event["result"], event["hits"]) == ("boxed", 1)
+
+
+def test_overlapping_hits_count_once_but_separate_hits_still_count():
+    # 重叠的命中只算一处，另一行里不重叠的命中照样算：两处、两个框，按先后排列
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((20, 40), "设备编号：HT-1212121", fontname="china-s", fontsize=10)
+    page.insert_text((20, 70), "备用编号：1212", fontname="china-s", fontsize=10)
+    result, boxes, hits = material_highlight._search_page(page, "1212")
+    assert (result, hits, len(boxes)) == ("multiple", 2, 2)
+    first, second = boxes
+    assert first["y0"] > second["y0"]  # PDF 坐标 y 向上：第一处在上面一行
 
 
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
