@@ -1,6 +1,7 @@
-// 审核页「查看原件」（#111）：判断字段能不能对照扫描件原件，能的话是哪份文件的哪一页。
-// 只对扫描件提供：后端只暂存了扫描件的原件；文字版材料律师直接看原文件即可。
-// 能不能对照原件以后端 CaseState.source_page_filenames 为准（#217），与查看原件接口同一条件
+// 审核页「材料第 N 页」（#111）：判断字段能不能对照扫描件的那一页，能的话是哪份文件的哪一页。
+// 只对扫描件提供：后端只暂存了扫描件；文字版材料律师直接打开材料即可。
+// 界面文字说「材料」不说「原件」（#248，GLOSSARY.md：原件只指与复印件相对的证据原件）。
+// 能不能对照以后端 CaseState.source_page_filenames 为准（#217），与查看原件接口同一条件
 // （扫描件且暂存了原件），不看出处文字：系统会往文字版材料的出处里追加「扫描验收报告未识别…」
 // 之类的提示，文件名本身也常含「扫描件」「(OCR)」。
 import type { CaseState, ReviewField } from './types';
@@ -33,8 +34,23 @@ export function sourcePageTarget(
   return { file, page: field.page };
 }
 
+/** 取材料页图片失败、后端没给原因时的提示 */
+export const SOURCE_PAGE_LOAD_FAILED = '材料页加载失败';
+
+/** 「材料第 N 页」按钮与弹窗上的文字 */
+export function sourcePageLabels(target: SourcePageTarget, fieldLabel: string) {
+  const page = `《${target.file}》第 ${target.page} 页`;
+  return {
+    button: `材料第 ${target.page} 页`,
+    title: `查看${page}`,
+    dialogTitle: `核对材料：${fieldLabel}`,
+    loading: '正在加载材料页…',
+    alt: page,
+  };
+}
+
 /**
- * 取原件图片并建图片地址。取回时弹窗已关闭（signal 已取消）就不建，返回 null：
+ * 取材料页图片并建图片地址。取回时弹窗已关闭（signal 已取消）就不建，返回 null：
  * 关闭时的清理已经跑过，晚建的地址没人释放（#118 评审）。
  */
 export async function loadSourcePageUrl(

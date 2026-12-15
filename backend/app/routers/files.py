@@ -65,7 +65,7 @@ def unread_pages_warning(filename: str, pages: list[int]) -> str:
     nums = "、".join(str(n) for n in pages)
     return (
         f"《{filename}》第 {nums} 页的文字是扫描时机器识别的或是乱码，系统没有采用，"
-        "这几页上的内容不会抽取，请对照原件核对"
+        "这几页上的内容不会抽取，请打开这份材料的这几页核对"
     )
 
 

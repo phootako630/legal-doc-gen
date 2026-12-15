@@ -20,9 +20,9 @@ router = APIRouter()
 
 _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-NOT_FOUND = "原件不存在或会话已过期，请重新上传材料"
-TEXT_ONLY = "这份材料是文字版，没有暂存原件图片，请打开原文件核对"
-AMBIGUOUS = "有多份同名材料，分不清是哪一份，请打开原文件核对"
+NOT_FOUND = "材料页不存在或会话已过期，请重新上传材料"
+TEXT_ONLY = "这份材料是文字版，没有暂存页面图片，请直接打开这份材料核对"
+AMBIGUOUS = "有多份同名材料，分不清是哪一份，请逐份打开核对"
 _NO_STORE = {"Cache-Control": "no-store, private", "Pragma": "no-cache"}
 
 

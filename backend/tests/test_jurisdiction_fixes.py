@@ -314,7 +314,7 @@ def test_unread_dispute_clause_is_left_to_lawyer():
     from app.services.derived_fields import OCR_BUDGET_HINT, apply_derived_fields
 
     # 出处为空（OCR 不可用、字节丢失、没有合同文件时也可能这样）同样证明不了合同读完了（#176 评审）
-    for src in (f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同原件", "《合同.pdf》扫描件暂未识别", ""):
+    for src in (f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同材料", "《合同.pdf》扫描件暂未识别", ""):
         fields = apply_derived_fields({
             "project_site": {"value": "上海市杨浦区虚构路1号", "src": "《合同.pdf》"},
             "defendant_address": {"value": "广州市海珠区虚构中路1号", "src": "企查查"},

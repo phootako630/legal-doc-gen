@@ -115,7 +115,7 @@ def pop_uncounted_hint(fields: dict, key: str) -> bool:
 
 def unread_scan_note(reasons: list[str], uncounted: bool) -> str:
     """
-    扫描验收报告一页都没读到时追加在验收日期 / 台数出处里的说明，reasons 是没读到的原因（页数上限、原件不可用；
+    扫描验收报告一页都没读到时追加在验收日期 / 台数出处里的说明，reasons 是没读到的原因（页数上限、材料不可用；
     识别失败为空）。出处里原有「有报告数不出台数」（uncounted）时把它放在括号外另成一条：括号里只写扫描报告
     没读到的原因，说的是文字版报告的那条不混进去；整段只留一个「待核实」。
     """

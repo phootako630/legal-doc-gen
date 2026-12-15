@@ -225,7 +225,7 @@ def test_lost_report_original_marks_incomplete(monkeypatch):
     assert f["elevator_qty_by_acceptance"]["value"] == 3
     assert f["acceptance_latest_date"]["value"] == "2022年12月23日"
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert "部分扫描报告未识别（《丢失报告.pdf》原件不可用），可能不全，待核实" in f[key]["src"]
+        assert "部分扫描报告未识别（《丢失报告.pdf》材料不可用），可能不全，待核实" in f[key]["src"]
 
 
 def test_all_report_originals_lost_still_marks(monkeypatch):
@@ -243,7 +243,7 @@ def test_all_report_originals_lost_still_marks(monkeypatch):
     ocr.assert_not_called()
     f = out["extracted_fields"]
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert f[key]["src"].endswith("扫描验收报告未识别（《丢失报告.pdf》原件不可用，可能不全），待核实")
+        assert f[key]["src"].endswith("扫描验收报告未识别（《丢失报告.pdf》材料不可用，可能不全），待核实")
     assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
     assert f["elevator_qty_by_acceptance"]["value"] == 1
     assert "⚠️ 待核实：2024年1月1日" in render_complaint(f)
