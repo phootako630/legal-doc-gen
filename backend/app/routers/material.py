@@ -6,18 +6,20 @@
 # URL 只含会话编号和会话内的不透明材料引用（案件结果 material_locations 里给出）：不含文件名
 # （nginx / uvicorn 访问日志记下完整请求行，文件名常含公司名），也不接受客户端传入的暂存编号。
 # 支持 HTTP Range（几十 MB 的扫描件只读正在看的页）：交给 Starlette 的 FileResponse 按磁盘文件分段读，
-# 不把整份文件读进内存。只认单段 Range：多段 Range（含逗号）忽略、按没有 Range 返回整份——PDF.js 只发单段，
-# 而 Starlette 合并多段的解析开销随段数平方增长（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
+# 不把整份文件读进内存。只认单段 Range（bytes=a-b、bytes=a-、bytes=-n），其他写法忽略、按没有 Range 返回整份——
+# PDF.js 只发单段，而 Starlette 合并多段的解析开销随段数平方增长（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
 # 律师选中字段的「查看字段材料」事件由前端每次选中报一次（material_view），运行日志只记字段 key。
 # 功能开关关闭时接口按不存在处理。
 import os
 import re
 
 import anyio
+from anyio import AsyncFile
 from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
+from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 from starlette.types import Receive, Scope, Send
 
 from app import config
@@ -31,6 +33,8 @@ _REF_RE = re.compile(r"^[0-9a-f]{32}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 NOT_FOUND = "材料不存在或会话已过期，请重新上传材料"
 _NO_STORE = {"Cache-Control": "no-store, private", "Pragma": "no-cache"}
+# 只放行单段：bytes=a-b、bytes=a-、bytes=-n（见 _SingleRangeFileResponse）
+_SINGLE_RANGE_RE = re.compile(r"bytes=(\d+-\d*|-\d+)")
 
 
 class _SingleRangeFileResponse(FileResponse):
@@ -40,17 +44,20 @@ class _SingleRangeFileResponse(FileResponse):
     先打开再发响应头：Starlette 原本先发 200 / 206 头、再按路径打开文件，过期清理（purge_expired 在线程里
     并发，file_store.path 过期时也会自己删）恰好落在这中间时，客户端收到头后连接中断。这里打开失败就回与
     路由相同的 404；打开之后文件再被删，已打开的句柄仍能读完整份（POSIX 删除只摘目录项）。
-    读取改走句柄靠覆写 Starlette 0.40–0.41 的两个私有方法 _handle_simple / _handle_single_range；
-    升级后签名或调用方式变化会让材料下载的测试变红，届时照新版本重写这两个方法。
 
-    多段 Range（含逗号）当作没有 Range、返回 200 整份：Starlette 0.41 合并多段 Range 的解析是双重循环，
-    段数多时开销按平方增长；PDF.js 只发单段，不受影响。因此父类按路径打开的 _handle_multiple_ranges 走不到。
+    分派不走父类 __call__，由这里自己选 200 整份 / 206 单段 / 400 / 416，打开的句柄显式传给发送函数，
+    所有响应都带禁止缓存的头（父类自己回的 400、416 不带）。仍借用 Starlette 0.40–0.41 的私有方法
+    _parse_range_header（解析单段与越界判断）和 _should_use_range（If-Range）；升级后签名或行为变化会让
+    材料下载的测试变红，届时照新版本重写。
+
+    Range 头必须完整匹配 bytes=a-b、bytes=a-、bytes=-n 之一，否则按没有 Range 返回 200 整份：PDF.js 只发
+    单段；多段（逗号、空格、分号分隔等写法）若交给 Starlette，合并解析的开销随段数平方增长，且父类的多段
+    分支按路径打开文件，绕开上面的清理竞态修复。父类的多段分支另外覆写成直接拒绝，作兜底。
+
+    只服务 GET（路由只注册 GET，HEAD 回 405；PDF.js 也不发 HEAD），不处理只发响应头的请求。
     """
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if "," in Headers(scope=scope).get("range", ""):
-            headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"range"]
-            scope = {**scope, "headers": headers}
         try:
             file = await anyio.open_file(self.path, "rb")
         except FileNotFoundError:
@@ -60,44 +67,80 @@ class _SingleRangeFileResponse(FileResponse):
             await gone(scope, receive, send)
             return
         async with file:
-            self._file = file
             # 长度、Last-Modified、ETag 取自已打开的这份文件，与随后读出的字节一致
-            self.stat_result = os.fstat(file.wrapped.fileno())
-            self.set_stat_headers(self.stat_result)
-            await super().__call__(scope, receive, send)
+            stat_result = os.fstat(file.wrapped.fileno())
+            self.set_stat_headers(stat_result)
+            size = stat_result.st_size
+            try:
+                requested = self._requested_range(Headers(scope=scope), stat_result)
+            except MalformedRangeHeader as exc:
+                bad = PlainTextResponse(exc.content, status_code=400, headers=_NO_STORE)
+                await bad(scope, receive, send)
+                return
+            except RangeNotSatisfiable as exc:
+                beyond = PlainTextResponse(
+                    status_code=416,
+                    headers={"Content-Range": f"*/{exc.max_size}", **_NO_STORE},
+                )
+                await beyond(scope, receive, send)
+                return
+            if requested is None:
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": self.status_code,
+                        "headers": self.raw_headers,
+                    }
+                )
+                await self._send_bytes(send, file, 0, size)
+                return
+            start, end = requested
+            self.headers["content-range"] = f"bytes {start}-{end - 1}/{size}"
+            self.headers["content-length"] = str(end - start)
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 206,
+                    "headers": self.raw_headers,
+                }
+            )
+            await self._send_bytes(send, file, start, end)
 
-    async def _handle_simple(self, send: Send, send_header_only: bool) -> None:
-        await send(
-            {
-                "type": "http.response.start",
-                "status": self.status_code,
-                "headers": self.raw_headers,
-            }
-        )
-        await self._send_bytes(send, 0, self.stat_result.st_size, send_header_only)
+    def _requested_range(
+        self, headers: Headers, stat_result: os.stat_result
+    ) -> tuple[int, int] | None:
+        """要发送的单段 [start, end)；没有 Range、不是单段写法、If-Range 不匹配时为 None（发整份）。"""
+        http_range = headers.get("range")
+        if http_range is None or not _SINGLE_RANGE_RE.fullmatch(http_range):
+            return None
+        if_range = headers.get("if-range")
+        if if_range is not None and not self._should_use_range(if_range, stat_result):
+            return None
+        (requested,) = self._parse_range_header(http_range, stat_result.st_size)
+        return requested
 
-    async def _handle_single_range(
-        self, send: Send, start: int, end: int, file_size: int, send_header_only: bool
+    async def _handle_multiple_ranges(
+        self,
+        send: Send,
+        ranges: list[tuple[int, int]],
+        file_size: int,
+        send_header_only: bool,
     ) -> None:
-        self.headers["content-range"] = f"bytes {start}-{end - 1}/{file_size}"
-        self.headers["content-length"] = str(end - start)
-        await send(
-            {"type": "http.response.start", "status": 206, "headers": self.raw_headers}
-        )
-        await self._send_bytes(send, start, end, send_header_only)
+        """兜底：多段 Range 不应走到这里（见类注释）。父类实现按路径打开文件，这里直接拒绝。
+
+        参数照父类签名保留（覆写需要），不使用。
+        """
+        raise RuntimeError("材料下载只支持单段 Range")
 
     async def _send_bytes(
-        self, send: Send, start: int, end: int, header_only: bool
+        self, send: Send, file: AsyncFile[bytes], start: int, end: int
     ) -> None:
-        """从已打开的句柄发送 [start, end) 字节；HEAD 请求只发空正文。"""
-        if header_only:
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
-            return
-        await self._file.seek(start)
+        """从已打开的句柄 file 发送 [start, end) 字节。"""
+        await file.seek(start)
         more_body = True
         while more_body:
             chunk = (
-                await self._file.read(min(self.chunk_size, end - start))
+                await file.read(min(self.chunk_size, end - start))
                 if start < end
                 else b""
             )

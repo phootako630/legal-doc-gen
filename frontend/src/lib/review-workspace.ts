@@ -70,17 +70,23 @@ export function selectField(current: string | null, next: string): FieldSelectio
   return { selectedKey: next, reportField: next === current ? null : next };
 }
 
+/** 材料面板加载失败提示的统一开头，后面接原因和该怎么做 */
+const LOAD_FAILED = '上传材料加载失败：';
+
+/** 材料下载接口回 401（登录过期）时的提示：PDF.js 不走前端统一处理登录过期的逻辑，只能提示律师重新登录 */
+export const MATERIAL_LOGIN_EXPIRED = `${LOAD_FAILED}登录已过期，请重新登录`;
+
 /** 材料下载接口回 404（会话过期、不是本人的会话或材料已清除，接口不区分）时的提示 */
-export const MATERIAL_EXPIRED = '上传材料加载失败：会话可能已过期，请刷新页面后重试';
+export const MATERIAL_EXPIRED = `${LOAD_FAILED}会话可能已过期，请刷新页面后重试`;
 
 /** 材料下载接口回 5xx 时的提示 */
-export const MATERIAL_SERVER_ERROR = '服务器出错，请稍后重试';
+export const MATERIAL_SERVER_ERROR = `${LOAD_FAILED}服务器出错，请稍后重试`;
 
 /** PDF.js 解析不了下载到的文件（InvalidPDFException）时的提示 */
-export const MATERIAL_UNREADABLE = '上传材料无法打开';
+export const MATERIAL_UNREADABLE = `${LOAD_FAILED}上传材料无法打开，请核对文件后重新上传`;
 
-/** 其他加载失败（网络中断等）时的提示 */
-export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络问题），请重试';
+/** 其余加载失败（网络中断、其他 4xx 等）时的提示 */
+export const MATERIAL_LOAD_FAILED = `${LOAD_FAILED}网络问题，请重试`;
 
 /**
  * 上传材料加载失败时材料面板显示的提示，按原因区分（报错写明原因）。PDF.js 把下载接口的非 2xx 响应报成
@@ -89,6 +95,7 @@ export const MATERIAL_LOAD_FAILED = '上传材料加载失败（网络问题）�
  */
 export function materialLoadErrorMessage(error: unknown): string {
   const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown };
+  if (status === 401) return MATERIAL_LOGIN_EXPIRED;
   if (status === 404) return MATERIAL_EXPIRED;
   if (typeof status === 'number' && status >= 500) return MATERIAL_SERVER_ERROR;
   if (name === 'InvalidPDFException') return MATERIAL_UNREADABLE;
