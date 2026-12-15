@@ -8,6 +8,7 @@ import os
 from unittest.mock import AsyncMock
 
 import fitz
+import pytest
 from fastapi.testclient import TestClient
 
 from app import config
@@ -175,6 +176,124 @@ def test_multi_range_request_gets_whole_file(monkeypatch):
     assert "content-range" not in res.headers
     assert "no-store" in res.headers["cache-control"]
     assert client.get(url, headers={"Range": "bytes=0-9"}).status_code == 206
+
+
+_NOT_SINGLE_RANGE = ["bytes=0-9 20-29", "bytes=0-9;20-29", "bytes=0-9, 20-29"]
+
+
+def test_range_not_in_single_form_gets_whole_file(monkeypatch):
+    # 只放行 bytes=a-b、bytes=a-、bytes=-n：空格、分号分隔的多段写法同样按没有 Range 返回整份
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    for http_range in _NOT_SINGLE_RANGE:
+        res = client.get(url, headers={"Range": http_range})
+        assert res.status_code == 200, http_range
+        assert res.content == whole, http_range
+        assert "content-range" not in res.headers
+        assert "no-store" in res.headers["cache-control"]
+
+
+def test_single_range_forms_get_206(monkeypatch):
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    size = len(whole)
+    for http_range, part, content_range in [
+        ("bytes=100-299", whole[100:300], f"bytes 100-299/{size}"),
+        ("bytes=100-", whole[100:], f"bytes 100-{size - 1}/{size}"),
+        ("bytes=-50", whole[-50:], f"bytes {size - 50}-{size - 1}/{size}"),
+    ]:
+        res = client.get(url, headers={"Range": http_range})
+        assert res.status_code == 206, http_range
+        assert res.content == part, http_range
+        assert res.headers["content-range"] == content_range
+        assert "no-store" in res.headers["cache-control"]
+
+
+def test_unsatisfiable_and_malformed_range_not_cached(monkeypatch):
+    # Range 超出文件（416）、起点大于终点（400）：与其他响应一样禁止缓存
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    size = len(client.get(url).content)
+    beyond = client.get(url, headers={"Range": f"bytes={size + 10}-"})
+    assert beyond.status_code == 416
+    assert beyond.headers["content-range"] == f"*/{size}"
+    backwards = client.get(url, headers={"Range": "bytes=300-100"})
+    assert backwards.status_code == 400
+    assert backwards.text == "Range 请求头无效：起点不能大于终点"
+    for res in (beyond, backwards):
+        assert "no-store" in res.headers["cache-control"]
+        assert res.headers["pragma"] == "no-cache"
+
+
+def test_head_request_not_supported(monkeypatch):
+    # 只服务 GET：PDF.js 不发 HEAD，响应类也不处理只发响应头的请求
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    assert client.head(_material_url(client, run_id)).status_code == 405
+
+
+def test_multi_range_branch_never_opens_file_by_path(monkeypatch):
+    # 兜底：即使将来改动让多段 Range 走到父类的多段分支，也只拒绝、不按路径打开文件
+    from app.routers import material as material_router
+
+    opened: list[object] = []
+
+    async def record_open(*args, **kwargs):
+        opened.append(args)
+        raise AssertionError("多段分支不应按路径打开文件")
+
+    monkeypatch.setattr(material_router.anyio, "open_file", record_open)
+    response = material_router._SingleRangeFileResponse(
+        "/nonexistent.pdf", media_type="application/pdf"
+    )
+    sent: list[dict] = []
+
+    async def send(message):
+        sent.append(message)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            response._handle_multiple_ranges(send, [(0, 10), (20, 30)], 100, False)
+        )
+    assert opened == []
+    assert sent == []
+
+
+def _cleanup_once_file_opened(monkeypatch) -> None:
+    """过期清理在响应已打开文件、还没发出响应头时删掉文件。"""
+    from app.routers import material as material_router
+
+    cls = material_router._SingleRangeFileResponse
+    set_stat_headers = cls.set_stat_headers
+
+    def cleanup_then_set(self, stat_result):
+        if os.path.exists(self.path):
+            os.remove(self.path)
+        set_stat_headers(self, stat_result)
+
+    monkeypatch.setattr(cls, "set_stat_headers", cleanup_then_set)
+
+
+def test_non_single_range_of_material_removed_before_sending(monkeypatch):
+    # 非单段写法也不按路径重新打开文件：打开后被清理仍从句柄读完整份（不会连接中断），之后的请求回统一 404
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    url = _material_url(client, run_id)
+    whole = client.get(url).content
+    missing = client.get(f"/api/case/{run_id}/material/{'0' * 32}").json()
+    _cleanup_once_file_opened(monkeypatch)
+    res = client.get(url, headers={"Range": "bytes=0-9 20-29"})
+    assert res.status_code == 200
+    assert res.content == whole
+    res = client.get(url, headers={"Range": "bytes=0-9;20-29"})
+    assert res.status_code == 404
+    assert res.json() == missing
+    assert "no-store" in res.headers["cache-control"]
 
 
 def test_material_removed_by_cleanup_before_sending_gets_404(monkeypatch):

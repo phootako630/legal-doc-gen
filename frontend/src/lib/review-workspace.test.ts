@@ -130,33 +130,48 @@ describe('selectField', () => {
 });
 
 describe('materialLoadErrorMessage', () => {
-  it('材料下载接口回 404（会话过期或不是本人的材料）→ 提示会话可能已过期', () => {
-    const notFound = Object.assign(new Error('Unexpected server response (404)'), {
+  const httpError = (status: number) =>
+    Object.assign(new Error(`Unexpected server response (${status})`), {
       name: 'ResponseException',
-      status: 404,
+      status,
     });
-    expect(materialLoadErrorMessage(notFound)).toBe(
+
+  it('登录过期（401）→ 提示重新登录，不说成网络问题', () => {
+    expect(materialLoadErrorMessage(httpError(401))).toBe(
+      '上传材料加载失败：登录已过期，请重新登录',
+    );
+  });
+
+  it('材料下载接口回 404（会话过期或不是本人的材料）→ 提示会话可能已过期', () => {
+    expect(materialLoadErrorMessage(httpError(404))).toBe(
       '上传材料加载失败：会话可能已过期，请刷新页面后重试',
     );
   });
 
   it('材料下载接口回 5xx → 提示服务器出错，请稍后重试', () => {
-    const serverError = Object.assign(new Error('Unexpected server response (500)'), {
-      name: 'ResponseException',
-      status: 500,
-    });
-    expect(materialLoadErrorMessage(serverError)).toBe('服务器出错，请稍后重试');
+    expect(materialLoadErrorMessage(httpError(500))).toBe(
+      '上传材料加载失败：服务器出错，请稍后重试',
+    );
+    expect(materialLoadErrorMessage(httpError(503))).toBe(
+      '上传材料加载失败：服务器出错，请稍后重试',
+    );
   });
 
-  it('PDF.js 解析不了（文件损坏）→ 提示上传材料无法打开', () => {
+  it('PDF.js 解析不了（文件损坏）→ 提示核对文件后重新上传', () => {
     const broken = Object.assign(new Error('Invalid PDF structure.'), {
       name: 'InvalidPDFException',
     });
-    expect(materialLoadErrorMessage(broken)).toBe('上传材料无法打开');
+    expect(materialLoadErrorMessage(broken)).toBe(
+      '上传材料加载失败：上传材料无法打开，请核对文件后重新上传',
+    );
   });
 
-  it('其他失败（网络中断等）→ 提示网络问题，请重试', () => {
-    const retry = '上传材料加载失败（网络问题），请重试';
+  it('其他 4xx → 归入其余，提示网络问题，请重试', () => {
+    expect(materialLoadErrorMessage(httpError(416))).toBe('上传材料加载失败：网络问题，请重试');
+  });
+
+  it('网络中断等其他失败 → 提示网络问题，请重试', () => {
+    const retry = '上传材料加载失败：网络问题，请重试';
     expect(materialLoadErrorMessage(new TypeError('Failed to fetch'))).toBe(retry);
     expect(materialLoadErrorMessage(undefined)).toBe(retry);
   });
