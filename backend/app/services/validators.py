@@ -348,7 +348,7 @@ def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationC
         key,
         True,
         "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请上传战略合同，"
-        "或查看原件后确定文书类型（起诉状 / 仲裁申请书）与管辖。",
+        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。",
         related,
         needs_review=True,
     )
