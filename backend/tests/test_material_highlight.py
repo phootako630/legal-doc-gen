@@ -15,6 +15,7 @@ from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.services import auth_store, file_store, material_highlight, run_log
+from app.services.anchoring import literal_hits
 
 _SCAN = "虚构梧桐项目安装合同.pdf"
 _TEXT = "虚构审批表.pdf"
@@ -264,6 +265,9 @@ def test_combining_characters_on_text_page_are_not_boxed():
         (20, 70), "供货方：虚构Socie\u0301te\u0301电梯", fontname="F0", fontsize=10
     )
     assert "\u0301" in page.get_text()
+    # 片段在这一页的文字层里恰好命中一处：确保走的是「逐字归一与整段归一长度对不上」，不是「一处都不中」
+    layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
+    assert len(literal_hits("WTGH20260901", layer)[1]) == 1
     assert material_highlight._search_page(page, "WTGH20260901") == ("not_found", ())
 
 
