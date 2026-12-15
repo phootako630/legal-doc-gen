@@ -1,10 +1,6 @@
 {
   "title": "虚构安装案 H（付款条款写成「第一期：……。第二期：……」，各期之间是句号 → 付至 95%，引用第4.2条第二期原文）",
-  "decisions": {
-    "total_amount": 200000,
-    "paid_amount": 80000,
-    "unpaid_amount": 110000
-  },
+  "decisions": {},
   "fields": {
     "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
     "defendant_name": "徐州虚构置业有限公司",

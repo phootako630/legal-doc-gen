@@ -95,9 +95,27 @@ def parse_date(raw: object) -> tuple[int, int, int] | None:
 
 
 def check_amounts(
-    total: object, paid: object, unpaid: object
+    total: object,
+    paid: object,
+    unpaid: object,
+    *,
+    srcs: tuple[object, object, object] = (None, None, None),
+    payable_ratio: object = None,
+    stage_ends: list[float] | None = None,
 ) -> ValidationCheck:
-    """金额勾稽：合同总价 == 已付 + 未付（按分容差）。缺任一项则不适用。"""
+    """
+    金额勾稽：合同总价 == 已付 + 未付（按分容差）。缺任一项则不适用。
+
+    差额正好是未到期部分时通过（#283）：「已付 + 未付」比总价少的部分恰为「合同总价 ×（1 − 支付至比例）」、
+    支付至比例 payable_ratio < 100%，且这个比例是付款条款某个节点的累计比例（stage_ends，由调用方从本案付款条款
+    拆出）——审批表「未付款金额」只记已到期的部分，剩下的是还没到期的质保金等（确认单（六）第 1 题）。比例要对得上
+    付款节点才算数：只凭「已付 + 未付」反推出来的比例必然对得上差额，不能证明勾稽；拆不出节点、比例未定或不是节点
+    比例时维持冲突。
+
+    srcs 为三项金额的出处：三项都是律师确认（lawyer_source.is_lawyer_src，冲突断点作答或审核页改过）时，
+    差额对不上也不算冲突，标「律师已确认」需律师留意（#283，与台数断点 #213 一致）；律师清空的不适用，改了值的
+    按改后的值重算。
+    """
     key = "amount_reconcile"
     related = ["total_amount", "paid_amount", "unpaid_amount"]
     t, p, u = parse_amount(total), parse_amount(paid), parse_amount(unpaid)
@@ -114,13 +132,33 @@ def check_amounts(
             f"金额勾稽通过：总价 {_yuan(t)} = 已付 {_yuan(p)} + 未付 {_yuan(u)}。",
             related,
         )
-    return ValidationCheck(
-        key,
-        False,
-        f"金额勾稽不一致：总价 {_yuan(t)} ≠ 已付 {_yuan(p)} + 未付 {_yuan(u)}"
-        f"（差 {_yuan(t - (p + u))}）。",
-        related,
-    )
+    gap = t - (p + u)
+    undue = _undue_part_note(t, gap, payable_ratio, stage_ends or [])
+    if undue:
+        return ValidationCheck(
+            key,
+            True,
+            f"金额勾稽通过：总价 {_yuan(t)}，已付 {_yuan(p)} + 未付 {_yuan(u)}，{undue}。",
+            related,
+        )
+    mismatch = f"金额勾稽不一致：总价 {_yuan(t)} ≠ 已付 {_yuan(p)} + 未付 {_yuan(u)}（差 {_yuan(gap)}）"
+    if all(is_lawyer_src(s) for s in srcs):
+        return ValidationCheck(
+            key, True, f"{mismatch}。律师已确认以上金额，请留意。", related, needs_review=True
+        )
+    return ValidationCheck(key, False, f"{mismatch}。", related)
+
+
+def _undue_part_note(total: float, gap: float, payable_ratio: object, stage_ends: list[float]) -> str:
+    """差额正好是付款节点之后未到期部分时的说明；不是返回空串。"""
+    ratio = parse_amount(payable_ratio)
+    if gap <= 0.01 or ratio is None or not 0 < ratio < 100:
+        return ""
+    # 比例须是付款条款的节点（派生值写成「95%」，按百分点微差比对）；不是节点的证明不了差额是未到期部分
+    end = next((e for e in stage_ends if abs(e - ratio) <= 0.01), None)
+    if end is None or abs(total * (100 - end) / 100 - gap) > 0.01:
+        return ""
+    return f"差额 {_yuan(gap)} 为合同总价 {100 - end:g}% 的未到期部分（付款节点付至 {end:g}%）"
 
 
 def _yuan(amount: float) -> str:
@@ -459,11 +497,23 @@ def _field_src(fields: dict, key: str) -> object:
 
 def run_all_checks(fields: dict) -> list[ValidationCheck]:
     """对一份 extracted_fields 运行全部确定性校验，返回结果列表。"""
+    # 一体化合同分设备 / 安装两段时只核对本案那段（核对表 Q18 / Q22）
+    payment = case_payment_section(
+        _field_value(fields, "payment_clause_text"),
+        _field_value(fields, "contract_type"),
+        parse_amount(_field_value(fields, "total_amount")),
+        parse_amount(_field_value(fields, "contract_equipment_amount")),
+        parse_amount(_field_value(fields, "contract_install_amount")),
+    )[0]
+    stages = parse_payment_stages(payment if isinstance(payment, str) else None)
+    amount_keys = ("total_amount", "paid_amount", "unpaid_amount")
     checks = [
         check_amounts(
-            _field_value(fields, "total_amount"),
-            _field_value(fields, "paid_amount"),
-            _field_value(fields, "unpaid_amount"),
+            *(_field_value(fields, k) for k in amount_keys),
+            srcs=tuple(_field_src(fields, k) for k in amount_keys),
+            # 支付至比例由派生规则先算好（derived_fields.payable_ratio_field）；是否付款节点比例由 check_amounts 核对
+            payable_ratio=_field_value(fields, "payable_ratio"),
+            stage_ends=[s.end for s in stages],
         ),
         check_elevator_qty(
             _field_value(fields, "elevator_qty_by_approval"),
@@ -479,14 +529,7 @@ def run_all_checks(fields: dict) -> list[ValidationCheck]:
             _field_value(fields, "total_amount"),
             _field_value(fields, "paid_amount"),
             _field_value(fields, "unpaid_amount"),
-            # 一体化合同分设备 / 安装两段时只核对本案那段（核对表 Q18 / Q22）
-            case_payment_section(
-                _field_value(fields, "payment_clause_text"),
-                _field_value(fields, "contract_type"),
-                parse_amount(_field_value(fields, "total_amount")),
-                parse_amount(_field_value(fields, "contract_equipment_amount")),
-                parse_amount(_field_value(fields, "contract_install_amount")),
-            )[0],
+            payment,
         ),
         check_strategic_dispute(
             _field_value(fields, "dispute_clause_text"),
