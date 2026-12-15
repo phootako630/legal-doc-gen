@@ -1,7 +1,8 @@
 // 审核工作区布局容器（#257，功能开关打开时才用）：按网页可用宽度分三档摆放字段表与右侧侧栏。
 // ≥1280 两栏并排，中间分隔条可拖动、宽度存浏览器本地；<1280 侧栏改为右侧抽屉，点字段时滑出。
-// 抽屉不遮挡整页、不加遮罩：律师开着抽屉也能继续点左边的字段；收起时侧栏仍挂载，材料不重新下载。
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+// 抽屉不遮挡整页、不加遮罩：律师开着抽屉也能继续点左边的字段；抽屉收起时侧栏仍挂载，材料不重新下载。
+// 窗口跨过 1280 时两种布局互换，侧栏会重新挂载（材料重新加载当前页），这种切换少见，不为它共用一棵树。
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { PanelRightOpen, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -30,6 +31,11 @@ const ROW_HEIGHT = 'h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px]';
 
 export function ReviewWorkspaceLayout(props: ReviewWorkspaceLayoutProps) {
   const tier = useLayoutTier();
+  const { onDrawerOpenChange } = props;
+  // 进入抽屉档时一律从收起开始：并排档点过字段，缩窄窗口后抽屉不自己弹出，只在点字段时滑出
+  useEffect(() => {
+    if (tier === 'drawer') onDrawerOpenChange(false);
+  }, [tier, onDrawerOpenChange]);
   if (tier === 'drawer') return <DrawerLayout {...props} />;
   return <SideBySide table={props.table} sidebar={props.sidebar} tier={tier} />;
 }

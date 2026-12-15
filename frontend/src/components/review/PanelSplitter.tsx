@@ -42,8 +42,7 @@ export function PanelSplitter({ width, min, max, onResize, onCommit }: PanelSpli
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const next = nudgeSidebarWidth(width, e.key);
     if (next === null) return;
-    e.preventDefault();
-    e.stopPropagation(); // 不让方向键再被页面的字段切换处理
+    e.preventDefault(); // 不让方向键顺带横向滚动页面
     onCommit(clamp(next));
   };
 

@@ -68,7 +68,7 @@ export function ReviewStep({
     const next = selectField(selectedKey, key);
     setSelectedKey(next.selectedKey);
     setSidebarTab('material');
-    setDrawerOpen(true); // 抽屉档（<1280）点字段时滑出；并排档不用
+    setDrawerOpen(true); // 抽屉档（<1280）点字段时滑出；并排档无效果，进入抽屉档时会先收起
     if (next.reportField) void reportMaterialView(current.run_id, next.reportField);
   };
 
@@ -160,11 +160,14 @@ export function ReviewStep({
       }
     />
   );
-  const workspace = {
-    tab: sidebarTab,
-    onTabChange: setSidebarTab,
-    material: materialPanelView({ caseState: current, edits, selectedKey }),
-  };
+  // 开关关闭时不算材料面板（不走新代码）
+  const workspace = reviewWorkspace
+    ? {
+        tab: sidebarTab,
+        onTabChange: setSidebarTab,
+        material: materialPanelView({ caseState: current, edits, selectedKey }),
+      }
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
