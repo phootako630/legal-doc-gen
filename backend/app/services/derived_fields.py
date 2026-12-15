@@ -593,7 +593,7 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
             base_src = str(base.get("src") or "")
             if base_src:
                 node["src"] = f"合同约定台数（{base_src}）"
-            for k in ("page", "anchor", "channel", "confidence"):
+            for k in ("page", "anchor", "anchor_literal", "channel", "confidence"):
                 if base.get(k) is not None:
                     node[k] = base[k]
             if node["channel"] == "ocr" and not has_ocr_mark(node["src"]):
@@ -2797,6 +2797,7 @@ def _refined_payment_location(fields: dict) -> dict:
         + _source_risk_note(fields, "payment_clause_text", "付款条款")
     )
     node.pop("anchor", None)
+    node.pop("anchor_literal", None)
     return node
 
 

@@ -14,7 +14,7 @@ from app import config
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
 from app.services.error_category import UnsupportedFileError
-from app.services.text_layer import PageKind, classify_page, page_text_layer
+from app.services.text_layer import PageKind, page_kind
 
 logger = logging.getLogger(__name__)
 
@@ -164,8 +164,7 @@ def _pdf_page_texts(content: bytes) -> list[tuple[str, PageKind]]:
         out: list[tuple[str, PageKind]] = []
         for page in doc:
             text = page.get_text()
-            kind = "no_text" if len(text.strip()) < SCANNED_PAGE_TEXT_THRESHOLD else classify_page(page_text_layer(page))
-            out.append((text, kind))
+            out.append((text, page_kind(page, text)))
         return out
 
 

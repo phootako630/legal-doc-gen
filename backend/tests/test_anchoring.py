@@ -290,3 +290,26 @@ def test_document_for_only_clause_locations():
     pages = [{"page": 1, "text": "第四条 付款"}, {"page": 2, "text": None}, {"page": 3, "text": "4.1 验收后付清"}]
     assert document_for("clause_no", pages) == "第四条 付款\n\n4.1 验收后付清"
     assert document_for("text", pages) is None and document_for("qty", pages) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "kind", "quality", "literal"),
+    [
+        # 按字面命中：命中片段原样出现在原文里（审核工作区只给这类值画框，#252）
+        ("北京虚构电梯工程有限公司", "被告：北京虚构电梯工程有限公司", "text", "exact", True),
+        ("长林路 88号", "安装地址：虚构长林路88号", "text", "fuzzy", True),
+        ("第4.1条", "按第4.1\n条约定", "clause_no", "fuzzy", True),
+        # 按等价规则命中：命中片段只是值本身，原文不这样写
+        ("90000", "合同总价：人民币90,000.00元", "text", "exact", False),
+        ("2026-08-15", "签订日期：2026年8月15日", "text", "exact", False),
+        ("3台", "签约台数：3", "qty", "exact", False),
+        ("第4.1条", "4.1 甲方应于验收合格后付款", "clause_no", "exact", False),
+    ],
+)
+def test_anchor_result_records_whether_match_is_literal(value, source, kind, quality, literal):
+    r = anchor_value(value, source, kind)
+    assert (r.hit, r.quality, r.literal) == (True, quality, literal)
+
+
+def test_miss_is_not_literal():
+    assert anchor_value("虚构不存在", "合同编号：WTAZ20260815").literal is False

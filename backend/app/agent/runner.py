@@ -18,6 +18,7 @@ from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
+from app.services.material_highlight import add_boxes
 from app.services.material_location import find_material, locate_fields
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
@@ -52,18 +53,20 @@ def _source_page_filenames(values: dict) -> list[str]:
     ]
 
 
-def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
-    """审核工作区的材料定位（#246）；功能开关关闭时不给，响应与旧版一致。"""
+async def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
+    """审核工作区的材料定位（#246）与文字页上的高亮框（#252）；功能开关关闭时不给，响应与旧版一致。"""
     if not config.REVIEW_WORKSPACE_ENABLED:
         return {}
-    return locate_fields(
-        run_id, values.get("extracted_fields") or {}, values.get("files") or [], validations
-    )
+    fields = values.get("extracted_fields") or {}
+    files = values.get("files") or []
+    locations = locate_fields(run_id, fields, files, validations)
+    return await add_boxes(run_id, locations, fields, files)
 
 
-def _case_from_values(run_id: str, values: dict) -> CaseState:
+def _case_from_values(
+    run_id: str, values: dict, validations: list[dict], material_locations: dict
+) -> CaseState:
     pending = values.get("pending")
-    validations = values.get("validations") or []
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
@@ -73,13 +76,18 @@ def _case_from_values(run_id: str, values: dict) -> CaseState:
         readiness=values.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
         source_page_filenames=_source_page_filenames(values),
-        material_locations=_material_locations(run_id, values, validations),
+        material_locations=material_locations,
     )
 
 
-def _case_from_interrupt(run_id: str, values: dict, payload: dict) -> CaseState:
-    # interrupt 发生在校验节点内部，节点未返回，故 validations/readiness 取自 payload
-    validations = payload.get("validations") or []
+def _case_from_interrupt(
+    run_id: str,
+    values: dict,
+    payload: dict,
+    validations: list[dict],
+    material_locations: dict,
+) -> CaseState:
+    # interrupt 发生在校验节点内部，节点未返回，故 validations（_collect 已取好）/ readiness 取自 payload
     return CaseState(
         run_id=run_id,
         extracted_fields=values.get("extracted_fields") or {},
@@ -87,7 +95,7 @@ def _case_from_interrupt(run_id: str, values: dict, payload: dict) -> CaseState:
         readiness=payload.get("readiness") or 0,
         pending=PendingDecision(**payload["pending"]),
         source_page_filenames=_source_page_filenames(values),
-        material_locations=_material_locations(run_id, values, validations),
+        material_locations=material_locations,
     )
 
 
@@ -95,10 +103,13 @@ async def _collect(run_id: str, config: dict) -> CaseState:
     graph = await get_graph()
     snapshot = await graph.aget_state(config)
     payload = _interrupt_payload(snapshot)
+    # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload；只在这里取一次，材料定位与案件结果共用
+    validations = (payload or snapshot.values).get("validations") or []
+    locations = await _material_locations(run_id, snapshot.values, validations)
     if payload:
-        case = _case_from_interrupt(run_id, snapshot.values, payload)
+        case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
     else:
-        case = _case_from_values(run_id, snapshot.values)
+        case = _case_from_values(run_id, snapshot.values, validations, locations)
     run_log.log_event(
         "run_state",
         run_id=run_id,

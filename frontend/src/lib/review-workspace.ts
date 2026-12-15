@@ -1,6 +1,6 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import type { CaseState } from './types';
+import type { CaseState, HighlightBox } from './types';
 
 export interface WorkspaceInput {
   caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
@@ -16,6 +16,13 @@ export interface MaterialPageView {
   /** 材料下载接口地址：只含会话编号与不透明材料引用，不含文件名 */
   materialUrl: string;
   page: number;
+  /**
+   * 这一页上命中位置的高亮框（#252，PDF 坐标，跨行时每行一个；命中多处时每处都有框，按在文字里的先后排列，
+   * 互不相连）；没有框（扫描页、等价命中、后端坐标搜不中）时不给，
+   * 材料面板只跳页。框只由后端按锚定结果在文字层里搜出，前端不用 PDF.js 自己搜文字补框：两边提取文字的方式
+   * 不同，搜到的位置会和后端锚定结果对不上
+   */
+  boxes?: HighlightBox[];
 }
 
 /** 材料面板不显示材料页，只显示提示文字 */
@@ -24,7 +31,7 @@ export interface MaterialEmptyView {
   message: string;
 }
 
-// 后续各片在这里扩展：高亮框（#252）、文字版 PDF / Word（#253）、缺失 / 待核实提示（#254）、冲突来源（#255）、
+// 后续各片在这里扩展：文字版 PDF / Word（#253）、缺失 / 待核实提示（#254）、冲突来源（#255）、
 // 律师修改与派生标注（#256）、键盘切换（#258）
 export type MaterialPanelView = MaterialPageView | MaterialEmptyView;
 
@@ -38,14 +45,15 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
-  // normal 与 ocr_uncertain 本片都只跳页；按 loc.reason 区分高亮框与提示留给 #252 / #254
+  // 画不画框由后端按出处页是不是文字页、坐标搜不搜得到定（#252），与 loc.reason 无关；按 reason 给提示见 #254
   const run = encodeURIComponent(caseState.run_id);
-  return {
+  const view: MaterialPageView = {
     kind: 'page',
     fieldKey: selectedKey,
     materialUrl: `/api/case/${run}/material/${encodeURIComponent(loc.material)}`,
     page: loc.page,
   };
+  return loc.boxes?.length ? { ...view, boxes: loc.boxes } : view;
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */

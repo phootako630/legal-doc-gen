@@ -1303,6 +1303,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     递归遍历 extracted_fields，为每个 FieldValue 补充**已验证**的出处信息：
       page    —— 值回原文逐页锚定得到的真实页码（未命中为 None，不伪造）
       anchor  —— 命中片段（供前端高亮/反幻觉比对）
+      anchor_literal —— 命中片段是否按字面出现在原文里（等价命中为 False）；审核工作区只给字面命中的画框（#252）
       channel —— 命中所在文件的来源通道（扫描件 ocr / 文本 text）
       confidence —— 由确定性软信号加权得出的 0-100 分（仅供 UI 排序/默认展开）
       src     —— 改为实际命中的文件（模型没写文件名时补上）；原文找不到时追加「原文未找到，待核实」
@@ -1316,6 +1317,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
+            data["anchor_literal"] = prov.anchor_literal
             data["channel"] = prov.channel
             data["confidence"] = compute_confidence(
                 ConfidenceSignals(

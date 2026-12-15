@@ -43,6 +43,18 @@ class PendingDecision(BaseModel):
     field_options: dict[str, list[dict[str, str]]] = {}
 
 
+class HighlightBox(BaseModel):
+    """
+    材料页上的一个高亮框（#252）：PDF 用户空间坐标，单位 pt，原点在页面左下角、y 向上，不随页面旋转变
+    （同 PDF 的 /Rect）。x0 < x1，y0 < y1。
+    """
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
 class MaterialLocation(BaseModel):
     """审核字段的材料定位（#246）：律师点字段时材料面板跳到哪份上传材料的第几页。"""
 
@@ -53,6 +65,10 @@ class MaterialLocation(BaseModel):
     # 「待核实」（扫描件出处补标了「OCR识别，请核实」，见 services/material_location._reason）。
     # 缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
     reason: Literal["normal", "ocr_uncertain"] = "normal"
+    # 命中位置的高亮框（#252）：出处页是文字页、值在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中多处时
+    # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的为空，材料面板只跳页
+    # （见 services/material_highlight）
+    boxes: list[HighlightBox] = []
 
 
 class CaseState(BaseModel):

@@ -211,6 +211,17 @@ export interface CaseState {
 /** 材料定位依据（后端 MaterialLocation.reason，口径同 build-review-fields 的 inferStatus） */
 export type MaterialLocationReason = 'normal' | 'ocr_uncertain';
 
+/**
+ * 材料页上的一个高亮框（#252，后端 HighlightBox）：PDF 用户空间坐标，单位 pt，原点在页面左下角、y 向上，
+ * 不随页面旋转变（同 PDF 的 /Rect）
+ */
+export interface HighlightBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /** 审核字段的材料定位（#246）：材料面板跳到哪份上传材料的第几页 */
 export interface MaterialLocation {
   /** 会话内的不透明材料引用（材料下载接口用）；不含文件名 */
@@ -222,6 +233,11 @@ export interface MaterialLocation {
    * （扫描件出处补标了「OCR识别，请核实」）。缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
    */
   reason: MaterialLocationReason;
+  /**
+   * 命中位置的高亮框（#252）：出处页是文字页、后端在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中
+   * 多处时每处都框出，按在文字里的先后排列。扫描页、等价命中、搜不中的为空，只跳页。旧后端不返回该字段
+   */
+  boxes?: HighlightBox[];
 }
 
 /** POST /api/generate 的响应 */
