@@ -1,8 +1,12 @@
 # 审核工作区的高亮框（#252，规格 #251「材料定位（后端）」）：律师点一个出处在文字页上的字段，材料面板在命中位置画框。
 #
-# 画不画框（#252 维护者决定）：
+# 框只表达一件事：这一页原文里，这个位置写着与字段值逐字相同的文字（#252 维护者决定）。画不画框只看这一页的
+# 文字层，不看值是怎么读出来的（OCR / 文字层），也不看出现几次；没框时给律师的原因提示见 #256。
 #   画框   —— 出处页是文字页（text_layer.page_kind 归为 text，与上传解析同一口径）、锚定按字面命中
 #             （字段出处 anchor_literal 为 True）、值在文字层里搜得到坐标。
+#             这一页上逐字命中多处时每一处都框出（按命中在文字里的先后排，前端滚到第一个框）。
+#             文字页上的 OCR 字段（如整份文字很少、按扫描件处理的 PDF 里的文字页，值读自按需 OCR）照样画框：
+#             框只说明原文这里写着这个值，出处里的「OCR识别，请核实」附注照常显示，律师照常核实。
 #   只跳页 —— 扫描页（没有文字层、扫描文字层、乱码文字层；扫描页上带「OCR识别，请核实」附注的字段也一样：
 #             扫描文字层是扫描仪认的字，不是原文，哪怕搜得到也不拿它定坐标，扫描页画框见 #249）；
 #             原文未找到的待核实字段（material_location 不给定位，到不了这里）；
@@ -12,23 +16,23 @@
 #             注意：锚定按字面命中时不看数字边界，值（如金额 90000）仍可能字面命中在更长的数字（如账号
 #             6222021900001234）里，这时框画在那串数字上——这是锚定的已知问题，见 #278，不在画框这里补；
 #             文字页上搜不中坐标的字段。
-#   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果，不记取值、文件名），
-#   结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
+#   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
+#   不记取值、文件名），结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
 #
 # 坐标怎么搜：只读文字层（get_text 的逐字坐标），不渲染页面。按锚定命中的片段（字段出处 anchor，即
 # Provenance.matched_text）在这一页的文字层里找，比对口径用锚定自己的 anchoring.literal_hits（NFKC 归一、去掉全部
 # 空白）：中文换行处文字层里没有空格，锚定照样算命中，PyMuPDF 的 search_for 却要原文在断行处有空格才搜得到，
 # 而且它另有一套大小写、空白处理，会与锚定结果对不上，所以不用它。
 # 字面命中却搜不中、或不画框的常见原因：锚定比的文字与文字层写法不同（如整份文字很少、按扫描件处理的 PDF，
-# 其中的文字页也按需 OCR 了，锚定比的是 OCR 文字，OCR 认错一个字文字层里就搜不到）；片段在这一页出现不止一处
-# （说不清锚定用的是哪一处），不乱框，退回只给页码；逐字归一与整段归一结果不同（组合字符等），对不准坐标。
+# 其中的文字页也按需 OCR 了，锚定比的是 OCR 文字，OCR 认错一个字文字层里就搜不到）；逐字归一与整段归一结果
+# 不同（组合字符等），整页对不准坐标，一个框都不画。
 #
 # 不用 PDF.js 在浏览器里搜文字（这条不是「可以简化」的地方）：PDF.js 与 PyMuPDF 提取文字的方式不同（字序、空白、
 # 连字、私有区字符），浏览器搜到的位置会和后端锚定的结果对不上——律师看到的框必须是锚定核实过的那处原文。
 #
 # 坐标：PDF 用户空间，单位 pt（1/72 英寸），原点在页面左下角、y 向上，不随页面旋转（/Rotate）变，与 PDF 里
 # /Rect 的写法相同；前端交给 PDF.js 的 viewport.convertToViewportRectangle 换成屏幕坐标，缩放、旋转都由它处理。
-# 值跨行时每行一个框。
+# 值跨行时每行一个框；多处命中时每处各自的框依次排列。
 from __future__ import annotations
 
 import asyncio
@@ -50,8 +54,8 @@ _HIGHLIGHT_POOL = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="material-highlight"
 )
 
-# 文字页上的结果：boxed 画上框；not_found 搜不中；multiple 这一页出现不止一处；equivalent 等价命中、不搜；
-# legacy 升级前的字段没有 anchor_literal、不搜。除 boxed 外都退回只给页码
+# 文字页上的结果：boxed 命中一处、画上框；multiple 命中多处、全部框出；not_found 搜不中；equivalent 等价命中、
+# 不搜；legacy 升级前的字段没有 anchor_literal、不搜。后三种退回只给页码，退回比例只算这三种
 TextPageResult = Literal["boxed", "not_found", "multiple", "equivalent", "legacy"]
 
 
@@ -62,6 +66,7 @@ class BoxSearch:
     text_page: bool
     result: TextPageResult | None = None
     boxes: tuple[dict[str, float], ...] = ()
+    hits: int = 0  # 画上框的命中处数（没画框为 0）
 
 
 def _line_chars(page: Any) -> list[tuple[str, fitz.Rect, int]]:
@@ -101,14 +106,15 @@ def _to_pdf_space(page: Any, rect: fitz.Rect) -> dict[str, float]:
 
 def _search_page(
     page: Any, anchor: str
-) -> tuple[TextPageResult, tuple[dict[str, float], ...]]:
-    """在一页文字层里找锚定片段，找到唯一一处时按行合并成框。"""
+) -> tuple[TextPageResult, tuple[dict[str, float], ...], int]:
+    """
+    在一页文字层里找锚定片段：每一处命中按行合并成框（跨行时每行一个），各处按命中在文字里的先后排列。
+    返回（结果，框，画上框的命中处数）。
+    """
     chars = _line_chars(page)
     stripped, hits = literal_hits(anchor, "".join(c for c, _, _ in chars))
     if not hits:
-        return "not_found", ()
-    if len(hits) > 1:
-        return "multiple", ()
+        return "not_found", (), 0
     # 处理后原文的第 i 个字来自文字层的哪个字：逐字做与 literal_hits 相同的 NFKC 归一、去空白
     owner = [
         i
@@ -117,17 +123,26 @@ def _search_page(
         if not n.isspace()
     ]
     if len(owner) != len(stripped):
-        # 逐字归一与整段归一结果不同（组合字符等），对不准坐标，不乱框
-        return "not_found", ()
-    start = hits[0]
+        # 逐字归一与整段归一结果不同（组合字符等），对不准坐标，整页不画框
+        return "not_found", (), 0
     # 片段本身按同一口径处理后的长度（片段当原文传进去，处理后的原文就是它自己）
-    end = start + len(literal_hits(anchor, anchor)[0])
-    lines: dict[int, fitz.Rect] = {}
-    for i in sorted({owner[k] for k in range(start, end)}):
-        _, rect, line_no = chars[i]
-        lines[line_no] = lines[line_no] | rect if line_no in lines else fitz.Rect(rect)
-    boxes = tuple(_to_pdf_space(page, r) for r in lines.values() if not r.is_empty)
-    return ("boxed", boxes) if boxes else ("not_found", ())
+    length = len(literal_hits(anchor, anchor)[0])
+    boxes: list[dict[str, float]] = []
+    boxed_hits = 0
+    for start in hits:
+        lines: dict[int, fitz.Rect] = {}
+        for i in sorted({owner[k] for k in range(start, start + length)}):
+            _, rect, line_no = chars[i]
+            lines[line_no] = (
+                lines[line_no] | rect if line_no in lines else fitz.Rect(rect)
+            )
+        found = [_to_pdf_space(page, r) for r in lines.values() if not r.is_empty]
+        if found:
+            boxes.extend(found)
+            boxed_hits += 1
+    if not boxed_hits:
+        return "not_found", (), 0
+    return ("boxed" if boxed_hits == 1 else "multiple"), tuple(boxes), boxed_hits
 
 
 def search_boxes(
@@ -160,10 +175,12 @@ def search_boxes(
             elif not literal:
                 out[key] = BoxSearch(text_page=True, result="equivalent")
             else:
-                result, boxes = (
-                    _search_page(page, anchor) if anchor else ("not_found", ())
+                result, boxes, hits = (
+                    _search_page(page, anchor) if anchor else ("not_found", (), 0)
                 )
-                out[key] = BoxSearch(text_page=True, result=result, boxes=boxes)
+                out[key] = BoxSearch(
+                    text_page=True, result=result, boxes=boxes, hits=hits
+                )
     return out
 
 
@@ -215,6 +232,7 @@ async def add_boxes(
                 field=key,
                 page=loc["page"],
                 result=hit.result,
+                hits=hit.hits,
             )
         out[key] = {**loc, "boxes": list(hit.boxes) if hit else []}
     return out

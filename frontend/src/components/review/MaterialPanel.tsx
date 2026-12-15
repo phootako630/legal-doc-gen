@@ -188,7 +188,10 @@ function PageCanvas({
   );
 }
 
-/** 第一个框不在面板可见区域里时，只滚动面板（不滚动整页）把它移到可见处，放大后框常在可见区域外 */
+/**
+ * 第一个框不在面板可见区域里时，只滚动面板（不滚动整页）把它移到可见处，放大后框常在可见区域外。命中多处时
+ * 后端按在文字里的先后排列，滚到第一处即可，其余各处律师自己往下看
+ */
 function revealMark(box: HTMLElement, canvas: HTMLElement, mark: ScreenRect | undefined) {
   if (!mark) return;
   const view = box.getBoundingClientRect();

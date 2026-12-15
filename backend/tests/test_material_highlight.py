@@ -38,6 +38,10 @@ _TEXT_LINES = [
     (265, "附件：虚构小区13台电梯报价单"),
     (285, "4.1 甲方应于验收合格后付款"),
     (305, "逾期付款按第4.1条约定计付"),
+    # 「虚构青桐大道99号」出现两处：一处在一行里，一处在「虚构青桐」处断行、跨两行
+    (330, "收货地址：虚构青桐大道99号"),
+    (350, "备注：另送至虚构青桐"),
+    (365, "大道99号仓库"),
 ]
 _FONT_SIZE = 10
 _PAGE_H = 400
@@ -166,6 +170,10 @@ def _close_to(
     )
 
 
+# material_highlight 日志事件允许出现的键：只有字段 key、页码、结果和计数，没有取值、文件名
+_EVENT_KEYS = {"ts", "run_id", "event", "field", "page", "result", "hits", "user"}
+
+
 def _highlight_events() -> list[dict]:
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     return [
@@ -208,19 +216,11 @@ def test_equivalent_date_on_text_page_falls_back_to_page_and_logs(monkeypatch):
     loc = body["material_locations"]["contract_sign_date"]
     assert loc["page"] == 2 and loc["boxes"] == []
     events = {e["field"]: e for e in _highlight_events()}
-    assert {k: (e["page"], e["result"]) for k, e in events.items()} == {
-        "contract_no": (2, "boxed"),
-        "contract_sign_date": (2, "equivalent"),
+    assert {k: (e["page"], e["result"], e["hits"]) for k, e in events.items()} == {
+        "contract_no": (2, "boxed", 1),
+        "contract_sign_date": (2, "equivalent", 0),
     }
-    assert set(events["contract_sign_date"]) <= {
-        "ts",
-        "run_id",
-        "event",
-        "field",
-        "page",
-        "result",
-        "user",
-    }
+    assert set(events["contract_sign_date"]) <= _EVENT_KEYS
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     highlight_lines = "\n".join(
         line for line in raw.splitlines() if '"material_highlight"' in line
@@ -244,8 +244,8 @@ def test_ocr_misread_on_text_page_falls_back_to_page_and_logs(monkeypatch):
     loc = body["material_locations"]["contract_no"]
     assert loc["page"] == 2 and loc["boxes"] == []
     event = {e["field"]: e for e in _highlight_events()}["contract_no"]
-    assert (event["page"], event["result"]) == (2, "not_found")
-    assert set(event) <= {"ts", "run_id", "event", "field", "page", "result", "user"}
+    assert (event["page"], event["result"], event["hits"]) == (2, "not_found", 0)
+    assert set(event) <= _EVENT_KEYS
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     highlight_lines = "\n".join(
         line for line in raw.splitlines() if '"material_highlight"' in line
@@ -268,18 +268,55 @@ def test_combining_characters_on_text_page_are_not_boxed():
     # 片段在这一页的文字层里恰好命中一处：确保走的是「逐字归一与整段归一长度对不上」，不是「一处都不中」
     layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
     assert len(literal_hits("WTGH20260901", layer)[1]) == 1
-    assert material_highlight._search_page(page, "WTGH20260901") == ("not_found", ())
+    assert material_highlight._search_page(page, "WTGH20260901") == ("not_found", (), 0)
 
 
-def test_value_appearing_twice_on_text_page_falls_back_to_page(monkeypatch):
-    # 片段在这一页出现不止一处，说不清锚定用的是哪一处：不乱框，退回只给页码，日志结果记 multiple
+def test_value_appearing_twice_on_text_page_boxes_every_hit(monkeypatch):
+    # 片段在这一页逐字命中两处（标题行与甲方行）：两处都框出，按在文字里的先后排列；日志结果记 multiple、
+    # 命中处数 hits 为 2，不记取值
     body = _case(
         monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》第2页"}
     )
     loc = body["material_locations"]["contract_party_a"]
-    assert loc["page"] == 2 and loc["boxes"] == []
-    results = {e["field"]: e["result"] for e in _highlight_events()}
-    assert results["contract_party_a"] == "multiple"
+    assert loc["page"] == 2
+    title, party_a = loc["boxes"]
+    assert _close_to(title, _line_box(0, "", "虚构梧桐")), title
+    assert _close_to(party_a, _line_box(5, "甲方：", "虚构梧桐")), party_a
+    event = {e["field"]: e for e in _highlight_events()}["contract_party_a"]
+    assert (event["result"], event["hits"]) == ("multiple", 2)
+    assert set(event) <= _EVENT_KEYS
+
+
+def test_hits_on_one_line_and_across_lines_each_get_their_boxes(monkeypatch):
+    # 一处在一行里（一个框）、一处跨两行（两个框）：共三个框，按在文字里的先后排列
+    body = _case(
+        monkeypatch,
+        contract_sign_place={"value": "虚构青桐大道99号", "src": f"《{_SCAN}》第2页"},
+    )
+    boxes = body["material_locations"]["contract_sign_place"]["boxes"]
+    assert len(boxes) == 3, boxes
+    one_line, first_half, second_half = boxes
+    assert _close_to(one_line, _line_box(12, "收货地址：", "虚构青桐大道99号")), (
+        one_line
+    )
+    assert _close_to(first_half, _line_box(13, "备注：另送至", "虚构青桐")), first_half
+    assert _close_to(second_half, _line_box(14, "", "大道99号")), second_half
+    event = {e["field"]: e for e in _highlight_events()}["contract_sign_place"]
+    assert (event["result"], event["hits"]) == ("multiple", 2)
+
+
+def test_ocr_field_on_text_page_is_boxed_and_keeps_ocr_note(monkeypatch):
+    # 文字页上的 OCR 字段（#252 维护者决定）：整份文字很少、按扫描件处理的 PDF 里，文字页也按需 OCR，字段通道是
+    # ocr、出处带「OCR识别，请核实」附注。OCR 文字与文字层一致、值在文字层里逐字命中时照样画框——框只说明原文
+    # 这里写着这个值，附注照常保留，律师照常核实
+    body = _case(monkeypatch, text_page=lambda layer: layer)
+    node = body["extracted_fields"]["contract_no"]
+    assert node["channel"] == "ocr"
+    assert "OCR识别，请核实" in node["src"]
+    loc = body["material_locations"]["contract_no"]
+    assert loc["page"] == 2 and loc["reason"] == "ocr_uncertain"
+    (box,) = loc["boxes"]
+    assert _close_to(box, _line_box(1, "合同编号：", _CONTRACT_NO)), box
 
 
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
@@ -438,7 +475,7 @@ def test_box_is_in_pdf_user_space_whatever_the_page_boxes_and_rotation(
     with fitz.open(
         stream=_user_space_pdf(mediabox, cropbox, rotate), filetype="pdf"
     ) as doc:
-        result, boxes = material_highlight._search_page(doc[0], "TARGETWORD")
+        result, boxes, _ = material_highlight._search_page(doc[0], "TARGETWORD")
     assert result == "boxed"
     (box,) = boxes
     assert abs(box["x0"] - 100) < 1, box
