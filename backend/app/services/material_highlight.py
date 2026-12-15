@@ -5,7 +5,8 @@
 #   画框   —— 出处页是文字页（text_layer.page_kind 归为 text，与上传解析同一口径）、锚定按字面命中
 #             （字段出处 anchor_literal 为 True）、值在文字层里搜得到坐标。
 #             这一页上逐字命中多处时每一处都框出（按命中在文字里的先后排，前端滚到第一个框）；
-#             相互重叠的命中（「1212」在「1212121」里）是同一串字，只算最前面那一处。
+#             相互重叠的命中（「ABAB」在「ABABABA」里）是同一串字，只算最前面那一处；
+#             数字值在更长的数字串里的「命中」（账号里的「90000」）不算，与锚定同一数字边界（见下）。
 #             文字页上的 OCR 字段（如整份文字很少、按扫描件处理的 PDF 里的文字页，值读自按需 OCR）照样画框：
 #             框只说明原文这里写着这个值，出处里的「OCR识别，请核实」附注照常显示，律师照常核实。
 #   只跳页 —— 扫描页（没有文字层、扫描文字层、乱码文字层；扫描页上带「OCR识别，请核实」附注的字段也一样：
@@ -14,10 +15,9 @@
 #             等价命中的字段（金额、日期、台数、条款号按等价规则命中）：命中片段只是值本身，原文不这样写，按字面
 #             在页里搜会框到别处（金额 90000 按等价命中时，字面搜会落在账号「6222 0219 0000 1234」里；「3台」
 #             框到「13台」；条款号框到转引它的那一行），所以不搜坐标；升级前的字段没有 anchor_literal，同样只跳页；
-#             注意：锚定按字面命中时不看数字边界，值（如金额 90000）仍可能字面命中在更长的数字（如账号
-#             6222021900001234）里，这时框画在那串数字上；同一页既有正确金额、又有包含它的更长数字串（如账号）时，
-#             两处都会框出——这是锚定的已知问题，见 #278，不在画框这里补；#278 修好前审核工作区不上线（#259 被
-#             #278 阻塞）；
+#             数字边界（#278，已修复）：值首尾是数字时，锚定按字面命中与这里搜坐标都要求前后不紧连数字
+#             （anchoring.digit_bounded），金额 90000 不会命中在账号 6222021900001234 里；同一页既有正确金额、
+#             又有包含它的账号时，只框金额那一处；
 #             文字页上搜不中坐标的字段。
 #   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
 #   不记取值、文件名），结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
@@ -47,7 +47,7 @@ from typing import Any, Literal
 import fitz  # PyMuPDF
 
 from app.services import file_store, run_log
-from app.services.anchoring import literal_hits
+from app.services.anchoring import digit_bounded, literal_hits
 from app.services.material_location import find_material
 from app.services.text_layer import PageKind, page_kind
 
@@ -116,6 +116,10 @@ def _search_page(
     """
     chars = _line_chars(page)
     stripped, hits = literal_hits(anchor, "".join(c for c, _, _ in chars))
+    # 片段本身按同一口径处理后的长度（片段当原文传进去，处理后的原文就是它自己）
+    length = len(literal_hits(anchor, anchor)[0])
+    # 与锚定同一数字边界（#278）：数字值在更长的数字串里（账号里的「90000」）不算命中，不框
+    hits = [h for h in hits if digit_bounded(stripped, h, h + length)]
     if not hits:
         return "not_found", (), 0
     # 处理后原文的第 i 个字来自文字层的哪个字：逐字做与 literal_hits 相同的 NFKC 归一、去空白
@@ -128,11 +132,9 @@ def _search_page(
     if len(owner) != len(stripped):
         # 逐字归一与整段归一结果不同（组合字符等），对不准坐标，整页不画框
         return "not_found", (), 0
-    # 片段本身按同一口径处理后的长度（片段当原文传进去，处理后的原文就是它自己）
-    length = len(literal_hits(anchor, anchor)[0])
     boxes: list[dict[str, float]] = []
     boxed_hits = 0
-    # literal_hits 会把重叠的命中都报出来（如「1212」在「1212121」里命中两次），这些都是同一串字，
+    # literal_hits 会把重叠的命中都报出来（如「ABAB」在「ABABABA」里命中两次），这些都是同一串字，
     # 只取最前面那一处，跳过与上一处重叠的；不重叠的命中照样各算一处
     next_free = 0
     for start in hits:

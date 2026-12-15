@@ -1,7 +1,7 @@
 # anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉/台数上下文
 import pytest
 
-from app.services.anchoring import anchor_value, document_for, field_value_kind, literal_hits
+from app.services.anchoring import anchor_value, digit_bounded, document_for, field_value_kind, literal_hits
 
 
 def test_exact_substring_hit():
@@ -313,3 +313,85 @@ def test_anchor_result_records_whether_match_is_literal(value, source, kind, qua
 
 def test_miss_is_not_literal():
     assert anchor_value("虚构不存在", "合同编号：WTAZ20260815").literal is False
+
+
+# ── 数字边界（#278）：值首尾是数字时，按字面命中的片段前后不能紧连着数字 ─────────────────────────
+# 账号、身份证号、手机号均为虚构
+_ACCOUNT = "乙方开户账号：6222021900001234"
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "kind"),
+    [
+        # 金额在账号里：子串不算命中，模型编造的 190000 也不算
+        ("90000", _ACCOUNT, "text"),
+        ("190000", _ACCOUNT, "text"),
+        # 全角数字的账号：按 NFKC 归一后的文本判断，同样不算
+        ("90000", "乙方开户账号：６２２２０２１９００００１２３４", "text"),
+        # 按空格分组的账号：去空白后（fuzzy 一步）拼出的子串也不算
+        ("90000", "乙方开户账号：6222 0219 0000 1234", "text"),
+        # 身份证号里的出生日期、手机号里的一段
+        ("19900307", "法定代表人身份证号：110101199003071234", "text"),
+        ("12345", "联系电话：13812345678", "text"),
+        # 日期「2026-8-1」不在「2026-8-15」里字面命中
+        ("2026-8-1", "签订日期：2026-8-15", "text"),
+        # 条款号按字面兜底时同样看边界
+        ("4.1", "按14.15万元计", "clause_no"),
+    ],
+)
+def test_digit_value_inside_longer_number_is_not_a_hit(value, source, kind):
+    r = anchor_value(value, source, kind)
+    assert (r.hit, r.quality, r.literal) == (False, "none", False)
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("90000", "合同总价：90000。"),
+        ("90000", "90000元"),
+        ("2024", "2024年3月7日"),
+        ("AH9000012", "编号AH9000012号"),
+        ("90000", "价款 90000"),
+        # 值首尾不是数字：照旧按子串命中（前面连着数字也不管）
+        ("号梧桐花园", "长林路88号梧桐花园"),
+        ("某某大道39号", "住所：虚构某某大道39号"),
+    ],
+)
+def test_digit_value_with_non_digit_neighbours_still_hits(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+
+
+def test_later_bounded_occurrence_is_used_when_first_is_inside_a_number():
+    # 原文先出现账号、后出现合同总价：命中后一处，位置也指向后一处
+    source = f"{_ACCOUNT}；合同总价90000元"
+    r = anchor_value("90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    assert r.position == source.index("90000元")
+
+
+def test_fuzzy_later_bounded_occurrence_is_used():
+    # 去空白后才命中的一步同样跳过前一处（后面连着数字），位置按去空白后的文本
+    source = "旧编号 HT9 00001\n新编号 HT9 0000 号"
+    r = anchor_value("HT90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "fuzzy", True)
+    stripped = "".join(source.split())
+    assert r.position == stripped.index("HT90000号")
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end", "bounded"),
+    [
+        ("账号6222021900001234", 8, 13, False),  # 前后都是数字
+        ("190000元", 1, 6, False),  # 前面是数字
+        ("90000123", 0, 5, False),  # 后面是数字
+        ("总价90000元", 2, 7, True),
+        ("90000", 0, 5, True),  # 文本边界
+        ("188号", 1, 3, False),  # 「88」前面是「1」
+        ("长林路88号", 3, 6, True),  # 「88号」：首字前面是汉字，尾字「号」不是数字
+        ("长林路88号", 4, 6, False),  # 「8号」首字前面是「8」
+        ("６２２２０", 1, 3, False),  # 全角数字同样算数字
+    ],
+)
+def test_digit_bounded(text, start, end, bounded):
+    assert digit_bounded(text, start, end) is bounded

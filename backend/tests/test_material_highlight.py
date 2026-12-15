@@ -4,6 +4,7 @@
 # 第 3 页是整页图片上叠隐形文字（带扫描文字层的扫描页）。扫描页的识别文字直接放进 pages。
 import asyncio
 import json
+import sys
 from collections.abc import Callable
 from unittest.mock import AsyncMock
 
@@ -42,8 +43,9 @@ _TEXT_LINES = [
     (330, "收货地址：虚构青桐大道99号"),
     (350, "备注：另送至虚构青桐"),
     (365, "大道99号仓库"),
-    # 「1212」在「HT-1212121」里能从第 4、6 个字各命中一次，两次重叠，只算一处
-    (385, "设备编号：HT-1212121"),
+    # 「ABAB」在「HT-ABABABA」里能从第 4、6 个字各命中一次，两次重叠，只算一处（用字母：数字值在更长的数字串里
+    # 不算命中，#278）
+    (385, "设备编号：HT-ABABABA"),
 ]
 _FONT_SIZE = 10
 _PAGE_H = 400
@@ -312,12 +314,12 @@ def test_hits_on_one_line_and_across_lines_each_get_their_boxes(monkeypatch):
 
 
 def test_overlapping_hits_count_as_one(monkeypatch):
-    # 「1212」在「HT-1212121」里重叠命中两次：同一串字只框一处，结果 boxed、hits 为 1、只有一个框
+    # 「ABAB」在「HT-ABABABA」里重叠命中两次：同一串字只框一处，结果 boxed、hits 为 1、只有一个框
     body = _case(
-        monkeypatch, project_site={"value": "1212", "src": f"《{_SCAN}》第2页"}
+        monkeypatch, project_site={"value": "ABAB", "src": f"《{_SCAN}》第2页"}
     )
     (box,) = body["material_locations"]["project_site"]["boxes"]
-    assert _close_to(box, _line_box(15, "设备编号：HT-", "1212")), box
+    assert _close_to(box, _line_box(15, "设备编号：HT-", "ABAB")), box
     event = {e["field"]: e for e in _highlight_events()}["project_site"]
     assert (event["result"], event["hits"]) == ("boxed", 1)
 
@@ -326,12 +328,48 @@ def test_overlapping_hits_count_once_but_separate_hits_still_count():
     # 重叠的命中只算一处，另一行里不重叠的命中照样算：两处、两个框，按先后排列
     doc = fitz.open()
     page = doc.new_page(width=300, height=200)
-    page.insert_text((20, 40), "设备编号：HT-1212121", fontname="china-s", fontsize=10)
-    page.insert_text((20, 70), "备用编号：1212", fontname="china-s", fontsize=10)
-    result, boxes, hits = material_highlight._search_page(page, "1212")
+    page.insert_text((20, 40), "设备编号：HT-ABABABA", fontname="china-s", fontsize=10)
+    page.insert_text((20, 70), "备用编号：ABAB", fontname="china-s", fontsize=10)
+    result, boxes, hits = material_highlight._search_page(page, "ABAB")
     assert (result, hits, len(boxes)) == ("multiple", 2, 2)
     first, second = boxes
     assert first["y0"] > second["y0"]  # PDF 坐标 y 向上：第一处在上面一行
+
+
+# 同一文字页上既有合同总价、又有包含同一串数字的账号（#278）：账号在前，按字面搜「90000」会在账号里也命中
+_AMOUNT_AND_ACCOUNT_LINES = [
+    (40, "虚构梧桐项目电梯安装合同"),
+    (70, "乙方开户账号：6222021900001234"),
+    (100, "合同总价：90000元"),
+]
+
+
+def test_amount_also_inside_account_on_same_page_boxes_only_the_amount(monkeypatch):
+    # 值 90000 的字段只有一个框、落在总价那一行；账号里的那串数字不框。日志 boxed、hits 为 1
+    monkeypatch.setattr(
+        sys.modules[__name__], "_TEXT_LINES", _AMOUNT_AND_ACCOUNT_LINES
+    )
+    body = _case(
+        monkeypatch, total_amount={"value": "90000", "src": f"《{_SCAN}》第2页"}
+    )
+    node = body["extracted_fields"]["total_amount"]
+    assert node["verified"] is True and node["anchor_literal"] is True
+    (box,) = body["material_locations"]["total_amount"]["boxes"]
+    assert _close_to(box, _line_box(2, "合同总价：", "90000")), box
+    event = {e["field"]: e for e in _highlight_events()}["total_amount"]
+    assert (event["page"], event["result"], event["hits"]) == (2, "boxed", 1)
+
+
+def test_search_page_skips_hits_inside_longer_numbers():
+    # 画框搜坐标时同样看数字边界：账号里的「90000」与全角账号里的都不框，只框总价
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((20, 40), "账号：6222021900001234", fontname="china-s", fontsize=10)
+    page.insert_text((20, 70), "账号：６２２２０２１９００００１２３４", fontname="china-s", fontsize=10)
+    page.insert_text((20, 100), "合同总价：90000元", fontname="china-s", fontsize=10)
+    result, boxes, hits = material_highlight._search_page(page, "90000")
+    assert (result, hits, len(boxes)) == ("boxed", 1, 1)
+    assert boxes[0]["y0"] < 200 - 90  # 在第三行（PDF 坐标 y 向上）
 
 
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
