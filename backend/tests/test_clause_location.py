@@ -217,7 +217,7 @@ def test_sub_item_on_other_page_not_used():
     assert fields["dispute_clause_location"]["value"] == "第12条"
 
 
-# ── 只写最细一级（#284）：「第十四条第14.1条」→「第14.1条」，与违约句同一口径 ──────────────────
+# ── 只写最细一级（#284）：「第十四条第14.1条」→「第14.1条」；要求上下级同号，组合位置逐段处理，款 / 项不改 ──
 @pytest.mark.parametrize(
     ("key", "raw", "finest"),
     [

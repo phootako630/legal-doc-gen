@@ -1008,16 +1008,16 @@ def breach_clause_sentence_field(fields: dict) -> dict:
 _SINGLE_LOCATION_RE = re.compile(r"第\s*(\d+(?:[.．]\d+)*|[一二三四五六七八九十百零〇两]+)\s*条")
 # 条款号后的分隔：空格、顿号、点、冒号
 _CLAUSE_NO_SEP_RE = re.compile(r"^[\s、.．:：]*")
-# 数字后接这些字是金额、比例或期限（「5日内」「9.2万元」），不是条款号
-_NUMBER_UNIT_RE = re.compile(r"^(?:[\d.．%％‰]|[万千百元日天周月年个台项条款])")
+# 数字后接这些字是金额、比例、倍数或期限（「5日内」「9.2万元」「9 倍」「9 小时」），不是条款号
+_NUMBER_UNIT_RE = re.compile(r"^(?:[\d.．%％‰]|[万千百元日天周月年个台项条款倍次期]|小时|星期)")
 
 
 def _strip_repeated_clause_no(text: str, location: str) -> str:
     """
     违约条款原文开头带着与引用位置相同的条款号（「9.2 除不可抗力……」「第9.2条 甲方……」）时去掉，
     免得写成「依据合同第9.2条约定，9.2 除不可抗力……」（#282）。只去掉与位置同号的前缀：开头是别的号
-    （「9.3」「9.21」「9.2.1」）、是金额或期限（「5日内」）、位置不是单一条款号（「第11.3条及第2条」、
-    【待补充】）时原样保留。
+    （「9.3」「9.21」「9.2.1」）、是金额或期限（「9 日内」「9.2 万元」「9 %」，数字与单位间隔了空格也算）、
+    位置不是单一条款号（「第11.3条及第2条」、【待补充】）时原样保留。
     """
     m = _SINGLE_LOCATION_RE.fullmatch(location.strip())
     if not m:
@@ -1029,10 +1029,18 @@ def _strip_repeated_clause_no(text: str, location: str) -> str:
     if not prefix and no[0].isdigit():
         bare = re.match(rf"{no_re}(?:\s*条(?!款))?", head)
         after = head[bare.end():] if bare else ""
-        # 裸号后要么有分隔（空格、顿号、点、冒号、「条」），要么是多级编号直接接正文（「9.2除不可抗力」）
-        if bare and (bare.group(0).endswith("条") or re.match(r"[\s、:：]|[.．](?!\d)", after) or (
-            re.search(r"[.．]", no) and after and not _NUMBER_UNIT_RE.match(after)
-        )):
+        nxt = after.lstrip()  # 空白（含全角空格）之后的正文
+        # 裸号后紧跟「、」「：」「.」（不接数字）是条号；后面是空白、或多级编号直接接正文（「9.2除不可抗力」）时，
+        # 还要看正文不以单位开头——「9 日内」「9.2 万元」里的数字是期限、金额，不是条号
+        if bare and (
+            bare.group(0).endswith("条")
+            or re.match(r"[、:：]|[.．](?!\d)", after)
+            or (
+                (re.match(r"\s", after) or re.search(r"[.．]", no))
+                and nxt
+                and not _NUMBER_UNIT_RE.match(nxt)
+            )
+        ):
             prefix = bare
     if not prefix:
         return text
@@ -1070,10 +1078,11 @@ _RATE_RE = re.compile(r"万分之|千分之|百分之|‰|%|％|厘")
 # 以及后缀写法「100元/日」「0.05%/天」「100元每日」。按周计的与按日 / 月 / 年计的一样算按期计付
 # （确认单（七）第 2 题选 C：「每延误一（1）周……延误部分合同金额的万分之二」仍按合同费率写），
 # 合同常把数字括注在中文数字后（「一（1）周」）
-_PERIOD_UNIT = r"(?:[日天月年周]|星期)"
+# 「周期」「周年」「周转」不是按周计
+_PERIOD_UNIT = r"(?:[日天月年]|周(?!期|年|转)|星期)"
 _PERIOD_RE = re.compile(
     rf"每(?:逾期|延期|迟延|延迟|拖延|延误)?(?:一|1)?(?:[（(]\s*1\s*[)）])?个?{_PERIOD_UNIT}"
-    r"|按[日天月年周]|[日月年周](?:利率|息|万分之|千分之|百分之)"
+    r"|按(?:[日天月年]|周(?!期|年|转))|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|[元%％‰]\s*[/／]\s*{_PERIOD_UNIT}|元\s*每\s*{_PERIOD_UNIT}"
 )
 
@@ -1164,7 +1173,7 @@ def interest_basis_field(fields: dict) -> dict:
             # 按周 / 月 / 年计的每期固定金额（按日的已由 is_daily_amount_penalty 处理）：写法待律师确认（补充答复 Q6）
             return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}
         # 条款按日 / 周 / 月 / 年计违约金，但费率没抽出来：先按 LPR 写、标待核实（确认单（九）第 4 题）
-        return _unrecognized_standard_lpr(fields, "合同按日 / 年计违约金，但未识别出约定费率")
+        return _unrecognized_standard_lpr(fields, "合同按日 / 周 / 月 / 年计违约金，但未识别出约定费率")
     if breach:
         return {
             "value": breach,
