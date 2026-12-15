@@ -35,6 +35,7 @@ NOT_FOUND = "材料不存在或会话已过期，请重新上传材料"
 _NO_STORE = {"Cache-Control": "no-store, private", "Pragma": "no-cache"}
 # 只放行单段：bytes=a-b、bytes=a-、bytes=-n（见 _SingleRangeFileResponse）
 _SINGLE_RANGE_RE = re.compile(r"bytes=(\d+-\d*|-\d+)")
+_BACKWARDS_RANGE = "Range 请求头无效：起点不能大于终点"
 
 
 class _SingleRangeFileResponse(FileResponse):
@@ -73,8 +74,11 @@ class _SingleRangeFileResponse(FileResponse):
             size = stat_result.st_size
             try:
                 requested = self._requested_range(Headers(scope=scope), stat_result)
-            except MalformedRangeHeader as exc:
-                bad = PlainTextResponse(exc.content, status_code=400, headers=_NO_STORE)
+            except MalformedRangeHeader:
+                # 单段写法已由 _SINGLE_RANGE_RE 把关，解析还报错的只有起点大于终点；不回 Starlette 的英文原文
+                bad = PlainTextResponse(
+                    _BACKWARDS_RANGE, status_code=400, headers=_NO_STORE
+                )
                 await bad(scope, receive, send)
                 return
             except RangeNotSatisfiable as exc:

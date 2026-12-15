@@ -224,6 +224,7 @@ def test_unsatisfiable_and_malformed_range_not_cached(monkeypatch):
     assert beyond.headers["content-range"] == f"*/{size}"
     backwards = client.get(url, headers={"Range": "bytes=300-100"})
     assert backwards.status_code == 400
+    assert backwards.text == "Range 请求头无效：起点不能大于终点"
     for res in (beyond, backwards):
         assert "no-store" in res.headers["cache-control"]
         assert res.headers["pragma"] == "no-cache"
