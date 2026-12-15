@@ -2,6 +2,7 @@
 // 律师点字段自动切到「材料」。开关关闭时与旧版完全一致（字段出处里的「原件第 N 页」弹窗照旧）。
 import { Suspense, lazy } from 'react';
 import { Loader2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValidationReport } from './ValidationReport';
 import { HighlightList } from './HighlightList';
@@ -26,12 +27,14 @@ interface ReviewSidebarProps {
   /** 「系统自动校验」显示的结论：律师改字段后重算的（#216） */
   live: LiveValidations;
   workspace?: SidebarWorkspace;
+  /** 审核工作区布局容器给的尺寸类（#257：并排时撑满分出的宽度，抽屉里撑满高度） */
+  className?: string;
 }
 
 const ASIDE =
   'flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 xl:h-[calc(100vh-var(--spacing-header)-9rem)] xl:min-h-[520px]';
 
-export function ReviewSidebar({ caseState, live, workspace }: ReviewSidebarProps) {
+export function ReviewSidebar({ caseState, live, workspace, className }: ReviewSidebarProps) {
   const reportTabs = (
     <>
       <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">
@@ -63,7 +66,7 @@ export function ReviewSidebar({ caseState, live, workspace }: ReviewSidebarProps
   }
 
   return (
-    <aside className={ASIDE}>
+    <aside className={cn(ASIDE, className)}>
       <Tabs
         value={workspace.tab}
         onValueChange={(v) => workspace.onTabChange(v as SidebarTab)}

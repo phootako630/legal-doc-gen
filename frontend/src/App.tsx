@@ -8,6 +8,7 @@ import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
+import { useLayoutTier } from '@/hooks/useReviewLayout';
 import { LoginPage } from '@/components/auth/LoginPage';
 import { AppSidebar } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
@@ -23,6 +24,7 @@ export default function App() {
   const flow = useComplaintFlow();
   const auth = useAuth();
   const features = useFeatures(auth.phase === 'ready');
+  const tier = useLayoutTier();
   const [view, setView] = useState<'flow' | 'branches'>('flow');
   // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
   const [savedCase, setSavedCase] = useState(loadCaseSession);
@@ -33,8 +35,11 @@ export default function App() {
 
   const pageTitle = view === 'branches' ? '原告信息表' : '起诉状生成';
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
-  const contentWidth =
-    flow.step === 'review' || flow.step === 'preview'
+  // 审核工作区（#257，开关打开时）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
+  const workspaceReview = features.reviewWorkspace && view === 'flow' && flow.step === 'review';
+  const contentWidth = workspaceReview
+    ? 'max-w-none'
+    : flow.step === 'review' || flow.step === 'preview'
       ? 'max-w-[1600px]'
       : flow.step === 'processing'
         ? 'max-w-4xl'
@@ -48,6 +53,7 @@ export default function App() {
         onNavigate={setView}
         username={auth.authEnabled ? auth.username : null}
         onLogout={auth.logout}
+        collapsed={workspaceReview && tier !== 'wide'}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
