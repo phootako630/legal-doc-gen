@@ -1,6 +1,12 @@
-// 审核页「查看原件」（#111、#217）：出处点名的文件在后端「能查看原件」列表里、有页码，才显示原件按钮
+// 审核页「材料第 N 页」（#111、#217、#248）：出处点名的文件在后端「能查看材料页」列表里、有页码，才显示按钮
 import { describe, expect, it, vi } from 'vitest';
-import { loadSourcePageUrl, sourcePageFileSet, sourcePageTarget } from './source-page';
+import {
+  loadSourcePageUrl,
+  SOURCE_PAGE_LOAD_FAILED,
+  sourcePageFileSet,
+  sourcePageLabels,
+  sourcePageTarget,
+} from './source-page';
 
 const SCANNED = new Set(['虚构安装合同.pdf', '某合同(OCR).pdf']);
 
@@ -98,5 +104,16 @@ describe('loadSourcePageUrl', () => {
     );
     expect(url).toBe('blob:x');
     expect(createUrl).toHaveBeenCalledOnce();
+  });
+});
+
+describe('sourcePageLabels', () => {
+  it('按钮与弹窗说「材料第 N 页」，不把上传的文件叫原件（#248，GLOSSARY.md「上传材料」）', () => {
+    const labels = sourcePageLabels({ file: '虚构安装合同.pdf', page: 3 }, '签约日期');
+    expect(labels.button).toBe('材料第 3 页');
+    expect(labels.dialogTitle).toBe('核对材料：签约日期');
+    for (const text of [...Object.values(labels), SOURCE_PAGE_LOAD_FAILED]) {
+      expect(text).not.toContain('原件');
+    }
   });
 });

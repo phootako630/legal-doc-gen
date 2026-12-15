@@ -83,7 +83,7 @@ def test_budget_hit_marks_missing_clauses(monkeypatch):
         assert node["value"] is None and OCR_BUDGET_HINT in node["src"]
     # 起诉状：付款段落、违约金段落都写明原因，不当作「合同没约定」（#85 评审）
     text = render_complaint(out["extracted_fields"])
-    hint = f"【待补充】（{OCR_BUDGET_HINT}，可能未读到，请查看原件）"
+    hint = f"【待补充】（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）"
     payment_line = next(
         ln for ln in text.splitlines() if ln.startswith("上述合同签订后")
     )
@@ -129,7 +129,7 @@ def test_unread_breach_does_not_fall_back_to_lpr():
     unread = {
         "breach_interest_rate_text": {
             "value": None,
-            "src": f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同原件",
+            "src": f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同材料",
         }
     }
     assert derived_fields.interest_term_field(unread)["value"] is None

@@ -82,7 +82,7 @@ def test_scan_layer_page_inside_text_pdf_is_dropped():
     assert out["pages"][2]["text"] == ""
     assert "300000" not in out["text"]
     assert "scan_layer_pages" not in out
-    assert out["unread_pages"] == [3]  # 上传时提醒律师这一页要对照原件核对
+    assert out["unread_pages"] == [3]  # 上传时提醒律师这一页要打开材料核对
 
 
 def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
@@ -108,7 +108,7 @@ def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
     assert len(body["files"]) == 1 and "unread_pages" not in body["files"][0]
     assert body["warnings"] == [
         "《虚构合同.pdf》第 2、3 页的文字是扫描时机器识别的或是乱码，系统没有采用，"
-        "这几页上的内容不会抽取，请对照原件核对"
+        "这几页上的内容不会抽取，请打开这份材料的这几页核对"
     ]
 
 

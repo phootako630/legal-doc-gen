@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { noteLoginRequired } from './auth-api';
 import { noteServerError } from './error-report';
+import { SOURCE_PAGE_LOAD_FAILED } from './source-page';
 
 const BASE = '/api';
 
@@ -189,7 +190,7 @@ export async function fetchCase(runId: string, signal?: AbortSignal): Promise<Ca
 }
 
 /**
- * 扫描件原件某一页的图片（审核页「查看原件」，#111）；field 只用于后端统计看过原件的字段。
+ * 扫描件某一页的图片（审核页「材料第 N 页」，#111）；field 只用于后端统计看过材料的字段。
  * 文件名放请求体、不放 URL：nginx / uvicorn 的访问日志会记下完整请求行，文件名常含公司名。
  */
 export async function fetchSourcePage(
@@ -205,7 +206,7 @@ export async function fetchSourcePage(
     body: JSON.stringify({ file, page, field }),
     signal,
   });
-  if (!res.ok) throw await extractError(res, '原件加载失败');
+  if (!res.ok) throw await extractError(res, SOURCE_PAGE_LOAD_FAILED);
   return res.blob();
 }
 

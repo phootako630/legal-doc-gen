@@ -712,7 +712,7 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
     return any(OCR_BUDGET_HINT in str(n.get("src") or "") for n in nodes)
 
 
-_BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同原件"
+_BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
 # 合同全文读完、仍没有争议解决条款时，agent 节点写入争议条款出处的标记（`nodes._mark_dispute_absent`）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
@@ -2145,7 +2145,7 @@ def supplement_sentence_field(fields: dict) -> dict:
 # ── 管辖 ──────────────────────────────────────────────────────────────────────
 STRATEGIC_UNRESOLVED_NOTE = (
     "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款（未上传或未识别）："
-    "请上传战略合同或查看原件后确定文书类型与管辖，待核实"
+    "请上传战略合同，或查看战略合同后确定文书类型与管辖，待核实"
 )
 
 
@@ -2261,7 +2261,7 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
         # 其余（页数上限、扫描件未识别、OCR 不可用、没有合同文件、出处为空）都证明不了合同已读完：
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
-        return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同原件确定管辖法院"
+        return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))
@@ -2291,7 +2291,7 @@ def _appendix_unresolved_note(body: str) -> str:
     else:
         basis = f"争议条款按附录 / 附件约定，未能确认附录 / 附件所列机构「{body}」是否为约定的仲裁机构"
     return (
-        f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同原件确定，待核实"
+        f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同材料确定，待核实"
     )
 
 
@@ -2804,7 +2804,7 @@ def _refined_payment_location(fields: dict) -> dict:
 def _payment_unread_by_budget(fields: dict) -> dict | None:
     """付款条款因扫描识别页数用完没读到：起诉状付款段落的【待补充】带上原因（#85 评审）。"""
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
-        return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同原件"}
+        return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     return None
 
 

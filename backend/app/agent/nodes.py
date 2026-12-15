@@ -815,7 +815,7 @@ def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, t
         if toc_read and key == _CLAUSE_INDICATOR["breach"] and _is_missing(fields, "breach_clause_text"):
             node["src"] = f"{TOC_CLAUSES_READ_NOTE}，未见甲方逾期付款违约条款；合同其余页（技术规范等）未全部识别，待核实"
         else:
-            node["src"] = f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同原件"
+            node["src"] = f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同材料"
         fields[key] = node
 
 
@@ -963,7 +963,7 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
 
 def _note_unreviewed(fields: dict, reason: str) -> dict:
     """
-    签署栏没复核成（页数用完 / 合同原件不可用 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
+    签署栏没复核成（页数用完 / 合同材料不可用 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
     标待核实，交律师核对原件（宁缺勿造）。
     """
     node = fields.get("contract_sign_date")
@@ -993,7 +993,7 @@ async def signature_ocr_node(state: GraphState) -> dict:
     f, page = target
     pdf = file_store.get(f.get("file_id")) if f.get("file_id") else None
     if pdf is None:
-        return {"extracted_fields": _note_unreviewed(fields, "合同原件不可用")}
+        return {"extracted_fields": _note_unreviewed(fields, "合同材料不可用")}
     try:
         text = await ocr_signature_page(pdf, page)
     except Exception as exc:  # noqa: BLE001 — 签署栏复核失败不影响主流程，签约日期保持原值
@@ -1023,9 +1023,9 @@ async def report_ocr_node(state: GraphState) -> dict:
     再读其余页），再按**全部**验收报告汇总——文本报告已抽到的批准日期与 OCR 读到的取最晚
     （确认单第 10 题，_merge_acceptance_date），台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
-    预算用尽、有页识别失败或扫描报告原件取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
-    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、原件取不到的点名哪几份（与签署栏复核的
-    「合同原件不可用」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
+    预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
+    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、材料取不到的点名哪几份（与签署栏复核的
+    「合同材料不可用」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
     """
     fields = state.get("extracted_fields", {})
     files = copy.deepcopy(state.get("files", []))
@@ -1095,7 +1095,7 @@ async def report_ocr_node(state: GraphState) -> dict:
     # 识别失败没有更具体的原因可写
     reasons = [OCR_BUDGET_HINT] if budget_hit else []
     if lost:
-        reasons.append(f"{'、'.join(lost)}原件不可用")
+        reasons.append(f"{'、'.join(lost)}材料不可用")
     if not ocr_reports:
         if not incomplete:
             return {"ocr_pages_used": used}
@@ -1426,7 +1426,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
         why = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
         head = "已上传验收报告，但没有数出验收台数" + (f"（{why}）" if why else "") + "。"
     else:
-        head = "材料中没有验收报告，验收合格的台数没有原件印证。"
+        head = "材料中没有验收报告，验收合格的台数无从印证。"
     lines = [head, *(text for _, text in sources)]
     lines.append("请核对后选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定可不选，该处留【待补充】。")
     options = list(dict.fromkeys(str(q) for q, _ in sources))

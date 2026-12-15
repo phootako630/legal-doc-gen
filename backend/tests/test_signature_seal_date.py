@@ -169,7 +169,7 @@ def test_approval_date_kept_when_signature_page_not_located(monkeypatch):
     ("setup", "reason"),
     [
         ("budget", "扫描识别页数已达上限"),
-        ("no_pdf", "合同原件不可用"),
+        ("no_pdf", "合同材料不可用"),
         ("raise", "识别失败"),
         ("bad_json", "识别结果无法解析"),
     ],

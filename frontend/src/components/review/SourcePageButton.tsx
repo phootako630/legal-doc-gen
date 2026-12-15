@@ -1,10 +1,15 @@
-// 审核页「原件第 N 页」按钮 + 弹窗（#111）：出处是扫描件的字段直接对照原件，不用另开文件翻页。
+// 审核页「材料第 N 页」按钮 + 弹窗（#111）：出处是扫描件的字段直接对照材料那一页，不用另开文件翻页。
 // 图片按需取（点开才请求），关闭即释放；点图片在「适应窗口 / 原始大小」之间切换，方便看清小字。
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FileImage, Loader2, TriangleAlert } from 'lucide-react';
 import { fetchSourcePage } from '@/lib/api';
-import { loadSourcePageUrl, type SourcePageTarget } from '@/lib/source-page';
+import {
+  loadSourcePageUrl,
+  SOURCE_PAGE_LOAD_FAILED,
+  sourcePageLabels,
+  type SourcePageTarget,
+} from '@/lib/source-page';
 import { cn } from '@/lib/utils';
 
 interface SourcePageButtonProps {
@@ -20,6 +25,7 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
   const [open, setOpen] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [zoomed, setZoomed] = useState(false);
+  const labels = sourcePageLabels(target, fieldLabel);
 
   useEffect(() => {
     if (!open) return;
@@ -38,7 +44,7 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
       })
       .catch((e: unknown) => {
         if (ctrl.signal.aborted) return;
-        setLoad({ kind: 'error', message: e instanceof Error ? e.message : '原件加载失败' });
+        setLoad({ kind: 'error', message: e instanceof Error ? e.message : SOURCE_PAGE_LOAD_FAILED });
       });
     return () => {
       ctrl.abort();
@@ -54,16 +60,16 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
           setLoad({ kind: 'loading' });
           setOpen(true);
         }}
-        title={`查看《${target.file}》第 ${target.page} 页原件`}
+        title={labels.title}
         className="flex w-fit shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0 text-xs text-sky-700 transition-colors hover:bg-sky-100"
       >
         <FileImage className="h-3 w-3" />
-        原件第 {target.page} 页
+        {labels.button}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[92vh] sm:max-w-4xl">
           <DialogHeader>
-            <DialogTitle>核对原件：{fieldLabel}</DialogTitle>
+            <DialogTitle>{labels.dialogTitle}</DialogTitle>
             <DialogDescription>
               《{target.file}》第 {target.page} 页。点图片可放大 / 缩小。
             </DialogDescription>
@@ -72,7 +78,7 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
             {load.kind === 'loading' && (
               <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                正在加载原件…
+                {labels.loading}
               </div>
             )}
             {load.kind === 'error' && (
@@ -84,7 +90,7 @@ export function SourcePageButton({ runId, fieldKey, fieldLabel, target }: Source
             {load.kind === 'ok' && (
               <img
                 src={load.url}
-                alt={`《${target.file}》第 ${target.page} 页原件`}
+                alt={labels.alt}
                 onClick={() => setZoomed((z) => !z)}
                 className={cn('block', zoomed ? 'max-w-none cursor-zoom-out' : 'w-full cursor-zoom-in')}
               />
