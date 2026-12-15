@@ -1120,6 +1120,12 @@ _STRIP_KEEP = [
     ("第9条", "9条例"),
     ("第9条", "9、10两个月的进度款甲方逾期支付的"),
     ("第9条", "9：00前甲方未付款的"),
+    # 开头词名单里的字接在数字后是数量、期限（PR #286 第 3 轮评审）
+    ("第9条", "9 当日内甲方未付款的"),
+    ("第9条", "9 在建工程的安装款甲方逾期支付的"),
+    ("第9.2条", "9.2 每平方米安装费甲方逾期支付的"),
+    ("第9条", "9 如数支付后甲方仍逾期的"),
+    ("第9条", "9 因素"),
     # 「第X条」前缀后面是正文、不是条文起始
     ("第9.2条", "第9.2条款约定的期限届满后甲方逾期付款的"),
     ("第9条", "第9条约定的款项甲方逾期支付的"),
@@ -1173,20 +1179,44 @@ _STRIP_TOLERATED_DUP = [
 
 @pytest.mark.parametrize(("location", "text"), _STRIP_KEEP)
 def test_strip_clause_no_keeps_original(location, text):
-    assert _strip_repeated_clause_no(text, location) == text
+    assert _strip_repeated_clause_no(text, location) == (text, "")
 
 
 @pytest.mark.parametrize(("location", "text", "rest"), _STRIP_DROP)
 def test_strip_clause_no_drops_repeated_number(location, text, rest):
-    assert _strip_repeated_clause_no(text, location) == rest
+    out, dropped = _strip_repeated_clause_no(text, location)
+    assert out == rest
+    # 报出去掉的条号本身：不带分隔符和空白，且就是原文开头那一段
+    assert dropped and dropped == dropped.strip(" \u3000\n\t、.．:：")
+    assert text.lstrip().startswith(dropped)
 
 
 @pytest.mark.parametrize(("location", "text"), _STRIP_TOLERATED_DUP)
 def test_strip_clause_no_never_deletes_other_text(location, text):
-    out = _strip_repeated_clause_no(text, location)
-    assert out == text or (
-        text.endswith(out) and re.fullmatch(r"\s*9\.2[\s、.．:：]*", text[: len(text) - len(out)])
+    out, dropped = _strip_repeated_clause_no(text, location)
+    assert (out, dropped) == (text, "") or (
+        dropped == "9.2"
+        and text.endswith(out)
+        and re.fullmatch(r"\s*9\.2[\s、.．:：]*", text[: len(text) - len(out)])
     )
+
+
+@pytest.mark.parametrize(
+    "text", ["9.2\n甲方逾期付款的，按每日万分之五支付违约金", "9.2\r\n甲方逾期付款的，按每日万分之五支付违约金"]
+)
+def test_breach_clause_sentence_src_has_no_newline_from_clause_text(text):
+    # 条号后面是换行（PDF 抽取常见）：出处只写条号本身，不把换行带进审核页
+    from app.services.derived_fields import breach_clause_sentence_field
+
+    fields = _f(
+        breach_clause_text=text,
+        breach_interest_rate_text="每日万分之五的标准",
+        breach_interest_clause_location="第9.2条",
+    )
+    out = breach_clause_sentence_field(fields)
+    assert out["value"].startswith("依据合同第9.2条约定，被告逾期付款的")
+    assert "（原文开头「9.2」与引用条款号重复，未重复写）" in out["src"]
+    assert "\n" not in out["src"] and "\r" not in out["src"]
 
 
 def test_breach_clause_sentence_notes_dropped_clause_no():
@@ -1217,3 +1247,33 @@ def test_by_week_wording_is_periodic_rate(rate):
 def test_by_cycle_settlement_still_lump_sum():
     clause = "双方按周期结算，甲方逾期付款的，应支付合同总价5%的违约金。"
     assert is_lump_sum_penalty(_f(breach_clause_text=clause, breach_interest_rate_text="合同总价5%"))
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "双方按周五对账，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "双方按星期五对账，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "双方每周五对账，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "乙方每星期一报送进度，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "乙方周末不施工，甲方逾期付款的，应支付合同总价5%的违约金。",
+    ],
+)
+def test_weekday_wording_is_not_weekly_period(clause):
+    # 「周五」「星期五」是星期几、「周末」是休息日，不是按周计：没有其他计算周期时仍是一次性违约金
+    assert is_lump_sum_penalty(_f(breach_clause_text=clause, breach_interest_rate_text="合同总价5%"))
+
+
+@pytest.mark.parametrize("rate", ["按周按欠款的0.1%", "按星期按欠款的0.1%", "每周按欠款的万分之五"])
+def test_weekday_guard_keeps_weekly_rate(rate):
+    # 「周」后面不是星期几：仍是按周计的违约金
+    fields = _f(breach_clause_text=f"甲方逾期付款的，{rate}支付违约金。", breach_interest_rate_text=rate)
+    assert not is_lump_sum_penalty(fields)
+
+
+@pytest.mark.parametrize(("text", "periodic"), [("每周五百元", True), ("每周五千元", True), ("每周五对账", False)])
+def test_weekday_guard_tells_amount_from_weekday(text, periodic):
+    # 「每周五百元」的「五百」是金额、仍按周计；「每周五对账」是星期五
+    from app.services.derived_fields import _PERIOD_RE
+
+    assert bool(_PERIOD_RE.search(text)) is periodic
