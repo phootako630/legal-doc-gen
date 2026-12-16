@@ -5,7 +5,8 @@
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 缺失字段（#254）先列读过 / 没读过的材料页（MissingField），律师点页码再显示那一页；原文未找到的字段在材料页上方
-// 提示核对（MaterialNotice）。
+// 提示核对（MaterialNotice）。说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在内容上方，不进页面渲染；
+// 派生字段只显示提示、不跳页；多份材料同等命中的按候选材料分小标签（SameHitMaterials）。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,8 @@ import {
 import type { HighlightBox } from '@/lib/types';
 import MaterialNotice from './MaterialNotice';
 import MissingField from './MissingField';
+import PanelMessage from './PanelMessage';
+import SameHitMaterials from './SameHitMaterials';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
@@ -36,20 +39,21 @@ type DocLoad =
   | { kind: 'error'; message: string };
 
 export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
-  if (view.kind === 'empty') {
-    return (
-      <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-sm text-muted-foreground">
-        {view.message}
-      </div>
-    );
-  }
-  if (view.kind === 'missing') {
-    // key：换字段时回到读过 / 没读过页列表
-    return (
-      <MissingField key={view.fieldKey} view={view} renderPage={(p) => <MaterialViewer view={p} />} />
-    );
-  }
-  return <MaterialViewer view={view} />;
+  const renderPage = (p: MaterialPageView) => <MaterialViewer view={p} />;
+  if (view.kind === 'page') return renderPage(view);
+  // 律师修改后的「已修改为 ××」由提示层叠在上方（材料页的说明在 MaterialViewer 里同样经提示层显示）
+  // key：换字段时回到读过 / 没读过页列表、回到系统所选的那份
+  return (
+    <MaterialNotice notes={view.notes}>
+      {view.kind === 'missing' ? (
+        <MissingField key={view.fieldKey} view={view} renderPage={renderPage} />
+      ) : view.kind === 'same_hit' ? (
+        <SameHitMaterials key={view.fieldKey} view={view} renderPage={renderPage} />
+      ) : (
+        <PanelMessage message={view.message} />
+      )}
+    </MaterialNotice>
+  );
 }
 
 function MaterialViewer({ view }: { view: MaterialPageView }) {
@@ -86,7 +90,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
   }
   // key：换字段时重置到该字段所在页
   return (
-    <MaterialNotice notice={view.notice}>
+    <MaterialNotice notice={view.notice} notes={view.notes}>
       <PageCanvas
         key={`${view.fieldKey}:${view.page}`}
         doc={load.doc}

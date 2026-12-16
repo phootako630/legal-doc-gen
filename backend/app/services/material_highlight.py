@@ -19,6 +19,9 @@
 #             （anchoring.digit_bounded），金额 90000 不会命中在账号 6222021900001234 里；同一页既有正确金额、
 #             又有包含它的账号时，只框金额那一处；小数部分也算（#289）：「90000」不框在「90000.50」里；
 #             文字页上搜不中坐标的字段。
+#   没画框的原因与命中处数随材料定位返回（#256，只给分类和计数，不含取值，见 box_note）：材料面板据此说明「本页有
+#   N 处相同文字」「原文写法与字段值不同」「未能标出位置」「扫描页暂不标出位置」，律师不会觉得有的有框、有的没框。
+#   多份材料同等命中的字段（#256）各份候选材料按同一规则逐份搜框，见 add_same_hit_boxes。
 #   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
 #   不记取值、文件名），结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
 #
@@ -74,6 +77,33 @@ class BoxSearch:
     result: TextPageResult | None = None
     boxes: tuple[dict[str, float], ...] = ()
     hits: int = 0  # 画上框的命中处数（没画框为 0）
+
+
+# 值在材料页上命中却没画框的原因（#256）：equivalent 原文写法与字段值不同（等价命中）、no_coords 文字页上没找到
+# 坐标、scanned 扫描页。材料定位（agent/state.MaterialLocation.no_box）用同一个类型
+NoBoxReason = Literal["equivalent", "no_coords", "scanned"]
+
+# 文字页上没画框的结果 → 材料定位里的无框原因（#256）。升级前的字段（legacy）说不清是不是等价命中，与搜不中一样
+# 说「未能标出位置」
+_NO_BOX: dict[TextPageResult, NoBoxReason] = {
+    "equivalent": "equivalent",
+    "not_found": "no_coords",
+    "legacy": "no_coords",
+}
+
+
+def box_note(hit: BoxSearch | None) -> dict[str, Any]:
+    """
+    一处定位的框与画框说明（#256）：{boxes, hits, no_box}。hits 画上框的命中处数；no_box 没画框的原因
+    （扫描页 scanned、等价命中 equivalent、文字页上没找到坐标 no_coords）。没搜（读文字层出错、暂存材料已清除）时
+    no_box 为 None：前者照常只跳页，后者材料面板本身就打不开。
+    """
+    if hit is None:
+        return {"boxes": [], "hits": 0, "no_box": None}
+    if not hit.text_page:
+        return {"boxes": [], "hits": 0, "no_box": "scanned"}
+    no_box = _NO_BOX.get(hit.result) if hit.result else None
+    return {"boxes": list(hit.boxes), "hits": hit.hits, "no_box": no_box}
 
 
 def _line_chars(page: Any) -> list[tuple[str, fitz.Rect, int]]:
@@ -229,24 +259,7 @@ async def add_boxes(
                 anchor if isinstance(anchor, str) else None,
                 literal if isinstance(literal, bool) else None,
             )
-    loop = asyncio.get_running_loop()
-    found: dict[str, BoxSearch] = {}
-    for file_id, wanted in by_file.items():
-        path = file_store.path(file_id)
-        if path is None:
-            continue  # 暂存的材料已清除：材料面板本身也打不开，这里不必再记
-        try:
-            found.update(
-                await loop.run_in_executor(_HIGHLIGHT_POOL, search_boxes, path, wanted)
-            )
-        except Exception as exc:  # noqa: BLE001 — 画框是尽力而为，不能挡住案件结果
-            # 只记字段 key 与异常类型名：异常原文可能带文件路径或原文片段
-            run_log.log_event(
-                "material_highlight_failed",
-                run_id=run_id,
-                fields=sorted(wanted),
-                error=type(exc).__name__,
-            )
+    found = await _search_files(run_id, by_file)
     out: dict[str, dict] = {}
     for key, loc in locations.items():
         if "page" not in loc:
@@ -262,5 +275,83 @@ async def add_boxes(
                 result=hit.result,
                 hits=hit.hits,
             )
-        out[key] = {**loc, "boxes": list(hit.boxes) if hit else []}
+        out[key] = {**loc, **box_note(hit)}  # 原文未找到的定位不搜，hit 为 None：没有框、也不说无框原因
+    return out
+
+
+async def _search_files(
+    run_id: str, by_file: dict[str, dict[str, tuple[int, str | None, bool | None]]]
+) -> dict[str, BoxSearch]:
+    """按暂存材料逐份在 _HIGHLIGHT_POOL 里搜框：by_file 是 暂存编号 → search_boxes 的 wanted。"""
+    loop = asyncio.get_running_loop()
+    found: dict[str, BoxSearch] = {}
+    for file_id, wanted in by_file.items():
+        path = file_store.path(file_id)
+        if path is None:
+            continue  # 暂存的材料已清除：材料面板本身也打不开，这里不必再记
+        try:
+            found.update(
+                await loop.run_in_executor(_HIGHLIGHT_POOL, search_boxes, path, wanted)
+            )
+        except Exception as exc:  # noqa: BLE001 — 画框是尽力而为，不能挡住案件结果
+            # 只记字段 key 与异常类型名：异常原文可能带文件路径或原文片段
+            run_log.log_event(
+                "material_highlight_failed",
+                run_id=run_id,
+                fields=sorted({k.split(_CANDIDATE_SEP)[0] for k in wanted}),
+                error=type(exc).__name__,
+            )
+    return found
+
+
+# 同等命中候选材料在搜索里的键：字段 key + 分隔符 + 第几份（字段 key 里没有这个字符）
+_CANDIDATE_SEP = "#"
+
+
+async def add_same_hit_boxes(
+    run_id: str, locations: dict[str, dict], files: list[dict]
+) -> dict[str, dict]:
+    """
+    给多份材料同等命中的字段（material_location.locate_noted_fields 的 same_hit）的各份候选材料补框与画框说明
+    （#256），规则同 add_boxes：按每份自己的命中片段搜，文字页上逐字搜得到坐标的给框。候选里内部用的命中片段
+    anchor / anchor_literal 在这里去掉，不进响应。文字页上的每份候选记一条 material_highlight 运行日志
+    （字段 key、第几份 candidate、页码、结果、命中处数）。其余定位原样返回。
+    """
+    by_file: dict[str, dict[str, tuple[int, str | None, bool | None]]] = {}
+    for key, loc in locations.items():
+        if loc["reason"] != "same_hit":
+            continue
+        for i, cand in enumerate(loc["candidates"]):
+            file_id = find_material(run_id, cand.get("material") or "", files)
+            if file_id and "page" in cand:
+                anchor, literal = cand.get("anchor"), cand.get("anchor_literal")
+                by_file.setdefault(file_id, {})[f"{key}{_CANDIDATE_SEP}{i}"] = (
+                    cand["page"],
+                    anchor if isinstance(anchor, str) else None,
+                    literal if isinstance(literal, bool) else None,
+                )
+    found = await _search_files(run_id, by_file) if by_file else {}
+    out: dict[str, dict] = {}
+    for key, loc in locations.items():
+        if loc["reason"] != "same_hit":
+            out[key] = loc
+            continue
+        candidates: list[dict] = []
+        for i, cand in enumerate(loc["candidates"]):
+            shown = {k: v for k, v in cand.items() if k not in ("anchor", "anchor_literal")}
+            if "page" in cand:
+                hit = found.get(f"{key}{_CANDIDATE_SEP}{i}")
+                if hit is not None and hit.text_page:
+                    run_log.log_event(
+                        "material_highlight",
+                        run_id=run_id,
+                        field=key,
+                        candidate=i,
+                        page=cand["page"],
+                        result=hit.result,
+                        hits=hit.hits,
+                    )
+                shown.update(box_note(hit))
+            candidates.append(shown)
+        out[key] = {**loc, "candidates": candidates}
     return out

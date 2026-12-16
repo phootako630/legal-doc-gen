@@ -123,6 +123,9 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
         "page": 2,
         "reason": "not_found",
         "boxes": [],
+        # 原文未找到的不搜坐标：没有命中处数，也不说无框原因（面板另有「这一页没有找到这个值」，#256）
+        "hits": 0,
+        "no_box": None,
     }
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     assert '"material_highlight' not in raw

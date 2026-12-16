@@ -1,14 +1,22 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import {
+  CHOSEN_TAG,
+  DERIVED_FIELD,
+  FIELD_NOT_FOUND,
+  MATERIAL_CANNOT_OPEN,
+  NO_BOX_NOTES,
+  editedNote,
   fieldKeyAction,
   materialLoadErrorMessage,
   materialPanelView,
   missingFieldPageView,
+  multipleHitsNote,
+  sameHitMessage,
   selectField,
   type FieldKeyTarget,
 } from './review-workspace';
-import type { CaseState } from './types';
+import type { CaseState, NoBoxReason } from './types';
 
 const RUN_ID = 'a'.repeat(32);
 const MATERIAL = 'b'.repeat(32);
@@ -340,5 +348,185 @@ describe('fieldKeyAction（键盘逐项核对，#258）', () => {
 
   it('其他按键 → 不处理', () => {
     expect(press('contract_no', 'ArrowLeft')).toBeNull();
+  });
+});
+
+describe('materialPanelView：律师修改后、派生字段、多份材料同等命中、画框说明（#256）', () => {
+  const URL = `/api/case/${RUN_ID}/material/${MATERIAL}`;
+  const BOX = { x0: 70, y0: 190, x1: 160, y1: 202 };
+
+  it('律师修改后 → 仍显示系统原来抽取的位置、照样画框，顶部标注「已修改为 ××」', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_no: {
+          material: MATERIAL,
+          page: 2,
+          reason: 'normal',
+          boxes: [BOX],
+          hits: 1,
+          no_box: null,
+        },
+      }),
+      edits: { contract_no: 'XG-2026-0815' },
+      selectedKey: 'contract_no',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'contract_no',
+      materialUrl: URL,
+      page: 2,
+      boxes: [BOX],
+      notes: [editedNote('XG-2026-0815')],
+    });
+    expect(editedNote('XG-2026-0815')).toBe('已修改为 XG-2026-0815');
+  });
+
+  it('律师把值清空 → 标注「已修改为空值」；只看选中字段自己的修改', () => {
+    const caseState = caseWith({
+      contract_no: { material: MATERIAL, page: 2, reason: 'normal' },
+      contract_title: { material: MATERIAL, page: 1, reason: 'normal' },
+    });
+    const cleared = materialPanelView({
+      caseState,
+      edits: { contract_no: ' ' },
+      selectedKey: 'contract_no',
+    });
+    expect(cleared.kind === 'page' && cleared.notes).toEqual(['已修改为空值']);
+    const other = materialPanelView({
+      caseState,
+      edits: { contract_no: 'X' },
+      selectedKey: 'contract_title',
+    });
+    expect(other.kind === 'page' && other.notes).toBeUndefined();
+  });
+
+  it('律师修改后、画框说明同时有 → 修改标注在前，画框说明在后；缺失字段改过也标注', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        install_address: {
+          material: MATERIAL,
+          page: 3,
+          reason: 'ocr_uncertain',
+          boxes: [],
+          hits: 0,
+          no_box: 'scanned',
+        },
+        contract_title: { reason: 'missing', materials: [] },
+      }),
+      edits: { install_address: '虚构省梧桐市长林路1号', contract_title: '虚构安装合同' },
+      selectedKey: 'install_address',
+    });
+    expect(view.kind === 'page' && view.notes).toEqual([
+      editedNote('虚构省梧桐市长林路1号'),
+      NO_BOX_NOTES.scanned,
+    ]);
+    const missing = materialPanelView({
+      caseState: caseWith({ contract_title: { reason: 'missing', materials: [] } }),
+      edits: { contract_title: '虚构安装合同' },
+      selectedKey: 'contract_title',
+    });
+    expect(missing).toEqual({
+      kind: 'missing',
+      fieldKey: 'contract_title',
+      message: FIELD_NOT_FOUND,
+      materials: [],
+      notes: [editedNote('虚构安装合同')],
+    });
+  });
+
+  it('派生字段 → 提示「按律师确认的规则推出，请在预览页核对」，不跳页；改过的同样标注', () => {
+    const caseState = caseWith({ jurisdiction_text: { reason: 'derived' } });
+    expect(materialPanelView({ caseState, edits: {}, selectedKey: 'jurisdiction_text' })).toEqual({
+      kind: 'empty',
+      message: DERIVED_FIELD,
+    });
+    expect(DERIVED_FIELD).toBe('按律师确认的规则推出，请在预览页核对');
+    const edited = materialPanelView({
+      caseState,
+      edits: { jurisdiction_text: '虚构区人民法院' },
+      selectedKey: 'jurisdiction_text',
+    });
+    expect(edited).toEqual({ kind: 'empty', message: DERIVED_FIELD, notes: [editedNote('虚构区人民法院')] });
+  });
+
+  it('多份材料同等命中 → 说明另有 N 份同样命中、来源选择不是原文核实的；按候选材料分小标签，第一份是系统所选', () => {
+    const other = 'c'.repeat(32);
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_no: {
+          reason: 'same_hit',
+          candidates: [
+            {
+              name: '虚构乙方安装合同.pdf',
+              material: MATERIAL,
+              page: 2,
+              boxes: [BOX],
+              hits: 1,
+              no_box: null,
+            },
+            {
+              name: '虚构甲方安装合同.pdf',
+              material: other,
+              page: 5,
+              boxes: [],
+              hits: 0,
+              no_box: 'equivalent',
+            },
+            { name: '虚构补充协议.docx', material: null, page: null, boxes: [], hits: 0, no_box: null },
+          ],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_no',
+    });
+    expect(view).toEqual({
+      kind: 'same_hit',
+      fieldKey: 'contract_no',
+      message: sameHitMessage(2),
+      tabs: [
+        {
+          label: `虚构乙方安装合同 第 2 页${CHOSEN_TAG}`,
+          page: { kind: 'page', fieldKey: 'contract_no', materialUrl: URL, page: 2, boxes: [BOX] },
+        },
+        {
+          label: '虚构甲方安装合同 第 5 页',
+          page: {
+            kind: 'page',
+            fieldKey: 'contract_no',
+            materialUrl: `/api/case/${RUN_ID}/material/${other}`,
+            page: 5,
+            notes: [NO_BOX_NOTES.equivalent],
+          },
+        },
+        { label: '虚构补充协议', text: MATERIAL_CANNOT_OPEN },
+      ],
+    });
+    expect(sameHitMessage(2)).toContain('另有 2 份材料同样命中');
+    expect(sameHitMessage(2)).toContain('不是原文核实出来的');
+  });
+
+  it('画框说明：同页多处（已全部框出）、写法不同、没找到坐标、扫描页各一句；旧后端不给分类时没有说明', () => {
+    const notesOf = (loc: Partial<{ hits: number; no_box: NoBoxReason | null }>) => {
+      const view = materialPanelView({
+        caseState: caseWith({
+          k: { material: MATERIAL, page: 2, reason: 'normal', boxes: [BOX], ...loc },
+        }),
+        edits: {},
+        selectedKey: 'k',
+      });
+      return view.kind === 'page' ? view.notes : 'not a page';
+    };
+    expect(notesOf({ hits: 3, no_box: null })).toEqual([multipleHitsNote(3)]);
+    expect(multipleHitsNote(3)).toBe('本页有 3 处相同文字，已全部框出，请核对系统取的是哪一处');
+    expect(notesOf({ hits: 1, no_box: null })).toBeUndefined();
+    expect(notesOf({ hits: 0, no_box: 'equivalent' })).toEqual([NO_BOX_NOTES.equivalent]);
+    expect(notesOf({ hits: 0, no_box: 'no_coords' })).toEqual([NO_BOX_NOTES.no_coords]);
+    expect(notesOf({ hits: 0, no_box: 'scanned' })).toEqual([NO_BOX_NOTES.scanned]);
+    expect(notesOf({})).toBeUndefined();
+    expect(NO_BOX_NOTES).toEqual({
+      equivalent: '原文写法与字段值不同（如金额写成大写），未标出位置，请在本页核对',
+      no_coords: '未能在本页标出位置，请在本页核对',
+      scanned: '扫描页暂不标出位置，请在本页核对',
+    });
   });
 });

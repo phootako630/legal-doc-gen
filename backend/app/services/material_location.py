@@ -16,8 +16,8 @@
 #   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
 #       cannot_open 出处写的材料在本案里、但材料面板打不开（Word，或暂存开关关闭时的文字版 PDF）；no_page 其余（出处在这份材料
 #       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
-# 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
-# 前端没有定位时显示「暂无可查看的材料页」。
+# 冲突、律师确认过的字段不给定位（冲突见 #255），前端没有定位时显示「暂无可查看的材料页」。
+# 派生字段、多份材料同等命中的字段（#256）由 locate_noted_fields 另给，见该函数。
 # 能在材料面板查看的材料（is_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
 # 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 与 Word（#247）一样打不开、不给定位，下载接口也取不到。
 # 扫描件的判断（按需 OCR 等）仍同时看 is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
@@ -29,11 +29,12 @@ import hashlib
 from typing import Any
 
 from app import config
+from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import cited_file_page
+from app.services.provenance import cited_file_page, resolve_provenance
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -182,4 +183,87 @@ def locate_fields(
                     "page": node["page"],
                     "reason": _reason(node),
                 }
+    return out
+
+
+def _is_same_hit(node: Any) -> bool:
+    """
+    值同等质量地命中几份材料、系统说不清来源的字段（锚定写回 source_file 为 None、source_candidates 不止一份，
+    见 extraction.enrich_provenance）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
+    """
+    if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
+        return False
+    value = node.get("value")
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return False
+    src = str(node.get("src") or "")
+    return (
+        node.get("verified") is True
+        and not node.get("source_file")
+        and len(node.get("source_candidates") or []) > 1
+        and "冲突" not in src
+        and "不一致" not in src
+    )
+
+
+def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
+    """
+    同等命中的各份材料：第一份是出处文字写的那份（锚定按模型的出处打破平局选中的，页码与命中片段就是字段自己的），
+    其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
+    """
+    names = list(dict.fromkeys(node["source_candidates"]))
+    chosen, _ = cited_file_page(str(node.get("src") or ""))
+    if chosen in names:
+        names.remove(chosen)
+        names.insert(0, chosen)
+    by_name: dict[str, list[dict]] = {}
+    for f in files:
+        by_name.setdefault(f.get("filename") or "", []).append(f)
+    out: list[dict] = []
+    for i, name in enumerate(names):
+        same_name = by_name.get(name) or []
+        file = same_name[0] if len(same_name) == 1 else None
+        if file is None or not is_viewable(file):
+            out.append({"name": name})  # 打不开、或同名分不清是哪一份：只列名字
+            continue
+        if i == 0 and name == chosen:
+            page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
+        else:
+            prov = resolve_provenance(node["value"], f"《{name}》", [file], field_value_kind(key))
+            page, anchor, literal = prov.page, prov.matched_text, prov.anchor_literal
+        item: dict = {"name": name, "material": material_ref(run_id, file["file_id"])}
+        if isinstance(page, int) and 1 <= page <= (file.get("page_count") or page):
+            item.update(page=page, anchor=anchor, anchor_literal=literal)
+        out.append(item)
+    return out
+
+
+def locate_noted_fields(
+    run_id: str,
+    fields: dict,
+    files: list[dict],
+    validations: list[dict],
+    located: set[str],
+) -> dict[str, dict]:
+    """
+    审核工作区里附说明的两种字段的材料定位（#256）；located 是已有定位的字段（locate_fields 的结果），不再给：
+      derived  —— 派生字段（违约金、起算日、管辖法院等，按律师确认的规则推出）：不跳页，材料面板提示在预览页核对。
+                  律师确认过的派生字段不算（出处已是律师写的）。
+      same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
+                  {reason: "same_hit", candidates: [{name, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
+    确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
+    """
+    conflicts = _conflict_keys(validations)
+    out: dict[str, dict] = {}
+    for key, node in fields.items():
+        if key in located or key in conflicts or not isinstance(node, dict):
+            continue
+        if node.get("derived") and not is_lawyer_confirmed(node):
+            out[key] = {"reason": "derived"}
+        elif _is_same_hit(node):
+            out[key] = {
+                "reason": "same_hit",
+                "candidates": _same_hit_candidates(run_id, key, node, files),
+            }
     return out

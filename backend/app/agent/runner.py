@@ -18,8 +18,13 @@ from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
-from app.services.material_highlight import add_boxes
-from app.services.material_location import find_material, is_viewable, locate_fields
+from app.services.material_highlight import add_boxes, add_same_hit_boxes
+from app.services.material_location import (
+    find_material,
+    is_viewable,
+    locate_fields,
+    locate_noted_fields,
+)
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
 
@@ -57,13 +62,18 @@ def _source_page_filenames(values: dict) -> list[str]:
 
 
 async def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
-    """审核工作区的材料定位（#246）与文字页上的高亮框（#252）；功能开关关闭时不给，响应与旧版一致。"""
+    """
+    审核工作区的材料定位（#246）与文字页上的高亮框（#252），另加派生字段、多份材料同等命中的字段（#256）；
+    功能开关关闭时不给，响应与旧版一致。
+    """
     if not config.REVIEW_WORKSPACE_ENABLED:
         return {}
     fields = values.get("extracted_fields") or {}
     files = values.get("files") or []
     locations = locate_fields(run_id, fields, files, validations)
-    return await add_boxes(run_id, locations, fields, files)
+    locations |= locate_noted_fields(run_id, fields, files, validations, set(locations))
+    boxed = await add_boxes(run_id, locations, fields, files)
+    return await add_same_hit_boxes(run_id, boxed, files)
 
 
 def _case_from_values(

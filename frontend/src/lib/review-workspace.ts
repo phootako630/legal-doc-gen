@@ -1,10 +1,10 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import type { CaseState, HighlightBox } from './types';
+import type { CaseState, HighlightBox, NoBoxReason, SameHitMaterial } from './types';
 
 export interface WorkspaceInput {
   caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
-  /** 律师修改（字段 key → 值）。本片不影响材料面板，修改标注见 #256 */
+  /** 律师修改（字段 key → 值）：材料面板仍显示系统原来抽取的位置，顶部标注「已修改为 ××」（#256） */
   edits: Record<string, string>;
   selectedKey: string | null;
 }
@@ -25,6 +25,11 @@ export interface MaterialPageView {
   boxes?: HighlightBox[];
   /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
   notice?: string;
+  /**
+   * 材料页上方的说明（#256）：律师修改后「已修改为 ××」、画框说明（同页多处、写法不同、没找到坐标、扫描页）。
+   * 由材料面板的提示层显示，不进页面渲染；没有时不给
+   */
+  notes?: string[];
 }
 
 /** 缺失字段列出的一份上传材料（#254）：读过 / 没读过的页，能在面板查看的给下载地址，律师点页码跳过去 */
@@ -44,16 +49,42 @@ export interface MaterialMissingView {
   fieldKey: string;
   message: string;
   materials: MissingMaterialView[];
+  /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
+  notes?: string[];
 }
 
 /** 材料面板不显示材料页，只显示提示文字 */
 export interface MaterialEmptyView {
   kind: 'empty';
   message: string;
+  /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
+  notes?: string[];
 }
 
-// 后续各片在这里扩展：Word（#247）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
-export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
+/** 多份材料同等命中的一份候选材料的小标签（#256）：能查看的显示命中页，打不开的显示原因 */
+export interface SameHitTab {
+  /** 「材料名 第 N 页」，系统所选的那份加「（系统所选）」 */
+  label: string;
+  page?: MaterialPageView;
+  text?: string;
+}
+
+/** 多份材料同等命中的字段（#256）：顶部说明系统所选的来源不是原文核实出来的，律师逐份切换查看 */
+export interface MaterialSameHitView {
+  kind: 'same_hit';
+  fieldKey: string;
+  message: string;
+  tabs: SameHitTab[];
+  /** 律师修改后「已修改为 ××」；没有时不给 */
+  notes?: string[];
+}
+
+// 后续各片在这里扩展：Word（#247）、冲突来源（#255）
+export type MaterialPanelView =
+  | MaterialPageView
+  | MaterialMissingView
+  | MaterialEmptyView
+  | MaterialSameHitView;
 
 /** 没有定位的字段（Word、暂存开关关闭时的文字版 PDF、冲突、派生等）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
@@ -73,6 +104,34 @@ export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
 /** 缺失字段的材料列表里，打不开的材料名字旁的标注（PR #299 维护者决定第 1 点） */
 export const CANNOT_OPEN_TAG = '无法在线打开';
 
+/** 派生字段的提示（#256）：不跳页 */
+export const DERIVED_FIELD = '按律师确认的规则推出，请在预览页核对';
+
+/** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
+export function editedNote(value: string): string {
+  return value.trim() ? `已修改为 ${value}` : '已修改为空值';
+}
+
+/** 同一页命中多处、已全部框出时的说明（#256，#252 维护者决定第 2 点） */
+export function multipleHitsNote(hits: number): string {
+  return `本页有 ${hits} 处相同文字，已全部框出，请核对系统取的是哪一处`;
+}
+
+/** 值在材料页上命中却没画框时的说明（#256），按后端给的原因分类 */
+export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
+  equivalent: '原文写法与字段值不同（如金额写成大写），未标出位置，请在本页核对',
+  no_coords: '未能在本页标出位置，请在本页核对',
+  scanned: '扫描页暂不标出位置，请在本页核对',
+};
+
+/** 多份材料同等命中时的顶部说明（#256）：选哪份不是原文核实出来的 */
+export function sameHitMessage(others: number): string {
+  return `另有 ${others} 份材料同样命中这个值，可切换查看；系统所选的来源不是原文核实出来的，请核对`;
+}
+
+/** 多份材料同等命中的小标签里，系统所选那份的标注 */
+export const CHOSEN_TAG = '（系统所选）';
+
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
 
@@ -80,10 +139,76 @@ function materialUrl(runId: string, material: string): string {
   return `/api/case/${encodeURIComponent(runId)}/material/${encodeURIComponent(material)}`;
 }
 
-export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
+/** 画框说明：命中多处（已全部框出）或没画框的原因；旧后端不给 hits / no_box 时没有说明 */
+function boxNotes(hits: number | undefined, noBox: NoBoxReason | null | undefined): string[] {
+  if (noBox) return [NO_BOX_NOTES[noBox]];
+  return hits !== undefined && hits > 1 ? [multipleHitsNote(hits)] : [];
+}
+
+/** 一页材料加上框与画框说明 */
+function hitPage(
+  view: MaterialPageView,
+  boxes: HighlightBox[] | undefined,
+  notes: string[],
+): MaterialPageView {
+  const withBoxes = boxes?.length ? { ...view, boxes } : view;
+  return notes.length ? { ...withBoxes, notes } : withBoxes;
+}
+
+/** 材料名去掉扩展名，小标签短一些 */
+function shortName(name: string): string {
+  return name.replace(/\.[^.]+$/, '') || name;
+}
+
+function sameHitTab(
+  runId: string,
+  fieldKey: string,
+  cand: SameHitMaterial,
+  chosen: boolean,
+): SameHitTab {
+  const tag = chosen ? CHOSEN_TAG : '';
+  if (!cand.material) {
+    return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
+  }
+  if (!cand.page) return { label: `${shortName(cand.name)}${tag}`, text: NO_MATERIAL_PAGE };
+  const page: MaterialPageView = {
+    kind: 'page',
+    fieldKey,
+    materialUrl: materialUrl(runId, cand.material),
+    page: cand.page,
+  };
+  return {
+    label: `${shortName(cand.name)} 第 ${cand.page} 页${tag}`,
+    page: hitPage(page, cand.boxes, boxNotes(cand.hits, cand.no_box)),
+  };
+}
+
+export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
+  const { edits, selectedKey } = input;
+  const view = baseView(input);
+  const edited = selectedKey === null ? undefined : edits[selectedKey];
+  if (edited === undefined) return view;
+  // 律师修改后仍显示系统原来抽取的位置（有框照画），顶部标注改成了什么（#256）
+  return { ...view, notes: [editedNote(edited), ...(view.notes ?? [])] };
+}
+
+function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  if (loc.reason === 'derived') return { kind: 'empty', message: DERIVED_FIELD };
+  if (loc.reason === 'same_hit') {
+    const tabs = loc.candidates.map((c, i) =>
+      sameHitTab(caseState.run_id, selectedKey, c, i === 0),
+    );
+    if (tabs.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    return {
+      kind: 'same_hit',
+      fieldKey: selectedKey,
+      message: sameHitMessage(tabs.length - 1),
+      tabs,
+    };
+  }
   if (loc.reason === 'missing') {
     return {
       kind: 'missing',
@@ -108,8 +233,9 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   };
   // 原文未找到：这一页是模型出处写的页，值没在这里找到，不画框（后端也不给），只提示律师核对（#254）
   if (loc.reason === 'not_found') return { ...view, notice: VALUE_NOT_ON_PAGE };
-  // 画不画框由后端按出处页是不是文字页、坐标搜不搜得到定（#252），与 normal / ocr_uncertain 无关
-  return loc.boxes?.length ? { ...view, boxes: loc.boxes } : view;
+  // 画不画框由后端按出处页是不是文字页、坐标搜不搜得到定（#252），与 normal / ocr_uncertain 无关；
+  // 没画框的原因、同页多处由后端分类给出，这里只换成说明文字（#256）
+  return hitPage(view, loc.boxes, boxNotes(loc.hits, loc.no_box));
 }
 
 /**

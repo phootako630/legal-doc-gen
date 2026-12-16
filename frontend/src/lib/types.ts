@@ -206,12 +206,16 @@ export interface CaseState {
   source_page_filenames?: string[];
   /**
    * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
-   * （#254）；没有定位的字段不出现；
+   * （#254），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；没有定位的字段不出现；
    * 功能开关关闭或旧后端时为空 / 不返回
    */
   material_locations?: Record<
     string,
-    MaterialLocation | MissingFieldLocation | UnviewableLocation
+    | MaterialLocation
+    | MissingFieldLocation
+    | UnviewableLocation
+    | SameHitLocation
+    | DerivedLocation
   >;
 }
 
@@ -251,6 +255,42 @@ export interface MaterialLocation {
    * 旧后端不返回该字段
    */
   boxes?: HighlightBox[];
+  /** 画上框的命中处数（#256）；大于 1 时材料面板说明「本页有 N 处相同文字」。旧后端不返回 */
+  hits?: number;
+  /** 值在这一页命中却没画框的原因（#256）；画了框、原文未找到等为 null。旧后端不返回 */
+  no_box?: NoBoxReason | null;
+}
+
+/**
+ * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与字段值不同（金额、日期、台数、条款号按等价命中）；
+ * no_coords 文字页上没找到坐标；scanned 扫描页
+ */
+export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
+
+/** 多份材料同等命中的字段的一份候选材料（#256，后端 SameHitMaterial），画框口径同 MaterialLocation */
+export interface SameHitMaterial {
+  /** 上传材料的文件名，小标签上显示 */
+  name: string;
+  /** 会话内的不透明材料引用；材料面板打不开的材料（Word 等）为 null，只列名字 */
+  material: string | null;
+  page: number | null;
+  boxes: HighlightBox[];
+  hits: number;
+  no_box: NoBoxReason | null;
+}
+
+/**
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了第一份，不是原文核实
+ * 出来的；其余按上传顺序
+ */
+export interface SameHitLocation {
+  reason: 'same_hit';
+  candidates: SameHitMaterial[];
+}
+
+/** 派生字段（#256，后端 DerivedLocation）：按律师确认的规则推出，不跳页 */
+export interface DerivedLocation {
+  reason: 'derived';
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */
