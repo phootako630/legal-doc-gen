@@ -1,6 +1,7 @@
 // 审核工作区键盘逐项核对（#258）：字段表上 ↑ / ↓ 切换字段（材料面板跟着跳）、回车编辑当前字段。
 // 按什么键做什么由 lib/review-workspace 的 fieldKeyAction 决定；这里只读焦点位置、调用字段行的聚焦与编辑。
 import { useCallback, useRef, type KeyboardEvent } from 'react';
+import type { SelectVia } from '@/lib/material-view-report';
 import { fieldKeyAction, type FieldKeyTarget } from '@/lib/review-workspace';
 
 /** 字段行交给字段表的操作：键盘选中后把焦点移到这一行，回车时开始编辑 */
@@ -31,7 +32,7 @@ function keyTarget(el: EventTarget): FieldKeyTarget {
 export function useFieldKeyboard(
   order: readonly string[],
   selectedKey: string | null,
-  onSelect: ((key: string) => void) | undefined,
+  onSelect: ((key: string, via?: SelectVia) => void) | undefined,
 ) {
   const rows = useRef(new Map<string, FieldRowHandle>());
 
@@ -50,7 +51,7 @@ export function useFieldKeyboard(
     if (!action) return;
     e.preventDefault(); // 不让方向键同时滚动表格（到首尾停在原处时也一样）
     if (action.kind === 'select') {
-      onSelect(action.key);
+      onSelect(action.key, 'keyboard');
       rows.current.get(action.key)?.focus();
     } else if (action.kind === 'edit') {
       rows.current.get(action.key)?.startEdit();

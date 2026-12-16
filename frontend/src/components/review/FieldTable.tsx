@@ -10,6 +10,7 @@ import {
 } from '@/lib/build-review-fields';
 import { attentionView, groupReviewFields, needsAttention } from '@/lib/field-groups';
 import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
+import type { SelectVia } from '@/lib/material-view-report';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
 export interface FieldTableHandle {
@@ -32,8 +33,11 @@ interface FieldTableProps {
   sourcePageFiles?: ReadonlySet<string>;
   /** 审核工作区（#246）：当前选中的字段；开关关闭时不传 */
   selectedKey?: string | null;
-  /** 审核工作区（#246）：律师点某行时选中该字段；传了即开关打开，不再显示「原件」弹窗按钮 */
-  onSelect?: (key: string) => void;
+  /**
+   * 审核工作区（#246）：律师点某行（via 省略）或用 ↑ / ↓ 切换（via 为 keyboard，#258）时选中该字段；
+   * 传了即开关打开，不再显示「原件」弹窗按钮
+   */
+  onSelect?: (key: string, via?: SelectVia) => void;
 }
 
 export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
