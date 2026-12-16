@@ -11,7 +11,8 @@
 #   条款位置（「第四条第4.1条」）是系统拼的写法、原文里没有这几个字，按条款号是否以条款编号的形态出现核对
 #   （ValueKind "clause_no"）。
 #   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
-#   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实。
+#   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实；小数部分也算在
+#   数字里（#289）：「90000」不按字面命中在「90000.50」里。
 from __future__ import annotations
 
 import re
@@ -359,18 +360,35 @@ def _is_digit(ch: str) -> bool:
     return len(ch) == 1 and "0" <= unicodedata.normalize("NFKC", ch) <= "9"
 
 
+def _is_point(ch: str) -> bool:
+    """半角或全角句点（按 NFKC 归一后是「.」）；中文句号「。」不是。"""
+    return unicodedata.normalize("NFKC", ch) == "."
+
+
 def digit_bounded(text: str, start: int, end: int) -> bool:
     """
     text[start:end] 这处命中守不守数字边界（#278）：片段首字是数字时，前一个字不能是数字；尾字是数字时，后一个字
     不能是数字。全角、半角数字都算。text 要与命中用同一口径处理过（NFKC 归一、折叠或去掉空白）：去掉空白后
     「6222 0219 0000」里的「90000」前后连着数字，不算。片段首尾不是数字时总是 True。
+    小数部分也算在数字里（#289，与台数 `_QTY_TOKEN_RE` 同一口径）：尾字是数字时后面不能紧跟「.数字」
+    （「90000」不命中在「90000.50」里），首字是数字时前面不能紧挨「数字.」（「50」不命中在「90000.50」里）；
+    句点全角、半角都算，后面不跟数字的句点（句末「90000.」）照常命中。金额「90000」对原文「90000.00」由金额等价
+    接住（不按字面）；点分日期、多级条款号里的一段（「2024.8.15」里的「2024」、「第4.1条」里的「4」）同样不按字面命中。
     锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
     """
     if start >= end:
         return True
-    if _is_digit(text[start]) and start > 0 and _is_digit(text[start - 1]):
-        return False
-    return not (_is_digit(text[end - 1]) and end < len(text) and _is_digit(text[end]))
+    if _is_digit(text[start]) and start > 0:
+        if _is_digit(text[start - 1]):
+            return False
+        if start > 1 and _is_point(text[start - 1]) and _is_digit(text[start - 2]):
+            return False
+    if _is_digit(text[end - 1]) and end < len(text):
+        if _is_digit(text[end]):
+            return False
+        if end + 1 < len(text) and _is_point(text[end]) and _is_digit(text[end + 1]):
+            return False
+    return True
 
 
 def _first_bounded(text: str, part: str) -> int | None:

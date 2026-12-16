@@ -4,9 +4,9 @@
 # 对外 API 用 Pydantic 的 CaseState/PendingDecision 做响应契约。
 from __future__ import annotations
 
-from typing import Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class GraphState(TypedDict, total=False):
@@ -61,14 +61,41 @@ class MaterialLocation(BaseModel):
     # 会话内的不透明材料引用，材料下载接口 GET /api/case/{run_id}/material/{material} 用；不含文件名、不是暂存编号
     material: str
     page: int  # 材料第 N 页（1 起）
-    # 定位依据，与审核页显示的状态一致（值都在这一页命中）：normal 审核页显示「正常」；ocr_uncertain 审核页显示
-    # 「待核实」（扫描件出处补标了「OCR识别，请核实」，见 services/material_location._reason）。
-    # 缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
-    reason: Literal["normal", "ocr_uncertain"] = "normal"
+    # 定位依据，与审核页显示的状态一致：normal 审核页显示「正常」、ocr_uncertain 审核页显示「待核实」（扫描件出处补标了
+    # 「OCR识别，请核实」），值都在这一页命中；not_found 值回原文没找到（审核页「待核实」，出处「原文未找到」，#254），
+    # 这一页是模型在出处里写的页。冲突 / 派生见 #255、#256；缺失见 MissingFieldLocation
+    reason: Literal["normal", "ocr_uncertain", "not_found"] = "normal"
     # 命中位置的高亮框（#252）：出处页是文字页、值在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中多处时
-    # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的为空，材料面板只跳页
+    # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的、原文未找到的为空，材料面板只跳页
     # （见 services/material_highlight）
     boxes: list[HighlightBox] = []
+
+
+class MaterialReads(BaseModel):
+    """一份上传材料系统读过 / 没读过的页（#254，口径见 services/page_reads）。"""
+
+    name: str  # 上传材料的文件名，材料面板列表里显示；不进 URL
+    # 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料，#253）为 None，只列页、不能跳
+    material: str | None = None
+    read: list[int] = []  # 读过的页码，升序
+    unread: list[int] = []  # 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等）
+
+
+class MissingFieldLocation(BaseModel):
+    """缺失字段的材料定位（#254）：没有页可跳，列出每份上传材料读过 / 没读过的页，律师点页码跳过去自己找。"""
+
+    reason: Literal["missing"] = "missing"
+    materials: list[MaterialReads] = []
+
+
+class UnviewableLocation(BaseModel):
+    """
+    原文未找到、又没有可跳页的字段（#254，PR #299 维护者决定第 3 点）：材料面板按原因提示。cannot_open 出处写的
+    材料在本案里、但材料面板打不开；no_page 出处没写页码、页码超出页数或写的材料对不上本案材料。
+    """
+
+    reason: Literal["not_found_unviewable"] = "not_found_unviewable"
+    cause: Literal["no_page", "cannot_open"]
 
 
 class CaseState(BaseModel):
@@ -85,6 +112,13 @@ class CaseState(BaseModel):
     # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
     # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
     source_page_filenames: list[str] = []
-    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation}；没有定位的字段不出现。
-    # 功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
-    material_locations: dict[str, MaterialLocation] = {}
+    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation，或原文未找到又没有
+    # 可跳页的 UnviewableLocation（#254）}；
+    # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
+    material_locations: dict[
+        str,
+        Annotated[
+            MaterialLocation | MissingFieldLocation | UnviewableLocation,
+            Field(discriminator="reason"),
+        ],
+    ] = {}

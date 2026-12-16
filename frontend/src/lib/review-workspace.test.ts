@@ -1,6 +1,13 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
-import { materialLoadErrorMessage, materialPanelView, selectField } from './review-workspace';
+import {
+  fieldKeyAction,
+  materialLoadErrorMessage,
+  materialPanelView,
+  missingFieldPageView,
+  selectField,
+  type FieldKeyTarget,
+} from './review-workspace';
 import type { CaseState } from './types';
 
 const RUN_ID = 'a'.repeat(32);
@@ -88,7 +95,7 @@ describe('materialPanelView', () => {
   it('选中的字段没有定位 → 「暂无可查看的材料页」', () => {
     const empty = { kind: 'empty', message: '暂无可查看的材料页' };
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
-    // 文字版材料、缺失等字段后端不给定位
+    // 文字版材料、冲突、派生等字段后端不给定位
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: 'total_amount' }),
     ).toEqual(empty);
@@ -99,6 +106,94 @@ describe('materialPanelView', () => {
     expect(
       materialPanelView({ caseState: caseWith(undefined), edits: {}, selectedKey: 'contract_no' }),
     ).toEqual(empty);
+  });
+
+  it('选中原文未找到的待核实字段 → 跳到模型出处写的页，不画框，顶部提示这一页没找到这个值', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        // 后端不给原文未找到的字段框；万一给了也不画：这一页没有找到这个值，框不出任何东西
+        contract_title: {
+          material: MATERIAL,
+          page: 4,
+          reason: 'not_found',
+          boxes: [{ x0: 10, y0: 10, x1: 50, y1: 20 }],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    expect(view).toStrictEqual({
+      kind: 'page',
+      fieldKey: 'contract_title',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 4,
+      notice: '系统在这一页没有找到这个值，请核对',
+    });
+  });
+
+  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_title: {
+          reason: 'missing',
+          materials: [
+            { name: '虚构审批表.pdf', material: null, read: [1], unread: [] },
+            { name: '虚构安装合同.pdf', material: MATERIAL, read: [1, 2], unread: [3, 4] },
+          ],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    expect(view).toStrictEqual({
+      kind: 'missing',
+      fieldKey: 'contract_title',
+      message: '系统未找到此字段',
+      materials: [
+        { name: '虚构审批表.pdf', read: [1], unread: [], tag: '无法在线打开' },
+        {
+          name: '虚构安装合同.pdf',
+          materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+          read: [1, 2],
+          unread: [3, 4],
+        },
+      ],
+    });
+  });
+
+  it('选中原文未找到、但没有可查看页的字段 → 按原因提示：出处没有可查看的页 / 材料无法在线打开', () => {
+    const view = (cause: 'no_page' | 'cannot_open') =>
+      materialPanelView({
+        caseState: caseWith({ contract_title: { reason: 'not_found_unviewable', cause } }),
+        edits: {},
+        selectedKey: 'contract_title',
+      });
+    expect(view('no_page')).toEqual({
+      kind: 'empty',
+      message: '模型标注的出处没有可查看的页，请在材料中自行核对',
+    });
+    expect(view('cannot_open')).toEqual({ kind: 'empty', message: '这份材料无法在线打开' });
+  });
+
+  it('缺失字段的读过 / 没读过页列表里点一页 → 显示这份上传材料的这一页，不画框、不提示', () => {
+    const missing = materialPanelView({
+      caseState: caseWith({
+        contract_title: {
+          reason: 'missing',
+          materials: [{ name: '虚构安装合同.pdf', material: MATERIAL, read: [1], unread: [2] }],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    if (missing.kind !== 'missing') throw new Error('应为缺失视图');
+    const url = missing.materials[0].materialUrl!;
+    expect(missingFieldPageView(missing, url, 2)).toStrictEqual({
+      kind: 'page',
+      fieldKey: 'contract_title',
+      materialUrl: url,
+      page: 2,
+    });
   });
 
   it('还没有选中字段 → 提示点左侧字段查看材料', () => {
@@ -174,5 +269,76 @@ describe('materialLoadErrorMessage', () => {
     const retry = '上传材料加载失败：网络问题，请重试';
     expect(materialLoadErrorMessage(new TypeError('Failed to fetch'))).toBe(retry);
     expect(materialLoadErrorMessage(undefined)).toBe(retry);
+  });
+});
+
+describe('fieldKeyAction（键盘逐项核对，#258）', () => {
+  // 审核页显示的字段按显示顺序（分组后、「只看需处理的」筛过）
+  const ORDER = ['plaintiff_name', 'contract_no', 'total_amount'];
+  const press = (
+    selectedKey: string | null,
+    key: string,
+    target: FieldKeyTarget = 'other',
+    order: readonly string[] = ORDER,
+  ) => fieldKeyAction({ order, selectedKey, key, target });
+
+  it('↓ 切到下一个字段，↑ 切到上一个字段', () => {
+    expect(press('contract_no', 'ArrowDown')).toEqual({ kind: 'select', key: 'total_amount' });
+    expect(press('contract_no', 'ArrowUp')).toEqual({ kind: 'select', key: 'plaintiff_name' });
+  });
+
+  it('焦点在行内按钮（如值、反馈）上时方向键同样切换字段', () => {
+    expect(press('contract_no', 'ArrowDown', 'control')).toEqual({
+      kind: 'select',
+      key: 'total_amount',
+    });
+  });
+
+  it('到最后一个再按 ↓、到第一个再按 ↑ → 停在原处，不绕回另一头（仍拦下方向键，表格不滚走）', () => {
+    expect(press('total_amount', 'ArrowDown')).toEqual({ kind: 'stay' });
+    expect(press('plaintiff_name', 'ArrowUp')).toEqual({ kind: 'stay' });
+  });
+
+  it('还没选中字段时 ↓ / ↑ 都从第一个字段开始', () => {
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      expect(press(null, key)).toEqual({ kind: 'select', key: 'plaintiff_name' });
+    }
+  });
+
+  it('跳过审核页不显示的字段：选中的字段已不显示（如勾了「只看需处理的」）→ 从第一个显示的字段开始', () => {
+    const shown = ['contract_no', 'total_amount'];
+    expect(press('plaintiff_name', 'ArrowDown', 'other', shown)).toEqual({
+      kind: 'select',
+      key: 'contract_no',
+    });
+    // 不显示的字段不会被方向键选中
+    expect(press('contract_no', 'ArrowUp', 'other', shown)).toEqual({ kind: 'stay' });
+  });
+
+  it('没有显示的字段 → 不动', () => {
+    expect(press(null, 'ArrowDown', 'other', [])).toBeNull();
+  });
+
+  it('回车 → 编辑当前选中的字段', () => {
+    expect(press('contract_no', 'Enter')).toEqual({ kind: 'edit', key: 'contract_no' });
+  });
+
+  it('回车：没选中字段、选中的字段不显示 → 不动', () => {
+    expect(press(null, 'Enter')).toBeNull();
+    expect(press('plaintiff_name', 'Enter', 'other', ['contract_no'])).toBeNull();
+  });
+
+  it('焦点在按钮上按回车 → 交给按钮本身（点值即编辑、点反馈即反馈），不另行处理', () => {
+    expect(press('contract_no', 'Enter', 'control')).toBeNull();
+  });
+
+  it('正在编辑（焦点在输入框）时方向键与回车都不切换、不拦截', () => {
+    for (const key of ['ArrowDown', 'ArrowUp', 'Enter']) {
+      expect(press('contract_no', key, 'text')).toBeNull();
+    }
+  });
+
+  it('其他按键 → 不处理', () => {
+    expect(press('contract_no', 'ArrowLeft')).toBeNull();
   });
 });

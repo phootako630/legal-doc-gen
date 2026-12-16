@@ -204,12 +204,23 @@ export interface CaseState {
   pending: PendingDecision | null;
   /** 能「查看原件」的文件名：扫描件且暂存了原件，与查看原件接口同一条件（#217）；旧后端不返回 */
   source_page_filenames?: string[];
-  /** 审核工作区（#246）的材料定位 {字段 key: 定位}；没有定位的字段不出现；功能开关关闭或旧后端时为空 / 不返回 */
-  material_locations?: Record<string, MaterialLocation>;
+  /**
+   * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
+   * （#254）；没有定位的字段不出现；
+   * 功能开关关闭或旧后端时为空 / 不返回
+   */
+  material_locations?: Record<
+    string,
+    MaterialLocation | MissingFieldLocation | UnviewableLocation
+  >;
 }
 
-/** 材料定位依据（后端 MaterialLocation.reason，口径同 build-review-fields 的 inferStatus） */
-export type MaterialLocationReason = 'normal' | 'ocr_uncertain';
+/**
+ * 材料定位依据（后端 MaterialLocation.reason，口径同 build-review-fields 的 inferStatus）：normal「正常」、
+ * ocr_uncertain「待核实」（OCR 识别），值都在定位页命中；not_found「待核实」（原文未找到，#254），定位页是模型
+ * 出处写的页。缺失字段见 MissingFieldLocation
+ */
+export type MaterialLocationReason = 'normal' | 'ocr_uncertain' | 'not_found';
 
 /**
  * 材料页上的一个高亮框（#252，后端 HighlightBox）：PDF 用户空间坐标，单位 pt，原点在页面左下角、y 向上，
@@ -229,15 +240,44 @@ export interface MaterialLocation {
   /** 材料第 N 页（1 起） */
   page: number;
   /**
-   * 定位依据，与审核页显示的状态一致（值都在这一页命中）：normal 显示「正常」；ocr_uncertain 显示「待核实」
-   * （扫描件出处补标了「OCR识别，请核实」）。缺失 / 原文未找到 / 冲突 / 派生见 #254–#256
+   * 定位依据，与审核页显示的状态一致：normal 显示「正常」；ocr_uncertain 显示「待核实」（扫描件出处补标了
+   * 「OCR识别，请核实」）；not_found 显示「待核实」（原文未找到，这一页是模型出处写的页，#254）。
+   * 冲突 / 派生见 #255、#256
    */
   reason: MaterialLocationReason;
   /**
    * 命中位置的高亮框（#252）：出处页是文字页、后端在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中
-   * 多处时每处都框出，按在文字里的先后排列。扫描页、等价命中、搜不中的为空，只跳页。旧后端不返回该字段
+   * 多处时每处都框出，按在文字里的先后排列。扫描页、等价命中、搜不中的、原文未找到的为空，只跳页。
+   * 旧后端不返回该字段
    */
   boxes?: HighlightBox[];
+}
+
+/** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */
+export interface MaterialReads {
+  /** 上传材料的文件名 */
+  name: string;
+  /** 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料）为 null，只列页、不能跳 */
+  material: string | null;
+  /** 读过的页码，升序 */
+  read: number[];
+  /** 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等） */
+  unread: number[];
+}
+
+/** 缺失字段的材料定位（#254，后端 MissingFieldLocation）：没有页可跳，列出每份上传材料读过 / 没读过的页 */
+export interface MissingFieldLocation {
+  reason: 'missing';
+  materials: MaterialReads[];
+}
+
+/**
+ * 原文未找到、又没有可跳页的字段（#254，后端 UnviewableLocation）：cannot_open 出处写的材料在本案里、但材料面板
+ * 打不开；no_page 出处没写页码、页码超出页数或写的材料对不上本案材料
+ */
+export interface UnviewableLocation {
+  reason: 'not_found_unviewable';
+  cause: 'no_page' | 'cannot_open';
 }
 
 /** POST /api/generate 的响应 */
