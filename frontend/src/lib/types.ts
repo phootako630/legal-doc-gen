@@ -187,6 +187,11 @@ export interface PendingDecision {
 export interface FieldOption {
   value: string;
   source: string;
+  /**
+   * 结构化来源（#255）：值取自哪些抽取字段，材料面板按冲突字段材料定位里同名的来源显示；推算值为空列表。
+   * 升级前的会话（checkpoint 里没有）为 null 或不返回，材料面板退回显示 source 文字
+   */
+  source_fields?: string[] | null;
 }
 
 /**
@@ -206,7 +211,8 @@ export interface CaseState {
   source_page_filenames?: string[];
   /**
    * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
-   * （#254），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；没有定位的字段不出现；
+   * （#254），冲突字段按来源列出（#255），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；
+   * 没有定位的字段不出现；
    * 功能开关关闭或旧后端时为空 / 不返回
    */
   material_locations?: Record<
@@ -214,6 +220,7 @@ export interface CaseState {
     | MaterialLocation
     | MissingFieldLocation
     | UnviewableLocation
+    | ConflictLocation
     | SameHitLocation
     | DerivedLocation
   >;
@@ -246,7 +253,7 @@ export interface MaterialLocation {
   /**
    * 定位依据，与审核页显示的状态一致：normal 显示「正常」；ocr_uncertain 显示「待核实」（扫描件出处补标了
    * 「OCR识别，请核实」）；not_found 显示「待核实」（原文未找到，这一页是模型出处写的页，#254）。
-   * 冲突 / 派生见 #255、#256
+   * 冲突见 ConflictLocation，派生见 #256
    */
   reason: MaterialLocationReason;
   /**
@@ -320,6 +327,27 @@ export interface MissingFieldLocation {
 export interface UnviewableLocation {
   reason: 'not_found_unviewable';
   cause: 'no_page' | 'cannot_open';
+}
+
+/**
+ * 冲突字段的一个来源（#255，后端 ConflictSource）：材料面板的一个小标签。能跳页的带材料、页码（口径同
+ * MaterialLocation），定不到页的只有字段 key，面板显示该字段的出处文字
+ */
+export interface ConflictSource {
+  /** 来源字段 key；断点候选的 source_fields 按它对上 */
+  field: string;
+  /** 上传材料的文件名，小标签上显示；定不到页时为 null */
+  name: string | null;
+  material: string | null;
+  page: number | null;
+  reason: MaterialLocationReason | null;
+  boxes?: HighlightBox[];
+}
+
+/** 冲突字段的材料定位（#255，后端 ConflictLocation）：按来源分小标签，律师逐个切换查看 */
+export interface ConflictLocation {
+  reason: 'conflict';
+  sources: ConflictSource[];
 }
 
 /** POST /api/generate 的响应 */

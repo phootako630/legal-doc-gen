@@ -61,16 +61,20 @@ def _source_page_filenames(values: dict) -> list[str]:
     ]
 
 
-async def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
+async def _material_locations(
+    run_id: str, values: dict, validations: list[dict], pending: dict | None
+) -> dict:
     """
-    审核工作区的材料定位（#246）与文字页上的高亮框（#252），另加派生字段、多份材料同等命中的字段（#256）；
-    功能开关关闭时不给，响应与旧版一致。
+    审核工作区的材料定位（#246）与文字页上的高亮框（#252）；功能开关关闭时不给，响应与旧版一致。
+    断点里带候选的字段按来源列出（#255），断点界面点候选时显示它的来源。
+    另加派生字段、多份材料同等命中的字段（#256）。
     """
     if not config.REVIEW_WORKSPACE_ENABLED:
         return {}
     fields = values.get("extracted_fields") or {}
     files = values.get("files") or []
-    locations = locate_fields(run_id, fields, files, validations)
+    candidates = (pending or {}).get("field_options") or {}
+    locations = locate_fields(run_id, fields, files, validations, candidates)
     locations |= locate_noted_fields(run_id, fields, files, validations, set(locations))
     boxed = await add_boxes(run_id, locations, fields, files)
     return await add_same_hit_boxes(run_id, boxed, files)
@@ -118,7 +122,8 @@ async def _collect(run_id: str, config: dict) -> CaseState:
     payload = _interrupt_payload(snapshot)
     # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload；只在这里取一次，材料定位与案件结果共用
     validations = (payload or snapshot.values).get("validations") or []
-    locations = await _material_locations(run_id, snapshot.values, validations)
+    pending = (payload or {}).get("pending") or snapshot.values.get("pending")
+    locations = await _material_locations(run_id, snapshot.values, validations, pending)
     if payload:
         case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
     else:

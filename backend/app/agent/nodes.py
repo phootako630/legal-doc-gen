@@ -34,7 +34,7 @@ from app.services.acceptance_report import (
     report_first_page_ids,
 )
 from app.services.complaint_readiness import readiness
-from app.services.conflict_options import conflict_options
+from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
@@ -1375,13 +1375,26 @@ async def qty_check_node(state: GraphState) -> dict:
     lines.append("确认后，请选择起诉状「N 台电梯均于……验收合格」写几台。")
     return _ask_qty(
         fields,
-        {
-            "kind": "confirm",
-            "question": "\n".join(lines),
-            "options": [str(acceptance), str(contract)],
-            "field_keys": ["elevator_qty"],
-        },
+        _with_qty_candidates(
+            fields,
+            {
+                "kind": "confirm",
+                "question": "\n".join(lines),
+                "options": [str(acceptance), str(contract)],
+                "field_keys": ["elevator_qty"],
+            },
+            ["elevator_qty_by_acceptance", "elevator_qty_by_contract"],
+        ),
     )
+
+
+def _with_qty_candidates(fields: dict, pending: dict, source_keys: list[str]) -> dict:
+    """
+    给台数确认断点附上带结构化来源的候选（PR #310 维护者决定第 1 点）：取值、顺序与 options 一致，律师点候选时
+    材料面板显示它的来源。options 照旧保留：升级前的前端与质量统计照常用它。列不出候选时不加，与旧断点相同。
+    """
+    candidates = qty_confirm_options(fields, source_keys)
+    return {**pending, "field_options": {"elevator_qty": candidates}} if candidates else pending
 
 
 def _ask_qty(fields: dict, pending: dict) -> dict:
@@ -1426,12 +1439,16 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     lines = [head, *(text for _, text in sources)]
     lines.append("请核对后选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定可不选，该处留【待补充】。")
     options = list(dict.fromkeys(str(q) for q, _ in sources))
-    return {
-        "kind": "confirm",
-        "question": "\n".join(lines),
-        "options": options,
-        "field_keys": ["elevator_qty"],
-    }
+    return _with_qty_candidates(
+        fields,
+        {
+            "kind": "confirm",
+            "question": "\n".join(lines),
+            "options": options,
+            "field_keys": ["elevator_qty"],
+        },
+        ["elevator_qty_by_approval", "elevator_qty_by_contract"],
+    )
 
 
 async def retention_node(state: GraphState) -> dict:

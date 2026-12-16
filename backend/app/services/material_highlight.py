@@ -236,18 +236,30 @@ def search_boxes(
     return out
 
 
+def _box_targets(locations: dict[str, dict]) -> list[tuple[str, dict]]:
+    """要补框的定位：（字段 key，定位）。冲突字段按来源逐个补（#255），框按来源字段自己的锚定片段搜。"""
+    targets: list[tuple[str, dict]] = []
+    for key, loc in locations.items():
+        if loc["reason"] == "conflict":
+            targets.extend((src["field"], src) for src in loc["sources"])
+        else:
+            targets.append((key, loc))
+    return targets
+
+
 async def add_boxes(
     run_id: str, locations: dict[str, dict], fields: dict, files: list[dict]
 ) -> dict[str, dict]:
     """
     给材料定位（material_location.locate_fields 的结果）补上高亮框 boxes：画得上框的给框列表，其余为空列表、只给页码；
     原文未找到的定位不搜坐标，boxes 为空列表；没有页的定位（缺失、原文未找到又没有可跳页）原样返回。
+    冲突字段的各来源（#255）按同一规则逐个补框，来源字段同时也是别的字段的定位时只搜一次、只记一条日志。
     文字页上的每个字段记一条 material_highlight 运行日志（字段 key、页码、结果、画上框的命中处数 hits）。
     画框是辅助：读某份材料的文字层出了任何错，这份材料都不给框、照常给页码，不能让取案件、分析、续审跟着失败。
     """
     by_file: dict[str, dict[str, tuple[int, str | None, bool | None]]] = {}
-    for key, loc in locations.items():
-        if loc["reason"] not in _HIT_REASONS:
+    for key, loc in _box_targets(locations):
+        if loc.get("reason") not in _HIT_REASONS:
             continue
         file_id = find_material(run_id, loc["material"], files)
         node = fields.get(key) if isinstance(fields.get(key), dict) else {}
@@ -260,13 +272,14 @@ async def add_boxes(
                 literal if isinstance(literal, bool) else None,
             )
     found = await _search_files(run_id, by_file)
-    out: dict[str, dict] = {}
-    for key, loc in locations.items():
-        if "page" not in loc:
-            out[key] = loc  # 缺失、原文未找到又没有可跳页的字段没有页，不给框
-            continue
+    logged: set[str] = set()
+
+    def boxed(key: str, loc: dict) -> dict:
+        if loc.get("page") is None:
+            return loc  # 缺失、原文未找到又没有可跳页的字段、定不到页的冲突来源没有页，不给框
         hit = found.get(key)
-        if hit is not None and hit.text_page:
+        if hit is not None and hit.text_page and key not in logged:
+            logged.add(key)
             run_log.log_event(
                 "material_highlight",
                 run_id=run_id,
@@ -275,7 +288,15 @@ async def add_boxes(
                 result=hit.result,
                 hits=hit.hits,
             )
-        out[key] = {**loc, **box_note(hit)}  # 原文未找到的定位不搜，hit 为 None：没有框、也不说无框原因
+        # 原文未找到的定位不搜，hit 为 None：没有框、也不说无框原因（#256）
+        return {**loc, **box_note(hit)}
+
+    out: dict[str, dict] = {}
+    for key, loc in locations.items():
+        if loc["reason"] == "conflict":
+            out[key] = {**loc, "sources": [boxed(s["field"], s) for s in loc["sources"]]}
+        else:
+            out[key] = boxed(key, loc)
     return out
 
 
