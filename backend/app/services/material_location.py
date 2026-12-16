@@ -16,7 +16,11 @@
 #   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
 #       cannot_open 出处写的材料在本案里、但材料面板打不开（Word，或暂存开关关闭时的文字版 PDF）；no_page 其余（出处在这份材料
 #       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
-# 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
+#   conflict（#255）—— 审核页显示「冲突」（确定性校验判的冲突，或出处文字写了冲突 / 不一致）：不给单一页，按来源列出
+#       sources，材料面板分成小标签逐个切换。来源字段由 conflict_options.source_fields_of 给出（台数取审批表 / 合同 /
+#       验收报告三个来源字段，其余取字段自身），与断点候选的结构化来源同一口径；每个来源按上面的口径单独定位
+#       （值命中 → 命中页，原文未找到 → 出处写的页），定不到页的来源只给字段 key，材料面板显示它的出处文字。
+# 多份同等命中、派生、律师确认过的字段都不给定位，由后续票补（#256），
 # 前端没有定位时显示「暂无可查看的材料页」。
 # 能在材料面板查看的材料（is_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
 # 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 与 Word（#247）一样打不开、不给定位，下载接口也取不到。
@@ -26,10 +30,12 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
 from app import config
 from app.services.complaint_renderer import _OPTIONAL_KEYS
+from app.services.conflict_options import source_fields_of
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
@@ -75,8 +81,8 @@ def _conflict_keys(validations: list[dict]) -> set[str]:
 
 def _status(key: str, node: Any) -> str | None:
     """
-    审核页显示的状态里，本模块给定位的几种：missing / not_found / located（值命中）；其余（冲突、派生、
-    律师确认过、出处说不清来源等）为 None。确定性校验判的冲突在调用方先排除。
+    审核页显示的状态里，本模块给定位的几种：missing / not_found / located（值命中）/ conflict（出处文字写了冲突）；
+    其余（派生、律师确认过、出处说不清来源等）为 None。确定性校验判的冲突在调用方先排除。
     """
     if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
         return None
@@ -86,9 +92,14 @@ def _status(key: str, node: Any) -> str | None:
     if value is None or (blank and key not in _OPTIONAL_KEYS):
         return "missing"
     src = str(node.get("src") or "")
-    # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus），留给 #255
+    # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus）
     if "冲突" in src or "不一致" in src:
-        return None
+        return "conflict"
+    return _hit_status(node, src)
+
+
+def _hit_status(node: dict, src: str) -> str | None:
+    """值有没有在原文里命中：not_found（原文未找到）/ located（命中、有页）/ None（说不清）。"""
     # 原文未找到：verified 为 False，且出处写着「原文未找到」——审核页按出处文字显示「待核实」，两样都在才提示核对，
     # 免得出处被别的规则改写后，面板说「请核对」而字段表显示「正常」
     if node.get("verified") is False and "原文未找到" in src:
@@ -131,12 +142,18 @@ def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
 
 
 def locate_fields(
-    run_id: str, fields: dict, files: list[dict], validations: list[dict]
+    run_id: str,
+    fields: dict,
+    files: list[dict],
+    validations: list[dict],
+    candidate_keys: Iterable[str] = (),
 ) -> dict[str, dict]:
     """
     审核字段 key → 材料定位：值命中或原文未找到的为 {material, page, reason}，缺失的为
-    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}；
-    没有定位的字段不出现。
+    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}，
+    冲突的为 {reason: "conflict", sources}；没有定位的字段不出现。
+    candidate_keys 是当前断点里带候选的字段：同样按来源列出（如台数确认断点停在校验之前，台数还没被校验判为
+    冲突），断点界面按候选的 source_fields 取来源（PR #310 维护者决定第 1 点）。
     """
     by_name: dict[str, list[dict]] = {}
     for f in files:
@@ -149,37 +166,69 @@ def locate_fields(
             return None
         return same_name[0]
 
-    conflicts = _conflict_keys(validations)
-    reads: list[dict] | None = None
-    out: dict[str, dict] = {}
-    for key, node in fields.items():
-        status = None if key in conflicts else _status(key, node)
-        if status == "missing":
-            reads = reads if reads is not None else _material_reads(run_id, files)
-            out[key] = {"reason": "missing", "materials": reads}
-        elif status == "not_found":
+    def page_of(status: str | None, node: dict) -> dict | None:
+        """值命中或原文未找到的字段跳到哪一页；原文未找到又没有可跳页的给原因；其余 None。"""
+        if status == "not_found":
             # 模型在出处里写的材料与页码：值没在原文找到，只能把律师带到模型说的那一页
             # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
             name, page = cited_file_page(str(node.get("src") or ""))
             cited = by_name.get(name or "") or []
             if len(cited) == 1 and not is_viewable(cited[0]):
-                out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
-            elif (file := viewable_named(name)) and page is not None and (
+                return {"reason": "not_found_unviewable", "cause": "cannot_open"}
+            if (file := viewable_named(name)) and page is not None and (
                 1 <= page <= (file.get("page_count") or 0)
             ):
-                out[key] = {
+                return {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": page,
                     "reason": "not_found",
+                    "name": name,
                 }
-            else:
-                out[key] = {"reason": "not_found_unviewable", "cause": "no_page"}
-        elif status == "located":
+            return {"reason": "not_found_unviewable", "cause": "no_page"}
+        if status == "located":
             file = viewable_named(node["source_file"])
             if file:
-                out[key] = {
+                return {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": node["page"],
                     "reason": _reason(node),
+                    "name": node["source_file"],
                 }
+        return None
+
+    def conflict_sources(key: str) -> list[dict]:
+        """冲突字段的各个来源：能跳页的带材料、页码，定不到页的只给字段 key；没有值的来源不列。"""
+        sources: list[dict] = []
+        for source_key in source_fields_of(key):
+            node = fields.get(source_key)
+            if not isinstance(node, dict) or _status(source_key, node) == "missing":
+                continue
+            # 来源字段自己也可能是冲突字段（台数三个来源都在台数校验里）：按值有没有命中定位，不看冲突
+            hit = (
+                None
+                if node.get("derived") or is_lawyer_confirmed(node)
+                else page_of(_hit_status(node, str(node.get("src") or "")), node)
+            )
+            sources.append(
+                {"field": source_key, **hit}
+                if hit and "page" in hit
+                else {"field": source_key}
+            )
+        return sources
+
+    conflicts = _conflict_keys(validations) | set(candidate_keys)
+    reads: list[dict] | None = None
+    out: dict[str, dict] = {}
+    for key in [*fields, *(k for k in conflicts if k not in fields)]:
+        node = fields.get(key)
+        status = "conflict" if key in conflicts else _status(key, node)
+        if status == "conflict":
+            out[key] = {"reason": "conflict", "sources": conflict_sources(key)}
+        elif status == "missing":
+            reads = reads if reads is not None else _material_reads(run_id, files)
+            out[key] = {"reason": "missing", "materials": reads}
+        elif loc := page_of(status, node):
+            # 单一定位不带材料名：律师看的是字段自己的出处；冲突来源的名字给小标签用
+            loc.pop("name", None)
+            out[key] = loc
     return out
