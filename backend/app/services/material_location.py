@@ -208,8 +208,8 @@ def _is_same_hit(node: Any) -> bool:
 
 def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
     """
-    同等命中的各份材料：第一份是出处文字写的那份（锚定按模型的出处打破平局选中的，页码与命中片段就是字段自己的），
-    其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    同等命中的各份材料：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
+    片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
     """
     names = list(dict.fromkeys(node["source_candidates"]))
@@ -221,18 +221,23 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     for f in files:
         by_name.setdefault(f.get("filename") or "", []).append(f)
     out: list[dict] = []
-    for i, name in enumerate(names):
+    for name in names:
+        is_chosen = name == chosen
         same_name = by_name.get(name) or []
         file = same_name[0] if len(same_name) == 1 else None
         if file is None or not is_viewable(file):
-            out.append({"name": name})  # 打不开、或同名分不清是哪一份：只列名字
+            out.append({"name": name, "chosen": is_chosen})  # 打不开、或同名分不清是哪一份：只列名字
             continue
-        if i == 0 and name == chosen:
+        if is_chosen:
             page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
         else:
             prov = resolve_provenance(node["value"], f"《{name}》", [file], field_value_kind(key))
             page, anchor, literal = prov.page, prov.matched_text, prov.anchor_literal
-        item: dict = {"name": name, "material": material_ref(run_id, file["file_id"])}
+        item: dict = {
+            "name": name,
+            "chosen": is_chosen,
+            "material": material_ref(run_id, file["file_id"]),
+        }
         if isinstance(page, int) and 1 <= page <= (file.get("page_count") or page):
             item.update(page=page, anchor=anchor, anchor_literal=literal)
         out.append(item)
@@ -251,7 +256,7 @@ def locate_noted_fields(
       derived  —— 派生字段（违约金、起算日、管辖法院等，按律师确认的规则推出）：不跳页，材料面板提示在预览页核对。
                   律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
-                  {reason: "same_hit", candidates: [{name, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
+                  {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
     """
     conflicts = _conflict_keys(validations)

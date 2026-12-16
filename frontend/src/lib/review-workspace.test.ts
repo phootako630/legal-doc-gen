@@ -458,6 +458,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
           candidates: [
             {
               name: '虚构乙方安装合同.pdf',
+              chosen: true,
               material: MATERIAL,
               page: 2,
               boxes: [BOX],
@@ -466,13 +467,22 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
             },
             {
               name: '虚构甲方安装合同.pdf',
+              chosen: false,
               material: other,
               page: 5,
               boxes: [],
               hits: 0,
               no_box: 'equivalent',
             },
-            { name: '虚构补充协议.docx', material: null, page: null, boxes: [], hits: 0, no_box: null },
+            {
+              name: '虚构补充协议.docx',
+              chosen: false,
+              material: null,
+              page: null,
+              boxes: [],
+              hits: 0,
+              no_box: null,
+            },
           ],
         },
       }),
@@ -524,9 +534,34 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(notesOf({ hits: 0, no_box: 'scanned' })).toEqual([NO_BOX_NOTES.scanned]);
     expect(notesOf({})).toBeUndefined();
     expect(NO_BOX_NOTES).toEqual({
-      equivalent: '原文写法与字段值不同（如金额写成大写），未标出位置，请在本页核对',
+      equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
       no_coords: '未能在本页标出位置，请在本页核对',
       scanned: '扫描页暂不标出位置，请在本页核对',
     });
+  });
+});
+
+describe('materialPanelView：多份同等命中的「系统所选」只看后端给的 chosen（#256 自评）', () => {
+  it('出处里认不出是哪一份（没有 chosen）→ 不给任何一份标「系统所选」，排第一的只是上传顺序', () => {
+    const cand = (name: string) => ({
+      name,
+      chosen: false,
+      material: MATERIAL,
+      page: 1,
+      boxes: [],
+      hits: 1,
+      no_box: null,
+    });
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_no: { reason: 'same_hit', candidates: [cand('虚构甲.pdf'), cand('虚构乙.pdf')] },
+      }),
+      edits: {},
+      selectedKey: 'contract_no',
+    });
+    expect(view.kind === 'same_hit' && view.tabs.map((t) => t.label)).toEqual([
+      '虚构甲 第 1 页',
+      '虚构乙 第 1 页',
+    ]);
   });
 });

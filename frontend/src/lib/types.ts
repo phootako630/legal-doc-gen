@@ -271,6 +271,8 @@ export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
 export interface SameHitMaterial {
   /** 上传材料的文件名，小标签上显示 */
   name: string;
+  /** 系统所选的那份（出处文字写的）；出处里认不出是哪一份时都为 false */
+  chosen: boolean;
   /** 会话内的不透明材料引用；材料面板打不开的材料（Word 等）为 null，只列名字 */
   material: string | null;
   page: number | null;
@@ -280,8 +282,8 @@ export interface SameHitMaterial {
 }
 
 /**
- * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了第一份，不是原文核实
- * 出来的；其余按上传顺序
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了一份（chosen，排第一），
+ * 不是原文核实出来的；其余按上传顺序
  */
 export interface SameHitLocation {
   reason: 'same_hit';

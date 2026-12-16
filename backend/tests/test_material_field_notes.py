@@ -152,7 +152,16 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     chosen, other, word = loc["candidates"]
     # 第一份是出处写的那份（系统所选），其余按上传顺序；Word 打不开，只列名字
     assert (chosen["name"], other["name"], word["name"]) == (_SECOND, _FIRST, _WORD)
-    assert word == {"name": _WORD, "material": None, "page": None, "boxes": [], "hits": 0, "no_box": None}
+    assert (chosen["chosen"], other["chosen"]) == (True, False)
+    assert word == {
+        "name": _WORD,
+        "chosen": False,
+        "material": None,
+        "page": None,
+        "boxes": [],
+        "hits": 0,
+        "no_box": None,
+    }
     for cand in (chosen, other):
         assert cand["material"] and cand["page"] == 2 and _notes(cand) == (1, None)
         (box,) = cand["boxes"]
@@ -172,3 +181,21 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     lines = "\n".join(line for line in raw.splitlines() if '"material_highlight"' in line)
     for secret in (_CONTRACT_NO, "虚构甲方", "虚构乙方", ".pdf"):
         assert secret not in lines
+
+
+def test_same_hit_without_cited_material_marks_none_as_chosen(monkeypatch):
+    # 出处里没写材料名（如只写「合同首页」），认不出系统选的是哪一份：没有一份标「系统所选」，
+    # 免得按上传顺序排第一的那份被当成系统选的
+    from app.services import material_location
+
+    node = {
+        "value": _CONTRACT_NO,
+        "src": "合同首页",
+        "verified": True,
+        "source_file": None,
+        "source_candidates": [_FIRST, _SECOND],
+        "page": 2,
+    }
+    files = [{"filename": _FIRST}, {"filename": _SECOND}]
+    out = material_location.locate_noted_fields("r" * 32, {"contract_no": node}, files, [], set())
+    assert [c["chosen"] for c in out["contract_no"]["candidates"]] == [False, False]

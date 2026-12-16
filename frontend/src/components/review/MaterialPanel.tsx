@@ -42,7 +42,7 @@ export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
   const renderPage = (p: MaterialPageView) => <MaterialViewer view={p} />;
   if (view.kind === 'page') return renderPage(view);
   // 律师修改后的「已修改为 ××」由提示层叠在上方（材料页的说明在 MaterialViewer 里同样经提示层显示）
-  // key：换字段时回到读过 / 没读过页列表、回到系统所选的那份
+  // key：换字段时回到读过 / 没读过页列表、回到第一份候选材料
   return (
     <MaterialNotice notes={view.notes}>
       {view.kind === 'missing' ? (

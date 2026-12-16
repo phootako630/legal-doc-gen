@@ -63,7 +63,7 @@ export interface MaterialEmptyView {
 
 /** 多份材料同等命中的一份候选材料的小标签（#256）：能查看的显示命中页，打不开的显示原因 */
 export interface SameHitTab {
-  /** 「材料名 第 N 页」，系统所选的那份加「（系统所选）」 */
+  /** 「材料名 第 N 页」，后端标了 chosen 的那份加「（系统所选）」 */
   label: string;
   page?: MaterialPageView;
   text?: string;
@@ -119,7 +119,7 @@ export function multipleHitsNote(hits: number): string {
 
 /** 值在材料页上命中却没画框时的说明（#256），按后端给的原因分类 */
 export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
-  equivalent: '原文写法与字段值不同（如金额写成大写），未标出位置，请在本页核对',
+  equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
   no_coords: '未能在本页标出位置，请在本页核对',
   scanned: '扫描页暂不标出位置，请在本页核对',
 };
@@ -164,9 +164,9 @@ function sameHitTab(
   runId: string,
   fieldKey: string,
   cand: SameHitMaterial,
-  chosen: boolean,
 ): SameHitTab {
-  const tag = chosen ? CHOSEN_TAG : '';
+  // 只有后端明确给了 chosen 才标「系统所选」：出处里认不出是哪一份时，排第一的只是上传顺序在前
+  const tag = cand.chosen ? CHOSEN_TAG : '';
   if (!cand.material) {
     return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
   }
@@ -198,9 +198,7 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
   if (loc.reason === 'derived') return { kind: 'empty', message: DERIVED_FIELD };
   if (loc.reason === 'same_hit') {
-    const tabs = loc.candidates.map((c, i) =>
-      sameHitTab(caseState.run_id, selectedKey, c, i === 0),
-    );
+    const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
     if (tabs.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
     return {
       kind: 'same_hit',

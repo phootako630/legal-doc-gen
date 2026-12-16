@@ -87,6 +87,8 @@ class SameHitMaterial(BaseModel):
     """
 
     name: str  # 上传材料的文件名，材料面板的小标签上显示；不进 URL
+    # 系统所选的那份：出处文字写的、锚定按它打破平局选中的。出处里认不出是哪一份时，没有一份为 True
+    chosen: bool = False
     material: str | None = None
     page: int | None = None  # 值在这份材料命中的页（1 起）；材料打不开或这份材料没分页时为 None
     boxes: list[HighlightBox] = []
@@ -97,7 +99,7 @@ class SameHitMaterial(BaseModel):
 class SameHitLocation(BaseModel):
     """
     值同等质量地命中几份上传材料的字段（#256）：系统按模型标注的出处选了一份，不是原文核实出的来源。
-    candidates 第一份是系统所选的那份（出处文字写的），其余按上传顺序；律师在材料面板逐份切换查看。
+    系统所选的那份（chosen，出处文字写的）排第一，其余按上传顺序；律师在材料面板逐份切换查看。
     """
 
     reason: Literal["same_hit"] = "same_hit"
