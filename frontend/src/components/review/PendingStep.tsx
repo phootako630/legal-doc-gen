@@ -3,7 +3,7 @@
 // 选之前能先核对；选哪个值仍由律师定，系统不替律师选。开关关闭时与旧版一致，只有 PendingResolver。
 import { useState } from 'react';
 import type { LiveValidations } from '@/lib/live-validations';
-import { candidateSourceView, type CandidateFocus } from '@/lib/review-workspace';
+import { candidateSourceView, pendingInputs, type CandidateFocus } from '@/lib/review-workspace';
 import type { CaseState, FieldOption, PendingDecision } from '@/lib/types';
 import { PendingResolver } from './PendingResolver';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
@@ -40,6 +40,14 @@ export function PendingStep({
   const [candidate, setCandidate] = useState<{ of: PendingDecision; focus: CandidateFocus } | null>(
     null,
   );
+  // 断点输入框的值放在这里，不放进 PendingResolver：工作区跨 1280 宽换布局会重新挂载它，律师没提交的选择不能丢
+  // （PR #310 Codex 评审）。进入下一轮断点时按新一轮的字段重新取初值
+  const [inputs, setInputs] = useState(() => ({
+    of: pending,
+    values: pendingInputs(pending, caseState.extracted_fields),
+  }));
+  const values =
+    inputs.of === pending ? inputs.values : pendingInputs(pending, caseState.extracted_fields);
   const handleFocus = (fieldKey: string, option: FieldOption) => {
     setCandidate({ of: pending, focus: { fieldKey, option } });
     onTabChange('material');
@@ -49,7 +57,8 @@ export function PendingStep({
     <PendingResolver
       {...resolverProps}
       pending={pending}
-      fields={caseState.extracted_fields}
+      values={values}
+      onValuesChange={(next) => setInputs({ of: pending, values: next })}
       onOptionFocus={workspace ? handleFocus : undefined}
     />
   );

@@ -14,6 +14,7 @@ import {
   materialLoadErrorMessage,
   materialPanelView,
   missingFieldPageView,
+  pendingInputs,
   plainOptions,
   selectField,
   type FieldKeyTarget,
@@ -584,5 +585,29 @@ describe('fieldKeyAction（键盘逐项核对，#258）', () => {
 
   it('其他按键 → 不处理', () => {
     expect(press('contract_no', 'ArrowLeft')).toBeNull();
+  });
+});
+
+describe('pendingInputs：断点输入框的初值', () => {
+  const pending: PendingDecision = {
+    kind: 'conflict',
+    question: '检测到数据冲突',
+    options: [],
+    field_keys: ['elevator_qty', 'contract_no'],
+  };
+
+  it('每个待决字段取当前抽取值；缺失的、非字符串的照样转成文字，没有值时为空串', () => {
+    const fields = {
+      elevator_qty: { value: 5, src: '《虚构安装合同.pdf》第2页' },
+      contract_no: { value: null, src: '' },
+    } as unknown as ExtractedFields;
+    expect(pendingInputs(pending, fields)).toEqual({ elevator_qty: '5', contract_no: '' });
+  });
+
+  it('案件状态里没有这个字段 → 空串，不报错', () => {
+    expect(pendingInputs(pending, {} as ExtractedFields)).toEqual({
+      elevator_qty: '',
+      contract_no: '',
+    });
   });
 });

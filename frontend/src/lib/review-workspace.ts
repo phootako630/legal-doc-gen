@@ -4,6 +4,7 @@ import { fieldNameMap } from './field-map';
 import type {
   CaseState,
   ConflictSource,
+  ExtractedFields,
   FieldOption,
   HighlightBox,
   PendingDecision,
@@ -286,6 +287,23 @@ export function candidateSourceView({ caseState, focus }: CandidateInput): Mater
  */
 export function plainOptions(pending: PendingDecision, key: string): string[] {
   return pending.field_options?.[key]?.length ? [] : pending.options;
+}
+
+/**
+ * 断点输入框的初值：每个待决字段取当前抽取值，律师据冲突说明修正。输入状态由不随布局切换卸载的父组件持有
+ * （工作区跨 1280 宽换布局时断点表单会重新挂载，PR #310 Codex 评审），这里只算初值
+ */
+export function pendingInputs(
+  pending: PendingDecision,
+  fields: ExtractedFields,
+): Record<string, string> {
+  const raw = fields as unknown as Record<string, { value?: unknown } | undefined>;
+  const init: Record<string, string> = {};
+  for (const key of pending.field_keys) {
+    const value = raw[key]?.value;
+    init[key] = value === null || value === undefined ? '' : String(value);
+  }
+  return init;
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
