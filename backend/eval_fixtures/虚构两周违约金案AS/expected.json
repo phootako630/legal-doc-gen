@@ -1,0 +1,46 @@
+{
+  "title": "虚构两周违约金案 AS（违约金「每逾期两周，应按逾期未付款项的1%……」→ 两周是计算周期，按合同费率写、标待核实，不当一次性违约金；金额结构同 AR，审批表未付款只记到期部分 → 金额勾稽通过、不进冲突断点）",
+  "as_of": "2025-06-01",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "镇江虚构置业有限公司",
+    "contract_sign_date": "2024年7月8日",
+    "total_amount": {
+      "value": 200000,
+      "review": "正常",
+      "note": "#283：审批表已付 100000 + 未付 90000 比总价少 10000，正好是付款节点付至 95% 之后未到期的 5% 质保金 → 金额勾稽通过，不标冲突、不进冲突断点"
+    },
+    "paid_amount": {
+      "value": 100000,
+      "review": "正常",
+      "note": "同 total_amount（#283）"
+    },
+    "unpaid_amount": {
+      "value": 90000,
+      "review": "正常",
+      "note": "同 total_amount（#283）"
+    },
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2025年1月16日",
+    "payable_ratio": "95%",
+    "claim_amount": 90000,
+    "debt_term": "到期合同款",
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "按逾期未付款项的1%",
+      "match": "contains",
+      "review": "待核实",
+      "note": "#293：「每逾期两周」是计算周期（每 + 任意数量 + 周），与按日 / 周计的比例费率一样按合同费率原文写、标待核实（确认单（七）第 2 题选 C），不当一次性违约金（改回时写「不适用（违约金为固定金额或一次性比例……）」、诉请按欠款的1%算出一次性金额）"
+    },
+    "breach_clause_sentence": {
+      "value": "依据合同第9.2条约定，除不可抗力原因外，被告未按本合同约定支付款项的，每逾期两周",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（五）第 13 题：条款号只写最细一级；甲方 / 乙方换成被告 / 原告"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "镇江市京口区",
+    "addressee": "镇江市京口区人民法院"
+  }
+}
