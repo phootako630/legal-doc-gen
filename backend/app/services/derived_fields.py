@@ -1080,18 +1080,21 @@ _PERIOD_UNIT = rf"(?:[日天月年]|周(?!期|年|转|末|{_WEEKDAY_AHEAD})|星�
 # 「每」后的周期可带任意数量（「每逾期两周」「每逾期十日」「每30日」「每一（1）周」）和动词（「逾期」「延误」
 # 「拖欠」「满」「超过」，可连写：「每逾期满一周」）。「超过」只在「每」后才算周期：「逾期超过30日支付5000元」
 # 是触发期限，不是周期（#293）
-_PERIOD_VERB = r"(?:逾期|延期|迟延|延迟|拖延|延误|拖欠|满|超过)"
+_DELAY_VERB = "逾期|延期|迟延|延迟|拖延|延误|拖欠"
+_PERIOD_VERB = rf"(?:{_DELAY_VERB}|满|超过)"
 _PERIOD_DIGITS = "零〇一二两三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟"
 _PERIOD_QTY = rf"(?:[{_PERIOD_DIGITS}]+|\d+)(?:\s*[（(]\s*[{_PERIOD_DIGITS}\d]+\s*[)）])?"
-# 「按日期」「按年度」「按月度」「按月份」是付款 / 结算安排，不是计算周期（#293 评论）
+# 「按日期」「按年度」「按月度」「按月份」是付款 / 结算安排，不是计算周期（#293 评论）；_DAILY_RE 同用
+_NOT_PERIOD_AFTER_BY = "(?![期度份])"
+# 「每逾期一个日历日 / 自然月」同按日 / 月计；「工作日」不是，走下面认不出周期的兜底
 _PERIOD_RE = re.compile(
-    rf"每{_PERIOD_VERB}{{0,2}}\s*(?:{_PERIOD_QTY})?\s*个?\s*{_PERIOD_UNIT}"
-    rf"|按{_PERIOD_UNIT}(?![期度份])|[日月年周](?:利率|息|万分之|千分之|百分之)"
+    rf"每{_PERIOD_VERB}{{0,2}}\s*(?:{_PERIOD_QTY})?\s*个?\s*(?:日历|自然)?{_PERIOD_UNIT}"
+    rf"|按{_PERIOD_UNIT}{_NOT_PERIOD_AFTER_BY}|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|[元%％‰]\s*[/／]\s*{_PERIOD_UNIT}|元\s*每\s*{_PERIOD_UNIT}"
 )
 # 「每……日 / 周 / 月 / 年」样式但系统认不出周期（「每逾期付款一天」「每超过约定付款期限一日」「每逾期一个工作日」）：
-# 不当一次性违约金算金额，交律师（#293）
-_LOOSE_PERIOD_RE = re.compile(rf"每[^，,；;。]{{0,10}}?{_PERIOD_UNIT}")
+# 不当一次性违约金算金额，交律师（#293）。「每笔 / 每次 / 每期……逾期超过30日的」是每笔款项的触发期限，不是周期
+_LOOSE_PERIOD_RE = re.compile(rf"每(?![笔次期批项台])[^，,；;。]{{0,10}}?{_PERIOD_UNIT}")
 
 
 _YUAN_RE = re.compile(r"\d[\d,，]*(?:\.\d+)?\s*万?\s*元")
@@ -1099,8 +1102,14 @@ _RATE_OR_YUAN_RE = re.compile(f"{_RATE_RE.pattern}|{_YUAN_RE.pattern}")
 
 _CLAUSE_OPEN, _CLAUSE_CLOSE = "（(【[", "）)】]"
 _BRACKETED_RE = re.compile(r"[（(【\[][^（()）【】\[\]]*[)）】\]]")
-# 只写计算周期的分句收尾时可跟的字：「每逾期一日的」「按日计算」
-_PERIOD_TAIL_RE = re.compile(r"(?:计算|计付|计收|累计|计)?(?:的|时)?")
+# 只写计算周期的分句收尾时可跟的字：「每逾期一日的」「按日计算」「按日累计计算」「按日计息」「每日计算一次」
+# 「按日计算至实际付清之日止」
+_PERIOD_TAIL_RE = re.compile(
+    r"(?:累计)?(?:计算|计付|计收|计取|收取|计息|计)?(?:一次)?(?:直?至[^，,；;。]*)?(?:的|时)?"
+)
+# 「每 + 逾期类动词」的周期说的就是逾期付款的计算周期，后面跟什么都算（「每延迟一天付款」「每逾期一日未付款」
+# 「每逾期一个月以上的」）；「每满 / 每超过」不放宽
+_DELAY_PERIOD_RE = re.compile(rf"每(?:{_DELAY_VERB})")
 _PENALTY_WORD_RE = re.compile(r"违约金|利息|滞纳金")
 
 
@@ -1130,14 +1139,21 @@ def _sentences(text: str) -> list[list[str]]:
 
 def _period_governs_sentence(part: str, period_re: re.Pattern[str]) -> bool:
     """
-    只写计算周期的分句是否管着同句的计付标准：分句以计算周期收尾（「每逾期两周，按欠款的1%……」
-    「甲方每逾期付款一天，……」「……万分之五，按日计算」），或说的就是违约金 / 利息的周期（「甲方应按日支付违约金，
-    违约金为欠款的万分之五」）。「双方按月结算，甲方应支付合同总价5%的违约金」的「按月」说的是结算，不算。
+    只写计算周期的分句是否管着计付标准：分句以计算周期收尾（「每逾期两周，按欠款的1%……」「……万分之五，按日计算」
+    「……，按日计算至实际付清之日止」），周期是「每 + 逾期类动词」（「甲方每延迟一天付款，……」），或说的就是违约金 /
+    利息的周期（「甲方应按日支付违约金，违约金为欠款的万分之五」）。括号去掉后看一遍，括号里的内容再单独看一遍
+    （「甲方应支付违约金（按日计算），……」「甲方逾期付款（每逾期一日），……」）。
+    「双方按月结算，……合同总价5%的违约金」「付款日为每月25日，……」的「按月」「每月」说的是结算、付款，不算。
     """
     bare = _BRACKETED_RE.sub("", part).strip()
-    if _PENALTY_WORD_RE.search(bare) and period_re.search(bare):
-        return True
-    return any(_PERIOD_TAIL_RE.fullmatch(bare[m.end():]) for m in period_re.finditer(bare))
+    pieces = [bare] + [b.group(0)[1:-1].strip() for b in _BRACKETED_RE.finditer(part)]
+    for piece in pieces:
+        if _PENALTY_WORD_RE.search(piece) and period_re.search(piece):
+            return True
+        for m in period_re.finditer(piece):
+            if _DELAY_PERIOD_RE.match(m.group(0)) or _PERIOD_TAIL_RE.fullmatch(piece[m.end():]):
+                return True
+    return False
 
 
 def _has_periodic_clause(text: str | None, value_re: re.Pattern[str], period_re: re.Pattern[str]) -> bool:
@@ -1145,15 +1161,25 @@ def _has_periodic_clause(text: str | None, value_re: re.Pattern[str], period_re:
     计付标准（费率或金额，value_re）与计算周期（period_re）在同一分句（逗号、分号、句号隔开；括号里的不算隔开），
     或同句里另有只写计算周期、管着计付标准的分句（见 _period_governs_sentence）才算按期计付（#293）：
     「按日期付款……合同总价5%的违约金」「双方按月结算，……合同总价5%的违约金」不是按期计付。
+    周期另起一句时（「……万分之五支付违约金。违约金按日计算，直至付清之日止。」「每逾期一日，应向乙方支付违约金。
+    违约金标准为欠款的万分之五。」），那句没有计付标准、写明了违约金 / 利息或整句只有一个分句、且其中的周期管着
+    计付标准，也算；「每逾期两周，乙方有权催告；甲方应支付合同总价5%违约金」前一句说的是催告，不算。
     """
     if not text:
         return False
-    for parts in _sentences(text):
-        if not any(value_re.search(p) for p in parts):
-            continue
+    sentences = _sentences(text)
+    valued = [parts for parts in sentences if any(value_re.search(p) for p in parts)]
+    for parts in valued:
         if any(value_re.search(p) and period_re.search(p) for p in parts):
             return True
         if any(not value_re.search(p) and _period_governs_sentence(p, period_re) for p in parts):
+            return True
+    if not valued:
+        return False
+    for parts in sentences:
+        if parts in valued or not (_PENALTY_WORD_RE.search("".join(parts)) or len(parts) == 1):
+            continue
+        if any(_period_governs_sentence(p, period_re) for p in parts):
             return True
     return False
 
@@ -1479,7 +1505,7 @@ def penalty_amount_field(fields: dict) -> dict | None:
 #   X = 每日金额 × A 至 B 的天数（头尾都算）。A、X 一律标待核实。
 # 只处理按「日 / 天」计的固定金额；按月 / 年计的仍留【待补充】。
 _DAILY_RE = re.compile(
-    r"每(?:逾期)?(?:一|1)?[日天]|按[日天](?![期度份])|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
+    rf"每(?:逾期)?(?:一|1)?[日天]|按[日天]{_NOT_PERIOD_AFTER_BY}|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
 )
 _CN_TZ = timezone(timedelta(hours=8))
 # 付款期限：「验收合格后30日内」「验收合格之日起两个月内」「验收合格后30个工作日内」

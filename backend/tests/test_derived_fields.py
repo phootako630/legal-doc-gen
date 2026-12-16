@@ -1432,3 +1432,96 @@ def test_issue_293_daily_amount_split_by_comma_still_daily():
     fields = apply_derived_fields(_periodic_case("甲方每逾期一日，应向乙方支付违约金100元。", None))
     assert is_daily_amount_penalty(fields)
     assert not is_lump_sum_penalty(fields)
+
+
+# ── #293 第 1 轮评审：周期写法别退回一次性（A–E、G 组），「每笔 / 每次 / 每期」不是周期 ───────────────
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # A 周期分句后跟别的字（「每 + 逾期类动词」不看收尾）
+        "甲方每延迟一天付款，应按欠款的万分之五向乙方支付违约金。",
+        "甲方每逾期一个月以上的，按欠款的1%支付违约金。",
+        # B 日历日 / 日历月 / 自然月
+        "甲方每逾期一个日历月，按欠款的1%支付违约金。",
+        "甲方每逾期一（1）个日历日，按欠款的万分之五支付违约金。",
+        "甲方每逾期一个自然月，按欠款的1%支付违约金。",
+        # C 周期另起一句
+        "甲方逾期付款的，应按欠款的万分之五支付违约金。违约金按日计算，直至付清之日止。",
+        "甲方每逾期一日，应向乙方支付违约金。违约金标准为欠款的万分之五。",
+        # D 周期在括注里
+        "甲方应支付违约金（按日计算），违约金为欠款的万分之五。",
+        "甲方逾期付款（每逾期一日），按欠款的万分之五支付违约金。",
+        # E 收尾词
+        "甲方逾期付款的，违约金为欠款的万分之五，按日计算至实际付清之日止。",
+        "甲方逾期付款的，违约金为欠款的万分之五，按日计息。",
+    ],
+)
+def test_issue_293_r1_periodic_rate_not_lump_sum(clause):
+    for rate in (clause, None):
+        fields = apply_derived_fields(_periodic_case(clause, rate))
+        assert not is_lump_sum_penalty(fields)
+        assert "penalty_amount" not in fields  # 不算一次性金额
+    # 抽出的费率带着周期时照写合同费率（待核实），不当认不出周期改写 LPR
+    assert apply_derived_fields(_periodic_case(clause, clause))["interest_rate_basis"]["value"] == clause
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方每延迟一天付款，应向乙方支付违约金100元。",
+        "甲方每逾期一个月，应向乙方支付违约金1000元。",  # 守护用例：周期分句以周期收尾，改动前也成立
+        "甲方每逾期一个月付款，应向乙方支付违约金1000元。",
+    ],
+)
+def test_issue_293_r1_periodic_amount_not_copied_as_lump_sum(clause):
+    # G 每期固定金额：不当一次性金额照抄 100 / 1000 元，计算标准交律师
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert not is_lump_sum_penalty(fields)
+    assert "penalty_amount" not in fields
+    assert fields["interest_rate_basis"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方每逾期一日付款，应向乙方支付违约金100元。",
+        "甲方逾期付款的，违约金100元，按日计算至付清之日止。",
+    ],
+)
+def test_issue_293_r1_daily_amount_still_daily(clause):
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert is_daily_amount_penalty(fields)
+    assert not is_lump_sum_penalty(fields)
+    assert fields["penalty_daily_text"]["value"] == "每日100元"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "付款日为每月25日，逾期付款的，甲方应支付合同总价5%的违约金。",
+        "甲方每月付款一次，逾期付款应支付合同总价5%的违约金。",
+        "每逾期两周，乙方有权催告；甲方应支付合同总价5%违约金。",
+    ],
+)
+def test_issue_293_r1_other_period_still_lump_sum(clause):
+    # 守住期望 3：周期说的是付款 / 催告，不管违约金费率（守护用例，改动前后都成立）
+    fields = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
+    assert is_lump_sum_penalty(fields)
+    assert fields["penalty_amount"]["value"] == 5000
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "每笔款项逾期超过30日的，甲方应按合同总价5%支付违约金。",
+        "甲方每次逾期付款超过30日的，应支付合同总价5%的违约金。",
+        "每期款项逾期超过15日的，甲方应支付该期款项5%的违约金。",
+    ],
+)
+def test_issue_293_r1_per_payment_trigger_is_not_period(clause):
+    # 「每笔 / 每次 / 每期……逾期超过 N 日」是触发期限，不是认不出的周期：仍是一次性违约金，不改写 LPR
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert is_lump_sum_penalty(fields)
+    assert fields["interest_rate_basis"]["value"].startswith("不适用")
