@@ -1,4 +1,6 @@
 # 条款号写法兜底（#142）：不依赖模型这次写「第十二条」还是「第12.1条」。虚构条款。
+import pytest
+
 from app.services.clause_location import refine_clause_locations
 
 _PAGE = """第十二条 争议解决
@@ -213,3 +215,47 @@ def test_sub_item_on_other_page_not_used():
     fields = _fields("第十二条")
     refine_clause_locations(fields, files)
     assert fields["dispute_clause_location"]["value"] == "第12条"
+
+
+# ── 只写最细一级（#284）：「第十四条第14.1条」→「第14.1条」；要求上下级同号，组合位置逐段处理，款 / 项不改 ──
+@pytest.mark.parametrize(
+    ("key", "raw", "finest"),
+    [
+        ("dispute", "第十四条第14.1条", "第14.1条"),
+        ("payment", "第五条 第 5.2 条", "第5.2条"),
+        ("payment", "第十一条第11.4.2条", "第11.4.2条"),
+        ("dispute", "第14条第14.1条", "第14.1条"),
+        # 组合位置逐段处理；战略合同转引两段都改
+        ("dispute", "第十四条第14.1条及第六条第6.3条", "第14.1条及第6.3条"),
+        ("dispute", "第二条第2.1条及战略合同第十条第10.1条", "第2.1条及战略合同第10.1条"),
+        ("dispute", "第十四条第14.1条及第一条", "第14.1条及第一条"),
+    ],
+)
+def test_parent_article_dropped_when_same_as_sub_item(key, raw, finest):
+    fields = _fields(raw, key=key)
+    refine_clause_locations(fields, _files())
+    loc = fields[f"{key}_clause_location"]
+    assert loc["value"] == finest
+    assert f"原写作「{raw}」" in loc["src"] and "OCR" in loc["src"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "第十四条第13.1条",  # 上级条号与子项不是同一条：不改
+        "第二条第2.2款",  # 款、项不在此列
+        "第五条5.1及第一条",
+        "第11.3条及第2条",
+    ],
+)
+def test_parent_article_kept_when_not_same_article(raw):
+    fields = _fields(raw)
+    refine_clause_locations(fields, _files())
+    assert fields["dispute_clause_location"]["value"] == raw
+
+
+def test_parent_article_kept_when_lawyer_edited():
+    fields = _fields("第十四条第14.1条")
+    fields["dispute_clause_location"]["src"] = "律师人工确认修改"
+    refine_clause_locations(fields, _files())
+    assert fields["dispute_clause_location"] == {"value": "第十四条第14.1条", "src": "律师人工确认修改"}
