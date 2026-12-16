@@ -360,6 +360,30 @@ def test_amount_also_inside_account_on_same_page_boxes_only_the_amount(monkeypat
     assert (event["page"], event["result"], event["hits"]) == (2, "boxed", 1)
 
 
+# 同一文字页上既有带小数的「90000.50」、又有整数的「90000」（#289）：前一处的「90000」只是整数部分
+_DECIMAL_AND_INTEGER_LINES = [
+    (40, "虚构梧桐项目电梯安装合同"),
+    (70, "设备暂估价：90000.50元"),
+    (100, "合同总价：90000元"),
+]
+
+
+def test_amount_with_decimal_part_on_same_page_boxes_only_the_integer_amount(monkeypatch):
+    # 值 90000 的字段按字面命中后一处、已核实；只框总价那一行，暂估价里的整数部分不框
+    monkeypatch.setattr(
+        sys.modules[__name__], "_TEXT_LINES", _DECIMAL_AND_INTEGER_LINES
+    )
+    body = _case(
+        monkeypatch, total_amount={"value": "90000", "src": f"《{_SCAN}》第2页"}
+    )
+    node = body["extracted_fields"]["total_amount"]
+    assert node["verified"] is True and node["anchor_literal"] is True
+    (box,) = body["material_locations"]["total_amount"]["boxes"]
+    assert _close_to(box, _line_box(2, "合同总价：", "90000")), box
+    event = {e["field"]: e for e in _highlight_events()}["total_amount"]
+    assert (event["page"], event["result"], event["hits"]) == (2, "boxed", 1)
+
+
 def test_search_page_skips_hits_inside_longer_numbers():
     # 画框搜坐标时同样看数字边界：账号里的「90000」与全角账号里的都不框，只框总价
     doc = fitz.open()
@@ -395,7 +419,7 @@ def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
 
 
 def test_unverified_field_not_found_in_source_gets_no_box(monkeypatch):
-    # 原文未找到的待核实字段：不给框（本片也不给定位，缺失 / 待核实的提示见 #254）
+    # 原文未找到的待核实字段：不给框，只跳到出处写的页（#254，见 test_material_missing_unverified.py）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》第2页"},

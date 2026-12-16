@@ -56,6 +56,19 @@ def src_page(src: str | None) -> int | None:
     return None
 
 
+def cited_file_page(src: str | None) -> tuple[str | None, int | None]:
+    """
+    src 里第一个《文件名》和紧跟它的页码：页码只在这个文件名之后、下一个《之前的那段里找（「《甲.pdf》封面；
+    《乙.pdf》第2页」→（甲.pdf，None）），不把后一份材料的页码算到前一份上。没有文件名返回 (None, None)。
+    """
+    parts = _SRC_SPLIT_RE.split(src or "")
+    if len(parts) < 3:
+        return None, None
+    name = _src_filename(parts[1])
+    m = SRC_PAGE_RE.search(parts[2])
+    return name, int(m.group(1)) if m else None
+
+
 def replace_src_page(src: str, page: int) -> str:
     """把 src 位置描述里的第一个「第N页」改成 page，文件名引用原样保留。"""
     parts = _SRC_SPLIT_RE.split(src)
