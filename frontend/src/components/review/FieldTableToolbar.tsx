@@ -16,6 +16,8 @@ interface FieldTableToolbarProps {
   onOnlyAttentionChange: (v: boolean) => void;
   groups: GroupJump[];
   onJump: (index: number) => void;
+  /** 审核工作区（#258）：提示可用 ↑ / ↓ 切换字段、回车编辑 */
+  keyboardHint?: boolean;
 }
 
 const STATUS_COUNTS = [
@@ -33,6 +35,7 @@ export function FieldTableToolbar({
   onOnlyAttentionChange,
   groups,
   onJump,
+  keyboardHint = false,
 }: FieldTableToolbarProps) {
   return (
     <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
@@ -48,7 +51,9 @@ export function FieldTableToolbar({
               </span>
             ),
         )}
-        <span className="ml-auto text-muted-foreground">点击值可直接编辑，改过的显示为蓝色</span>
+        <span className="ml-auto text-muted-foreground">
+          点击值可直接编辑，改过的显示为蓝色{keyboardHint && '；↑ / ↓ 切换字段，回车编辑'}
+        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">

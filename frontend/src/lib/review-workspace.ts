@@ -138,6 +138,53 @@ export function selectField(current: string | null, next: string): FieldSelectio
   return { selectedKey: next, reportField: next === current ? null : next };
 }
 
+/**
+ * 按键时焦点在哪：text 为输入框（正在编辑字段值）；control 为行内按钮等可操作控件；other 为字段行或表格本身
+ */
+export type FieldKeyTarget = 'text' | 'control' | 'other';
+
+export interface FieldKeyInput {
+  /** 审核页显示的字段 key，按显示顺序（分组后、「只看需处理的」筛过），不显示的字段不在里面 */
+  order: readonly string[];
+  selectedKey: string | null;
+  key: string;
+  target: FieldKeyTarget;
+}
+
+/**
+ * 键盘逐项核对的结果：选中另一个字段（材料面板跟着跳）、开始编辑当前字段，或到首尾停在原处
+ * （stay：选中不变，但仍拦下方向键，不让表格被浏览器默认行为滚走、把选中行滚出视野）
+ */
+export type FieldKeyAction =
+  | { kind: 'select'; key: string }
+  | { kind: 'edit'; key: string }
+  | { kind: 'stay' };
+
+/**
+ * 键盘逐项核对（#258）：↑ / ↓ 在审核页显示的字段之间切换，回车编辑当前字段；返回 null 表示不处理这个键，
+ * 交给浏览器（如在输入框里移动光标、按钮自己响应回车）。
+ * - 正在编辑时一律不处理：方向键照常移动光标，回车由输入框提交。
+ * - 到第一个 / 最后一个再按不绕回另一头：律师从上到下核对到底，不会被悄悄带回开头。
+ * - 还没选中、或选中的字段已不显示（如勾了「只看需处理的」）时，↑ / ↓ 都从第一个显示的字段开始。
+ * - 焦点在按钮上按回车交给按钮本身：值按钮点了就是编辑，「反馈」按钮按回车应打开反馈而不是编辑。
+ */
+export function fieldKeyAction({
+  order,
+  selectedKey,
+  key,
+  target,
+}: FieldKeyInput): FieldKeyAction | null {
+  if (target === 'text' || order.length === 0) return null;
+  const index = selectedKey === null ? -1 : order.indexOf(selectedKey);
+  if (key === 'Enter') {
+    return target === 'other' && index >= 0 ? { kind: 'edit', key: order[index] } : null;
+  }
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return null;
+  if (index < 0) return { kind: 'select', key: order[0] };
+  const next = index + (key === 'ArrowDown' ? 1 : -1);
+  return next >= 0 && next < order.length ? { kind: 'select', key: order[next] } : { kind: 'stay' };
+}
+
 /** 材料面板加载失败提示的统一开头，后面接原因和该怎么做 */
 const LOAD_FAILED = '上传材料加载失败：';
 
