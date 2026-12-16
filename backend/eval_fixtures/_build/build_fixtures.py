@@ -2396,7 +2396,7 @@ def case_biweekly_penalty_rate() -> None:
     → 两周是计算周期（任意数量 + 周），与按日 / 周计的一样按合同费率写、标待核实，不当一次性违约金（改动前按
     「欠款的1%」算出一次性金额）。金额结构同虚构按周违约金案AR：审批表总价 200000、已付 100000、未付 90000，
     付款条款验收后付至 95%、剩 5% 质保金未到期 → 金额勾稽通过、不进冲突断点。"""
-    case = "虚构两周违约金案AS"
+    case = "虚构两周违约金案AT"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     buyer, site = "镇江虚构置业有限公司", "镇江市京口区虚构路44号虚构苑"
     _approval(case, f"AH9000044{buyer}诉讼审批表.pdf", {

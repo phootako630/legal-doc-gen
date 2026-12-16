@@ -1,4 +1,4 @@
-# 虚构两周违约金案AS：LLM 缓存是手工构造的
+# 虚构两周违约金案AT：LLM 缓存是手工构造的
 
 本案 `cache/llm/` 下唯一的那份抽取返回**不是模型录制的**：构造时没有可用的模型密钥，取虚构按周违约金案AR 录制的抽取返回，按本案材料（`_build/build_fixtures.py` 的 `case_biweekly_penalty_rate`）替换后，用 eval 的回放缓存按请求哈希写入。替换的内容：
 
