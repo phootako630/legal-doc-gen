@@ -75,7 +75,7 @@ class MaterialReads(BaseModel):
     """一份上传材料系统读过 / 没读过的页（#254，口径见 services/page_reads）。"""
 
     name: str  # 上传材料的文件名，材料面板列表里显示；不进 URL
-    # 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料，#253）为 None，只列页、不能跳
+    # 会话内的不透明材料引用；材料面板打不开的材料（Word，或暂存开关关闭时的文字版 PDF，#253）为 None，只列页、不能跳
     material: str | None = None
     read: list[int] = []  # 读过的页码，升序
     unread: list[int] = []  # 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等）
@@ -108,9 +108,9 @@ class CaseState(BaseModel):
     highlight_list: str = ""
     readiness: int = 0
     pending: PendingDecision | None = None
-    # 能「查看原件」的文件名：扫描件（含部分扫描的 PDF）且暂存了原件，与查看原件接口同一条件
-    # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
-    # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
+    # 能「查看原件」的文件名：与查看原件接口、材料面板同一条件 material_location.is_viewable（#309）——暂存了原件的扫描件
+    # （含部分扫描的 PDF），暂存开关当前打开时另加暂存了的文字版 PDF。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
+    # 只含文件名、不含 file_id；与比图状态的 scanned_filenames（只看 is_scanned）不是一回事
     source_page_filenames: list[str] = []
     # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation，或原文未找到又没有
     # 可跳页的 UnviewableLocation（#254）}；
