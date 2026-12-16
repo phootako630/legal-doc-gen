@@ -124,6 +124,14 @@ def test_repeated_text_marks_first_and_counts_the_others():
     assert mark["others"] == 2
 
 
+def test_repeated_text_marks_the_one_anchoring_picks():
+    # 锚定先按空白写法也相同的精确子串找：值「甲 乙」在「甲乙……甲 乙」里取后一处，标的也是后一处
+    text = "甲乙公司\n甲 乙公司"
+    mark = word_mark(text, "甲 乙", True)
+    assert mark["mark"] == {"start": text.index("甲 乙"), "end": text.index("甲 乙") + 3}
+    assert mark["others"] == 1
+
+
 def test_overlapping_repeats_count_once():
     # 「ABAB」在「ABABAB」里重叠命中两次，只是同一串字：算一处
     assert word_mark("ABABAB", "ABAB", True)["others"] == 0

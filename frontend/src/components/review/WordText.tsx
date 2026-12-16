@@ -34,6 +34,9 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
   const text = load.kind === 'ok' ? load.text : null;
   const parts = text === null ? null : splitAtMark(text, word.mark);
 
+  // 依赖用下标数字而不是 mark 对象：视图模型每次渲染都重算，不能因对象换了就把律师滚开的文字拉回去
+  const markStart = word.mark?.start;
+  const markEnd = word.mark?.end;
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box || text === null) return;
@@ -43,7 +46,7 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
       return;
     }
     revealMark(box, mark);
-  }, [text, word.mark]);
+  }, [text, markStart, markEnd]);
 
   if (load.kind === 'loading') return <MaterialLoading />;
   if (load.kind === 'error') return <MaterialLoadError message={load.message} />;

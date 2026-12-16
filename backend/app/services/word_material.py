@@ -9,8 +9,10 @@
 # 标出位置（word_mark）的口径同文字页画框（material_highlight，#252 维护者决定）：只标与字段值逐字相同的文字。
 #   标出   —— 锚定按字面命中（anchor_literal 为 True），命中片段（anchor）按锚定的比对口径（anchoring.literal_hits：
 #             NFKC 归一、去掉全部空白）在解析文字里找到、守数字边界（anchoring.digit_bounded）。
-#             同一片段出现多处时标第一处——锚定取的就是第一处守边界的命中——其余处数放 others，面板提示
-#             「文中另有 N 处相同文字」；相互重叠的命中是同一串字，只算一处。
+#             同一片段出现多处时标锚定取的那一处，其余处数放 others，面板提示
+#             「文中另有 N 处相同文字」；相互重叠的命中是同一串字，只算一处。锚定先按折叠空白后的精确子串找
+#             （_exact_hit），找不到才按去掉全部空白找（_fuzzy_hit），所以「锚定取的那一处」是第一处空白写法也相同的
+#             命中，没有这样的命中时才是第一处（值「甲 乙」在原文「甲乙……甲 乙」里标后一处）。
 #   不标   —— 等价命中（金额、日期、台数、条款号写法不同，unmarked 为 equivalent）：命中片段只是值本身，按字面找会
 #             标到别处；字面命中却找不到、或升级前的字段没有 anchor_literal（unmarked 为 not_located）。
 # 位置按 UTF-16 下标给出：前端按 JavaScript 字符串下标切文字，扩展区汉字占两个单位。
@@ -18,6 +20,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from typing import Literal
 
@@ -68,6 +71,11 @@ def _utf16(text: str, index: int) -> int:
     return len(text[:index].encode("utf-16-le")) // 2
 
 
+def _collapsed(text: str) -> str:
+    """NFKC 归一、折叠连续空白（同锚定 _normalize 的口径）。"""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).strip()
+
+
 def _literal_spans(text: str, anchor: str) -> list[tuple[int, int]]:
     """命中片段在原文里逐字命中的各处 [start, end)（原文下标），守数字边界，重叠的只算最前面那一处。"""
     stripped, hits = literal_hits(anchor, text)
@@ -107,7 +115,11 @@ def word_mark(text: str, anchor: str | None, literal: bool | None) -> dict:
     spans = _literal_spans(text, anchor)
     if not spans:
         return {"mark": None, "others": 0, "unmarked": "not_located"}
-    start, end = spans[0]
+    # 锚定先认空白写法也相同的那一处（_exact_hit），没有才认第一处（_fuzzy_hit）
+    wanted = _collapsed(anchor)
+    start, end = next(
+        ((s, e) for s, e in spans if _collapsed(text[s:e]) == wanted), spans[0]
+    )
     return {
         "mark": {"start": _utf16(text, start), "end": _utf16(text, end)},
         "others": len(spans) - 1,
