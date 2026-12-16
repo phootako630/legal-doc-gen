@@ -32,6 +32,16 @@ class GraphState(TypedDict, total=False):
 PendingKind = Literal["missing", "conflict", "confirm"]
 
 
+class ConflictOption(BaseModel):
+    """冲突断点里一个字段的候选值（#70）：value 可直接回填，source 是给律师看的出处文字。"""
+
+    value: str
+    source: str
+    # 结构化来源（#255）：值取自哪些抽取字段，材料面板按这些字段的材料定位显示候选的来源；推算值为空列表。
+    # 升级前的会话（checkpoint 里的候选没有这一项）为 None，前端退回显示 source 文字
+    source_fields: list[str] | None = None
+
+
 class PendingDecision(BaseModel):
     """agent 命中的待决断点（interrupt）——抛给前端审核页让律师决定。"""
 
@@ -39,8 +49,8 @@ class PendingDecision(BaseModel):
     question: str                  # 中文，问律师
     options: list[str] = []        # 冲突时的候选值（可空，律师自由编辑）
     field_keys: list[str] = []     # 涉及的字段 key
-    # 冲突断点：各字段的候选值及来源 {字段 key: [{value, source}]}；options 是所有字段共用的候选
-    field_options: dict[str, list[dict[str, str]]] = {}
+    # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
+    field_options: dict[str, list[ConflictOption]] = {}
 
 
 class HighlightBox(BaseModel):
@@ -63,7 +73,7 @@ class MaterialLocation(BaseModel):
     page: int  # 材料第 N 页（1 起）
     # 定位依据，与审核页显示的状态一致：normal 审核页显示「正常」、ocr_uncertain 审核页显示「待核实」（扫描件出处补标了
     # 「OCR识别，请核实」），值都在这一页命中；not_found 值回原文没找到（审核页「待核实」，出处「原文未找到」，#254），
-    # 这一页是模型在出处里写的页。冲突 / 派生见 #255、#256；缺失见 MissingFieldLocation
+    # 这一页是模型在出处里写的页。冲突见 ConflictLocation，派生见 #256；缺失见 MissingFieldLocation
     reason: Literal["normal", "ocr_uncertain", "not_found"] = "normal"
     # 命中位置的高亮框（#252）：出处页是文字页、值在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中多处时
     # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的、原文未找到的为空，材料面板只跳页
@@ -98,6 +108,27 @@ class UnviewableLocation(BaseModel):
     cause: Literal["no_page", "cannot_open"]
 
 
+class ConflictSource(BaseModel):
+    """
+    冲突字段的一个来源（#255）：材料面板的一个小标签。来源字段的值命中或原文未找到时带材料、页码（口径同
+    MaterialLocation），定不到页时只有字段 key，材料面板显示该字段的出处文字。
+    """
+
+    field: str  # 来源字段 key（如 elevator_qty_by_contract）；断点候选的 source_fields 按它对上
+    name: str | None = None  # 上传材料的文件名，小标签上显示；不进 URL。定不到页时为 None
+    material: str | None = None  # 会话内的不透明材料引用；定不到页时为 None
+    page: int | None = None  # 材料第 N 页（1 起）
+    reason: Literal["normal", "ocr_uncertain", "not_found"] | None = None
+    boxes: list[HighlightBox] = []  # 画框规则同 MaterialLocation.boxes（services/material_highlight）
+
+
+class ConflictLocation(BaseModel):
+    """冲突字段的材料定位（#255）：按来源分小标签，律师逐个切换查看；没有一个来源有值时为空列表。"""
+
+    reason: Literal["conflict"] = "conflict"
+    sources: list[ConflictSource] = []
+
+
 class CaseState(BaseModel):
     """agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。"""
 
@@ -112,13 +143,16 @@ class CaseState(BaseModel):
     # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
     # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
     source_page_filenames: list[str] = []
-    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation，或原文未找到又没有
-    # 可跳页的 UnviewableLocation（#254）}；
+    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation、原文未找到又没有
+    # 可跳页的 UnviewableLocation（#254），或冲突字段的 ConflictLocation（#255）}；
     # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
     material_locations: dict[
         str,
         Annotated[
-            MaterialLocation | MissingFieldLocation | UnviewableLocation,
+            MaterialLocation
+            | MissingFieldLocation
+            | UnviewableLocation
+            | ConflictLocation,
             Field(discriminator="reason"),
         ],
     ] = {}

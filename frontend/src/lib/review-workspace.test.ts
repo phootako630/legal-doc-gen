@@ -1,12 +1,20 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import {
+  CANDIDATE_SOURCES,
+  CANDIDATE_TEXT_ONLY,
+  CONFLICT_SOURCES,
+  NO_MATERIAL_PAGE,
+  PICK_A_CANDIDATE,
+  SOURCE_WITHOUT_PAGE,
+  VALUE_NOT_ON_PAGE,
+  candidateSourceView,
   materialLoadErrorMessage,
   materialPanelView,
   missingFieldPageView,
   selectField,
 } from './review-workspace';
-import type { CaseState } from './types';
+import type { CaseState, ConflictLocation, ExtractedFields, PendingDecision } from './types';
 
 const RUN_ID = 'a'.repeat(32);
 const MATERIAL = 'b'.repeat(32);
@@ -199,6 +207,196 @@ describe('materialPanelView', () => {
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: null }),
     ).toEqual({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' });
+  });
+});
+
+// 冲突字段（#255）：台数审批表 6 台、合同 5 台、验收报告 6 台（审批表是文字版材料，定不到页）
+const APPROVAL_SRC = '《虚构审批表.pdf》第1页';
+const QTY_CONFLICT: ConflictLocation = {
+  reason: 'conflict',
+  sources: [
+    {
+      field: 'elevator_qty_by_approval',
+      name: null,
+      material: null,
+      page: null,
+      reason: null,
+      boxes: [],
+    },
+    {
+      field: 'elevator_qty_by_contract',
+      name: '虚构安装合同.pdf',
+      material: MATERIAL,
+      page: 3,
+      reason: 'normal',
+      boxes: [{ x0: 20, y0: 200, x1: 80, y1: 212 }],
+    },
+    {
+      field: 'elevator_qty_by_acceptance',
+      name: '虚构验收报告.pdf',
+      material: 'c'.repeat(32),
+      page: 2,
+      reason: 'not_found',
+      boxes: [],
+    },
+  ],
+};
+
+const PENDING: PendingDecision = {
+  kind: 'conflict',
+  question: '检测到数据冲突，请律师核实并确定取值',
+  options: [],
+  field_keys: ['elevator_qty'],
+  field_options: { elevator_qty: [{ value: '6', source: '审批表写 6 台' }] },
+};
+
+function conflictCase(): Parameters<typeof candidateSourceView>[0]['caseState'] {
+  return {
+    run_id: RUN_ID,
+    pending: PENDING,
+    material_locations: { elevator_qty: QTY_CONFLICT },
+    extracted_fields: {
+      elevator_qty_by_approval: { value: '6台', src: APPROVAL_SRC },
+    } as unknown as ExtractedFields,
+  };
+}
+
+const contractTab = {
+  sourceField: 'elevator_qty_by_contract',
+  label: '虚构安装合同 第 3 页',
+  page: {
+    kind: 'page',
+    fieldKey: 'elevator_qty',
+    materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+    page: 3,
+    boxes: [{ x0: 20, y0: 200, x1: 80, y1: 212 }],
+  },
+};
+const acceptanceTab = {
+  sourceField: 'elevator_qty_by_acceptance',
+  label: '虚构验收报告 第 2 页',
+  page: {
+    kind: 'page',
+    fieldKey: 'elevator_qty',
+    materialUrl: `/api/case/${RUN_ID}/material/${'c'.repeat(32)}`,
+    page: 2,
+    notice: VALUE_NOT_ON_PAGE,
+  },
+};
+const approvalTab = {
+  sourceField: 'elevator_qty_by_approval',
+  label: '台数（审批表）',
+  text: `${SOURCE_WITHOUT_PAGE}${APPROVAL_SRC}`,
+};
+
+describe('materialPanelView：冲突字段（#255）', () => {
+  it('多个来源 → 每个来源一个小标签：能跳页的带材料页与框，原文未找到的提示核对，定不到页的退回出处文字', () => {
+    const view = materialPanelView({
+      caseState: conflictCase(),
+      edits: {},
+      selectedKey: 'elevator_qty',
+    });
+    expect(view).toEqual({
+      kind: 'conflict',
+      fieldKey: 'elevator_qty',
+      message: CONFLICT_SOURCES,
+      tabs: [approvalTab, contractTab, acceptanceTab],
+      active: 0,
+    });
+  });
+
+  it('来源都没有值（定位里没有来源）→ 提示暂无可查看的材料页', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ total_amount: { reason: 'conflict', sources: [] } }),
+      edits: {},
+      selectedKey: 'total_amount',
+    });
+    expect(view).toEqual({ kind: 'empty', message: NO_MATERIAL_PAGE });
+  });
+
+  it('定不到页、案件状态里也没有这个字段 → 出处写「出处未注明」，不报错', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ elevator_qty: QTY_CONFLICT }),
+      edits: {},
+      selectedKey: 'elevator_qty',
+    });
+    expect(view.kind === 'conflict' && view.tabs[0].text).toBe(`${SOURCE_WITHOUT_PAGE}出处未注明`);
+  });
+});
+
+describe('candidateSourceView：断点选择时点候选值（#255）', () => {
+  it('还没点候选值 → 提示点候选值', () => {
+    expect(candidateSourceView({ caseState: conflictCase(), focus: null })).toEqual({
+      kind: 'empty',
+      message: PICK_A_CANDIDATE,
+    });
+  });
+
+  it('断点没有带来源的候选值（台数确认断点只给几个台数）→ 暂无可查看的材料页', () => {
+    const pending: PendingDecision = { ...PENDING, kind: 'confirm', options: ['6', '5'], field_options: {} };
+    expect(candidateSourceView({ caseState: { ...conflictCase(), pending }, focus: null })).toEqual({
+      kind: 'empty',
+      message: NO_MATERIAL_PAGE,
+    });
+  });
+
+  it('候选带结构化来源 → 只列这个候选的来源；两个来源同值时两个小标签', () => {
+    const view = candidateSourceView({
+      caseState: conflictCase(),
+      focus: {
+        fieldKey: 'elevator_qty',
+        option: {
+          value: '6',
+          source: '审批表写 6 台：…；验收报告写 6 台：…',
+          source_fields: ['elevator_qty_by_approval', 'elevator_qty_by_acceptance'],
+        },
+      },
+    });
+    expect(view).toEqual({
+      kind: 'conflict',
+      fieldKey: 'elevator_qty',
+      message: CANDIDATE_SOURCES,
+      tabs: [approvalTab, acceptanceTab],
+      active: 0,
+    });
+    const five = candidateSourceView({
+      caseState: conflictCase(),
+      focus: {
+        fieldKey: 'elevator_qty',
+        option: { value: '5', source: '合同写 5 台：…', source_fields: ['elevator_qty_by_contract'] },
+      },
+    });
+    expect(five.kind === 'conflict' && five.tabs).toEqual([contractTab]);
+  });
+
+  it.each([
+    ['升级前的会话：候选没有 source_fields', undefined],
+    ['升级前的会话：候选的 source_fields 为 null', null],
+    ['推算值：不是从材料里读的', []],
+  ])('%s → 退回显示候选的出处文字', (_name, sourceFields) => {
+    const source = '合同写 5 台：《虚构安装合同.pdf》第3页';
+    const view = candidateSourceView({
+      caseState: conflictCase(),
+      focus: { fieldKey: 'elevator_qty', option: { value: '5', source, source_fields: sourceFields } },
+    });
+    expect(view).toEqual({
+      kind: 'conflict',
+      fieldKey: 'elevator_qty',
+      message: CANDIDATE_TEXT_ONLY,
+      tabs: [{ sourceField: null, label: '来源说明', text: source }],
+      active: 0,
+    });
+  });
+
+  it('材料定位里没有这个来源（工作区数据缺这一项）→ 这个小标签显示该字段的出处文字', () => {
+    const view = candidateSourceView({
+      caseState: { ...conflictCase(), material_locations: {} },
+      focus: {
+        fieldKey: 'elevator_qty',
+        option: { value: '6', source: '审批表写 6 台', source_fields: ['elevator_qty_by_approval'] },
+      },
+    });
+    expect(view.kind === 'conflict' && view.tabs).toEqual([approvalTab]);
   });
 });
 

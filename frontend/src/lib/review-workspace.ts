@@ -1,9 +1,14 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import type { CaseState, HighlightBox } from './types';
+import { fieldNameMap } from './field-map';
+import type { CaseState, ConflictSource, FieldOption, HighlightBox } from './types';
+
+/** 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」 */
+export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
+  Partial<Pick<CaseState, 'extracted_fields'>>;
 
 export interface WorkspaceInput {
-  caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
+  caseState: WorkspaceCase;
   /** 律师修改（字段 key → 值）。本片不影响材料面板，修改标注见 #256 */
   edits: Record<string, string>;
   selectedKey: string | null;
@@ -52,8 +57,32 @@ export interface MaterialEmptyView {
   message: string;
 }
 
-// 后续各片在这里扩展：文字版 PDF / Word（#253）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
-export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
+/** 冲突字段的一个来源小标签（#255）：能跳页的显示那一页，定不到页的显示出处文字 */
+export interface ConflictSourceTab {
+  /** 来源字段 key；候选没有结构化来源（升级前的会话、推算值）时为 null */
+  sourceField: string | null;
+  /** 小标签文字：「材料名 第 N 页」，定不到页时为来源字段的中文名 */
+  label: string;
+  page?: MaterialPageView;
+  text?: string;
+}
+
+/** 冲突字段的材料面板（#255）：按来源分小标签，律师逐个切换；断点选择时显示某个候选值的来源 */
+export interface MaterialConflictView {
+  kind: 'conflict';
+  fieldKey: string;
+  message: string;
+  tabs: ConflictSourceTab[];
+  /** 打开时选中的小标签；律师切换小标签由面板自己记 */
+  active: number;
+}
+
+// 后续各片在这里扩展：文字版 PDF / Word（#253）、律师修改与派生标注（#256）、键盘切换（#258）
+export type MaterialPanelView =
+  | MaterialPageView
+  | MaterialMissingView
+  | MaterialEmptyView
+  | MaterialConflictView;
 
 /** 没有定位的字段（文字版材料、冲突、派生等，后续片补定位）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
@@ -72,6 +101,21 @@ export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
 
 /** 缺失字段的材料列表里，打不开的材料名字旁的标注（PR #299 维护者决定第 1 点） */
 export const CANNOT_OPEN_TAG = '无法在线打开';
+
+/** 审核页冲突字段的材料面板顶部提示（#255） */
+export const CONFLICT_SOURCES = '各来源的取值不一致，点上方标签逐个查看来源';
+
+/** 断点选择时，律师点了某个候选值：材料面板顶部提示（#255） */
+export const CANDIDATE_SOURCES = '这个候选值的来源';
+
+/** 候选值没有结构化来源（升级前的会话）或不是从材料里读的（推算值）时的提示：只显示出处文字（#255） */
+export const CANDIDATE_TEXT_ONLY = '这个候选值没有可查看的材料页，来源说明如下';
+
+/** 冲突来源定不到页时，出处文字前的说明（#255） */
+export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，出处为：';
+
+/** 断点选择时还没点候选值的提示（#255） */
+export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
 
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
@@ -100,6 +144,16 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
     const message = loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE;
     return { kind: 'empty', message };
   }
+  if (loc.reason === 'conflict') {
+    if (loc.sources.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    return {
+      kind: 'conflict',
+      fieldKey: selectedKey,
+      message: CONFLICT_SOURCES,
+      tabs: loc.sources.map((src) => sourceTab(caseState, selectedKey, src)),
+      active: 0,
+    };
+  }
   const view: MaterialPageView = {
     kind: 'page',
     fieldKey: selectedKey,
@@ -122,6 +176,99 @@ export function missingFieldPageView(
   page: number,
 ): MaterialPageView {
   return { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+}
+
+/** 字段出处文字（冲突来源定不到页时显示） */
+function fieldSrc(caseState: WorkspaceCase, key: string): string {
+  const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
+  const src = node && typeof node === 'object' ? (node as { src?: unknown }).src : undefined;
+  return typeof src === 'string' && src.trim() ? src.trim() : '出处未注明';
+}
+
+/** 上传材料名去掉扩展名，小标签短一些 */
+function materialName(name: string | null): string {
+  return name ? name.replace(/\.[^.]+$/, '') : '上传材料';
+}
+
+/**
+ * 冲突字段的一个来源小标签：能跳页的口径同单一定位——原文未找到的提示核对、不画框，画不画框由后端定；
+ * 定不到页的显示来源字段的出处文字
+ */
+function sourceTab(
+  caseState: WorkspaceCase,
+  fieldKey: string,
+  src: ConflictSource,
+): ConflictSourceTab {
+  if (!src.material || !src.page) {
+    return {
+      sourceField: src.field,
+      label: fieldNameMap[src.field] ?? '来源',
+      text: `${SOURCE_WITHOUT_PAGE}${fieldSrc(caseState, src.field)}`,
+    };
+  }
+  const page: MaterialPageView = {
+    kind: 'page',
+    fieldKey,
+    materialUrl: materialUrl(caseState.run_id, src.material),
+    page: src.page,
+  };
+  const shown =
+    src.reason === 'not_found'
+      ? { ...page, notice: VALUE_NOT_ON_PAGE }
+      : src.boxes?.length
+        ? { ...page, boxes: src.boxes }
+        : page;
+  return { sourceField: src.field, label: `${materialName(src.name)} 第 ${src.page} 页`, page: shown };
+}
+
+/** 断点选择时律师点的候选值：哪个字段的哪个候选 */
+export interface CandidateFocus {
+  fieldKey: string;
+  option: FieldOption;
+}
+
+export interface CandidateInput {
+  caseState: WorkspaceCase & Partial<Pick<CaseState, 'pending'>>;
+  /** 律师点的候选值；还没点时为 null */
+  focus: CandidateFocus | null;
+}
+
+/**
+ * 断点选择时的材料面板（#255）：律师点某个候选值，显示它的来源——按候选的结构化来源 source_fields 从冲突字段的
+ * 材料定位里取对应来源，各成一个小标签。候选没有结构化来源（升级前的会话）或是推算值（空列表）时退回显示候选的
+ * 出处文字，不报错。只显示来源，不替律师选：选哪个值仍由律师在左侧决定。
+ * 断点没有带来源的候选值（如台数确认断点只给几个台数）时没有可显示的来源。
+ */
+export function candidateSourceView({ caseState, focus }: CandidateInput): MaterialPanelView {
+  const options = Object.values(caseState.pending?.field_options ?? {});
+  if (!options.some((list) => list.length > 0)) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  if (!focus) return { kind: 'empty', message: PICK_A_CANDIDATE };
+  const { fieldKey, option } = focus;
+  const loc = caseState.material_locations?.[fieldKey];
+  const sources = loc?.reason === 'conflict' ? loc.sources : [];
+  const tabs = (option.source_fields ?? []).map((field) =>
+    sourceTab(
+      caseState,
+      fieldKey,
+      sources.find((s) => s.field === field) ?? {
+        field,
+        name: null,
+        material: null,
+        page: null,
+        reason: null,
+      },
+    ),
+  );
+  if (tabs.length === 0) {
+    return {
+      kind: 'conflict',
+      fieldKey,
+      message: CANDIDATE_TEXT_ONLY,
+      tabs: [{ sourceField: null, label: '来源说明', text: option.source }],
+      active: 0,
+    };
+  }
+  return { kind: 'conflict', fieldKey, message: CANDIDATE_SOURCES, tabs, active: 0 };
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
