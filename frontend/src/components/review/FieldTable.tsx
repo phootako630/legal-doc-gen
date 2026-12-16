@@ -9,6 +9,8 @@ import {
   withValidations,
 } from '@/lib/build-review-fields';
 import { attentionView, groupReviewFields, needsAttention } from '@/lib/field-groups';
+import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
+import type { SelectVia } from '@/lib/material-view-report';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
 export interface FieldTableHandle {
@@ -31,8 +33,11 @@ interface FieldTableProps {
   sourcePageFiles?: ReadonlySet<string>;
   /** 审核工作区（#246）：当前选中的字段；开关关闭时不传 */
   selectedKey?: string | null;
-  /** 审核工作区（#246）：律师点某行时选中该字段；传了即开关打开，不再显示「原件」弹窗按钮 */
-  onSelect?: (key: string) => void;
+  /**
+   * 审核工作区（#246）：律师点某行（via 省略）或用 ↑ / ↓ 切换（via 为 keyboard，#258）时选中该字段；
+   * 传了即开关打开，不再显示「原件」弹窗按钮
+   */
+  onSelect?: (key: string, via?: SelectVia) => void;
 }
 
 export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
@@ -81,6 +86,12 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
     const [onlyAttention, setOnlyAttention] = useState(false);
     const attention = attentionView(shown, initialStatus, onlyAttention);
     const groups = groupReviewFields(attention.listed);
+    // 键盘逐项核对（#258）：按显示顺序在列出的字段间切换，不显示的字段不会被选中
+    const keyboard = useFieldKeyboard(
+      groups.flatMap((g) => g.rows.map((r) => r.key)),
+      selectedKey ?? null,
+      onSelect,
+    );
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const theadRef = useRef<HTMLTableSectionElement>(null);
@@ -106,10 +117,21 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
           onOnlyAttentionChange={setOnlyAttention}
           groups={groups.map((g) => ({ title: g.title, attention: g.rows.filter(needsAttention).length }))}
           onJump={jumpTo}
+          keyboardHint={!!onSelect}
         />
 
         {/* 表格在卡片内滚动：表头与分组标题吸顶，律师滚到哪都知道在看哪一组、哪一列 */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+        {/* 审核工作区：焦点在字段表里时 ↑ / ↓ 切换字段、回车编辑；表格本身可 Tab 进入 */}
+        <div
+          ref={scrollRef}
+          tabIndex={onSelect ? 0 : undefined}
+          aria-label={onSelect ? '字段列表：↑ / ↓ 切换字段，回车编辑' : undefined}
+          onKeyDown={onSelect ? keyboard.onKeyDown : undefined}
+          className={
+            'min-h-0 flex-1 overflow-auto focus-visible:outline-none ' +
+            'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30'
+          }
+        >
           <table className="w-full table-fixed text-sm">
             <colgroup>
               <col className="w-[160px]" />
@@ -164,6 +186,7 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
                     sourcePageFiles={sourcePageFiles}
                     selected={selectedKey === row.key}
                     onSelect={onSelect}
+                    ref={onSelect ? keyboard.rowRef(row.key) : undefined}
                   />
                 ))}
               </tbody>
