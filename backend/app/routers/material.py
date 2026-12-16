@@ -1,4 +1,5 @@
 # GET  /api/case/{run_id}/material/{material}：审核工作区（#246）材料面板取上传材料，供 PDF.js 分段读取。
+# GET  /api/case/{run_id}/material/{material}/text：Word 材料（#247）的解析文字，材料面板显示并标出字段值位置。
 # POST /api/case/{run_id}/material-view：律师选中一个字段时前端报一次「查看字段材料」，供 #244 统计。
 #
 # 上传材料是客户的合同：只有发起分析的账号能取（别人的、过期的会话一律 404，同一句提示，不透露是否存在），
@@ -10,6 +11,8 @@
 # PDF.js 只发单段，而 Starlette 合并多段的解析开销随段数平方增长（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
 # 律师选中字段的「查看字段材料」事件由前端每次选中报一次（material_view），运行日志只记字段 key。
 # 功能开关关闭时接口按不存在处理。
+# 取 Word 文字与材料下载同一口径：只有发起分析的账号能取本会话的 Word，别人的、过期的会话一律 404（同一句提示），
+# 响应禁止缓存；URL 只含会话编号和 Word 的不透明引用，不含文件名；不记运行日志（文字是合同原文）。
 import os
 import re
 
@@ -23,7 +26,7 @@ from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 from starlette.types import Receive, Scope, Send
 
 from app import config
-from app.agent.runner import case_material, get_case
+from app.agent.runner import case_material, case_word_text, get_case
 from app.services import file_store, run_log
 
 router = APIRouter()
@@ -172,6 +175,25 @@ async def material_file(run_id: str, material: str) -> FileResponse:
     return _SingleRangeFileResponse(
         path, media_type="application/pdf", headers=_NO_STORE
     )
+
+
+class WordTextResponse(BaseModel):
+    text: str  # 系统解析出的 Word 文字，段落之间换行；字段定位的 word.mark 按它的 UTF-16 下标
+
+
+@router.get("/case/{run_id}/material/{material}/text")
+async def word_material_text(run_id: str, material: str) -> JSONResponse:
+    """会话 Word 材料的解析文字（#247）。"""
+    text = None
+    if (
+        config.REVIEW_WORKSPACE_ENABLED
+        and _RUN_ID_RE.fullmatch(run_id)
+        and _REF_RE.fullmatch(material)
+    ):
+        text = await case_word_text(run_id, material, run_log.current_user())
+    if text is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND, headers=_NO_STORE)
+    return JSONResponse(WordTextResponse(text=text).model_dump(), headers=_NO_STORE)
 
 
 class MaterialViewRequest(BaseModel):

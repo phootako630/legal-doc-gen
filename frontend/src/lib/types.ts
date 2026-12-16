@@ -251,18 +251,41 @@ export interface MaterialLocation {
    * 旧后端不返回该字段
    */
   boxes?: HighlightBox[];
+  /**
+   * 出处是 Word 时给（#247，后端 WordText）：material 是 Word 的引用，page 固定为 1，材料面板显示系统解析出的文字；
+   * PDF 的定位不给
+   */
+  word?: WordTextLocation;
+}
+
+/** Word 解析文字里的一段 [start, end)（#247，后端 WordTextRange），按 UTF-16 下标（JavaScript 字符串下标） */
+export interface WordTextRange {
+  start: number;
+  end: number;
+}
+
+/** 出处是 Word 的定位（#247，后端 WordText）：只标与字段值逐字相同的文字（口径见后端 services/word_material） */
+export interface WordTextLocation {
+  /** 字段值在文字里的位置（锚定取的那一处）；不标时为 null */
+  mark: WordTextRange | null;
+  /** 文中另有几处相同文字 */
+  others: number;
+  /** 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；其余为 null */
+  unmarked: 'equivalent' | 'not_located' | null;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */
 export interface MaterialReads {
   /** 上传材料的文件名 */
   name: string;
-  /** 会话内的不透明材料引用；材料面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
   material: string | null;
   /** 读过的页码，升序 */
   read: number[];
   /** 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等） */
   unread: number[];
+  /** Word（#247）为 true：material 是 Word 的引用，材料面板显示解析出的文字；其余材料不给 */
+  word?: true;
 }
 
 /** 缺失字段的材料定位（#254，后端 MissingFieldLocation）：没有页可跳，列出每份上传材料读过 / 没读过的页 */

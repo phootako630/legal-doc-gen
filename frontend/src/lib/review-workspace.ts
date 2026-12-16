@@ -1,6 +1,7 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
 import type { CaseState, HighlightBox } from './types';
+import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
 
 export interface WorkspaceInput {
   caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
@@ -25,15 +26,22 @@ export interface MaterialPageView {
   boxes?: HighlightBox[];
   /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
   notice?: string;
+  /**
+   * Word 材料（#247）：显示系统读出的文字，不是 PDF 页；这时 materialUrl 是取 Word 文字的地址、page 为 1、
+   * 不给 boxes。提示（notice）照常显示在文字上方
+   */
+  word?: WordTextView;
 }
 
 /** 缺失字段列出的一份上传材料（#254）：读过 / 没读过的页，能在面板查看的给下载地址，律师点页码跳过去 */
 export interface MissingMaterialView {
   name: string;
-  /** 材料下载接口地址；面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）不给，只列页 */
+  /** 材料下载接口地址（Word 为取文字的地址）；面板打不开的材料（暂存开关关闭时的文字版 PDF）不给，只列页 */
   materialUrl?: string;
   read: number[];
   unread: number[];
+  /** Word（#247）：点页码时显示系统读出的文字 */
+  word?: true;
   /** 名字旁的标注：面板打不开的材料标「无法在线打开」（PR #299 维护者决定第 1 点）；能打开的不给 */
   tag?: string;
 }
@@ -52,10 +60,10 @@ export interface MaterialEmptyView {
   message: string;
 }
 
-// 后续各片在这里扩展：Word（#247）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
+// 后续各片在这里扩展：冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
 export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
 
-/** 没有定位的字段（Word、暂存开关关闭时的文字版 PDF、冲突、派生等）显示的提示 */
+/** 没有定位的字段（暂存开关关闭时的文字版 PDF、冲突、派生等）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
@@ -89,9 +97,11 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
       kind: 'missing',
       fieldKey: selectedKey,
       message: FIELD_NOT_FOUND,
-      materials: loc.materials.map(({ name, material, read, unread }) =>
+      materials: loc.materials.map(({ name, material, read, unread, word }) =>
         material
-          ? { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
+          ? word
+            ? { name, materialUrl: wordTextUrl(materialUrl(caseState.run_id, material)), read, unread, word }
+            : { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
           : { name, read, unread, tag: CANNOT_OPEN_TAG },
       ),
     };
@@ -99,6 +109,10 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   if (loc.reason === 'not_found_unviewable') {
     const message = loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE;
     return { kind: 'empty', message };
+  }
+  if (loc.word) {
+    const url = wordTextUrl(materialUrl(caseState.run_id, loc.material));
+    return wordPageView(selectedKey, url, loc.reason, loc.word);
   }
   const view: MaterialPageView = {
     kind: 'page',
@@ -120,8 +134,11 @@ export function missingFieldPageView(
   view: MaterialMissingView,
   url: string,
   page: number,
+  word = false,
 ): MaterialPageView {
-  return { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  const pageView: MaterialPageView = { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  // Word（#247）：显示系统读出的文字，同样不标位置
+  return word ? { ...pageView, word: wordTextView() } : pageView;
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */

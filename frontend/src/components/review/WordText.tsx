@@ -1,0 +1,87 @@
+// 材料面板里的 Word 材料（#247）：显示系统读出的文字（只读、保留段落换行），标出字段值的位置并滚动过去。
+// 标哪一处由视图模型给出（后端按锚定结果算好，见 lib/word-material），这里不自己在文字里搜。
+// 顶部说明文字以原文件为准；同一片段出现多处时提示「文中另有 N 处相同文字」。字段提示（原文未找到、写法不同等）
+// 由外层 MaterialNotice 显示在本组件上方，与 PDF 同一提示层。
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fetchMaterialText } from '@/lib/api';
+import { materialLoadErrorMessage } from '@/lib/review-workspace';
+import { splitAtMark, type WordTextView } from '@/lib/word-material';
+import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
+
+type TextLoad =
+  | { kind: 'loading' }
+  | { kind: 'ok'; text: string }
+  | { kind: 'error'; message: string };
+
+export default function WordText({ url, word }: { url: string; word: WordTextView }) {
+  const [load, setLoad] = useState<TextLoad>({ kind: 'loading' });
+  const boxRef = useRef<HTMLDivElement>(null);
+  const markRef = useRef<HTMLElement>(null);
+
+  // 同一份 Word 换字段时不重新取文字，只重新标位置
+  useEffect(() => {
+    setLoad({ kind: 'loading' });
+    const abort = new AbortController();
+    fetchMaterialText(url, abort.signal).then(
+      (text) => setLoad({ kind: 'ok', text }),
+      (e: unknown) => {
+        if (!abort.signal.aborted) setLoad({ kind: 'error', message: materialLoadErrorMessage(e) });
+      },
+    );
+    return () => abort.abort();
+  }, [url]);
+
+  const text = load.kind === 'ok' ? load.text : null;
+  const parts = text === null ? null : splitAtMark(text, word.mark);
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || text === null) return;
+    const mark = markRef.current;
+    if (!mark) {
+      box.scrollTop = 0;
+      return;
+    }
+    revealMark(box, mark);
+  }, [text, word.mark]);
+
+  if (load.kind === 'loading') return <MaterialLoading />;
+  if (load.kind === 'error') return <MaterialLoadError message={load.message} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <p className="text-xs text-muted-foreground">{word.note}</p>
+      {parts && word.repeats && <p className="text-xs text-status-review">{word.repeats}</p>}
+      <div ref={boxRef} className="min-h-0 flex-1 overflow-auto rounded-md border bg-white p-3">
+        <p
+          aria-label="Word 材料的文字"
+          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"
+        >
+          {parts ? (
+            <>
+              {parts.before}
+              <mark
+                ref={markRef}
+                data-testid="material-highlight"
+                className="rounded-sm bg-amber-300/40 text-inherit ring-2 ring-amber-500"
+              >
+                {parts.marked}
+              </mark>
+              {parts.after}
+            </>
+          ) : (
+            load.text
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** 标出的文字不在可见区域里时，只滚动文字框（不滚动整页）把它移到可见处 */
+function revealMark(box: HTMLElement, mark: HTMLElement) {
+  const view = box.getBoundingClientRect();
+  const rect = mark.getBoundingClientRect();
+  if (rect.top < view.top || rect.bottom > view.bottom) {
+    box.scrollTop += rect.top - view.top - view.height / 3;
+  }
+}

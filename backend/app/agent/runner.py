@@ -20,6 +20,7 @@ from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes
 from app.services.material_location import find_material, is_viewable, locate_fields
+from app.services.word_material import find_word
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
 
@@ -427,6 +428,18 @@ async def case_material(run_id: str, ref: str, user: str | None = None) -> str |
     graph = await get_graph()
     snapshot = await graph.aget_state(_config(run_id))
     return find_material(run_id, ref, (snapshot.values or {}).get("files") or [])
+
+
+async def case_word_text(run_id: str, ref: str, user: str | None = None) -> str | None:
+    """
+    取 Word 文字接口（#247）用：本会话 Word 材料里与引用 ref 对应的那份的解析文字。访问口径同 case_material：
+    会话过期、不存在、不是该账号发起的，或对不上本会话的任何 Word，返回 None。
+    """
+    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
+        return None
+    graph = await get_graph()
+    snapshot = await graph.aget_state(_config(run_id))
+    return find_word(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
 async def _analyze_and_remember(

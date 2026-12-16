@@ -14,13 +14,15 @@
 #   not_found（#254）—— 值回原文没找到（出处「原文未找到，待核实」）：跳到模型在出处里写的那份材料、那一页，
 #       不画框——这一页没有找到这个值，框不出任何东西。
 #   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
-#       cannot_open 出处写的材料在本案里、但材料面板打不开（Word，或暂存开关关闭时的文字版 PDF）；no_page 其余（出处在这份材料
+#       cannot_open 出处写的材料在本案里、但材料面板打不开（暂存开关关闭时的文字版 PDF；Word 改为显示解析文字，#247）；no_page 其余（出处在这份材料
 #       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
 # 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
 # 前端没有定位时显示「暂无可查看的材料页」。
 # 能在材料面板查看的材料（is_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
-# 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 与 Word（#247）一样打不开、不给定位，下载接口也取不到。
+# 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 打不开、不给定位，下载接口也取不到。Word 不在此列，见下。
 # 扫描件的判断（按需 OCR 等）仍同时看 is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
+# Word（#247）走独立分支（services/word_material）：值命中、原文未找到的定位带 word（材料面板显示解析出的文字，
+# 值命中的标出位置），页码固定为 1；缺失字段的材料列表里 Word 带引用、标 word。is_viewable 不变（只管 PDF）。
 # 高亮框由 material_highlight.add_boxes 另补（#252）：只给命中页的定位（normal / ocr_uncertain）搜框，文字页上逐字
 # 搜得到坐标的给框（命中多处全部框出），扫描页只给页码（#249）。
 from __future__ import annotations
@@ -34,6 +36,7 @@ from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
 from app.services.provenance import cited_file_page
+from app.services.word_material import is_word, word_location, word_ref_of
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -45,7 +48,7 @@ def is_viewable(file: dict) -> bool:
     """
     能在页面上查看的材料（材料面板、材料下载接口、「查看原件」接口与按钮共用这一个判断，#309）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
     （#253）。开关按当前值判断：开着时暂存过、后来关掉的文字版 PDF，文件虽还在，也不给查看、不给下载，与开关从未
-    打开时一致。Word 不暂存（没有暂存编号），不论开关都打不开（#247）。
+    打开时一致。Word 不暂存（没有暂存编号），这里不认；材料面板显示它的解析文字，另由 services/word_material 判断（#247）。
     这里只决定能不能查看，与按需 OCR 无关：OCR 仍只认扫描件（同时看 is_scanned 与暂存编号），文字版 PDF 不送 OCR。
     """
     if not file.get("file_id"):
@@ -119,14 +122,15 @@ def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
     out: list[dict] = []
     for f in files:
         read, unread = read_and_unread(f)
-        out.append(
-            {
-                "name": f.get("filename") or "",
-                "material": material_ref(run_id, f["file_id"]) if is_viewable(f) else None,
-                "read": read,
-                "unread": unread,
-            }
-        )
+        entry = {
+            "name": f.get("filename") or "",
+            "material": material_ref(run_id, f["file_id"]) if is_viewable(f) else None,
+            "read": read,
+            "unread": unread,
+        }
+        if word := word_ref_of(run_id, f, files):
+            entry.update(material=word, word=True)  # Word：面板显示解析出的文字（#247）
+        out.append(entry)
     return out
 
 
@@ -162,7 +166,10 @@ def locate_fields(
             # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
             name, page = cited_file_page(str(node.get("src") or ""))
             cited = by_name.get(name or "") or []
-            if len(cited) == 1 and not is_viewable(cited[0]):
+            if len(cited) == 1 and is_word(cited[0]):
+                # Word 只有一「页」（整份解析文字），出处写的页码不用核对（#247）
+                out[key] = word_location(run_id, cited[0], files, node, "not_found")
+            elif len(cited) == 1 and not is_viewable(cited[0]):
                 out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
             elif (file := viewable_named(name)) and page is not None and (
                 1 <= page <= (file.get("page_count") or 0)
@@ -176,7 +183,10 @@ def locate_fields(
                 out[key] = {"reason": "not_found_unviewable", "cause": "no_page"}
         elif status == "located":
             file = viewable_named(node["source_file"])
-            if file:
+            same_name = by_name.get(node["source_file"]) or []
+            if not file and len(same_name) == 1 and is_word(same_name[0]):
+                out[key] = word_location(run_id, same_name[0], files, node, _reason(node))
+            elif file:
                 out[key] = {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": node["page"],

@@ -211,6 +211,17 @@ export async function fetchSourcePage(
 }
 
 /**
+ * 审核工作区里 Word 材料（#247）的解析文字。url 由视图模型给出（只含会话编号与不透明材料引用，不含文件名）。
+ * 失败时抛出的错误带 HTTP 状态 status，材料面板按它提示原因（review-workspace.materialLoadErrorMessage）。
+ */
+export async function fetchMaterialText(url: string, signal?: AbortSignal): Promise<string> {
+  const res = await safeFetch(url, { signal });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  const body = (await res.json()) as { text: string };
+  return body.text;
+}
+
+/**
  * 审核工作区（#246）：律师选中一个字段时报一次「查看字段材料」，只带字段 key，供 #244 统计。
  * 统计用的小请求，失败不打扰律师（不抛错）；登录失效、5xx 照常经 safeFetch 处理。
  */
