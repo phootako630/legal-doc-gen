@@ -13,6 +13,7 @@ from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.services import auth_store, file_store, run_log
+from app.services.material_location import locate_fields
 
 _SCAN = "虚构梧桐项目安装合同.pdf"
 _TEXT = "虚构审批表.pdf"
@@ -148,3 +149,20 @@ def test_switch_off_keeps_case_result_unchanged(monkeypatch):
         handover_clause_text={"value": "虚构的并不存在的移交条款", "src": f"《{_SCAN}》第2页"},
     )
     assert body["material_locations"] == {}
+
+
+def test_unverified_without_not_found_note_not_located_as_not_found():
+    # 口径同审核页：只有出处写了「原文未找到」的才按原文未找到跳页、提示核对；出处没有这句（如被别的规则改写过）时
+    # 审核页不显示「待核实」，面板也不能提示「请核对」
+    files = [{**_files()[1], "file_id": "f" * 32}]
+    fields = {
+        "contract_title": {"value": "虚构标题", "src": f"《{_SCAN}》第2页", "verified": False},
+        "project_title": {
+            "value": "虚构标题",
+            "src": f"《{_SCAN}》第2页（原文未找到，待核实）",
+            "verified": False,
+        },
+    }
+    locations = locate_fields("r" * 32, fields, files, [])
+    assert "contract_title" not in locations
+    assert locations["project_title"]["reason"] == "not_found"

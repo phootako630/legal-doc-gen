@@ -75,7 +75,9 @@ def _status(key: str, node: Any) -> str | None:
     # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus），留给 #255
     if "冲突" in src or "不一致" in src:
         return None
-    if node.get("verified") is False:
+    # 原文未找到：verified 为 False，且出处写着「原文未找到」——审核页按出处文字显示「待核实」，两样都在才提示核对，
+    # 免得出处被别的规则改写后，面板说「请核对」而字段表显示「正常」
+    if node.get("verified") is False and "原文未找到" in src:
         return "not_found"
     page = node.get("page")
     if (
