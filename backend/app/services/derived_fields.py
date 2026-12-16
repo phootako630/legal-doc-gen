@@ -1094,7 +1094,12 @@ _PERIOD_RE = re.compile(
 )
 # 「每……日 / 周 / 月 / 年」样式但系统认不出周期（「每逾期付款一天」「每超过约定付款期限一日」「每逾期一个工作日」）：
 # 不当一次性违约金算金额，交律师（#293）。「每笔 / 每次 / 每期……逾期超过30日的」是每笔款项的触发期限，不是周期
-_LOOSE_PERIOD_RE = re.compile(rf"每(?![笔次期批项台])[^，,；;。]{{0,10}}?{_PERIOD_UNIT}")
+# 「每（逾期 / 未付 / 有）一笔 / 一次 / 一期……超过 / 满 / 达 N 日」是每笔款项的触发期限（「每逾期一笔款项超过30日的」
+# 「每拖欠一期进度款满30日的」），不是周期；「每逾期一期付款一日」「每逾期一次付款一天」后面没有超过 / 满，仍算认不出的周期
+_PER_ITEM_TRIGGER = (
+    rf"(?:{_DELAY_VERB}|未付|未支付|有)?\s*(?:[一1]|任何一|任一)?\s*个?[笔次期批项台宗][^，,；;。]{{0,8}}?(?:超过|满|达到?|逾)"
+)
+_LOOSE_PERIOD_RE = re.compile(rf"每(?!{_PER_ITEM_TRIGGER})[^，,；;。]{{0,10}}?{_PERIOD_UNIT}")
 
 
 _YUAN_RE = re.compile(r"\d[\d,，]*(?:\.\d+)?\s*万?\s*元")
@@ -1111,6 +1116,7 @@ _PERIOD_TAIL_RE = re.compile(
 # 「每逾期一个月以上的」）；「每满 / 每超过」不放宽
 _DELAY_PERIOD_RE = re.compile(rf"每(?:{_DELAY_VERB})")
 _PENALTY_WORD_RE = re.compile(r"违约金|利息|滞纳金")
+_RATE_OR_YUAN_OR_PENALTY_RE = re.compile(f"{_RATE_OR_YUAN_RE.pattern}|{_PENALTY_WORD_RE.pattern}")
 
 
 def _sentences(text: str) -> list[list[str]]:
@@ -1137,12 +1143,15 @@ def _sentences(text: str) -> list[list[str]]:
     return [[p for p in s if p.strip()] for s in sentences]
 
 
-def _period_governs_sentence(part: str, period_re: re.Pattern[str]) -> bool:
+def _period_governs_sentence(part: str, period_re: re.Pattern[str], next_part: str = "") -> bool:
     """
     只写计算周期的分句是否管着计付标准：分句以计算周期收尾（「每逾期两周，按欠款的1%……」「……万分之五，按日计算」
-    「……，按日计算至实际付清之日止」），周期是「每 + 逾期类动词」（「甲方每延迟一天付款，……」），或说的就是违约金 /
-    利息的周期（「甲方应按日支付违约金，违约金为欠款的万分之五」）。括号去掉后看一遍，括号里的内容再单独看一遍
-    （「甲方应支付违约金（按日计算），……」「甲方逾期付款（每逾期一日），……」）。
+    「……，按日计算至实际付清之日止」），或说的就是违约金 / 利息的周期（「甲方应按日支付违约金，违约金为欠款的万分之五」）。
+    周期是「每 + 逾期类动词」的（「甲方每延迟一天付款，……」）不看收尾，但只在三条同时满足时放宽：分句里没有原告侧称谓
+    作主体（「向 / 给 / 予 / 对乙方」的收款方不算）、周期后面没有「有权 / 可 / 要求 / 主张 / 收取」、紧接的下一分句
+    （next_part）写着计付标准或违约金 / 利息——「乙方每逾期一日可书面催告一次，……」「甲方每延迟一日付款，乙方有权
+    顺延工期」不算。括号去掉后看一遍，括号里的内容再单独看一遍（「甲方应支付违约金（按日计算），……」
+    「甲方逾期付款（每逾期一日），……」）。
     「双方按月结算，……合同总价5%的违约金」「付款日为每月25日，……」的「按月」「每月」说的是结算、付款，不算。
     """
     bare = _BRACKETED_RE.sub("", part).strip()
@@ -1151,9 +1160,62 @@ def _period_governs_sentence(part: str, period_re: re.Pattern[str]) -> bool:
         if _PENALTY_WORD_RE.search(piece) and period_re.search(piece):
             return True
         for m in period_re.finditer(piece):
-            if _DELAY_PERIOD_RE.match(m.group(0)) or _PERIOD_TAIL_RE.fullmatch(piece[m.end():]):
+            # 「每 + 逾期类动词」放宽只给甲方逾期付款的前置分句：紧接着的分句写着计付标准或违约金 / 利息
+            delay = (
+                _DELAY_PERIOD_RE.match(m.group(0))
+                and _RATE_OR_YUAN_OR_PENALTY_RE.search(next_part)
+                and not (_names_plaintiff(piece) or _RIGHT_HOLDER_RE.search(piece[m.end():]))
+            )
+            if delay or _PERIOD_TAIL_RE.fullmatch(piece[m.end():]):
                 return True
     return False
+
+
+def _plaintiff_side_part(sentence: str, start: int, part: str) -> bool:
+    """
+    分句说的是原告侧（乙方）违约或由乙方支付：乙方后面紧跟延误 / 逾期等违约用语（「乙方每延误一日」「乙方延误工期的」
+    「乙方每逾期完工一日」，写着「有权 / 可 / 收取……」的权利人除外：「乙方每逾期一日可向甲方收取违约金」），
+    或写违约金 / 利息、付款动词前面是乙方（_penalty_payer，「乙方……应向甲方支付违约金」）。
+    「乙方按日计收违约金」没有付款动词、也不是乙方违约，不算。
+    """
+    if re.search(rf"(?:{_PLAINTIFF_SIDE})[^，,]{{0,8}}?(?:{_DELAY_VERB}|未能?按)", part) and not _RIGHT_HOLDER_RE.search(part):
+        return True
+    return bool(_PENALTY_PAY_VERB_RE.search(part)) and _penalty_payer(sentence, start, part) == "plaintiff"
+
+
+def _names_plaintiff(text: str) -> bool:
+    """文字里有原告侧称谓作主体：「向 / 给 / 予 / 对乙方」的收款方不算。"""
+    return any(
+        not (m.start() > 0 and text[m.start() - 1] in _PAYEE_MARKS) for m in re.finditer(_PLAINTIFF_SIDE, text)
+    )
+
+
+def _sentence_states_period(parts: list[str], period_re: re.Pattern[str]) -> bool:
+    """
+    另起一句的周期能管着别句计付标准的句子：整句只写计算周期（「按日计。」「按日累计至付清之日。」），或写明违约金 / 利息、
+    且不是原告侧的违约金（「乙方每延误一日，应向甲方支付违约金」「乙方延误工期的，违约金按日计算」不算）。
+    「本合同中的期限均按日计算」「乙方每逾期一日可书面催告一次」这类通用期限、催告句不算（#293 评审第 2 轮）。
+    """
+    if len(parts) == 1:
+        bare = parts[0].strip()
+        m = period_re.match(bare)
+        if m and _PERIOD_TAIL_RE.fullmatch(bare[m.end():]):
+            return True
+    sentence = "，".join(parts)
+    if not _PENALTY_WORD_RE.search(sentence):
+        return False
+    start = 0
+    for part in parts:
+        if _plaintiff_side_part(sentence, start, part):
+            return False
+        start += len(part) + 1
+    return True
+
+
+def _governing_parts(parts: list[str], period_re: re.Pattern[str]) -> list[tuple[str, bool]]:
+    """每个分句与它的周期是否管着计付标准（_period_governs_sentence，带上紧接的下一分句）。"""
+    nexts = parts[1:] + [""]
+    return [(p, _period_governs_sentence(p, period_re, n)) for p, n in zip(parts, nexts)]
 
 
 def _has_periodic_clause(text: str | None, value_re: re.Pattern[str], period_re: re.Pattern[str]) -> bool:
@@ -1161,9 +1223,10 @@ def _has_periodic_clause(text: str | None, value_re: re.Pattern[str], period_re:
     计付标准（费率或金额，value_re）与计算周期（period_re）在同一分句（逗号、分号、句号隔开；括号里的不算隔开），
     或同句里另有只写计算周期、管着计付标准的分句（见 _period_governs_sentence）才算按期计付（#293）：
     「按日期付款……合同总价5%的违约金」「双方按月结算，……合同总价5%的违约金」不是按期计付。
-    周期另起一句时（「……万分之五支付违约金。违约金按日计算，直至付清之日止。」「每逾期一日，应向乙方支付违约金。
-    违约金标准为欠款的万分之五。」），那句没有计付标准、写明了违约金 / 利息或整句只有一个分句、且其中的周期管着
-    计付标准，也算；「每逾期两周，乙方有权催告；甲方应支付合同总价5%违约金」前一句说的是催告，不算。
+    周期另起一句时（「……万分之五支付违约金。违约金按日计算，直至付清之日止。」「……；按日计。」「每逾期一日，应向乙方
+    支付违约金。违约金标准为欠款的万分之五。」），那句没有计付标准、本身说的是计算周期或甲方的违约金
+    （见 _sentence_states_period）、且其中的周期管着计付标准，也算；「每逾期两周，乙方有权催告；甲方应支付合同总价5%
+    违约金」「……5%的违约金。乙方每延误一日，应向甲方支付违约金。」另一句说的是催告、乙方违约，不算。
     """
     if not text:
         return False
@@ -1172,14 +1235,14 @@ def _has_periodic_clause(text: str | None, value_re: re.Pattern[str], period_re:
     for parts in valued:
         if any(value_re.search(p) and period_re.search(p) for p in parts):
             return True
-        if any(not value_re.search(p) and _period_governs_sentence(p, period_re) for p in parts):
+        if any(not value_re.search(p) and governs for p, governs in _governing_parts(parts, period_re)):
             return True
     if not valued:
         return False
     for parts in sentences:
-        if parts in valued or not (_PENALTY_WORD_RE.search("".join(parts)) or len(parts) == 1):
+        if parts in valued or not _sentence_states_period(parts, period_re):
             continue
-        if any(_period_governs_sentence(p, period_re) for p in parts):
+        if any(governs for _, governs in _governing_parts(parts, period_re)):
             return True
     return False
 
