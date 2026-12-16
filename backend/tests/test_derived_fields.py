@@ -1590,3 +1590,81 @@ def test_issue_293_r2_per_payment_daily_amount_not_copied():
     fields = apply_derived_fields(_periodic_case("甲方每逾期一次付款一天，应支付违约金100元。", None))
     assert not is_lump_sum_penalty(fields)
     assert "penalty_amount" not in fields
+
+
+# ── #293 第 3 轮评审：甲方按期违约金被乙方检查误伤；乙方条款另起一句带费率；「逾一日」；每满 / 每超过 ──────────
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方每逾期一日支付乙方款项，应向乙方支付违约金500元。",
+        "甲方应向乙方支付违约金500元。甲方向乙方逾期付款的，违约金按日计算，直至付清之日止。",
+    ],
+)
+def test_issue_293_r3_daily_amount_with_payee_plaintiff(clause):
+    # 「支付乙方款项」「甲方向乙方逾期付款」里的乙方是收款方：仍按每日固定金额，不当一次性照抄 500 元
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert not is_lump_sum_penalty(fields)
+    assert is_daily_amount_penalty(fields)
+    assert fields["penalty_daily_text"]["value"] == "每日500元"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方每延迟一日付款，经催告后仍未支付的，应向乙方支付违约金500元。",
+        "发包人每延迟一日支付承包人工程款，应向承包人支付违约金200元。",
+        "甲方每逾期一日付款的，除应继续付款外，还应向乙方支付违约金200元。",
+        "甲方每逾期一日付款，且未说明理由的，应向乙方支付违约金300元。",
+        "甲方每逾期一期付款逾一日，应向乙方支付违约金100元。",  # 「逾一日」是周期，不是按笔门槛
+    ],
+)
+def test_issue_293_r3_periodic_amount_not_lump_sum(clause):
+    # 不照抄成一次性金额：「每逾期一日……N元」按每日固定金额推算暂计金额，其余每期金额不派生、交律师
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert not is_lump_sum_penalty(fields)
+    assert is_daily_amount_penalty(fields) or "penalty_amount" not in fields
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方应按合同总价的1%向乙方支付违约金。甲方向乙方逾期付款的，违约金每日计算一次。", "合同总价的1%"),
+        ("甲方每逾期一日支付乙方款项，按欠款的万分之五支付违约金。", "按欠款的万分之五"),
+        ("甲方每逾期一个月支付乙方进度款的，按欠款的1%支付违约金。", "按欠款的1%"),
+        ("甲方每逾期两周支付乙方款项，按欠款的1%支付违约金。", "按欠款的1%"),
+        # 「每满 / 每超过」与逾期类动词一样，周期分句后跟别的字也算
+        ("甲方每满一个月未付款的，按欠款的1%支付违约金。", "按欠款的1%"),
+        ("甲方每满一周未付清的，按欠款的1%支付违约金。", "按欠款的1%"),
+        ("甲方每超过一个月未付款，按欠款的1%支付违约金。", "按欠款的1%"),
+        # 另起一句只写周期，前面是收款的乙方
+        ("甲方逾期付款的，应按欠款的万分之五向乙方支付违约金。乙方有权按日计收。", "按欠款的万分之五"),
+    ],
+)
+def test_issue_293_r3_periodic_rate_not_lump_sum(clause, rate):
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert not is_lump_sum_penalty(fields)
+    assert "penalty_amount" not in fields
+
+
+@pytest.mark.parametrize(
+    ("clause", "amount"),
+    [
+        # 乙方条款另起一句、带自己的费率或金额：乙方的周期不管着甲方合同总价 5% 的一次性违约金。
+        # 条款里另有乙方的比例或金额时，一次性金额按「多个比例 / 比例与金额混用」不自动计算，留【待补充】
+        (f"{_LUMP_5PCT}。乙方每逾期完工一日，应按合同总价万分之五向甲方支付违约金。", 5000),
+        (f"{_LUMP_5PCT}。乙方每逾期两周，应按合同总价1%向甲方支付违约金。", None),
+        (f"{_LUMP_5PCT}。乙方每逾期完工一日，应向甲方支付违约金500元。", None),
+        (f"{_LUMP_5PCT}。乙方每超过约定工期一日，应按合同总价万分之五向甲方支付违约金。", 5000),
+        (f"乙方每超过约定工期一日，应按合同总价万分之五向甲方支付违约金；{_LUMP_5PCT}。", 5000),
+        # 守护用例（改动前也成立）：「逾30日」仍是按笔门槛
+        ("甲方每逾期一期款项逾30日的，应支付合同总价5%的违约金。", 5000),
+    ],
+)
+def test_issue_293_r3_plaintiff_period_with_own_rate_still_lump_sum(clause, amount):
+    fields = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
+    assert is_lump_sum_penalty(fields)
+    assert fields["penalty_amount"]["value"] == amount

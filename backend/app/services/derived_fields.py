@@ -1095,9 +1095,10 @@ _PERIOD_RE = re.compile(
 # 「每……日 / 周 / 月 / 年」样式但系统认不出周期（「每逾期付款一天」「每超过约定付款期限一日」「每逾期一个工作日」）：
 # 不当一次性违约金算金额，交律师（#293）。「每笔 / 每次 / 每期……逾期超过30日的」是每笔款项的触发期限，不是周期
 # 「每（逾期 / 未付 / 有）一笔 / 一次 / 一期……超过 / 满 / 达 N 日」是每笔款项的触发期限（「每逾期一笔款项超过30日的」
-# 「每拖欠一期进度款满30日的」），不是周期；「每逾期一期付款一日」「每逾期一次付款一天」后面没有超过 / 满，仍算认不出的周期
+# 「每拖欠一期进度款满30日的」），不是周期；「每逾期一期付款一日」「每逾期一次付款一天」后面没有超过 / 满，仍算认不出的周期。
+# 「逾」后面是「一日 / 一天」的（「每逾期一期付款逾一日」）说的是周期，不算门槛；「逾30日」仍是门槛
 _PER_ITEM_TRIGGER = (
-    rf"(?:{_DELAY_VERB}|未付|未支付|有)?\s*(?:[一1]|任何一|任一)?\s*个?[笔次期批项台宗][^，,；;。]{{0,8}}?(?:超过|满|达到?|逾)"
+    rf"(?:{_DELAY_VERB}|未付|未支付|有)?\s*(?:[一1]|任何一|任一)?\s*个?[笔次期批项台宗][^，,；;。]{{0,8}}?(?:超过|满|达到?|逾(?!\s*[一1]\s*[日天]))"
 )
 _LOOSE_PERIOD_RE = re.compile(rf"每(?!{_PER_ITEM_TRIGGER})[^，,；;。]{{0,10}}?{_PERIOD_UNIT}")
 
@@ -1113,8 +1114,8 @@ _PERIOD_TAIL_RE = re.compile(
     r"(?:累计)?(?:计算|计付|计收|计取|收取|计息|计)?(?:一次)?(?:直?至[^，,；;。]*)?(?:的|时)?"
 )
 # 「每 + 逾期类动词」的周期说的就是逾期付款的计算周期，后面跟什么都算（「每延迟一天付款」「每逾期一日未付款」
-# 「每逾期一个月以上的」）；「每满 / 每超过」不放宽
-_DELAY_PERIOD_RE = re.compile(rf"每(?:{_DELAY_VERB})")
+# 「每逾期一个月以上的」），「每满 / 每超过」同样（「甲方每满一个月未付款的，……」）
+_DELAY_PERIOD_RE = re.compile(rf"每(?:{_DELAY_VERB}|满|超过)")
 _PENALTY_WORD_RE = re.compile(r"违约金|利息|滞纳金")
 _RATE_OR_YUAN_OR_PENALTY_RE = re.compile(f"{_RATE_OR_YUAN_RE.pattern}|{_PENALTY_WORD_RE.pattern}")
 
@@ -1147,10 +1148,11 @@ def _period_governs_sentence(part: str, period_re: re.Pattern[str], next_part: s
     """
     只写计算周期的分句是否管着计付标准：分句以计算周期收尾（「每逾期两周，按欠款的1%……」「……万分之五，按日计算」
     「……，按日计算至实际付清之日止」），或说的就是违约金 / 利息的周期（「甲方应按日支付违约金，违约金为欠款的万分之五」）。
-    周期是「每 + 逾期类动词」的（「甲方每延迟一天付款，……」）不看收尾，但只在三条同时满足时放宽：分句里没有原告侧称谓
-    作主体（「向 / 给 / 予 / 对乙方」的收款方不算）、周期后面没有「有权 / 可 / 要求 / 主张 / 收取」、紧接的下一分句
-    （next_part）写着计付标准或违约金 / 利息——「乙方每逾期一日可书面催告一次，……」「甲方每延迟一日付款，乙方有权
-    顺延工期」不算。括号去掉后看一遍，括号里的内容再单独看一遍（「甲方应支付违约金（按日计算），……」
+    周期是「每 + 逾期类动词 / 满 / 超过」的（「甲方每延迟一天付款，……」）不看收尾，但只在三条同时满足时放宽：周期前面
+    没有原告侧称谓作主体（「向 / 给 / 予 / 对乙方」的收款方不算；周期后面的「支付乙方进度款」不看）、周期后面没有
+    「有权 / 可 / 要求 / 主张 / 收取」、后面的分句（next_part，同句其后各分句连起来）写着计付标准或违约金 / 利息——
+    「乙方每逾期一日可书面催告一次，……」「甲方每延迟一日付款，乙方有权顺延工期」不算。以周期收尾的分句本身说的是
+    乙方违约（「乙方每延误一周」）时也不算。括号去掉后看一遍，括号里的内容再单独看一遍（「甲方应支付违约金（按日计算），……」
     「甲方逾期付款（每逾期一日），……」）。
     「双方按月结算，……合同总价5%的违约金」「付款日为每月25日，……」的「按月」「每月」说的是结算、付款，不算。
     """
@@ -1164,22 +1166,24 @@ def _period_governs_sentence(part: str, period_re: re.Pattern[str], next_part: s
             delay = (
                 _DELAY_PERIOD_RE.match(m.group(0))
                 and _RATE_OR_YUAN_OR_PENALTY_RE.search(next_part)
-                and not (_names_plaintiff(piece) or _RIGHT_HOLDER_RE.search(piece[m.end():]))
+                and not (_names_plaintiff(piece[: m.start()]) or _RIGHT_HOLDER_RE.search(piece[m.end():]))
             )
-            if delay or _PERIOD_TAIL_RE.fullmatch(piece[m.end():]):
+            if delay or (_PERIOD_TAIL_RE.fullmatch(piece[m.end():]) and not _plaintiff_side_part(piece, 0, piece)):
                 return True
     return False
 
 
 def _plaintiff_side_part(sentence: str, start: int, part: str) -> bool:
     """
-    分句说的是原告侧（乙方）违约或由乙方支付：乙方后面紧跟延误 / 逾期等违约用语（「乙方每延误一日」「乙方延误工期的」
-    「乙方每逾期完工一日」，写着「有权 / 可 / 收取……」的权利人除外：「乙方每逾期一日可向甲方收取违约金」），
+    分句说的是原告侧（乙方）违约或由乙方支付：乙方后面紧跟延误 / 逾期 / 超过等违约用语（「乙方每延误一日」「乙方延误工期的」
+    「乙方每逾期完工一日」「乙方超过约定工期」；「向 / 给 / 予 / 对乙方」的收款方不算，写着「有权 / 可 / 收取……」的权利人
+    也除外：「乙方每逾期一日可向甲方收取违约金」），
     或写违约金 / 利息、付款动词前面是乙方（_penalty_payer，「乙方……应向甲方支付违约金」）。
     「乙方按日计收违约金」没有付款动词、也不是乙方违约，不算。
     """
-    if re.search(rf"(?:{_PLAINTIFF_SIDE})[^，,]{{0,8}}?(?:{_DELAY_VERB}|未能?按)", part) and not _RIGHT_HOLDER_RE.search(part):
-        return True
+    for m in re.finditer(rf"(?:{_PLAINTIFF_SIDE})[^，,]{{0,8}}?(?:{_DELAY_VERB}|未能?按|超过)", part):
+        if not (m.start() > 0 and part[m.start() - 1] in _PAYEE_MARKS) and not _RIGHT_HOLDER_RE.search(part):
+            return True
     return bool(_PENALTY_PAY_VERB_RE.search(part)) and _penalty_payer(sentence, start, part) == "plaintiff"
 
 
@@ -1192,14 +1196,17 @@ def _names_plaintiff(text: str) -> bool:
 
 def _sentence_states_period(parts: list[str], period_re: re.Pattern[str]) -> bool:
     """
-    另起一句的周期能管着别句计付标准的句子：整句只写计算周期（「按日计。」「按日累计至付清之日。」），或写明违约金 / 利息、
+    另起一句的周期能管着别句计付标准的句子：整句只写计算周期，前面至多是收款的乙方（「按日计。」「按日累计至付清之日。」
+    「乙方有权按日计收。」），或写明违约金 / 利息、
     且不是原告侧的违约金（「乙方每延误一日，应向甲方支付违约金」「乙方延误工期的，违约金按日计算」不算）。
     「本合同中的期限均按日计算」「乙方每逾期一日可书面催告一次」这类通用期限、催告句不算（#293 评审第 2 轮）。
     """
     if len(parts) == 1:
         bare = parts[0].strip()
-        m = period_re.match(bare)
-        if m and _PERIOD_TAIL_RE.fullmatch(bare[m.end():]):
+        # 「按日计。」「乙方有权按日计收。」「由乙方按日收取。」：整句只写计算周期，前面至多是收款的乙方
+        m = period_re.search(bare)
+        lead = rf"(?:由)?(?:(?:{_PLAINTIFF_SIDE})(?:有权|可以?)?)?"
+        if m and re.fullmatch(lead, bare[: m.start()]) and _PERIOD_TAIL_RE.fullmatch(bare[m.end():]):
             return True
     sentence = "，".join(parts)
     if not _PENALTY_WORD_RE.search(sentence):
@@ -1213,8 +1220,8 @@ def _sentence_states_period(parts: list[str], period_re: re.Pattern[str]) -> boo
 
 
 def _governing_parts(parts: list[str], period_re: re.Pattern[str]) -> list[tuple[str, bool]]:
-    """每个分句与它的周期是否管着计付标准（_period_governs_sentence，带上紧接的下一分句）。"""
-    nexts = parts[1:] + [""]
+    """每个分句与它的周期是否管着计付标准（_period_governs_sentence，带上同句其后各分句）。"""
+    nexts = ["，".join(parts[i + 1 :]) for i in range(len(parts))]
     return [(p, _period_governs_sentence(p, period_re, n)) for p, n in zip(parts, nexts)]
 
 
