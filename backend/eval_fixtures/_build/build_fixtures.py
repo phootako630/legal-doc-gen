@@ -2390,6 +2390,60 @@ def case_weekly_penalty_rate() -> None:
         })
 
 
+def case_biweekly_penalty_rate() -> None:
+    """违约金「每逾期两周」计（#293）：文字版安装合同第 9.2 条「甲方未按约定付款的，每逾期两周，按应付未付款项的1%向乙方
+    支付违约金」→ 周期与费率隔着逗号、周期写「两周」，仍按期计付：不当一次性违约金算出 45000 × 1% = 450 元（`penalty_amount`
+    应留空），按合同费率写、标待核实（确认单（七）第 2 题选 C 的按周计同理）。"""
+    case = "虚构两周违约金案AT"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "泰州虚构置业有限公司", "泰州市海陵区虚构路47号虚构湾"
+    _approval(case, f"AH9000047{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000147", "title": f"AH9000047{buyer}虚构湾项目",
+        "contract_no": "AH9000047", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构柏", "contact_phone": "13800000047",
+        "buyer_address": "泰州市海陵区虚构路47号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-07-08", "qty": "2", "qty_actual": "2",
+        "total": "100,000.00", "paid": "55,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-12-20", "last_pay_date": "2024-08-05", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "泰州虚构湾项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000047
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：{site}。乙方负责安装电梯2台。
+
+二、合同价格
+2.1 本合同安装总价为人民币100,000元（大写：壹拾万元整）。
+
+三、付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的55%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+九、违约责任
+9.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+9.2 甲方未按约定付款的，每逾期两周，按应付未付款项的1%向乙方支付违约金。
+
+十、争议解决
+10.1 因本合同发生的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年7月8日""",
+    ])
+    for i, code in enumerate(["31103210202400000471", "31103210202400000472"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-47{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年12月13日", "approve_date": "2024年12月20日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2435,4 +2489,5 @@ if __name__ == "__main__":
     case_amount_inside_account()
     case_weekly_penalty_rate()
     case_amount_with_decimals()
+    case_biweekly_penalty_rate()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

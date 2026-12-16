@@ -1,0 +1,36 @@
+{
+  "title": "虚构两周违约金案 AT（违约金「每逾期两周，按应付未付款项的1%」→ 按期计付、按合同费率写，标待核实；不当一次性违约金算出 450 元，#293）",
+  "as_of": "2025-06-01",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "泰州虚构置业有限公司",
+    "contract_sign_date": "2024年7月8日",
+    "total_amount": 100000,
+    "paid_amount": 55000,
+    "unpaid_amount": 45000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月20日",
+    "claim_amount": 45000,
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "1%",
+      "match": "contains",
+      "review": "待核实",
+      "note": "#293：「每逾期两周」是计算周期（与费率隔着逗号也算同一分句），按期计付，按合同费率原文写、标待核实；当成一次性违约金时写「不适用（违约金为固定金额或一次性比例……）」"
+    },
+    "penalty_amount": {
+      "value": null,
+      "note": "#293：按期计付的不派生一次性金额；改回只认「每逾期一日」这类写法时算出 45000 × 1% = 450 元"
+    },
+    "breach_clause_sentence": {
+      "value": "依据合同第9.2条约定，被告未按约定付款的，每逾期两周",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（五）第 13 题：条款号只写最细一级，甲方 / 乙方换成被告 / 原告"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "泰州市海陵区",
+    "addressee": "泰州市海陵区人民法院"
+  }
+}
