@@ -395,7 +395,7 @@ def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
 
 
 def test_unverified_field_not_found_in_source_gets_no_box(monkeypatch):
-    # 原文未找到的待核实字段：不给框（本片也不给定位，缺失 / 待核实的提示见 #254）
+    # 原文未找到的待核实字段：不给框，只跳到出处写的页（#254，见 test_material_missing_unverified.py）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》第2页"},

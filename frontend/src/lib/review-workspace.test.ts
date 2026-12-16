@@ -1,6 +1,11 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
-import { materialLoadErrorMessage, materialPanelView, selectField } from './review-workspace';
+import {
+  materialLoadErrorMessage,
+  materialPanelView,
+  missingFieldPageView,
+  selectField,
+} from './review-workspace';
 import type { CaseState } from './types';
 
 const RUN_ID = 'a'.repeat(32);
@@ -88,7 +93,7 @@ describe('materialPanelView', () => {
   it('选中的字段没有定位 → 「暂无可查看的材料页」', () => {
     const empty = { kind: 'empty', message: '暂无可查看的材料页' };
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
-    // 文字版材料、缺失等字段后端不给定位
+    // 文字版材料、冲突、派生等字段后端不给定位
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: 'total_amount' }),
     ).toEqual(empty);
@@ -99,6 +104,80 @@ describe('materialPanelView', () => {
     expect(
       materialPanelView({ caseState: caseWith(undefined), edits: {}, selectedKey: 'contract_no' }),
     ).toEqual(empty);
+  });
+
+  it('选中原文未找到的待核实字段 → 跳到模型出处写的页，不画框，顶部提示这一页没找到这个值', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        // 后端不给原文未找到的字段框；万一给了也不画：这一页没有找到这个值，框不出任何东西
+        contract_title: {
+          material: MATERIAL,
+          page: 4,
+          reason: 'not_found',
+          boxes: [{ x0: 10, y0: 10, x1: 50, y1: 20 }],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    expect(view).toStrictEqual({
+      kind: 'page',
+      fieldKey: 'contract_title',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 4,
+      notice: '系统在这一页没有找到这个值，请核对',
+    });
+  });
+
+  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_title: {
+          reason: 'missing',
+          materials: [
+            { name: '虚构审批表.pdf', material: null, read: [1], unread: [] },
+            { name: '虚构安装合同.pdf', material: MATERIAL, read: [1, 2], unread: [3, 4] },
+          ],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    expect(view).toStrictEqual({
+      kind: 'missing',
+      fieldKey: 'contract_title',
+      message: '系统未找到此字段',
+      materials: [
+        { name: '虚构审批表.pdf', read: [1], unread: [] },
+        {
+          name: '虚构安装合同.pdf',
+          materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+          read: [1, 2],
+          unread: [3, 4],
+        },
+      ],
+    });
+  });
+
+  it('缺失字段的读过 / 没读过页列表里点一页 → 显示这份上传材料的这一页，不画框、不提示', () => {
+    const missing = materialPanelView({
+      caseState: caseWith({
+        contract_title: {
+          reason: 'missing',
+          materials: [{ name: '虚构安装合同.pdf', material: MATERIAL, read: [1], unread: [2] }],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_title',
+    });
+    if (missing.kind !== 'missing') throw new Error('应为缺失视图');
+    const url = missing.materials[0].materialUrl!;
+    expect(missingFieldPageView(missing, url, 2)).toStrictEqual({
+      kind: 'page',
+      fieldKey: 'contract_title',
+      materialUrl: url,
+      page: 2,
+    });
   });
 
   it('还没有选中字段 → 提示点左侧字段查看材料', () => {

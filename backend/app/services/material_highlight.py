@@ -11,7 +11,7 @@
 #             框只说明原文这里写着这个值，出处里的「OCR识别，请核实」附注照常显示，律师照常核实。
 #   只跳页 —— 扫描页（没有文字层、扫描文字层、乱码文字层；扫描页上带「OCR识别，请核实」附注的字段也一样：
 #             扫描文字层是扫描仪认的字，不是原文，哪怕搜得到也不拿它定坐标，扫描页画框见 #249）；
-#             原文未找到的待核实字段（material_location 不给定位，到不了这里）；
+#             原文未找到的待核实字段（#254：定位页是模型写的页，这一页没有找到这个值，不搜坐标，见 _HIT_REASONS）；
 #             等价命中的字段（金额、日期、台数、条款号按等价规则命中）：命中片段只是值本身，原文不这样写，按字面
 #             在页里搜会框到别处（金额 90000 按等价命中时，字面搜会落在账号「6222 0219 0000 1234」里；「3台」
 #             框到「13台」；条款号框到转引它的那一行），所以不搜坐标；升级前的字段没有 anchor_literal，同样只跳页；
@@ -60,6 +60,10 @@ _HIGHLIGHT_POOL = ThreadPoolExecutor(
 # 文字页上的结果：boxed 命中一处、画上框；multiple 命中多处、全部框出；not_found 搜不中；equivalent 等价命中、
 # 不搜；legacy 升级前的字段没有 anchor_literal、不搜。后三种退回只给页码，退回比例只算这三种
 TextPageResult = Literal["boxed", "not_found", "multiple", "equivalent", "legacy"]
+
+# 值在定位页上命中的定位依据：只有它们搜坐标。原文未找到（not_found）的定位页是模型写的页，这一页没有找到这个值，
+# 不搜、不画框，也不记画框日志（#254）；缺失（missing）没有页
+_HIT_REASONS = ("normal", "ocr_uncertain")
 
 
 @dataclass(frozen=True)
@@ -206,12 +210,15 @@ async def add_boxes(
     run_id: str, locations: dict[str, dict], fields: dict, files: list[dict]
 ) -> dict[str, dict]:
     """
-    给材料定位（material_location.locate_fields 的结果）补上高亮框 boxes：画得上框的给框列表，其余为空列表、只给页码。
+    给材料定位（material_location.locate_fields 的结果）补上高亮框 boxes：画得上框的给框列表，其余为空列表、只给页码；
+    原文未找到的定位不搜坐标，boxes 为空列表；缺失字段的定位原样返回。
     文字页上的每个字段记一条 material_highlight 运行日志（字段 key、页码、结果、画上框的命中处数 hits）。
     画框是辅助：读某份材料的文字层出了任何错，这份材料都不给框、照常给页码，不能让取案件、分析、续审跟着失败。
     """
     by_file: dict[str, dict[str, tuple[int, str | None, bool | None]]] = {}
     for key, loc in locations.items():
+        if loc["reason"] not in _HIT_REASONS:
+            continue
         file_id = find_material(run_id, loc["material"], files)
         node = fields.get(key) if isinstance(fields.get(key), dict) else {}
         anchor = node.get("anchor")
@@ -242,6 +249,9 @@ async def add_boxes(
             )
     out: dict[str, dict] = {}
     for key, loc in locations.items():
+        if loc["reason"] == "missing":
+            out[key] = loc  # 缺失字段没有页，不给框
+            continue
         hit = found.get(key)
         if hit is not None and hit.text_page:
             run_log.log_event(
