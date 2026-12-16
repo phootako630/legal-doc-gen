@@ -130,15 +130,18 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
 
 def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
     # 原文未找到、却没有可跳的页：按原因给出，面板分别提示（PR #299 维护者决定第 3 点）
-    #   no_page     —— 出处没写页码、页码超出材料页数，或写的材料不在本案材料里
+    #   no_page     —— 出处在这份材料后面没写页码、页码超出材料页数，或写的材料不在本案材料里
     #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》签署页"},
         handover_clause_text={"value": "虚构的并不存在的移交条款", "src": f"《{_SCAN}》第9页"},
         install_address={"value": "虚构的并不存在的地址", "src": f"《{_TEXT}》第1页"},
+        # 出处引了两份材料、页码只写在后一份后面：页码不属于第一份，不拼成「第一份的第 2 页」（PR #299 Codex 评审）
+        contract_sign_date={"value": "2099年1月1日", "src": f"《{_SCAN}》封面；《{_TEXT}》第2页"},
     )
     expected = {
+        "contract_sign_date": "no_page",
         "contract_title": "no_page",
         "handover_clause_text": "no_page",
         "install_address": "cannot_open",

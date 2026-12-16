@@ -13,8 +13,8 @@
 #   not_found（#254）—— 值回原文没找到（出处「原文未找到，待核实」）：跳到模型在出处里写的那份材料、那一页，
 #       不画框——这一页没有找到这个值，框不出任何东西。
 #   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
-#       cannot_open 出处写的材料在本案里、但材料面板打不开（如没暂存的文字版材料）；no_page 其余（出处没写页码、
-#       页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
+#       cannot_open 出处写的材料在本案里、但材料面板打不开（如没暂存的文字版材料）；no_page 其余（出处在这份材料
+#       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
 # 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
 # 前端没有定位时显示「暂无可查看的材料页」。文字版材料（#245 暂存、#253 显示）同样暂不定位：扫描件的判断同时看
 # is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
@@ -29,7 +29,7 @@ from app.services.complaint_renderer import _OPTIONAL_KEYS
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import _src_filename, src_page
+from app.services.provenance import cited_file_page
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -148,12 +148,12 @@ def locate_fields(
             out[key] = {"reason": "missing", "materials": reads}
         elif status == "not_found":
             # 模型在出处里写的材料与页码：值没在原文找到，只能把律师带到模型说的那一页
-            src = str(node.get("src") or "")
-            cited = by_name.get(_src_filename(src) or "") or []
-            page = src_page(src)
+            # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
+            name, page = cited_file_page(str(node.get("src") or ""))
+            cited = by_name.get(name or "") or []
             if len(cited) == 1 and not _viewable(cited[0]):
                 out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
-            elif (file := viewable_named(_src_filename(src))) and page is not None and (
+            elif (file := viewable_named(name)) and page is not None and (
                 1 <= page <= (file.get("page_count") or 0)
             ):
                 out[key] = {
