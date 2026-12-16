@@ -117,6 +117,22 @@ def _qty_options(fields: dict, options: dict[str, list[dict]]) -> None:
         _add(options, "elevator_qty", str(qty), f"{name}写 {qty} 台：{src}", (key,))
 
 
+def qty_confirm_options(fields: dict, source_keys: list[str]) -> list[dict]:
+    """
+    台数确认断点（系统暂停问律师起诉状写几台）的候选：按 source_keys 的顺序列各来源写的台数，同一台数合并来源，
+    每个候选带结构化来源 source_fields（PR #310 维护者决定第 1 点）。取值与顺序和断点原有的 options 一致，
+    只多出来源：材料面板据此显示候选的来源。读不出台数的来源不列。
+    """
+    options: dict[str, list[dict]] = {}
+    for key in source_keys:
+        qty = parse_qty(_node(fields, key).get("value"))
+        if qty is None:
+            continue
+        src = str(_node(fields, key).get("src") or "").strip() or "出处未注明"
+        _add(options, "elevator_qty", str(qty), f"{_QTY_SOURCES[key]}写 {qty} 台：{src}", (key,))
+    return options.get("elevator_qty", [])
+
+
 def conflict_options(
     checks: list[ValidationCheck], fields: dict
 ) -> dict[str, list[dict]]:

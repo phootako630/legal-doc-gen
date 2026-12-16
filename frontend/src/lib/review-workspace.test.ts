@@ -6,6 +6,7 @@ import {
   CONFLICT_SOURCES,
   NO_MATERIAL_PAGE,
   PICK_A_CANDIDATE,
+  SINGLE_SOURCE,
   SOURCE_WITHOUT_PAGE,
   VALUE_NOT_ON_PAGE,
   candidateSourceView,
@@ -13,6 +14,7 @@ import {
   materialLoadErrorMessage,
   materialPanelView,
   missingFieldPageView,
+  plainOptions,
   selectField,
   type FieldKeyTarget,
 } from './review-workspace';
@@ -307,6 +309,24 @@ describe('materialPanelView：冲突字段（#255）', () => {
     });
   });
 
+  it('只有一个来源（台数的单个来源字段、出处写了不一致的字段）→ 提示换成「这个值与其他来源不一致」', () => {
+    const view = materialPanelView({
+      caseState: { ...conflictCase(), material_locations: {
+        elevator_qty_by_contract: { reason: 'conflict', sources: [QTY_CONFLICT.sources[1]] },
+      } },
+      edits: {},
+      selectedKey: 'elevator_qty_by_contract',
+    });
+    expect(view).toEqual({
+      kind: 'conflict',
+      fieldKey: 'elevator_qty_by_contract',
+      message: SINGLE_SOURCE,
+      tabs: [{ ...contractTab, page: { ...contractTab.page, fieldKey: 'elevator_qty_by_contract' } }],
+      active: 0,
+    });
+    expect(SINGLE_SOURCE).toBe('这个值与其他来源不一致，下方是它自己的出处');
+  });
+
   it('来源都没有值（定位里没有来源）→ 提示暂无可查看的材料页', () => {
     const view = materialPanelView({
       caseState: caseWith({ total_amount: { reason: 'conflict', sources: [] } }),
@@ -399,6 +419,32 @@ describe('candidateSourceView：断点选择时点候选值（#255）', () => {
       },
     });
     expect(view.kind === 'conflict' && view.tabs).toEqual([approvalTab]);
+  });
+});
+
+describe('plainOptions：断点里不带来源的快捷候选', () => {
+  const confirm: PendingDecision = {
+    kind: 'confirm',
+    question: '请确认起诉状写几台',
+    options: ['6', '5'],
+    field_keys: ['elevator_qty'],
+  };
+
+  it('升级前的台数确认断点只有 options → 照旧显示', () => {
+    expect(plainOptions(confirm, 'elevator_qty')).toEqual(['6', '5']);
+  });
+
+  it('同一字段已有带来源的候选（同样的台数）→ 不再重复显示 options', () => {
+    const withSources: PendingDecision = {
+      ...confirm,
+      field_options: {
+        elevator_qty: [
+          { value: '6', source: '审批表写 6 台', source_fields: ['elevator_qty_by_approval'] },
+          { value: '5', source: '合同写 5 台', source_fields: ['elevator_qty_by_contract'] },
+        ],
+      },
+    };
+    expect(plainOptions(withSources, 'elevator_qty')).toEqual([]);
   });
 });
 

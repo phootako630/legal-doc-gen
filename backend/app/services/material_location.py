@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
 from app.services.complaint_renderer import _OPTIONAL_KEYS
@@ -130,12 +131,18 @@ def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
 
 
 def locate_fields(
-    run_id: str, fields: dict, files: list[dict], validations: list[dict]
+    run_id: str,
+    fields: dict,
+    files: list[dict],
+    validations: list[dict],
+    candidate_keys: Iterable[str] = (),
 ) -> dict[str, dict]:
     """
     审核字段 key → 材料定位：值命中或原文未找到的为 {material, page, reason}，缺失的为
     {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}，
     冲突的为 {reason: "conflict", sources}；没有定位的字段不出现。
+    candidate_keys 是当前断点里带候选的字段：同样按来源列出（如台数确认断点停在校验之前，台数还没被校验判为
+    冲突），断点界面按候选的 source_fields 取来源（PR #310 维护者决定第 1 点）。
     """
     by_name: dict[str, list[dict]] = {}
     for f in files:
@@ -198,7 +205,7 @@ def locate_fields(
             )
         return sources
 
-    conflicts = _conflict_keys(validations)
+    conflicts = _conflict_keys(validations) | set(candidate_keys)
     reads: list[dict] | None = None
     out: dict[str, dict] = {}
     for key in [*fields, *(k for k in conflicts if k not in fields)]:

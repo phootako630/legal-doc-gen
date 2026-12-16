@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, TriangleAlert, ArrowLeft, Check } from 'lucide-react';
 import { fieldNameMap } from '@/lib/field-map';
+import { plainOptions } from '@/lib/review-workspace';
 import type { ExtractedFields, FieldOption, PendingDecision } from '@/lib/types';
 
 interface PendingResolverProps {
@@ -123,9 +124,9 @@ export function PendingResolver({
                 </>
               )}
               {/* 若 agent 提供候选值，作为快捷填充 */}
-              {pending.options.length > 0 && (
+              {plainOptions(pending, key).length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {pending.options.map((opt) => (
+                  {plainOptions(pending, key).map((opt) => (
                     <button
                       key={opt}
                       type="button"

@@ -1,7 +1,13 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
 import { fieldNameMap } from './field-map';
-import type { CaseState, ConflictSource, FieldOption, HighlightBox } from './types';
+import type {
+  CaseState,
+  ConflictSource,
+  FieldOption,
+  HighlightBox,
+  PendingDecision,
+} from './types';
 
 /** 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」 */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
@@ -105,6 +111,9 @@ export const CANNOT_OPEN_TAG = '无法在线打开';
 /** 审核页冲突字段的材料面板顶部提示（#255） */
 export const CONFLICT_SOURCES = '各来源的取值不一致，点上方标签逐个查看来源';
 
+/** 审核页冲突字段只有一个来源时的顶部提示（PR #310 维护者决定第 3 点） */
+export const SINGLE_SOURCE = '这个值与其他来源不一致，下方是它自己的出处';
+
 /** 断点选择时，律师点了某个候选值：材料面板顶部提示（#255） */
 export const CANDIDATE_SOURCES = '这个候选值的来源';
 
@@ -149,7 +158,7 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
     return {
       kind: 'conflict',
       fieldKey: selectedKey,
-      message: CONFLICT_SOURCES,
+      message: loc.sources.length === 1 ? SINGLE_SOURCE : CONFLICT_SOURCES,
       tabs: loc.sources.map((src) => sourceTab(caseState, selectedKey, src)),
       active: 0,
     };
@@ -269,6 +278,14 @@ export function candidateSourceView({ caseState, focus }: CandidateInput): Mater
     };
   }
   return { kind: 'conflict', fieldKey, message: CANDIDATE_SOURCES, tabs, active: 0 };
+}
+
+/**
+ * 断点里某个字段不带来源的快捷候选（pending.options）：同一字段已有带来源的候选（field_options，如台数确认断点的
+ * 各来源台数）时不再显示，免得同样的台数出现两遍；升级前的断点只有 options，照旧显示
+ */
+export function plainOptions(pending: PendingDecision, key: string): string[] {
+  return pending.field_options?.[key]?.length ? [] : pending.options;
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
