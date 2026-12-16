@@ -3,6 +3,7 @@
 // lib/pdf-document.ts 的 boxesOnPage）。
 // 本组件由 ReviewSidebar 动态加载（React.lazy），PDF.js 跟着它单独成 chunk，登录页、上传页不加载。
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
+// 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -14,6 +15,8 @@ import {
   type PdfDocument,
   type ScreenRect,
 } from '@/lib/pdf-document';
+import { usePanelWidth } from '@/hooks/usePanelWidth';
+import { fitScale } from '@/lib/material-fit';
 import {
   materialLoadErrorMessage,
   type MaterialPageView,
@@ -99,17 +102,18 @@ function PageCanvas({
   const [marks, setMarks] = useState<ScreenRect[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const panelWidth = usePanelWidth(boxRef);
 
   useEffect(() => {
     const box = boxRef.current;
     const canvas = canvasRef.current;
-    if (!box || !canvas) return;
+    if (!box || !canvas || panelWidth === 0) return;
     let cancelled = false;
     let cancelRender: (() => void) | null = null;
     setFailed(false);
     setMarks([]);
     (async () => {
-      const fit = Math.max(box.clientWidth - 16, 200) / (await pageWidth(doc, page));
+      const fit = fitScale(panelWidth, await pageWidth(doc, page));
       if (cancelled) return;
       const scale = fit * ZOOMS[zoom];
       const task = await renderPage(doc, page, scale, canvas);
@@ -132,7 +136,7 @@ function PageCanvas({
       cancelled = true;
       cancelRender?.();
     };
-  }, [doc, page, zoom, startPage, boxes]);
+  }, [doc, page, zoom, startPage, boxes, panelWidth]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
