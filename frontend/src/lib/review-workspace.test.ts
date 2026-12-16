@@ -1,6 +1,11 @@
 // 审核工作区视图模型（#246）：输入案件状态、律师修改、选中字段，输出材料面板显示的材料与页码。数据全部虚构
 import { describe, expect, it } from 'vitest';
-import { materialLoadErrorMessage, materialPanelView, selectField } from './review-workspace';
+import {
+  fieldKeyAction,
+  materialLoadErrorMessage,
+  materialPanelView,
+  selectField,
+} from './review-workspace';
 import type { CaseState } from './types';
 
 const RUN_ID = 'a'.repeat(32);
@@ -174,5 +179,97 @@ describe('materialLoadErrorMessage', () => {
     const retry = '上传材料加载失败：网络问题，请重试';
     expect(materialLoadErrorMessage(new TypeError('Failed to fetch'))).toBe(retry);
     expect(materialLoadErrorMessage(undefined)).toBe(retry);
+  });
+});
+
+describe('fieldKeyAction（键盘逐项核对，#258）', () => {
+  // 审核页显示的字段按显示顺序（分组后、「只看需处理的」筛过）
+  const ORDER = ['plaintiff_name', 'contract_no', 'total_amount'];
+
+  it('↓ 切到下一个字段，↑ 切到上一个字段', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'ArrowDown', target: 'other' }),
+    ).toEqual({ kind: 'select', key: 'total_amount' });
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'ArrowUp', target: 'other' }),
+    ).toEqual({ kind: 'select', key: 'plaintiff_name' });
+  });
+
+  it('焦点在行内按钮（如值、反馈）上时方向键同样切换字段', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'ArrowDown', target: 'control' }),
+    ).toEqual({ kind: 'select', key: 'total_amount' });
+  });
+
+  it('到最后一个再按 ↓、到第一个再按 ↑ → 停在原处，不绕回另一头', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'total_amount', key: 'ArrowDown', target: 'other' }),
+    ).toBeNull();
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'plaintiff_name', key: 'ArrowUp', target: 'other' }),
+    ).toBeNull();
+  });
+
+  it('还没选中字段时 ↓ / ↑ 都从第一个字段开始', () => {
+    for (const key of ['ArrowDown', 'ArrowUp'] as const) {
+      expect(fieldKeyAction({ order: ORDER, selectedKey: null, key, target: 'other' })).toEqual({
+        kind: 'select',
+        key: 'plaintiff_name',
+      });
+    }
+  });
+
+  it('跳过审核页不显示的字段：选中的字段已不在列表里（如勾了「只看需处理的」）→ 从第一个显示的字段开始', () => {
+    const shown = ['contract_no', 'total_amount'];
+    expect(
+      fieldKeyAction({ order: shown, selectedKey: 'plaintiff_name', key: 'ArrowDown', target: 'other' }),
+    ).toEqual({ kind: 'select', key: 'contract_no' });
+    // 不显示的字段不会被方向键选中
+    const next = fieldKeyAction({
+      order: shown,
+      selectedKey: 'contract_no',
+      key: 'ArrowUp',
+      target: 'other',
+    });
+    expect(next).toBeNull();
+  });
+
+  it('没有显示的字段 → 不动', () => {
+    expect(
+      fieldKeyAction({ order: [], selectedKey: null, key: 'ArrowDown', target: 'other' }),
+    ).toBeNull();
+  });
+
+  it('回车 → 编辑当前选中的字段', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'Enter', target: 'other' }),
+    ).toEqual({ kind: 'edit', key: 'contract_no' });
+  });
+
+  it('回车：没选中字段、选中的字段不显示 → 不动', () => {
+    expect(fieldKeyAction({ order: ORDER, selectedKey: null, key: 'Enter', target: 'other' })).toBeNull();
+    expect(
+      fieldKeyAction({ order: ['contract_no'], selectedKey: 'plaintiff_name', key: 'Enter', target: 'other' }),
+    ).toBeNull();
+  });
+
+  it('焦点在按钮上按回车 → 交给按钮本身（点值即编辑、点反馈即反馈），不另行处理', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'Enter', target: 'control' }),
+    ).toBeNull();
+  });
+
+  it('正在编辑（焦点在输入框）时方向键与回车都不切换、不拦截', () => {
+    for (const key of ['ArrowDown', 'ArrowUp', 'Enter'] as const) {
+      expect(
+        fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key, target: 'text' }),
+      ).toBeNull();
+    }
+  });
+
+  it('其他按键 → 不处理', () => {
+    expect(
+      fieldKeyAction({ order: ORDER, selectedKey: 'contract_no', key: 'ArrowLeft', target: 'other' }),
+    ).toBeNull();
   });
 });
