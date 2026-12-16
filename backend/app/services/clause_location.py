@@ -4,7 +4,10 @@
 #     或「第12条」），且编号对得上（十二 ↔ 12）→「第12.1条」；
 #   - 中文数字条号：合同自己用阿拉伯数字编子项（行首「6.1」）或正文写「第6条」时，「第六条」→「第6条」；
 #     争议条款转引战略合同的组合位置「第二条及战略合同第10条」：唯一一份写有转引句的主合同里，转引条款号
-#     原文写作阿拉伯数字「2」时前半改为「第2条」。
+#     原文写作阿拉伯数字「2」时前半改为「第2条」；
+#   - 只写最细一级（#284）：「第十四条第14.1条」上级条号与子项编号是同一条时写「第14.1条」，组合位置（「…及…」、
+#     战略合同转引）逐段处理；上下级不同号、「第二条第2.2款」这类款 / 项不改。违约句另用 derived_fields.finest_clause_no
+#     的原规则（上下级不同号也精简、款 / 项也改写成条），两边口径不完全相同，统一另开 issue。
 # 只认条款原文出处那份文件（与那一页）；编号对不上、原文找不到或命中不止一处时不改；原值留在出处里。律师改过的不动。
 from __future__ import annotations
 
@@ -80,6 +83,29 @@ def _uses_arabic(pages: list[dict], n: int) -> bool:
     return any(sub.search(p.get("text") or "") or art.search(p.get("text") or "") for p in pages)
 
 
+# 「第十四条第14.1条」：上级条号 + 子项编号（子项可再分级「14.1.2」）
+_PARENT_AND_SUB_RE = re.compile(
+    r"第\s*([一二三四五六七八九十百两零〇\d]{1,4})\s*条\s*第\s*(\d{1,3})[.．](\d{1,3}(?:[.．]\d{1,3})*)\s*条"
+)
+
+
+def _finest_segments(raw: str) -> str:
+    """
+    「第十四条第14.1条」→「第14.1条」：上级条号（中文或阿拉伯数字）与子项编号的首段是同一条时去掉上级，
+    只写最细一级（确认单（五）第 13 题）。逐段替换，组合位置「第十四条第14.1条及第六条第6.3条」、
+    战略合同转引「第二条第2.1条及战略合同第十条第10.1条」各段分别处理；两级对不上（「第十四条第13.1条」）、
+    写成款 / 项（「第二条第2.2款」）的不改。违约句用的 finest_clause_no 不要求上下级同号、款 / 项也改成条，
+    比这里宽，两处口径的统一另开 issue。
+    """
+
+    def repl(m: re.Match[str]) -> str:
+        if _cn_int(m.group(1)) != int(m.group(2)):
+            return m.group(0)
+        return f"第{m.group(2)}.{m.group(3).replace('．', '.')}条"
+
+    return _PARENT_AND_SUB_RE.sub(repl, raw)
+
+
 _AMBIGUOUS_MAIN_NOTE = "主合同不止一份写有「争议按战略合同执行」，条款号写法未改，请律师核对"
 
 
@@ -112,12 +138,19 @@ def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
 def refine_clause_locations(fields: dict, files: list[dict]) -> None:
     for loc_key, text_key, label in CLAUSE_PAIRS:
         loc = fields.get(loc_key)
-        text = fields.get(text_key)
-        if not (isinstance(loc, dict) and isinstance(text, dict) and text.get("value")):
-            continue
-        if is_lawyer_confirmed(loc):
+        if not isinstance(loc, dict) or is_lawyer_confirmed(loc):
             continue
         raw = str(loc.get("value") or "").strip()
+        finest = _finest_segments(raw)
+        if finest != raw:
+            loc["value"] = finest
+            loc["src"] = f"{loc.get('src') or ''}（原写作「{raw}」，上级条号与子项编号是同一条，只写最细一级，按代码核对改写）"
+            loc.pop("anchor", None)
+            loc.pop("anchor_literal", None)
+            raw = finest
+        text = fields.get(text_key)
+        if not (isinstance(text, dict) and text.get("value")):
+            continue
         if loc_key == "dispute_clause_location" and _STRATEGIC_COMBO_RE.match(raw):
             _refine_strategic_combo(loc, raw, files)
             continue

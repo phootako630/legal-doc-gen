@@ -2271,6 +2271,69 @@ def case_amount_inside_account() -> None:
         })
 
 
+def case_weekly_penalty_rate() -> None:
+    """违约金按周计（确认单（七）第 2 题选 C）+ 审批表未付款只记到期部分（#283）：文字版安装合同第 9.2 条「每延误一（1）周
+    （不足一周的按一周计），违约金为延误部分合同金额的万分之二。此违约金最高不得超过延误部分合同金额的万分之二」→ 与按日计的
+    一样按合同费率写、上限照写在括号末尾，标待核实；违约条款引用不重复条号「9.2」。审批表总价 100000、已付 50000、未付 45000，
+    付款条款验收后付至 95%、剩 5% 质保金未到期 → 差额 5000 正好是未到期部分，金额勾稽通过、不进冲突断点。"""
+    case = "虚构按周违约金案AR"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "扬州虚构置业有限公司", "扬州市邗江区虚构路43号虚构庭"
+    _approval(case, f"AH9000043{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000143", "title": f"AH9000043{buyer}虚构庭项目",
+        "contract_no": "AH9000043", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构未", "contact_phone": "13800000043",
+        "buyer_address": "扬州市广陵区虚构路43号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-06-12", "qty": "2", "qty_actual": "2",
+        "total": "100,000.00", "paid": "50,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-12-18", "last_pay_date": "2024-08-01",
+        "reason": "电梯已验收，已开票95,000.00元，买方未支付验收款；剩余5%质保金未到期。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "扬州虚构庭项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000043
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：{site}。乙方负责安装电梯2台。
+
+二、合同价格
+2.1 本合同安装总价为人民币100,000元（大写：壹拾万元整）。
+
+三、付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的95%；
+3.3 剩余合同价款的5%作为质保金，质保期满后15日内无息付清。
+
+四、质量保证
+4.1 质保期为电梯验收合格之日起24个月。
+
+九、违约责任
+9.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+9.2 除不可抗力原因外，甲方未能按本合同规定支付款项，甲方应向乙方支付逾期违约金，其支付方法是：每延误一（1）周（不足一周的按一周计），违约金为延误部分合同金额的万分之二。此违约金最高不得超过延误部分合同金额的万分之二。
+
+十、争议解决
+10.1 因本合同发生的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。
+
+十一、其他
+11.1 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年6月12日""",
+    ])
+    for i, code in enumerate(["31103210202400000431", "31103210202400000432"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-43{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年12月11日", "approve_date": "2024年12月18日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2314,4 +2377,5 @@ if __name__ == "__main__":
     case_digits_not_anchored()
     case_registry_prefix_and_other_company()
     case_amount_inside_account()
+    case_weekly_penalty_rate()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

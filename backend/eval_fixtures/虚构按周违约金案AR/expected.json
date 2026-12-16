@@ -1,0 +1,51 @@
+{
+  "title": "虚构按周违约金案 AQ（违约金「每延误一（1）周……万分之二，最高不得超过……万分之二」→ 按合同费率写、上限照写，标待核实；审批表未付款只记到期部分，差额正好是未到期的 5% → 金额勾稽通过、不进冲突断点）",
+  "as_of": "2025-06-01",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "扬州虚构置业有限公司",
+    "contract_sign_date": "2024年6月12日",
+    "total_amount": {
+      "value": 100000,
+      "review": "正常",
+      "note": "#283：审批表已付 50000 + 未付 45000 比总价少 5000，正好是付款节点付至 95% 之后未到期的 5% 质保金 → 金额勾稽通过，不标冲突、不进冲突断点"
+    },
+    "paid_amount": {
+      "value": 50000,
+      "review": "正常",
+      "note": "同 total_amount（#283）"
+    },
+    "unpaid_amount": {
+      "value": 45000,
+      "review": "正常",
+      "note": "同 total_amount（#283）"
+    },
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月18日",
+    "payable_ratio": "95%",
+    "claim_amount": 45000,
+    "debt_term": "到期合同款",
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "延误部分合同金额的万分之二",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（七）第 2 题选 C：按周计的比例费率与按日 / 月 / 年计的一样，按合同费率原文写、标待核实，由办案律师在审核页改写；不当一次性违约金（改回时写「不适用（违约金为固定金额或一次性比例……）」、诉请留【待补充】）"
+    },
+    "penalty_cap": {
+      "value": "，最高不得超过延误部分合同金额的万分之二",
+      "review": "待核实",
+      "note": "确认单（八）第 3 题：合同约定的上限照写在诉请与事实理由括号末尾"
+    },
+    "breach_clause_sentence": {
+      "value": "依据合同第9.2条约定，除不可抗力原因外，被告未能按本合同规定支付款项",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（五）第 13 题：条款号只写最细一级。本案录制的违约条款原文以「除不可抗力原因外」开头、不以条号开头，打分不覆盖原文开头条号去重（#282），去重只有单测"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "扬州市邗江区",
+    "addressee": "扬州市邗江区人民法院"
+  }
+}

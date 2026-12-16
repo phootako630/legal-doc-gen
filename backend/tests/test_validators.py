@@ -264,3 +264,71 @@ def test_run_all_checks_on_extracted_fields():
     assert all(isinstance(c, ValidationCheck) for c in checks)
     assert all(c.passed for c in checks if c.applicable)
     assert not any(c.is_conflict for c in checks)
+
+
+# ── 金额勾稽：差额正好是未到期部分 / 律师已确认（#283）────────────────────────
+# 虚构金额：总价 100000、已付 50000、未付 45000，付款条款验收后付至 95%、剩 5% 质保金未到期
+_PAY_95 = (
+    "3.1 电梯进场后10日内，甲方支付合同价款的50%；3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的95%；"
+    "3.3 剩余合同价款的5%作为质保金，质保期满后15日内无息付清。"
+)
+
+
+def test_amount_gap_is_undue_part_of_payment_stage_passes():
+    c = check_amounts(100000, 50000, 45000, payable_ratio="95%", stage_ends=[50.0, 95.0, 100.0])
+    assert c.passed is True and c.is_conflict is False and c.needs_review is False
+    assert c.message == (
+        "金额勾稽通过：总价 100,000.00 元，已付 50,000.00 元 + 未付 45,000.00 元，"
+        "差额 5,000.00 元 为合同总价 5% 的未到期部分（付款节点付至 95%）。"
+    )
+
+
+@pytest.mark.parametrize(
+    ("unpaid", "ratio", "ends"),
+    [
+        (44000, "95%", [50.0, 95.0, 100.0]),  # 差 6000，不是 5% 未到期部分
+        (45000, "95%", []),  # 付款条款拆不出节点：比例不能证明差额，维持冲突
+        (45000, "95%", [50.0, 90.0, 100.0]),  # 95% 不是付款节点（如只凭已付 + 未付反推的比例）
+        (45000, None, [50.0, 95.0, 100.0]),  # 支付至比例未定
+        (45000, "100%", [50.0, 95.0, 100.0]),  # 付至 100%：差额不是未到期部分
+    ],
+)
+def test_amount_gap_not_undue_part_still_conflict(unpaid, ratio, ends):
+    c = check_amounts(100000, 50000, unpaid, payable_ratio=ratio, stage_ends=ends)
+    assert c.is_conflict is True
+    assert c.message.startswith("金额勾稽不一致：")
+
+
+@pytest.mark.parametrize("src", ["律师确认修改", "律师人工确认修改"])
+def test_amount_lawyer_confirmed_not_conflict(src):
+    # 三项金额都是律师确认（冲突断点原值确认 / 审核页改过）：差额对不上也不算冲突，标需律师留意（与台数 #213 一致）
+    c = check_amounts(100000, 50000, 44000, srcs=(src, src, src))
+    assert c.passed is True and c.is_conflict is False and c.needs_review is True
+    assert c.message == (
+        "金额勾稽不一致：总价 100,000.00 元 ≠ 已付 50,000.00 元 + 未付 44,000.00 元（差 6,000.00 元）。"
+        "律师已确认以上金额，请留意。"
+    )
+
+
+def test_amount_partly_lawyer_confirmed_still_conflict():
+    # 只有部分金额是律师确认的：其余仍是抽取值，照旧判冲突；律师清空了金额不适用
+    c = check_amounts(100000, 50000, 44000, srcs=("律师人工确认修改", "《审批表》", "《审批表》"))
+    assert c.is_conflict is True
+    cleared = check_amounts(100000, 50000, None, srcs=("律师确认修改",) * 3)
+    assert cleared.applicable is False and cleared.is_conflict is False
+
+
+def test_run_all_checks_amount_gap_uses_payment_stage_ratio():
+    # 批量入口：支付至比例取派生字段，节点从本案付款条款拆出
+    fields = {
+        "total_amount": {"value": "100,000.00", "src": "《审批表》"},
+        "paid_amount": {"value": "50,000.00", "src": "《审批表》"},
+        "unpaid_amount": {"value": "45,000.00", "src": "《审批表》"},
+        "payment_clause_text": {"value": _PAY_95, "src": "《合同》第三条"},
+        "payable_ratio": {"value": "95%", "src": "按律师规则：付款节点"},
+    }
+    amount = next(c for c in run_all_checks(fields) if c.key == "amount_reconcile")
+    assert amount.passed is True and "差额 5,000.00 元 为合同总价 5% 的未到期部分" in amount.message
+    # 付款条款没读到：拆不出节点，维持冲突
+    fields["payment_clause_text"] = {"value": None, "src": ""}
+    assert next(c for c in run_all_checks(fields) if c.key == "amount_reconcile").is_conflict is True
