@@ -75,7 +75,7 @@ class MaterialReads(BaseModel):
     """一份上传材料系统读过 / 没读过的页（#254，口径见 services/page_reads）。"""
 
     name: str  # 上传材料的文件名，材料面板列表里显示；不进 URL
-    # 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料，#253）为 None，只列页、不能跳
+    # 会话内的不透明材料引用；材料面板打不开的材料（Word，或暂存开关关闭时的文字版 PDF，#253）为 None，只列页、不能跳
     material: str | None = None
     read: list[int] = []  # 读过的页码，升序
     unread: list[int] = []  # 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等）

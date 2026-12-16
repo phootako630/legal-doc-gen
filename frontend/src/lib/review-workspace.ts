@@ -30,7 +30,7 @@ export interface MaterialPageView {
 /** 缺失字段列出的一份上传材料（#254）：读过 / 没读过的页，能在面板查看的给下载地址，律师点页码跳过去 */
 export interface MissingMaterialView {
   name: string;
-  /** 材料下载接口地址；面板打不开的材料（如文字版材料）不给，只列页 */
+  /** 材料下载接口地址；面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）不给，只列页 */
   materialUrl?: string;
   read: number[];
   unread: number[];
@@ -52,10 +52,10 @@ export interface MaterialEmptyView {
   message: string;
 }
 
-// 后续各片在这里扩展：文字版 PDF / Word（#253）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
+// 后续各片在这里扩展：Word（#247）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
 export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
 
-/** 没有定位的字段（文字版材料、冲突、派生等，后续片补定位）显示的提示 */
+/** 没有定位的字段（Word、暂存开关关闭时的文字版 PDF、冲突、派生等）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
