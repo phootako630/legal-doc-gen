@@ -44,7 +44,7 @@ CI 拦不住的两种情况报 Important：
 
 - CI 已经检查的内容：见 `CODING_STANDARDS.md` 开头列出的检查，以及 `.github/workflows/ci.yml` 里的 eval 严格回放（缓存未命中、基线门槛）。
 - 生成文件：`frontend/src/components/ui/`（shadcn 生成）、`frontend/pnpm-lock.yaml`、`backend/eval_fixtures/*/materials/` 下的 PDF、`backend/eval_fixtures/*/cache/` 里的录制返回内容（是否手改按上面「eval 基线与缓存」判断）。
-- 法律结论本身是否正确：哪种请求权、管辖或计算规则适用由律师确认，记录在 `docs/agents/complaint-rules.md`。只有代码与该文件中注明确认单 / 补充答复 / 核对表题号的规则不一致时才报，并引用题号。这是 `AGENTS.md`「以代码为准」的一个窄例外：注明题号的条目记的是律师确认的领域事实，代码与它不一致说明代码没落实律师的答复。该文件其余部分（对代码的描述、标着「律师未明确」的开发口径）仍以代码为准，不据此报代码。不要用其他法域的诉讼流程或法律概念来质疑实现。
+- 法律结论本身是否正确：哪种请求权、管辖或计算规则适用由律师确认，记录在 `docs/agents/complaint-rules.md`。只有代码与该文件中注明确认单 / 补充答复 / 核对表题号的规则不一致时才报，并引用题号；该文件其余部分不据此报代码（例外范围见 `AGENTS.md`「开发指令与运行时分开」）。不要用其他法域的诉讼流程或法律概念来质疑实现。
 
 ## 证据要求
 
