@@ -83,6 +83,7 @@ from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
+from app.services.page_reads import is_read
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -227,11 +228,6 @@ def _total_left(used: int) -> int:
     return max(AGENT_MAX_TOTAL_OCR_PAGES - used, 0)
 
 
-def _is_read(p: dict) -> bool:
-    """这一页读到了：有文字，且不是退回去用的扫描文字层（那是扫描仪识别的，不算读过原件，#202）。"""
-    return bool((p.get("text") or "").strip()) and not p.get("scan_layer")
-
-
 def _known_pages(f: dict) -> dict[int, dict]:
     """已有文字（文字层或已 OCR）的页：页码 → 页。退回去用的扫描文字层页不算，仍要 OCR。"""
     return {
@@ -266,7 +262,7 @@ def _merge_pages(f: dict, new_pages: list[dict]) -> None:
 def _scan_layer_rest(f: dict, read: set[int] | None = None) -> list[dict]:
     """
     最终没能重新识别的扫描文字层页，不论原因是页数上限、OCR 失败还是原件字节缺失（#202 决定：退回去用扫描文字层，
-    不留空；PR #204 评审）。带 scan_layer 标记：不算读过原件（`_is_read`），之后还有预算时照样 OCR；文件是扫描件，
+    不留空；PR #204 评审）。带 scan_layer 标记：不算读过原件（`page_reads.is_read`），之后还有预算时照样 OCR；文件是扫描件，
     出处照样标 OCR 待核实。read 是调用方这次已有的页码（刚读到、还没并进 pages 的也算）；已在 pages 里的兜底页不重复给。
     """
     already = {p["page"] for p in f.get("pages") or [] if p.get("scan_layer")}
@@ -685,7 +681,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
                 did_ocr = did_ocr or got
                 if left <= 0:
                     # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」
-                    known = {p["page"] for p in ocr_pages if _is_read(p)}
+                    known = {p["page"] for p in ocr_pages if is_read(p)}
                     total = f.get("page_count") or pdf_page_count(pdf)
                     hit_limit = hit_limit or any(n not in known for n in range(1, total + 1))
             # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败、原件缺失都一样，PR #204 评审）。
@@ -693,7 +689,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
             rest = _scan_layer_rest(f, {p["page"] for p in ocr_pages})
             if rest:
                 did_ocr = True
-                if targets <= locate_clause_bodies([p for p in ocr_pages if _is_read(p)]):
+                if targets <= locate_clause_bodies([p for p in ocr_pages if is_read(p)]):
                     later = rest
                 else:
                     ocr_pages = sorted(ocr_pages + rest, key=lambda p: p["page"])
@@ -752,7 +748,7 @@ def _toc_clause_sections_read(f: dict) -> bool:
     if not f.get("is_scanned") or not total:
         return False
     priority = toc_priority_pages(pages, total, {"breach"})
-    known = {p["page"] for p in pages if _is_read(p)}
+    known = {p["page"] for p in pages if is_read(p)}
     return bool(priority) and all(n in known for n in priority)
 
 
@@ -792,7 +788,7 @@ def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
 def _fully_read(f: dict) -> bool:
     """扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。"""
     total = f.get("page_count") or 0
-    known = {p["page"] for p in f.get("pages") or [] if _is_read(p)}
+    known = {p["page"] for p in f.get("pages") or [] if is_read(p)}
     return bool(total) and all(n in known for n in range(1, total + 1))
 
 

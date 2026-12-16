@@ -5,22 +5,31 @@
 # 文件名常含公司名），也不出现暂存编号——客户端拿不到暂存编号，也不能拿暂存编号来取文件；引用只在本会话的材料里
 # 比对，借别的会话的引用对不上任何材料。
 #
-# 本片只给值回原文命中的字段定位：值回原文命中（verified）、只命中一份材料、有页码、出处是暂存了文件的扫描件。
-# 能否定位按结构化出处判断；定位依据 reason 与审核页显示的状态对齐（#246 维护者决定）：扫描件来源的出处由系统补标
-# 「（OCR识别，请核实）」，审核页显示「待核实」，这类字段照常跳页，reason 记 "ocr_uncertain"；审核页显示「正常」的
-# 记 "normal"。显示什么提示留给 #254。
-# 缺失、原文未找到、冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#254–#256），
+# 给定位的字段，定位依据 reason 与审核页显示的状态对齐（口径同前端 build-review-fields 的 inferStatus）：
+#   normal / ocr_uncertain —— 值回原文命中（verified）、只命中一份材料、有页码、出处是暂存了文件的扫描件：跳到命中页。
+#       扫描件来源的出处由系统补标「（OCR识别，请核实）」，审核页显示「待核实」，照常跳页，记 "ocr_uncertain"（#246）。
+#   missing（#254）—— 审核页显示「缺失」：不给页码，附每份上传材料读过 / 没读过的页（口径见 page_reads），
+#       能在材料面板查看的材料带材料引用，律师点页码跳过去；打不开的材料也列出，律师知道系统读没读过它。
+#   not_found（#254）—— 值回原文没找到（出处「原文未找到，待核实」）：跳到模型在出处里写的那份材料、那一页，
+#       不画框——这一页没有找到这个值，框不出任何东西。
+#   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
+#       cannot_open 出处写的材料在本案里、但材料面板打不开（如没暂存的文字版材料）；no_page 其余（出处在这份材料
+#       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
+# 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
 # 前端没有定位时显示「暂无可查看的材料页」。文字版材料（#245 暂存、#253 显示）同样暂不定位：扫描件的判断同时看
 # is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
-# 高亮框由 material_highlight.add_boxes 另补（#252）：文字页上逐字搜得到坐标的给框（命中多处全部框出），扫描页只给
-# 页码（#249）。
+# 高亮框由 material_highlight.add_boxes 另补（#252）：只给命中页的定位（normal / ocr_uncertain）搜框，文字页上逐字
+# 搜得到坐标的给框（命中多处全部框出），扫描页只给页码（#249）。
 from __future__ import annotations
 
 import hashlib
 from typing import Any
 
+from app.services.complaint_renderer import _OPTIONAL_KEYS
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
+from app.services.page_reads import read_and_unread
+from app.services.provenance import cited_file_page
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -53,52 +62,113 @@ def _conflict_keys(validations: list[dict]) -> set[str]:
     return keys
 
 
-def _locatable(node: Any) -> bool:
-    """值回原文命中、出处唯一且有页码的字段（审核页显示「正常」或扫描件补标的「待核实」）。"""
+def _status(key: str, node: Any) -> str | None:
+    """
+    审核页显示的状态里，本模块给定位的几种：missing / not_found / located（值命中）；其余（冲突、派生、
+    律师确认过、出处说不清来源等）为 None。确定性校验判的冲突在调用方先排除。
+    """
     if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
-        return False
+        return None
+    value = node.get("value")
+    blank = isinstance(value, str) and value.strip() == ""
+    # 空白串同缺失（起诉状写【待补充】）；可选句字段为空串是规则判定「不写这句」，不算缺失（同 inferStatus）
+    if value is None or (blank and key not in _OPTIONAL_KEYS):
+        return "missing"
     src = str(node.get("src") or "")
     # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus），留给 #255
     if "冲突" in src or "不一致" in src:
-        return False
+        return None
+    # 原文未找到：verified 为 False，且出处写着「原文未找到」——审核页按出处文字显示「待核实」，两样都在才提示核对，
+    # 免得出处被别的规则改写后，面板说「请核对」而字段表显示「正常」
+    if node.get("verified") is False and "原文未找到" in src:
+        return "not_found"
     page = node.get("page")
-    return (
+    if (
         node.get("verified") is True
         and bool(node.get("source_file"))
         and isinstance(page, int)
         and page >= 1
-    )
+    ):
+        return "located"
+    return None
 
 
 def _reason(node: dict) -> str:
     """
-    定位依据，与审核页显示的状态一致：口径同前端 build-review-fields 的 inferStatus——出处在《文件名》之外写了
-    OCR / 扫描（ocr-source.isOcrSource ↔ is_ocr_src），或写了「待核实」，审核页显示「待核实」→ "ocr_uncertain"；
-    其余显示「正常」→ "normal"。缺失、冲突的字段在 _locatable 已排除，不到这里。
+    值命中的字段的定位依据，与审核页显示的状态一致：口径同前端 build-review-fields 的 inferStatus——出处在《文件名》
+    之外写了 OCR / 扫描（ocr-source.isOcrSource ↔ is_ocr_src），或写了「待核实」，审核页显示「待核实」→
+    "ocr_uncertain"；其余显示「正常」→ "normal"。
     """
     src = str(node.get("src") or "")
     return "ocr_uncertain" if is_ocr_src(src) or "待核实" in src else "normal"
 
 
+def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
+    """缺失字段附的每份上传材料读过 / 没读过的页；能在材料面板查看的带材料引用，其余为 None。"""
+    out: list[dict] = []
+    for f in files:
+        read, unread = read_and_unread(f)
+        out.append(
+            {
+                "name": f.get("filename") or "",
+                "material": material_ref(run_id, f["file_id"]) if _viewable(f) else None,
+                "read": read,
+                "unread": unread,
+            }
+        )
+    return out
+
+
 def locate_fields(
     run_id: str, fields: dict, files: list[dict], validations: list[dict]
 ) -> dict[str, dict]:
-    """审核字段 key → 材料定位 {material, page, reason}；没有定位的字段不出现。"""
+    """
+    审核字段 key → 材料定位：值命中或原文未找到的为 {material, page, reason}，缺失的为
+    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}；
+    没有定位的字段不出现。
+    """
     by_name: dict[str, list[dict]] = {}
     for f in files:
         by_name.setdefault(f.get("filename") or "", []).append(f)
-    conflicts = _conflict_keys(validations)
-    out: dict[str, dict] = {}
-    for key, node in fields.items():
-        if key in conflicts or not _locatable(node):
-            continue
-        same_name = by_name.get(node["source_file"]) or []
+
+    def viewable_named(name: str | None) -> dict | None:
+        same_name = by_name.get(name or "") or []
         # 升级前的会话可能有同名材料：分不清是哪一份，不定位，免得律师核对错材料
         if len(same_name) != 1 or not _viewable(same_name[0]):
-            continue
-        out[key] = {
-            "material": material_ref(run_id, same_name[0]["file_id"]),
-            "page": node["page"],
-            "reason": _reason(node),
-        }
+            return None
+        return same_name[0]
+
+    conflicts = _conflict_keys(validations)
+    reads: list[dict] | None = None
+    out: dict[str, dict] = {}
+    for key, node in fields.items():
+        status = None if key in conflicts else _status(key, node)
+        if status == "missing":
+            reads = reads if reads is not None else _material_reads(run_id, files)
+            out[key] = {"reason": "missing", "materials": reads}
+        elif status == "not_found":
+            # 模型在出处里写的材料与页码：值没在原文找到，只能把律师带到模型说的那一页
+            # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
+            name, page = cited_file_page(str(node.get("src") or ""))
+            cited = by_name.get(name or "") or []
+            if len(cited) == 1 and not _viewable(cited[0]):
+                out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
+            elif (file := viewable_named(name)) and page is not None and (
+                1 <= page <= (file.get("page_count") or 0)
+            ):
+                out[key] = {
+                    "material": material_ref(run_id, file["file_id"]),
+                    "page": page,
+                    "reason": "not_found",
+                }
+            else:
+                out[key] = {"reason": "not_found_unviewable", "cause": "no_page"}
+        elif status == "located":
+            file = viewable_named(node["source_file"])
+            if file:
+                out[key] = {
+                    "material": material_ref(run_id, file["file_id"]),
+                    "page": node["page"],
+                    "reason": _reason(node),
+                }
     return out
