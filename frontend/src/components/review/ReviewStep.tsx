@@ -1,13 +1,14 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
 // 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示。
+// 审核工作区开关打开时，冲突 / 确认断点也放进工作区布局（#255，PendingStep）。
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TriangleAlert, ArrowLeft } from 'lucide-react';
 import { FieldTable, type FieldTableHandle } from './FieldTable';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
-import { PendingResolver } from './PendingResolver';
+import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
@@ -131,13 +132,15 @@ export function ReviewStep({
   // ── 断点：冲突 / 确认（可 resume，往返直至 pending=null）────────────────────
   if (pending) {
     return (
-      <PendingResolver
-        pending={pending}
-        fields={current.extracted_fields}
+      <PendingStep
+        caseState={{ ...current, pending }}
+        live={live}
         loading={resumeLoading}
         error={resumeError}
         onResume={handleResume}
         onBack={onBack}
+        workspace={reviewWorkspace ? { tab: sidebarTab, drawerOpen } : undefined}
+        onTabChange={setSidebarTab} onDrawerOpenChange={setDrawerOpen}
       />
     );
   }

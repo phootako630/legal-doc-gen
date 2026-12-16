@@ -5,7 +5,7 @@
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 缺失字段（#254）先列读过 / 没读过的材料页（MissingField），律师点页码再显示那一页；原文未找到的字段在材料页上方
-// 提示核对（MaterialNotice）。
+// 提示核对（MaterialNotice）。冲突字段（#255）按来源分小标签（ConflictSources），每个标签显示它的那一页。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
@@ -26,6 +26,7 @@ import {
   type MaterialPanelView,
 } from '@/lib/review-workspace';
 import type { HighlightBox } from '@/lib/types';
+import ConflictSources from './ConflictSources';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import MaterialNotice from './MaterialNotice';
 import MissingField from './MissingField';
@@ -46,12 +47,12 @@ export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
       </div>
     );
   }
+  const renderPage = (p: MaterialPageView) => <MaterialViewer view={p} />;
   if (view.kind === 'missing') {
     // key：换字段时回到读过 / 没读过页列表
-    return (
-      <MissingField key={view.fieldKey} view={view} renderPage={(p) => <MaterialViewer view={p} />} />
-    );
+    return <MissingField key={view.fieldKey} view={view} renderPage={renderPage} />;
   }
+  if (view.kind === 'conflict') return <ConflictSources view={view} renderPage={renderPage} />;
   return <MaterialViewer view={view} />;
 }
 

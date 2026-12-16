@@ -1,48 +1,40 @@
 // agent 断点决策 UI：把 interrupt 抛出的 pending（冲突/确认）呈现给律师，
 // 律师逐字段确定取值后提交，经 /api/resume 恢复 agent（可多轮往返直至 pending=null）。
-import { useState } from 'react';
+// 审核工作区开关打开时（#255），点某个候选值同时在右侧材料面板显示它的来源（onOptionFocus）；选哪个值仍由律师定。
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, TriangleAlert, ArrowLeft, Check } from 'lucide-react';
 import { fieldNameMap } from '@/lib/field-map';
-import type { ExtractedFields, PendingDecision } from '@/lib/types';
+import { plainOptions } from '@/lib/review-workspace';
+import type { FieldOption, PendingDecision } from '@/lib/types';
 
 interface PendingResolverProps {
   pending: PendingDecision; // kind 为 'conflict' | 'confirm'
-  fields: ExtractedFields;
+  /** 各待决字段的输入值（字段 key → 值） */
+  values: Record<string, string>;
+  onValuesChange: (values: Record<string, string>) => void;
   loading: boolean;
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
   onBack: () => void;
-}
-
-// 用于按 key 动态读取 ExtractedFields 中某字段的当前值（防御性，字段可能缺失）
-type AnyFields = Record<string, unknown>;
-
-function currentValue(fields: ExtractedFields, key: string): string {
-  const fv = (fields as unknown as AnyFields)[key];
-  if (fv && typeof fv === 'object' && 'value' in (fv as object)) {
-    const v = (fv as { value: string | number | null }).value;
-    return v === null || v === undefined ? '' : String(v);
-  }
-  return '';
+  /** 律师点了某个字段的候选值（审核工作区：材料面板显示它的来源）；不传即开关关闭 */
+  onOptionFocus?: (key: string, option: FieldOption) => void;
 }
 
 export function PendingResolver({
   pending,
-  fields,
+  values,
+  onValuesChange,
   loading,
   error,
   onResume,
   onBack,
+  onOptionFocus,
 }: PendingResolverProps) {
-  // 每个待决字段的输入值，初始化为当前抽取值，律师据冲突说明修正
-  const [values, setValues] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    for (const key of pending.field_keys) init[key] = currentValue(fields, key);
-    return init;
-  });
+  // 每个待决字段的输入值由父组件持有（初值为当前抽取值，见 pendingInputs）：工作区换布局时本组件会重新挂载
+  const setValues = (update: (s: Record<string, string>) => Record<string, string>) =>
+    onValuesChange(update(values));
 
   const isConfirm = pending.kind === 'confirm';
   const title = isConfirm ? '请律师确认' : '请律师核实冲突';
@@ -97,7 +89,10 @@ export function PendingResolver({
                         key={opt.value}
                         type="button"
                         disabled={loading}
-                        onClick={() => setValues((s) => ({ ...s, [key]: opt.value }))}
+                        onClick={() => {
+                          setValues((s) => ({ ...s, [key]: opt.value }));
+                          onOptionFocus?.(key, opt);
+                        }}
                         className={`flex max-w-full flex-col items-start rounded border px-2.5 py-1 text-left disabled:opacity-50 ${
                           values[key] === opt.value
                             ? 'border-primary bg-primary/5'
@@ -116,9 +111,9 @@ export function PendingResolver({
                 </>
               )}
               {/* 若 agent 提供候选值，作为快捷填充 */}
-              {pending.options.length > 0 && (
+              {plainOptions(pending, key).length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {pending.options.map((opt) => (
+                  {plainOptions(pending, key).map((opt) => (
                     <button
                       key={opt}
                       type="button"

@@ -104,7 +104,13 @@ def test_scanned_normal_field_located_to_material_page(monkeypatch):
     assert loc["reason"] == "normal"
     assert loc["page"] == 2
     assert isinstance(loc["material"], str) and loc["material"]
-    assert "total_amount" not in locations
+    # 文字版材料上的字段不给页（#253）。这里金额三项不勾稽、审核页显示冲突，按来源列出（#255），
+    # 唯一的来源在文字版审批表上，定不到页
+    total = locations["total_amount"]
+    assert total["reason"] == "conflict"
+    assert [(s["field"], s["material"], s["page"]) for s in total["sources"]] == [
+        ("total_amount", None, None)
+    ]
 
 
 def test_ocr_annotated_scanned_field_located_as_ocr_uncertain(monkeypatch):

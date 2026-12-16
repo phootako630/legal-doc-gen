@@ -289,3 +289,28 @@ def test_word_filename_and_text_never_in_url_or_run_log(monkeypatch):
     assert "虚构" not in headers
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     assert _WORD not in raw and _CONTRACT_NO not in raw and _ADDRESS not in raw
+
+
+def test_conflict_source_from_word_carries_word_text():
+    # 冲突字段（#255）的来源是 Word：小标签切换后显示 Word 解析文字，标出位置的口径与单一定位相同
+    from app.services.material_location import locate_fields
+
+    fields = {
+        "install_address": {
+            "value": _ADDRESS,
+            "src": f"《{_WORD}》",
+            "verified": True,
+            "source_file": _WORD,
+            "page": 1,
+            "anchor": _ADDRESS,
+            "anchor_literal": True,
+        }
+    }
+    validations = [{"key": "x", "is_conflict": True, "related_fields": ["install_address"]}]
+    loc = locate_fields("r" * 32, fields, _files()[:1], validations)["install_address"]
+    assert loc["reason"] == "conflict"
+    (source,) = loc["sources"]
+    assert source["field"] == "install_address" and source["name"] == _WORD
+    assert source["page"] == 1 and source["reason"] == "normal"
+    assert source["word"]["mark"]["start"] == _WORD_TEXT.index(_ADDRESS)
+    assert source["word"]["others"] == 1

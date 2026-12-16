@@ -161,3 +161,40 @@ describe('splitAtMark', () => {
     expect(splitAtMark('虚构公司', { start: -1, end: 2 })).toBeNull();
   });
 });
+
+describe('冲突字段的来源是 Word（#255）', () => {
+  it('小标签写材料名、不写页码，切换后显示 Word 文字并标出位置', () => {
+    const caseState: Pick<CaseState, 'run_id' | 'material_locations'> = {
+      run_id: RUN_ID,
+      material_locations: {
+        install_address: {
+          reason: 'conflict',
+          sources: [
+            {
+              field: 'install_address',
+              name: '虚构安装合同.docx',
+              material: WORD,
+              page: 1,
+              reason: 'normal',
+              boxes: [],
+              word: { mark: { start: 3, end: 8 }, others: 1, unmarked: null },
+            },
+          ],
+        },
+      },
+    };
+    const view = materialPanelView({ caseState, edits: {}, selectedKey: 'install_address' });
+    if (view.kind !== 'conflict') throw new Error('应为冲突视图');
+    expect(view.tabs[0]).toStrictEqual({
+      sourceField: 'install_address',
+      label: '虚构安装合同',
+      page: {
+        kind: 'page',
+        fieldKey: 'install_address',
+        materialUrl: TEXT_URL,
+        page: 1,
+        word: { note: NOTE, mark: { start: 3, end: 8 }, repeats: '文中另有 1 处相同文字' },
+      },
+    });
+  });
+});
