@@ -83,8 +83,14 @@ export interface FieldKeyInput {
   target: FieldKeyTarget;
 }
 
-/** 键盘逐项核对的结果：选中另一个字段（材料面板跟着跳），或开始编辑当前字段 */
-export type FieldKeyAction = { kind: 'select'; key: string } | { kind: 'edit'; key: string };
+/**
+ * 键盘逐项核对的结果：选中另一个字段（材料面板跟着跳）、开始编辑当前字段，或到首尾停在原处
+ * （stay：选中不变，但仍拦下方向键，不让表格被浏览器默认行为滚走、把选中行滚出视野）
+ */
+export type FieldKeyAction =
+  | { kind: 'select'; key: string }
+  | { kind: 'edit'; key: string }
+  | { kind: 'stay' };
 
 /**
  * 键盘逐项核对（#258）：↑ / ↓ 在审核页显示的字段之间切换，回车编辑当前字段；返回 null 表示不处理这个键，
@@ -94,7 +100,12 @@ export type FieldKeyAction = { kind: 'select'; key: string } | { kind: 'edit'; k
  * - 还没选中、或选中的字段已不显示（如勾了「只看需处理的」）时，↑ / ↓ 都从第一个显示的字段开始。
  * - 焦点在按钮上按回车交给按钮本身：值按钮点了就是编辑，「反馈」按钮按回车应打开反馈而不是编辑。
  */
-export function fieldKeyAction({ order, selectedKey, key, target }: FieldKeyInput): FieldKeyAction | null {
+export function fieldKeyAction({
+  order,
+  selectedKey,
+  key,
+  target,
+}: FieldKeyInput): FieldKeyAction | null {
   if (target === 'text' || order.length === 0) return null;
   const index = selectedKey === null ? -1 : order.indexOf(selectedKey);
   if (key === 'Enter') {
@@ -103,7 +114,7 @@ export function fieldKeyAction({ order, selectedKey, key, target }: FieldKeyInpu
   if (key !== 'ArrowDown' && key !== 'ArrowUp') return null;
   if (index < 0) return { kind: 'select', key: order[0] };
   const next = index + (key === 'ArrowDown' ? 1 : -1);
-  return next >= 0 && next < order.length ? { kind: 'select', key: order[next] } : null;
+  return next >= 0 && next < order.length ? { kind: 'select', key: order[next] } : { kind: 'stay' };
 }
 
 /** 材料面板加载失败提示的统一开头，后面接原因和该怎么做 */

@@ -48,13 +48,12 @@ export function useFieldKeyboard(
     if (!onSelect || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const action = fieldKeyAction({ order, selectedKey, key: e.key, target: keyTarget(e.target) });
     if (!action) return;
-    e.preventDefault(); // 不让方向键同时滚动表格
-    const row = rows.current.get(action.key);
+    e.preventDefault(); // 不让方向键同时滚动表格（到首尾停在原处时也一样）
     if (action.kind === 'select') {
       onSelect(action.key);
-      row?.focus();
-    } else {
-      row?.startEdit();
+      rows.current.get(action.key)?.focus();
+    } else if (action.kind === 'edit') {
+      rows.current.get(action.key)?.startEdit();
     }
   };
 

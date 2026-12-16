@@ -123,7 +123,10 @@ export const FieldTable = forwardRef<FieldTableHandle, FieldTableProps>(
           tabIndex={onSelect ? 0 : undefined}
           aria-label={onSelect ? '字段列表：↑ / ↓ 切换字段，回车编辑' : undefined}
           onKeyDown={onSelect ? keyboard.onKeyDown : undefined}
-          className="min-h-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30"
+          className={
+            'min-h-0 flex-1 overflow-auto focus-visible:outline-none ' +
+            'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30'
+          }
         >
           <table className="w-full table-fixed text-sm">
             <colgroup>

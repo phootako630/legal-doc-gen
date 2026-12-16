@@ -71,8 +71,14 @@ export function FieldRow({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { refocusRow.current = !!onSelect; setEditing(false); return; }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); refocusRow.current = !!onSelect; commit(); }
+    if (e.key === 'Escape') {
+      refocusRow.current = !!onSelect;
+      setEditing(false);
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      refocusRow.current = !!onSelect;
+      commit();
+    }
   };
 
   useEffect(() => {
