@@ -16,7 +16,7 @@ disable-model-invocation: true
 - **必须改**：会出错、违背 issue，或违反 `CODING_STANDARDS.md` / `AGENTS.md` 的硬性规定。
 - **建议**：不改也不会出错。
 - **范围外**：与本 issue 无关，另开 issue。
-- **需律师确认**：涉及法律判断或律师确认过的规则。
+- **需律师确认**：涉及法律判断，且 `docs/agents/complaint-rules.md` 里现有律师规则判定不了。
 
 停止条件：
 
