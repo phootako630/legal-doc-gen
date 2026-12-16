@@ -88,6 +88,16 @@ class MissingFieldLocation(BaseModel):
     materials: list[MaterialReads] = []
 
 
+class UnviewableLocation(BaseModel):
+    """
+    原文未找到、又没有可跳页的字段（#254，PR #299 维护者决定第 3 点）：材料面板按原因提示。cannot_open 出处写的
+    材料在本案里、但材料面板打不开；no_page 出处没写页码、页码超出页数或写的材料对不上本案材料。
+    """
+
+    reason: Literal["not_found_unviewable"] = "not_found_unviewable"
+    cause: Literal["no_page", "cannot_open"]
+
+
 class CaseState(BaseModel):
     """agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。"""
 
@@ -102,8 +112,13 @@ class CaseState(BaseModel):
     # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
     # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
     source_page_filenames: list[str] = []
-    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation 或缺失字段的 MissingFieldLocation（#254）}；
+    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation，或原文未找到又没有
+    # 可跳页的 UnviewableLocation（#254）}；
     # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
     material_locations: dict[
-        str, Annotated[MaterialLocation | MissingFieldLocation, Field(discriminator="reason")]
+        str,
+        Annotated[
+            MaterialLocation | MissingFieldLocation | UnviewableLocation,
+            Field(discriminator="reason"),
+        ],
     ] = {}

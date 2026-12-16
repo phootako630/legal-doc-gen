@@ -205,10 +205,14 @@ export interface CaseState {
   /** 能「查看原件」的文件名：扫描件且暂存了原件，与查看原件接口同一条件（#217）；旧后端不返回 */
   source_page_filenames?: string[];
   /**
-   * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页（#254）；没有定位的字段不出现；
+   * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
+   * （#254）；没有定位的字段不出现；
    * 功能开关关闭或旧后端时为空 / 不返回
    */
-  material_locations?: Record<string, MaterialLocation | MissingFieldLocation>;
+  material_locations?: Record<
+    string,
+    MaterialLocation | MissingFieldLocation | UnviewableLocation
+  >;
 }
 
 /**
@@ -265,6 +269,15 @@ export interface MaterialReads {
 export interface MissingFieldLocation {
   reason: 'missing';
   materials: MaterialReads[];
+}
+
+/**
+ * 原文未找到、又没有可跳页的字段（#254，后端 UnviewableLocation）：cannot_open 出处写的材料在本案里、但材料面板
+ * 打不开；no_page 出处没写页码、页码超出页数或写的材料对不上本案材料
+ */
+export interface UnviewableLocation {
+  reason: 'not_found_unviewable';
+  cause: 'no_page' | 'cannot_open';
 }
 
 /** POST /api/generate 的响应 */

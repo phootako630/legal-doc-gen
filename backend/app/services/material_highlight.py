@@ -62,7 +62,7 @@ _HIGHLIGHT_POOL = ThreadPoolExecutor(
 TextPageResult = Literal["boxed", "not_found", "multiple", "equivalent", "legacy"]
 
 # 值在定位页上命中的定位依据：只有它们搜坐标。原文未找到（not_found）的定位页是模型写的页，这一页没有找到这个值，
-# 不搜、不画框，也不记画框日志（#254）；缺失（missing）没有页
+# 不搜、不画框，也不记画框日志（#254）；缺失（missing）、原文未找到又没有可跳页（not_found_unviewable）没有页
 _HIT_REASONS = ("normal", "ocr_uncertain")
 
 
@@ -211,7 +211,7 @@ async def add_boxes(
 ) -> dict[str, dict]:
     """
     给材料定位（material_location.locate_fields 的结果）补上高亮框 boxes：画得上框的给框列表，其余为空列表、只给页码；
-    原文未找到的定位不搜坐标，boxes 为空列表；缺失字段的定位原样返回。
+    原文未找到的定位不搜坐标，boxes 为空列表；没有页的定位（缺失、原文未找到又没有可跳页）原样返回。
     文字页上的每个字段记一条 material_highlight 运行日志（字段 key、页码、结果、画上框的命中处数 hits）。
     画框是辅助：读某份材料的文字层出了任何错，这份材料都不给框、照常给页码，不能让取案件、分析、续审跟着失败。
     """
@@ -249,8 +249,8 @@ async def add_boxes(
             )
     out: dict[str, dict] = {}
     for key, loc in locations.items():
-        if loc["reason"] == "missing":
-            out[key] = loc  # 缺失字段没有页，不给框
+        if "page" not in loc:
+            out[key] = loc  # 缺失、原文未找到又没有可跳页的字段没有页，不给框
             continue
         hit = found.get(key)
         if hit is not None and hit.text_page:

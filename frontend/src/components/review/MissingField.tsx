@@ -1,7 +1,7 @@
 // 缺失字段的材料面板内容（#254）：提示「系统未找到此字段」，列出每份上传材料系统读过 / 没读过的页，律师点页码
-// 跳到那一页自己找。没读过的页（页数上限没识别、退回去用的扫描文字层页等）排在前面、醒目显示：律师最该去那里找。
-// 面板打不开的材料（如文字版材料）只列页、不能点。律师点了页码就显示那一页（怎么显示由 MaterialPanel 经 renderPage
-// 给出），可返回列表。
+// 跳到那一页自己找。没读过的页（页数上限没识别、退回去用的扫描文字层页等）排在前面、用琥珀色提示：律师最该去那里找。
+// 面板打不开的材料（如文字版材料）也列出、名字旁标「无法在线打开」，只列页、不能点（藏起来律师会以为材料没上传）。
+// 律师点了页码就显示那一页（怎么显示由 MaterialPanel 经 renderPage 给出），可返回列表。
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -71,15 +71,17 @@ function MaterialPages({
   material: MissingMaterialView;
   onPick: (materialUrl: string, page: number) => void;
 }) {
-  const { name, materialUrl, read, unread } = material;
+  const { name, materialUrl, read, unread, tag } = material;
   return (
     <section className="flex flex-col gap-1.5 rounded-md border p-2.5">
-      <h4 className="break-all text-xs font-medium">{name}</h4>
+      <h4 className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+        <span className="break-all">{name}</span>
+        {tag && (
+          <span className="rounded border px-1.5 py-0.5 font-normal text-muted-foreground">{tag}</span>
+        )}
+      </h4>
       <PageRow label="没读过" pages={unread} url={materialUrl} onPick={onPick} emphasize />
       <PageRow label="读过" pages={read} url={materialUrl} onPick={onPick} />
-      {!materialUrl && (
-        <p className="text-xs text-muted-foreground">这份材料暂不能在这里查看，请打开上传的文件核对。</p>
-      )}
     </section>
   );
 }
@@ -97,7 +99,8 @@ function PageRow({
   onPick: (materialUrl: string, page: number) => void;
   emphasize?: boolean;
 }) {
-  const tone = emphasize ? 'text-status-missing' : 'text-muted-foreground';
+  // 没读过不是错误：用琥珀色（同「待核实」）提示，红色留给缺失、冲突和错误（PR #299 维护者决定第 2 点）
+  const tone = emphasize ? 'text-status-review' : 'text-muted-foreground';
   return (
     <div className="flex flex-wrap items-center gap-1 text-xs">
       <span className={`w-12 shrink-0 ${tone}`}>{label}</span>
@@ -108,7 +111,7 @@ function PageRow({
             key={p}
             variant="outline"
             size="xs"
-            className={emphasize ? 'border-status-missing-border' : undefined}
+            className={emphasize ? 'border-status-review-border' : undefined}
             aria-label={`查看${label}的材料第 ${p} 页`}
             onClick={() => onPick(url, p)}
           >

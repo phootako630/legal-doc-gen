@@ -11,7 +11,10 @@
 #   missing（#254）—— 审核页显示「缺失」：不给页码，附每份上传材料读过 / 没读过的页（口径见 page_reads），
 #       能在材料面板查看的材料带材料引用，律师点页码跳过去；打不开的材料也列出，律师知道系统读没读过它。
 #   not_found（#254）—— 值回原文没找到（出处「原文未找到，待核实」）：跳到模型在出处里写的那份材料、那一页，
-#       不画框——这一页没有找到这个值，框不出任何东西；出处没写页码、页码超出材料页数或材料打不开时不给定位。
+#       不画框——这一页没有找到这个值，框不出任何东西。
+#   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
+#       cannot_open 出处写的材料在本案里、但材料面板打不开（如没暂存的文字版材料）；no_page 其余（出处没写页码、
+#       页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
 # 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
 # 前端没有定位时显示「暂无可查看的材料页」。文字版材料（#245 暂存、#253 显示）同样暂不定位：扫描件的判断同时看
 # is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
@@ -121,7 +124,8 @@ def locate_fields(
 ) -> dict[str, dict]:
     """
     审核字段 key → 材料定位：值命中或原文未找到的为 {material, page, reason}，缺失的为
-    {reason: "missing", materials}；没有定位的字段不出现。
+    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}；
+    没有定位的字段不出现。
     """
     by_name: dict[str, list[dict]] = {}
     for f in files:
@@ -145,14 +149,20 @@ def locate_fields(
         elif status == "not_found":
             # 模型在出处里写的材料与页码：值没在原文找到，只能把律师带到模型说的那一页
             src = str(node.get("src") or "")
-            file = viewable_named(_src_filename(src))
+            cited = by_name.get(_src_filename(src) or "") or []
             page = src_page(src)
-            if file and page is not None and 1 <= page <= (file.get("page_count") or 0):
+            if len(cited) == 1 and not _viewable(cited[0]):
+                out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
+            elif (file := viewable_named(_src_filename(src))) and page is not None and (
+                1 <= page <= (file.get("page_count") or 0)
+            ):
                 out[key] = {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": page,
                     "reason": "not_found",
                 }
+            else:
+                out[key] = {"reason": "not_found_unviewable", "cause": "no_page"}
         elif status == "located":
             file = viewable_named(node["source_file"])
             if file:

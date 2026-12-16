@@ -34,6 +34,8 @@ export interface MissingMaterialView {
   materialUrl?: string;
   read: number[];
   unread: number[];
+  /** 名字旁的标注：面板打不开的材料标「无法在线打开」（PR #299 维护者决定第 1 点）；能打开的不给 */
+  tag?: string;
 }
 
 /** 缺失字段的材料面板（#254）：没有页可跳，提示系统未找到，列出每份上传材料读过 / 没读过的页 */
@@ -53,7 +55,7 @@ export interface MaterialEmptyView {
 // 后续各片在这里扩展：文字版 PDF / Word（#253）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
 export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
 
-/** 没有定位的字段（文字版材料、出处没写页码的原文未找到、冲突、派生等，后续片补定位）显示的提示 */
+/** 没有定位的字段（文字版材料、冲突、派生等，后续片补定位）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
@@ -61,6 +63,15 @@ export const FIELD_NOT_FOUND = '系统未找到此字段';
 
 /** 原文未找到的待核实字段跳到模型出处写的页时，材料页上方的提示（#243 决定的用词） */
 export const VALUE_NOT_ON_PAGE = '系统在这一页没有找到这个值，请核对';
+
+/** 原文未找到、出处没写页码或页码对不上材料时的提示（PR #299 维护者决定第 3 点） */
+export const CITED_PAGE_UNAVAILABLE = '模型标注的出处没有可查看的页，请在材料中自行核对';
+
+/** 原文未找到、出处写的材料在材料面板打不开时的提示（PR #299 维护者决定第 3 点） */
+export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
+
+/** 缺失字段的材料列表里，打不开的材料名字旁的标注（PR #299 维护者决定第 1 点） */
+export const CANNOT_OPEN_TAG = '无法在线打开';
 
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
@@ -81,9 +92,13 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
       materials: loc.materials.map(({ name, material, read, unread }) =>
         material
           ? { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
-          : { name, read, unread },
+          : { name, read, unread, tag: CANNOT_OPEN_TAG },
       ),
     };
+  }
+  if (loc.reason === 'not_found_unviewable') {
+    const message = loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE;
+    return { kind: 'empty', message };
   }
   const view: MaterialPageView = {
     kind: 'page',

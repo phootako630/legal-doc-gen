@@ -128,17 +128,24 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
     assert '"material_highlight' not in raw
 
 
-def test_unverified_field_without_usable_cited_page_not_located(monkeypatch):
-    # 出处没写页码、页码超出材料页数，或写的材料打不开：没有可跳的页，不给定位（面板显示「暂无可查看的材料页」）
+def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
+    # 原文未找到、却没有可跳的页：按原因给出，面板分别提示（PR #299 维护者决定第 3 点）
+    #   no_page     —— 出处没写页码、页码超出材料页数，或写的材料不在本案材料里
+    #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》签署页"},
         handover_clause_text={"value": "虚构的并不存在的移交条款", "src": f"《{_SCAN}》第9页"},
         install_address={"value": "虚构的并不存在的地址", "src": f"《{_TEXT}》第1页"},
     )
-    for key in ("contract_title", "handover_clause_text", "install_address"):
+    expected = {
+        "contract_title": "no_page",
+        "handover_clause_text": "no_page",
+        "install_address": "cannot_open",
+    }
+    for key, cause in expected.items():
         assert "原文未找到" in body["extracted_fields"][key]["src"], key
-        assert key not in body["material_locations"], key
+        assert body["material_locations"][key] == {"reason": "not_found_unviewable", "cause": cause}, key
 
 
 def test_switch_off_keeps_case_result_unchanged(monkeypatch):

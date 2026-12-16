@@ -129,7 +129,7 @@ describe('materialPanelView', () => {
     });
   });
 
-  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址', () => {
+  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
     const view = materialPanelView({
       caseState: caseWith({
         contract_title: {
@@ -148,7 +148,7 @@ describe('materialPanelView', () => {
       fieldKey: 'contract_title',
       message: '系统未找到此字段',
       materials: [
-        { name: '虚构审批表.pdf', read: [1], unread: [] },
+        { name: '虚构审批表.pdf', read: [1], unread: [], tag: '无法在线打开' },
         {
           name: '虚构安装合同.pdf',
           materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
@@ -157,6 +157,20 @@ describe('materialPanelView', () => {
         },
       ],
     });
+  });
+
+  it('选中原文未找到、但没有可查看页的字段 → 按原因提示：出处没有可查看的页 / 材料无法在线打开', () => {
+    const view = (cause: 'no_page' | 'cannot_open') =>
+      materialPanelView({
+        caseState: caseWith({ contract_title: { reason: 'not_found_unviewable', cause } }),
+        edits: {},
+        selectedKey: 'contract_title',
+      });
+    expect(view('no_page')).toEqual({
+      kind: 'empty',
+      message: '模型标注的出处没有可查看的页，请在材料中自行核对',
+    });
+    expect(view('cannot_open')).toEqual({ kind: 'empty', message: '这份材料无法在线打开' });
   });
 
   it('缺失字段的读过 / 没读过页列表里点一页 → 显示这份上传材料的这一页，不画框、不提示', () => {
