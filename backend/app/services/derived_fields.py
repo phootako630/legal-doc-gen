@@ -1120,18 +1120,25 @@ _PENALTY_WORD_RE = re.compile(r"违约金|利息|滞纳金")
 _RATE_OR_YUAN_OR_PENALTY_RE = re.compile(f"{_RATE_OR_YUAN_RE.pattern}|{_PENALTY_WORD_RE.pattern}")
 
 
+# 金额里的千分位逗号（「1,000元」「100,000元」；全角输入法和 OCR 也写成「1，000元」）：前面是数字、后面恰好三位数字
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d)[,，](?=\d{3}(?!\d))")
+
+
 def _sentences(text: str) -> list[list[str]]:
-    """按句（；;。）再按分句（，,）切开；括号里的标点不切（「（不足一周的，按一周计）」）。"""
+    """
+    按句（；;。）再按分句（，,）切开；括号里的标点不切（「（不足一周的，按一周计）」），金额里的千分位逗号也不切
+    （「每日支付1,000元违约金」）。
+    """
     sentences: list[list[str]] = []
     parts: list[str] = []
     buf: list[str] = []
     depth = 0
-    for ch in text:
+    for i, ch in enumerate(text):
         if ch in _CLAUSE_OPEN:
             depth += 1
         elif ch in _CLAUSE_CLOSE:
             depth = max(depth - 1, 0)
-        if depth == 0 and ch in "，,；;。":
+        if depth == 0 and ch in "，,；;。" and not _THOUSANDS_COMMA_RE.match(text, i):
             parts.append("".join(buf))
             buf = []
             if ch in "；;。":

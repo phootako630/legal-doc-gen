@@ -1668,3 +1668,59 @@ def test_issue_293_r3_plaintiff_period_with_own_rate_still_lump_sum(clause, amou
     fields = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
     assert is_lump_sum_penalty(fields)
     assert fields["penalty_amount"]["value"] == amount
+
+
+# 金额里的千分位逗号（「1,000元」；全角输入法、OCR 写成「1，000元」）不是分句边界（#293 Codex 评审）
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，每日支付1,000元违约金。",
+        "甲方逾期付款的，每日支付1，000元违约金。",
+        "甲方逾期付款的，应按每日1,000元向乙方支付违约金。",
+        "甲方逾期付款的，每日按1,000元支付违约金。",
+        # 守护用例（改动前也成立）：违约金与周期在千分位逗号前同一分句
+        "甲方逾期付款的，每逾期一日支付违约金1,000元。",
+        "甲方逾期付款的，每逾期一日，应向乙方支付违约金1,000元。",
+    ],
+)
+def test_issue_293_thousands_comma_daily_amount_not_lump_sum(clause):
+    # 改动前「每日支付1」「000元违约金」切成两个分句，当成一次性违约金照抄 1000 元
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = apply_derived_fields(_periodic_case(clause, None))
+    assert not is_lump_sum_penalty(fields)
+    assert is_daily_amount_penalty(fields)
+    assert fields["penalty_daily_text"]["value"] == "每日1000元"
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每月按5,000元支付违约金。", None),
+        ("甲方逾期付款的，每月按5，000元支付违约金。", None),
+        # 守护用例（改动前也成立）：费率与周期在同一分句或前一分句，封顶金额的千分位逗号不影响
+        ("甲方逾期付款的，按欠款的万分之五每日支付违约金，最高不超过10,000元。", "按欠款的万分之五"),
+        ("甲方逾期付款的，每逾期两周，按欠款的1%支付违约金，最高不超过100,000元。", "按欠款的1%"),
+        ("甲方逾期付款的，每逾期两周，按欠款的1%支付违约金，最高不超过100，000元。", "按欠款的1%"),
+    ],
+)
+def test_issue_293_thousands_comma_periodic_not_lump_sum(clause, rate):
+    # 改动前「每月按5」「000元支付违约金」切开，当成一次性违约金照抄 5000 元
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert not is_lump_sum_penalty(fields)
+    assert "penalty_amount" not in fields
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate", "amount"),
+    [
+        # 守护用例（改动前也成立）：没有计算周期，千分位金额仍是一次性违约金
+        ("甲方逾期付款的，应支付合同总价5%的违约金，即5,000元。", "合同总价5%", None),
+        ("甲方逾期付款的，应支付违约金5,000元。", None, 5000),
+        ("甲方逾期付款的，应支付违约金1，000，000元。", None, 1000000),
+    ],
+)
+def test_issue_293_thousands_comma_lump_sum_guard(clause, rate, amount):
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert is_lump_sum_penalty(fields)
+    assert fields.get("penalty_amount", {}).get("value") == amount
