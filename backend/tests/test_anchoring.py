@@ -391,7 +391,118 @@ def test_fuzzy_later_bounded_occurrence_is_used():
         ("长林路88号", 3, 6, True),  # 「88号」：首字前面是汉字，尾字「号」不是数字
         ("长林路88号", 4, 6, False),  # 「8号」首字前面是「8」
         ("６２２２０", 1, 3, False),  # 全角数字同样算数字
+        # 小数部分也算数字的一部分（#289）：尾字后面是「.数字」、首字前面是「数字.」都不守边界
+        ("90000.50元", 0, 5, False),  # 「90000」后面是「.5」
+        ("90000.50元", 6, 8, False),  # 「50」前面是「0.」
+        ("９００００．５０", 0, 5, False),  # 全角句点「．」与全角数字同样算
+        ("９００００．５０", 6, 8, False),
+        ("90000.元", 0, 5, True),  # 句点后面不是数字
+        ("90000.", 0, 5, True),  # 句末半角句点
+        ("90000。50", 0, 5, True),  # 中文句号不是小数点
+        ("第.50", 2, 4, True),  # 句点前面不是数字
+        ("90000.50", 5, 8, True),  # 片段首字是「.」不是数字：不看前文（只收紧首尾是数字的情形）
     ],
 )
 def test_digit_bounded(text, start, end, bounded):
     assert digit_bounded(text, start, end) is bounded
+
+
+# ── 小数部分（#289）：值首尾是数字时，原文紧挨着的「.数字」（之后）或「数字.」（之前）也不能接着 ──────────
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 整数部分不是完整的金额：90000 ≠ 90000.50，金额等价也接不住 → 原文未找到
+        ("90000", "合同总价：90000.50元"),
+        ("90000", "合同总价：９００００．５０元"),
+        ("90,000", "合同总价：90,000.50元"),
+        # 小数部分也不是独立的值
+        ("50", "合同总价：90000.50元"),
+        ("50元", "合同总价：90000.50元"),
+    ],
+)
+def test_digit_value_next_to_decimal_part_is_not_a_hit(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (False, "none", False)
+
+
+def test_decimal_boundary_skips_to_later_bounded_occurrence():
+    # 原文先有「90000.50」、后有「90000元」：跳过前一处，命中后一处（沿用跳过逻辑）
+    source = "合同总价：90000.50元；首付款：90000元"
+    r = anchor_value("90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    assert r.position == source.index("90000元")
+
+
+def test_fuzzy_step_also_respects_decimal_boundary():
+    # 去空白后才命中的一步同样看小数：「HT9 0000.5」去空白后是「HT90000.5」，不算；后一处「HT9 0000号」算
+    source = "旧编号 HT9 0000.5\n新编号 HT9 0000 号"
+    r = anchor_value("HT90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "fuzzy", True)
+    assert r.position == "".join(source.split()).index("HT90000号")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["合同总价：90000。", "合同总价：90000.", "合同总价：90000元", "合同总价：90000.元"],
+)
+def test_amount_followed_by_period_without_digits_still_hits(source):
+    r = anchor_value("90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+
+
+@pytest.mark.parametrize(
+    "source", ["合同总价：90000.00元", "合同总价：90,000.00元", "合同总价：９００００．００元"]
+)
+def test_integer_amount_against_zero_decimals_is_still_verified_by_equivalence(source):
+    # 字面命中被小数部分挡掉，但同一个金额：按金额等价命中（literal=False，审核工作区只跳页）
+    r = anchor_value("90000", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", False)
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "literal"),
+    [
+        # 点分日期：日期值整体命中，不受小数边界影响
+        ("2024.8.15", "签订日期：2024.8.15", True),
+        ("2024.8.15", "签订日期：2024.8.15。", True),
+        ("2024年8月15日", "签订日期：2024.8.15", False),
+        ("2024-08-15", "签订日期：2024.8.15", False),
+    ],
+)
+def test_dotted_date_values_still_hit(value, source, literal):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", literal)
+
+
+def test_year_alone_inside_dotted_date_is_not_a_hit():
+    # 只有年份「2024」：原文是点分日期「2024.8.15」的一部分，不再按字面命中（受影响情形，见 PR #289 说明）
+    r = anchor_value("2024", "签订日期：2024.8.15")
+    assert r.hit is False
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 条号核对不变：多级号、中文条号
+        ("第四条第4.1条", "第四条 付款方式\n4.1 甲方应于验收合格后付款"),
+        ("第4.1条", "逾期付款按第4.1条约定计付"),
+        ("4.1", "4.1 甲方应于验收合格后付款"),
+    ],
+)
+def test_clause_no_matching_unchanged(value, source):
+    r = anchor_value(value, source, "clause_no")
+    assert (r.hit, r.quality) == (True, "exact")
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 条款号字面兜底受影响的情形（#289）：值首尾的数字后面接着「.数字」，原是在更细一级的号里字面命中
+        ("4", "按第4.1条约定"),
+        ("4.1", "按4.1.2项约定"),
+        ("4.1", "见第4.1.2条"),
+    ],
+)
+def test_clause_literal_fallback_inside_finer_clause_no_is_not_a_hit(value, source):
+    r = anchor_value(value, source, "clause_no")
+    assert (r.hit, r.quality, r.literal) == (False, "none", False)
