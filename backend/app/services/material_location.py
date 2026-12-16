@@ -18,7 +18,7 @@
 #       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
 # 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
 # 前端没有定位时显示「暂无可查看的材料页」。
-# 能在材料面板查看的材料（_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
+# 能在材料面板查看的材料（is_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
 # 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 与 Word（#247）一样打不开、不给定位，下载接口也取不到。
 # 扫描件的判断（按需 OCR 等）仍同时看 is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
 # 高亮框由 material_highlight.add_boxes 另补（#252）：只给命中页的定位（normal / ocr_uncertain）搜框，文字页上逐字
@@ -41,9 +41,9 @@ def material_ref(run_id: str, file_id: str) -> str:
     return hashlib.sha256(f"{run_id}:{file_id}".encode()).hexdigest()[:32]
 
 
-def _viewable(file: dict) -> bool:
+def is_viewable(file: dict) -> bool:
     """
-    能在材料面板查看的材料：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
+    能在页面上查看的材料（材料面板、材料下载接口、「查看原件」接口与按钮共用这一个判断，#309）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
     （#253）。开关按当前值判断：开着时暂存过、后来关掉的文字版 PDF，文件虽还在，也不给查看、不给下载，与开关从未
     打开时一致。Word 不暂存（没有暂存编号），不论开关都打不开（#247）。
     这里只决定能不能查看，与按需 OCR 无关：OCR 仍只认扫描件（同时看 is_scanned 与暂存编号），文字版 PDF 不送 OCR。
@@ -56,7 +56,7 @@ def _viewable(file: dict) -> bool:
 def find_material(run_id: str, ref: str, files: list[dict]) -> str | None:
     """本会话材料里与引用对应的暂存编号；对不上任何能查看的材料返回 None。"""
     for f in files:
-        if _viewable(f) and material_ref(run_id, f["file_id"]) == ref:
+        if is_viewable(f) and material_ref(run_id, f["file_id"]) == ref:
             return f["file_id"]
     return None
 
@@ -122,7 +122,7 @@ def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
         out.append(
             {
                 "name": f.get("filename") or "",
-                "material": material_ref(run_id, f["file_id"]) if _viewable(f) else None,
+                "material": material_ref(run_id, f["file_id"]) if is_viewable(f) else None,
                 "read": read,
                 "unread": unread,
             }
@@ -145,7 +145,7 @@ def locate_fields(
     def viewable_named(name: str | None) -> dict | None:
         same_name = by_name.get(name or "") or []
         # 升级前的会话可能有同名材料：分不清是哪一份，不定位，免得律师核对错材料
-        if len(same_name) != 1 or not _viewable(same_name[0]):
+        if len(same_name) != 1 or not is_viewable(same_name[0]):
             return None
         return same_name[0]
 
@@ -162,7 +162,7 @@ def locate_fields(
             # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
             name, page = cited_file_page(str(node.get("src") or ""))
             cited = by_name.get(name or "") or []
-            if len(cited) == 1 and not _viewable(cited[0]):
+            if len(cited) == 1 and not is_viewable(cited[0]):
                 out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
             elif (file := viewable_named(name)) and page is not None and (
                 1 <= page <= (file.get("page_count") or 0)
