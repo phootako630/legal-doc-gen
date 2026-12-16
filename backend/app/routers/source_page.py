@@ -4,7 +4,8 @@
 # 文件只在本会话的材料里按文件名找（file_id 不经客户端），响应禁止任何缓存。
 # 文件名放请求体、不放查询串：nginx / uvicorn 的访问日志会记下完整请求行（#118 评审）。
 # 同名材料有多份时分不清字段出自哪一份，不显示，免得律师核对错材料。
-# 文字版材料没有暂存页面图片，返回明确提示，律师直接打开这份材料核对。
+# 能不能看与材料面板同一判断 material_location.is_viewable（#309）：暂存了的扫描件；暂存开关当前打开时另加暂存了的
+# 文字版 PDF。其余（Word、没暂存或开关关闭时的文字版 PDF——开着时暂存过、后来关掉的也算）返回明确提示，律师直接打开这份材料核对。
 # 运行日志只记字段 key、页码和结果，不记文件名（文件名常含公司名）。
 import re
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.runner import case_files
 from app.services import file_store, run_log
+from app.services.material_location import is_viewable
 from app.services.page_image import render_page_png
 
 router = APIRouter()
@@ -52,7 +54,7 @@ async def source_page(run_id: str, req: SourcePageRequest) -> Response:
     if len(matches) > 1:
         raise fail(404, AMBIGUOUS, "ambiguous")
     f = matches[0]
-    if not f.get("file_id"):
+    if not is_viewable(f):
         raise fail(404, TEXT_ONLY, "text_only")
     pdf = file_store.get(f["file_id"])
     if pdf is None:

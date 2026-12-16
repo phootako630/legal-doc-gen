@@ -19,7 +19,7 @@ from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes
-from app.services.material_location import find_material, locate_fields
+from app.services.material_location import find_material, is_viewable, locate_fields
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
 
@@ -45,11 +45,14 @@ def _waited_s(snapshot) -> float | None:
 
 
 def _source_page_filenames(values: dict) -> list[str]:
-    """会话材料里能查看原件的文件名（扫描件且暂存了原件）：条件同查看原件接口（routers/source_page.py）。"""
+    """
+    会话材料里能查看原件的文件名：条件同查看原件接口（routers/source_page.py）与材料面板，都按
+    material_location.is_viewable（暂存了的扫描件；暂存开关当前打开时另加暂存了的文字版 PDF，#309）。
+    """
     return [
         f["filename"]
         for f in values.get("files") or []
-        if f.get("is_scanned") and f.get("file_id") and f.get("filename")
+        if is_viewable(f) and f.get("filename")
     ]
 
 

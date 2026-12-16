@@ -91,7 +91,7 @@ def test_workspace_switch_off_by_default(monkeypatch):
 
 
 def test_scanned_normal_field_located_to_material_page(monkeypatch):
-    # 出处为扫描件、值在原文命中、审核页显示「正常」的字段：给出材料引用和页码；文字版材料的字段本片不给定位（#253）。
+    # 出处为扫描件、值在原文命中、审核页显示「正常」的字段：给出材料引用和页码；文字版材料见 test_material_text_pdf.py（#253）。
     # 模型出处没写文件名时系统不补标 OCR 附注（补出处时才写上命中的扫描件），审核页显示「正常」
     fields = {**_FIELDS, "contract_no": {"value": _CONTRACT_NO, "src": "第2页"}}
     run_id = _start_case(monkeypatch, fields=fields)

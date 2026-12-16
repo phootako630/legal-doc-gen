@@ -131,7 +131,7 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
 def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
     # 原文未找到、却没有可跳的页：按原因给出，面板分别提示（PR #299 维护者决定第 3 点）
     #   no_page     —— 出处在这份材料后面没写页码、页码超出材料页数，或写的材料不在本案材料里
-    #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料）
+    #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料；暂存了的见 test_material_text_pdf.py）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》签署页"},

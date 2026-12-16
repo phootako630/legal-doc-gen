@@ -262,7 +262,7 @@ export interface MaterialLocation {
 export interface MaterialReads {
   /** 上传材料的文件名 */
   name: string;
-  /** 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料）为 null，只列页、不能跳 */
+  /** 会话内的不透明材料引用；材料面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
   material: string | null;
   /** 读过的页码，升序 */
   read: number[];
