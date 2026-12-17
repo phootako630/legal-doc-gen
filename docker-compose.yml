@@ -20,6 +20,9 @@ services:
       # 线上案件快照（#157，律所同意）：每个案件的原件、调用返回与律师最终字段留存 180 天，
       # 导出成 eval 案卷回放分析（backend/app/services/case_snapshot.py、backend/scripts/export_snapshots.py）
       SNAPSHOT_ENABLED: "1"
+      # 文字版 PDF 暂存（#245，律所确认单（十二）回复「是」）：与扫描件一样存 7 天、只有发起案件的账号能看，
+      # 审核页文字版材料的「第 N 页」也能点开对照材料页
+      TEXT_PDF_STAGING_ENABLED: "1"
     volumes:
       # 案件数据（checkpoint、上传的扫描件、原告信息表、运行日志）：命名卷，重建容器不丢
       - case-data:/srv/backend/data
