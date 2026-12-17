@@ -243,15 +243,14 @@ def run_for(
     mailer: Mailer | None = None,
     now: datetime | None = None,
 ) -> str:
-    """生成 day 的小结并写文件，返回文件路径；写好后发 day 的每日反馈汇总（已发过的不重发）。
-    mailer 不传时按 config 取 SMTP 发信器，没配邮箱就只写文件；发信失败不抛异常，由 daily_loop 重试。"""
+    """生成 day 的小结并写文件，返回文件路径。传了 mailer 时写好后发 day 的每日反馈汇总（已发过的不重发），
+    不传只写文件（手动重新生成小结默认不发信）；发信失败不抛异常，由 daily_loop 重试。"""
     stats = collect(_read_log_lines(), day, config.COST_PRICES)
     keys = check_keys() if with_key_check else []
     found = alerts(stats, keys)
     text = render(stats, keys, found, config.COST_PRICES_DATE)
     path = deliver(day, text, found, directory)
     now = now or datetime.now(BEIJING)
-    mailer = mailer or configured_mailer()
     if mailer is not None:
         feedback_digest.send_day(day, mailer, now, directory)
     purge_old(directory)
@@ -260,8 +259,7 @@ def run_for(
 
 
 def retry_digests(now: datetime, mailer: Mailer | None = None) -> None:
-    """对发送失败的每日反馈汇总重试（首次失败满 24 小时放弃）；没配邮箱时什么都不做。"""
-    mailer = mailer or configured_mailer()
+    """对没发出的每日反馈汇总重试（从首次尝试起满 24 小时放弃）；没有发信器（没配邮箱）时什么都不做。"""
     if mailer is not None:
         feedback_digest.retry_unsent(now, mailer)
 
@@ -305,19 +303,21 @@ async def daily_loop(
     """每小时看一次有没有该写的小结；服务重启错过时间点也会逐日补写。随服务关闭被取消。
     Key 连通性只在最近一天的小结里查（补写的旧日子查了也不代表当时），某天失败就停在那天，下轮再试。
     每轮先重试之前没发出的每日反馈汇总，再写新小结（写好即发，补写的日子各发一封）；
-    重试放在前面，本轮刚失败的日期要等下一轮（约一小时后）才重试。mailer / clock 供测试替换。"""
+    重试放在前面，本轮刚失败的日期要等下一轮（约一小时后）才重试。
+    mailer 不传时按 config 取 SMTP 发信器（没配邮箱则只写小结）；mailer / clock 供测试替换。"""
     loop = asyncio.get_running_loop()
     while True:
         now = clock()
+        sender = mailer or configured_mailer()
         try:
-            await loop.run_in_executor(_executor, retry_digests, now, mailer)
+            await loop.run_in_executor(_executor, retry_digests, now, sender)
         except Exception as exc:  # noqa: BLE001 — 发信状态读写失败（如磁盘满）不能影响服务
             logger.warning("每日反馈汇总重试失败：%s", type(exc).__name__)
         days = due_days(now)
         for day in days:
             try:
                 await loop.run_in_executor(
-                    _executor, partial(run_for, day, day == days[-1], mailer=mailer, now=now)
+                    _executor, partial(run_for, day, day == days[-1], mailer=sender, now=now)
                 )
             except Exception as exc:  # noqa: BLE001 — 小结失败不能影响服务
                 logger.warning("每日小结生成失败：%s", type(exc).__name__)

@@ -8,9 +8,11 @@
 #   五、近 7 天字段反馈统计：字段 × 分类 的不同会话数，由代码计算（同一会话反复提交只算一次）。
 #
 # 发送状态与小结文件分开记录：小结目录旁的 <小结目录>_mail/YYYY-MM-DD.json（目录 0700、文件 0600），
-# 记已发送时间、失败次数、首次失败时间、是否已放弃。没有状态记录的日期从不补发（刚配好邮箱时不把
-# 之前几个月的小结一口气发出去）；发送失败的日期每轮重试，首次失败满 24 小时放弃，并写进下一封邮件的「需要关注」。
-# 日志只记日期、次数和异常类型，不记邮件内容和账号密码。
+# 记首次尝试时间、已发送时间、失败次数、首次失败时间、是否已放弃。发信前先记一条「待发」状态：文件写好后、
+# 发信途中进程被杀，下一轮也能从状态看到这一天并补发（#326 第 1 轮评审）。没有状态记录的日期从不补发
+# （刚配好邮箱、从备份恢复时不把之前几个月的小结一口气发出去）。没发出的日期每轮重试，从首次尝试起满 24 小时放弃，
+# 并写进下一封邮件的「需要关注」。语义是「至少发一次」：进程恰在 SMTP 服务器收下邮件后、记下已发送前被杀，
+# 下一轮会再发一封。日志只记日期、次数和异常类型，不记邮件内容和账号密码。
 from __future__ import annotations
 
 import contextlib
@@ -181,25 +183,47 @@ def _states(summary_dir: str | None) -> dict[date, dict]:
 
 
 def _unsent_notes(day: date, summary_dir: str | None) -> tuple[list[str], list[date]]:
-    """其他日期里还没发出、也还没在已发出的邮件里提过的；返回（说明, 其中已放弃的日期）。"""
+    """其他日期里还没发出、也还没在已发出的邮件里提过的；返回（说明, 其中已放弃的日期）。
+    失败次数为 0 的是发信途中被打断（进程被杀等）、不知道发没发出的。"""
     notes, gave_up = [], []
     for other, state in _states(summary_dir).items():
         if other == day or state.get("sent_at") or state.get("reported"):
             continue
+        failures = state.get("failures", 0)
+        what = f"{other.isoformat()} 的每日反馈汇总"
         if state.get("gave_up_at"):
-            notes.append(f"{other.isoformat()} 的每日反馈汇总 24 小时内没能发出，已放弃重试（服务器上的小结文件仍在）")
+            if failures:
+                notes.append(f"{what} 24 小时内没能发出，已放弃重试（服务器上的小结文件仍在）")
+            else:
+                notes.append(f"{what}发送中断、未确认发出，24 小时内没能补发，已放弃重试（服务器上的小结文件仍在）")
             gave_up.append(other)
+        elif failures:
+            notes.append(f"{what}还没发出（已失败 {failures} 次，仍在重试）")
         else:
-            notes.append(f"{other.isoformat()} 的每日反馈汇总还没发出（已失败 {state.get('failures', 0)} 次，仍在重试）")
+            notes.append(f"{what}发送中断、未确认发出，仍在重试")
     return notes, gave_up
 
 
-def send_day(day: date, mailer: Mailer, now: datetime, summary_dir: str | None = None) -> bool:
-    """读 day 的小结文件、拼邮件、发送，并记录结果；返回是否发出。失败不抛异常（小结失败不能影响服务）。"""
-    path = os.path.join(summary_dir or config.DAILY_SUMMARY_DIR, f"{day.isoformat()}.md")
-    state = _load(day, summary_dir) or {"failures": 0}
-    if state.get("sent_at"):
+def _try_save(day: date, state: dict, summary_dir: str | None, what: str) -> bool:
+    """记发送状态；写不下（磁盘满、权限）只记警告，不让发信影响小结。"""
+    try:
+        _save(day, state, summary_dir)
         return True
+    except OSError as exc:
+        logger.warning("每日反馈汇总 %s 记录%s失败：%s", day.isoformat(), what, type(exc).__name__)
+        return False
+
+
+def send_day(day: date, mailer: Mailer, now: datetime, summary_dir: str | None = None) -> bool:
+    """读 day 的小结文件、拼邮件、发送，并记录结果；返回是否发出。除进程被杀（BaseException）外不抛异常。"""
+    path = os.path.join(summary_dir or config.DAILY_SUMMARY_DIR, f"{day.isoformat()}.md")
+    state = _load(day, summary_dir)
+    if state and state.get("sent_at"):
+        return True
+    if state is None:
+        # 先记「待发」：发信途中进程被杀，下一轮 retry_unsent 能看到这一天
+        state = {"failures": 0, "attempted_at": now.isoformat()}
+        _try_save(day, state, summary_dir, "待发状态")
     try:
         with open(path, encoding="utf-8") as f:
             summary_text = f.read()
@@ -211,29 +235,44 @@ def send_day(day: date, mailer: Mailer, now: datetime, summary_dir: str | None =
         logger.warning(
             "每日反馈汇总 %s 发送失败（第 %d 次）：%s", day.isoformat(), state["failures"], type(exc).__name__
         )
-        _save(day, state, summary_dir)
+        _try_save(day, state, summary_dir, "失败状态")
         return False
-    state["sent_at"] = now.isoformat()
-    _save(day, state, summary_dir)
+    logger.info("每日反馈汇总 %s 已发送", day.isoformat())
+    # 记不下「已发送」时下一轮可能重发一封：宁可重复，不丢
+    _try_save(day, {**state, "sent_at": now.isoformat()}, summary_dir, "已发送状态")
     # 已放弃的日期在这封邮件的「需要关注」里提过了，以后不再重复
     for other in gave_up:
         other_state = _load(other, summary_dir)
         if other_state is not None:
-            _save(other, {**other_state, "reported": True}, summary_dir)
-    logger.info("每日反馈汇总 %s 已发送", day.isoformat())
+            _try_save(other, {**other_state, "reported": True}, summary_dir, "已提醒状态")
     return True
 
 
+def _started_at(state: dict) -> datetime:
+    """24 小时的计时起点：首次尝试（旧状态没有 attempted_at 时用首次失败）。"""
+    return datetime.fromisoformat(state.get("attempted_at") or state["first_failure_at"])
+
+
 def retry_unsent(now: datetime, mailer: Mailer, summary_dir: str | None = None) -> None:
-    """对发送失败的日期重试；首次失败满 24 小时的放弃（留给下一封邮件的「需要关注」）。"""
+    """对没发出的日期重试；从首次尝试起满 24 小时的放弃（留给下一封邮件的「需要关注」）。
+    每天单独兜底：某天的状态坏了不影响其他日期。"""
     for day, state in _states(summary_dir).items():
-        if state.get("sent_at") or state.get("gave_up_at") or not state.get("first_failure_at"):
+        if state.get("sent_at") or state.get("gave_up_at"):
             continue
-        if now - datetime.fromisoformat(state["first_failure_at"]) >= GIVE_UP_AFTER:
-            _save(day, {**state, "gave_up_at": now.isoformat()}, summary_dir)
-            logger.warning("每日反馈汇总 %s 24 小时内没能发出，已放弃重试", day.isoformat())
-            continue
-        send_day(day, mailer, now, summary_dir)
+        try:
+            if now - _started_at(state) >= GIVE_UP_AFTER:
+                _save(day, {**state, "gave_up_at": now.isoformat()}, summary_dir)
+                logger.warning("每日反馈汇总 %s 24 小时内没能发出，已放弃重试", day.isoformat())
+                continue
+            send_day(day, mailer, now, summary_dir)
+        except Exception as exc:  # noqa: BLE001 — 一天出错不中断其余日期
+            logger.warning("每日反馈汇总 %s 重试出错：%s", day.isoformat(), type(exc).__name__)
+
+
+def was_sent(day: date, summary_dir: str | None = None) -> bool:
+    """day 的每日反馈汇总是否已发出（手动脚本据此提示结果）。"""
+    state = _load(day, summary_dir)
+    return bool(state and state.get("sent_at"))
 
 
 def purge_old(today: date, summary_dir: str | None = None) -> int:

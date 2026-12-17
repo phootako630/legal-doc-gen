@@ -238,8 +238,8 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
     _write_log([_line("run_start")])
     got = {}
 
-    def fake_run_for(day, with_key_check):
-        got.update(day=day, check=with_key_check)
+    def fake_run_for(day, with_key_check, mailer=None):
+        got.update(day=day, check=with_key_check, mailer=mailer)
         path = ds.summary_path(day)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w", encoding="utf-8").write("小结")
@@ -248,6 +248,7 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_for", fake_run_for)
     assert cli.main(["--no-key-check"]) == 0
     assert got["day"] == datetime.now(ds.BEIJING).date() - timedelta(days=1) and got["check"] is False
+    assert got["mailer"] is None  # 手动重新生成默认不发信
     cli.main(["--date", "2026-10-24"])
     assert got["day"] == DAY and got["check"] is True
     assert "小结" in capsys.readouterr().out
