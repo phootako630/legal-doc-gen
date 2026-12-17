@@ -13,6 +13,7 @@
 #   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
 #   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实；小数部分也算在
 #   数字里（#289）：「90000」不按字面命中在「90000.50」里。
+#   金额 / 日期按等价命中、而命中处与值只差空白（「2026 年 8 月 15 日」）时也算按字面命中（#280），同样守数字边界。
 from __future__ import annotations
 
 import re
@@ -54,6 +55,7 @@ class AnchorResult:
     position: int | None = None
     # 是否按字面命中（#252）：归一化后的子串（_exact_hit）或去空白后包含（_fuzzy_hit）为 True，matched_text 原样出现在
     # 原文里；台数、条款号、金额、日期按等价规则命中为 False，matched_text 只是值本身，原文里不一定这样写。
+    # 例外：金额、日期的等价命中处与值只差空白时为 True（#280，`_same_but_whitespace`）。
     # 只记录命中方式，不影响 hit / quality；审核工作区只给字面命中的值画框（services/material_highlight）
     literal: bool = False
 
@@ -436,6 +438,8 @@ def anchor_value(
          「某某大道39号」不因原文有「39」就命中
       3. 去空白后包含                → fuzzy
     全部失败 → none（调用方据此反幻觉置空）。
+    第 2 步的等价命中与值只差空白时（「2026年8月15日」对「2026 年 8 月 15 日」）记为按字面命中（`literal`，#280），
+    见 `_same_but_whitespace`。
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
     kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`_match_clause_no`）→ exact：
@@ -478,17 +482,30 @@ def anchor_value(
     if value_num is not None:
         pos = _match_amount(value_num, norm_source)
         if pos is not None:
-            return AnchorResult(True, "exact", raw_value, pos)
+            return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
     # 3) 日期等价（整段值是日期才做）
     date_key = _date_key(raw_value) if _is_date_value(raw_value) else None
     if date_key is not None:
         pos = _match_date(date_key, norm_source)
         if pos is not None:
-            return AnchorResult(True, "exact", raw_value, pos)
+            return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
     # 4) 去空白宽松包含
     return _fuzzy_hit(raw_value, source_text) or AnchorResult(hit=False, quality="none")
+
+
+def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
+    """
+    金额 / 日期等价命中在 norm_source 的 pos 处时，那里是不是逐字写着值、只差空白（#280）：把 pos 换算成去空白原文
+    里的下标，要落在 `literal_hits` 某一处命中的范围内、且那一处守数字边界。等价命中落在数字起点，值带货币前缀
+    （「¥90000.00」「人民币90000.00元」）时逐字命中从前缀起，所以看范围、不要求起点相等。只看等价命中的这一处，
+    不另找别处：账号「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
+    """
+    stripped, hits = literal_hits(raw_value, norm_source)
+    at = len(_strip_all_ws(norm_source[:pos]))
+    length = len(_strip_all_ws(raw_value))
+    return any(h <= at < h + length and digit_bounded(stripped, h, h + length) for h in hits)
 
 
 def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:

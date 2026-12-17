@@ -46,6 +46,8 @@ _TEXT_LINES = [
     # 「ABAB」在「HT-ABABABA」里能从第 4、6 个字各命中一次，两次重叠，只算一处（用字母：数字值在更长的数字串里
     # 不算命中，#278）
     (385, "设备编号：HT-ABABABA"),
+    # 填空式日期两边带空格（#280）：与值「2026年9月1日」只差空白
+    (396, "验收日期：2026 年 9 月 1 日"),
 ]
 _FONT_SIZE = 10
 _PAGE_H = 400
@@ -235,6 +237,25 @@ def test_equivalent_date_on_text_page_falls_back_to_page_and_logs(monkeypatch):
     )
     for secret in ("2026-08-15", "2026年8月15日", _CONTRACT_NO, "虚构梧桐", ".pdf"):
         assert secret not in highlight_lines
+
+
+def test_date_differing_only_in_whitespace_is_boxed(monkeypatch):
+    # 值「2026年9月1日」，原文「2026 年 9 月 1 日」：锚定走日期等价，但只差空白，按字面命中（#280），画一个框；
+    # 核实结论照旧
+    body = _case(
+        monkeypatch,
+        contract_sign_date={"value": "2026年9月1日", "src": f"《{_SCAN}》第2页"},
+    )
+    node = body["extracted_fields"]["contract_sign_date"]
+    assert node["verified"] is True and node["anchor_literal"] is True
+    loc = body["material_locations"]["contract_sign_date"]
+    assert loc["page"] == 2
+    (box,) = loc["boxes"]
+    assert _close_to(box, _line_box(len(_TEXT_LINES) - 1, "验收日期：", "2026 年 9 月 1 日")), box
+    # 无框原因跟着变：不再说「原文写法与字段值不同」（#256 的 equivalent）
+    assert (loc["hits"], loc["no_box"]) == (1, None)
+    event = {e["field"]: e for e in _highlight_events()}["contract_sign_date"]
+    assert (event["page"], event["result"], event["hits"]) == (2, "boxed", 1)
 
 
 def test_ocr_misread_on_text_page_falls_back_to_page_and_logs(monkeypatch):
