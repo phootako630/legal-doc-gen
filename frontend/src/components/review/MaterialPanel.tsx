@@ -4,8 +4,8 @@
 // 本组件由 ReviewSidebar 动态加载（React.lazy），PDF.js 跟着它单独成 chunk，登录页、上传页不加载。
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
-// 缺失字段（#254）先列读过 / 没读过的材料页（MissingField），律师点页码再显示那一页；原文未找到的字段在材料页上方
-// 提示核对（MaterialNotice）。冲突字段（#255）按来源分小标签（ConflictSources），每个标签显示它的那一页。
+// 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
+// 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,9 +25,8 @@ import {
   type MaterialPanelView,
 } from '@/lib/review-workspace';
 import type { HighlightBox } from '@/lib/types';
-import ConflictSources from './ConflictSources';
 import MaterialNotice from './MaterialNotice';
-import MissingField from './MissingField';
+import PanelContent from './PanelContent';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
@@ -37,20 +36,8 @@ type DocLoad =
   | { kind: 'error'; message: string };
 
 export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
-  if (view.kind === 'empty') {
-    return (
-      <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-sm text-muted-foreground">
-        {view.message}
-      </div>
-    );
-  }
-  const renderPage = (p: MaterialPageView) => <MaterialViewer view={p} />;
-  if (view.kind === 'missing') {
-    // key：换字段时回到读过 / 没读过页列表
-    return <MissingField key={view.fieldKey} view={view} renderPage={renderPage} />;
-  }
-  if (view.kind === 'conflict') return <ConflictSources view={view} renderPage={renderPage} />;
-  return <MaterialViewer view={view} />;
+  if (view.kind === 'page') return <MaterialViewer view={view} />;
+  return <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} />} />;
 }
 
 function MaterialViewer({ view }: { view: MaterialPageView }) {
@@ -87,7 +74,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
   }
   // key：换字段时重置到该字段所在页
   return (
-    <MaterialNotice notice={view.notice}>
+    <MaterialNotice notice={view.notice} notes={view.notes}>
       <PageCanvas
         key={`${view.fieldKey}:${view.page}`}
         doc={load.doc}
