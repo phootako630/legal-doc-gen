@@ -252,6 +252,8 @@ def test_date_differing_only_in_whitespace_is_boxed(monkeypatch):
     assert loc["page"] == 2
     (box,) = loc["boxes"]
     assert _close_to(box, _line_box(len(_TEXT_LINES) - 1, "验收日期：", "2026 年 9 月 1 日")), box
+    # 无框原因跟着变：不再说「原文写法与字段值不同」（#256 的 equivalent）
+    assert (loc["hits"], loc["no_box"]) == (1, None)
     event = {e["field"]: e for e in _highlight_events()}["contract_sign_date"]
     assert (event["page"], event["result"], event["hits"]) == (2, "boxed", 1)
 
