@@ -1,7 +1,7 @@
 // 缺失字段的材料面板内容（#254）：提示「系统未找到此字段」，列出每份上传材料系统读过 / 没读过的页，律师点页码
 // 跳到那一页自己找。没读过的页（页数上限没识别、退回去用的扫描文字层页等）排在前面、用琥珀色提示：律师最该去那里找。
-// 面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）也列出、名字旁标「无法在线打开」，只列页、不能点（藏起来律师会以为材料没上传）。
-// 律师点了页码就显示那一页（怎么显示由 MaterialPanel 经 renderPage 给出），可返回列表。
+// 面板打不开的材料（暂存开关关闭时的文字版 PDF）也列出、名字旁标「无法在线打开」，只列页、不能点（藏起来律师会以为材料没上传）。
+// 律师点了页码就显示那一页（怎么显示由 MaterialPanel 经 renderPage 给出；Word 显示系统读出的文字，#247），可返回列表。
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,9 +20,14 @@ export default function MissingField({
   view: MaterialMissingView;
   renderPage: (page: MaterialPageView) => ReactNode;
 }) {
-  const [picked, setPicked] = useState<{ url: string; page: number } | null>(null);
+  const [picked, setPicked] = useState<{ url: string; page: number; word: boolean } | null>(null);
   if (!picked) {
-    return <MissingFieldMaterials view={view} onPick={(url, page) => setPicked({ url, page })} />;
+    return (
+      <MissingFieldMaterials
+        view={view}
+        onPick={(url, page, word) => setPicked({ url, page, word })}
+      />
+    );
   }
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -31,7 +36,7 @@ export default function MissingField({
         返回读过 / 没读过的页
       </Button>
       <div className="min-h-0 flex-1">
-        {renderPage(missingFieldPageView(view, picked.url, picked.page))}
+        {renderPage(missingFieldPageView(view, picked.url, picked.page, picked.word))}
       </div>
     </div>
   );
@@ -42,7 +47,7 @@ function MissingFieldMaterials({
   onPick,
 }: {
   view: MaterialMissingView;
-  onPick: (materialUrl: string, page: number) => void;
+  onPick: (materialUrl: string, page: number, word: boolean) => void;
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto text-sm">
@@ -69,9 +74,10 @@ function MaterialPages({
   onPick,
 }: {
   material: MissingMaterialView;
-  onPick: (materialUrl: string, page: number) => void;
+  onPick: (materialUrl: string, page: number, word: boolean) => void;
 }) {
-  const { name, materialUrl, read, unread, tag } = material;
+  const { name, materialUrl, read, unread, tag, word = false } = material;
+  const pick = (url: string, page: number) => onPick(url, page, word);
   return (
     <section className="flex flex-col gap-1.5 rounded-md border p-2.5">
       <h4 className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
@@ -80,8 +86,8 @@ function MaterialPages({
           <span className="rounded border px-1.5 py-0.5 font-normal text-muted-foreground">{tag}</span>
         )}
       </h4>
-      <PageRow label="没读过" pages={unread} url={materialUrl} onPick={onPick} emphasize />
-      <PageRow label="读过" pages={read} url={materialUrl} onPick={onPick} />
+      <PageRow label="没读过" pages={unread} url={materialUrl} onPick={pick} emphasize />
+      <PageRow label="读过" pages={read} url={materialUrl} onPick={pick} />
     </section>
   );
 }

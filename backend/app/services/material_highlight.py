@@ -23,6 +23,7 @@
 #   没画框的原因与命中处数随材料定位返回（#256，只给分类和计数，不含取值，见 box_note）：材料面板据此说明「本页有
 #   N 处相同文字」「原文写法与字段值不同」「未能标出位置」「扫描页暂不标出位置」，律师不会觉得有的有框、有的没框。
 #   多份材料同等命中的字段（#256）各份候选材料按同一规则逐份搜框，见 add_same_hit_boxes。
+#   Word 材料（#247）没有坐标、不搜框，按同一事件记一条日志（material 为 word，结果与计数见 word_material.word_log）。
 #   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
 #   不记取值、文件名），结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
 #
@@ -54,6 +55,7 @@ from app.services import file_store, run_log
 from app.services.anchoring import digit_bounded, literal_hits
 from app.services.material_location import find_material
 from app.services.text_layer import PageKind, page_kind
+from app.services.word_material import word_log
 
 # 打开暂存的 PDF、读文字层是同步的本地 CPU 活：放专用线程池，不占默认池（登录校验等短请求用）。
 # 只给 1 个线程：画框不急，不和上传解析、按需 OCR 的渲染抢 CPU
@@ -278,6 +280,15 @@ async def add_boxes(
     def boxed(key: str, loc: dict) -> dict:
         if loc.get("page") is None:
             return loc  # 缺失、原文未找到又没有可跳页的字段、定不到页的冲突来源没有页，不给框
+        word = loc.get("word")
+        if word is not None:
+            # Word（#247）没有坐标：标出位置随定位给出，这里只记一条同口径的日志（PR #315 维护者决定第 3 点）
+            if loc.get("reason") in _HIT_REASONS and key not in logged:
+                logged.add(key)
+                run_log.log_event(
+                    "material_highlight", run_id=run_id, field=key, **word_log(word)
+                )
+            return {**loc, "boxes": [], "hits": 0, "no_box": None}
         hit = found.get(key)
         if hit is not None and hit.text_page and key not in logged:
             logged.add(key)
@@ -361,7 +372,17 @@ async def add_same_hit_boxes(
         candidates: list[dict] = []
         for i, cand in enumerate(loc["candidates"]):
             shown = {k: v for k, v in cand.items() if k not in ("anchor", "anchor_literal")}
-            if "page" in cand:
+            if cand.get("word") is not None:
+                # Word 候选（#247）：不搜框，按同一事件记一条（同 add_boxes 里的 Word）
+                run_log.log_event(
+                    "material_highlight",
+                    run_id=run_id,
+                    field=key,
+                    candidate=i,
+                    **word_log(cand["word"]),
+                )
+                shown.update(box_note(None))
+            elif "page" in cand:
                 hit = found.get(f"{key}{_CANDIDATE_SEP}{i}")
                 if hit is not None and hit.text_page:
                     run_log.log_event(

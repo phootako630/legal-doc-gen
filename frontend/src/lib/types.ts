@@ -266,6 +266,27 @@ export interface MaterialLocation {
   hits?: number;
   /** 值在这一页命中却没画框的原因（#256）；画了框、原文未找到等为 null。旧后端不返回 */
   no_box?: NoBoxReason | null;
+  /**
+   * 出处是 Word 时给（#247，后端 WordText）：material 是 Word 的引用，page 固定为 1，材料面板显示系统解析出的文字；
+   * PDF 的定位不给
+   */
+  word?: WordTextLocation;
+}
+
+/** Word 解析文字里的一段 [start, end)（#247，后端 WordTextRange），按 UTF-16 下标（JavaScript 字符串下标） */
+export interface WordTextRange {
+  start: number;
+  end: number;
+}
+
+/** 出处是 Word 的定位（#247，后端 WordText）：只标与字段值逐字相同的文字（口径见后端 services/word_material） */
+export interface WordTextLocation {
+  /** 字段值在文字里的位置（锚定取的那一处）；不标时为 null */
+  mark: WordTextRange | null;
+  /** 文中另有几处相同文字 */
+  others: number;
+  /** 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；其余为 null */
+  unmarked: 'equivalent' | 'not_located' | null;
 }
 
 /**
@@ -280,12 +301,14 @@ export interface SameHitMaterial {
   name: string;
   /** 系统所选的那份（出处文字写的）；出处里认不出是哪一份时都为 false */
   chosen: boolean;
-  /** 会话内的不透明材料引用；材料面板打不开的材料（Word 等）为 null，只列名字 */
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
   material: string | null;
   page: number | null;
   boxes: HighlightBox[];
   hits: number;
   no_box: NoBoxReason | null;
+  /** 这份是 Word 时给（#247）：material 是 Word 的引用，材料面板显示解析文字；其余材料不给 */
+  word?: WordTextLocation;
 }
 
 /**
@@ -314,12 +337,14 @@ export interface DerivedLocation {
 export interface MaterialReads {
   /** 上传材料的文件名 */
   name: string;
-  /** 会话内的不透明材料引用；材料面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
   material: string | null;
   /** 读过的页码，升序 */
   read: number[];
   /** 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等） */
   unread: number[];
+  /** Word（#247）为 true：material 是 Word 的引用，材料面板显示解析出的文字；其余材料不给 */
+  word?: true;
 }
 
 /** 缺失字段的材料定位（#254，后端 MissingFieldLocation）：没有页可跳，列出每份上传材料读过 / 没读过的页 */
@@ -350,6 +375,8 @@ export interface ConflictSource {
   page: number | null;
   reason: MaterialLocationReason | null;
   boxes?: HighlightBox[];
+  /** 来源是 Word 时给（#247）：标签切换后显示 Word 解析文字；其余来源不给 */
+  word?: WordTextLocation;
 }
 
 /** 冲突字段的材料定位（#255，后端 ConflictLocation）：按来源分小标签，律师逐个切换查看 */

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from app.services.derived_fields import DerivedSource
 from app.services.material_highlight import NoBoxReason
@@ -68,6 +68,36 @@ class HighlightBox(BaseModel):
     y1: float
 
 
+class WordTextRange(BaseModel):
+    """Word 解析文字里的一段 [start, end)，按 UTF-16 下标（前端 JavaScript 字符串的下标）。"""
+
+    start: int
+    end: int
+
+
+class WordText(BaseModel):
+    """
+    出处是 Word 的定位（#247）：材料面板显示系统解析出的文字（GET /api/case/{run_id}/material/{material}/text），
+    不是 PDF 页。口径见 services/word_material。
+    """
+
+    # 字段值在文字里的位置（逐字命中的、锚定取的那一处）；不标时为 None
+    mark: WordTextRange | None = None
+    others: int = 0  # 文中另有几处相同文字
+    # 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；标了、或原文未找到时为 None
+    unmarked: Literal["equivalent", "not_located"] | None = None
+
+
+def _omit_word_none(
+    model: BaseModel, handler: SerializerFunctionWrapHandler
+) -> dict[str, Any]:
+    """不是 Word 的定位不输出 word：PDF 的响应与以前一致。"""
+    data = handler(model)
+    if data.get("word") is None:
+        data.pop("word", None)
+    return data
+
+
 class MaterialLocation(BaseModel):
     """审核字段的材料定位（#246）：律师点字段时材料面板跳到哪份上传材料的第几页。"""
 
@@ -89,12 +119,18 @@ class MaterialLocation(BaseModel):
     # 读文字层出错或暂存材料已清除时为 None
     hits: int = 0
     no_box: NoBoxReason | None = None
+    # 出处是 Word 时给（#247）：material 是 Word 的引用，page 固定为 1，材料面板显示解析出的文字；PDF 的定位不给
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
 
 
 class SameHitMaterial(BaseModel):
     """
     多份材料同等命中的字段的一份候选材料（#256）：值在这份材料的哪一页命中，画框口径同 MaterialLocation。
-    材料面板打不开的材料（Word，或暂存开关关闭时的文字版 PDF）material 为 None，只列名字。
+    材料面板打不开的材料（暂存开关关闭时的文字版 PDF）material 为 None，只列名字；Word 带 word（#247）。
     """
 
     name: str  # 上传材料的文件名，材料面板的小标签上显示；不进 URL
@@ -105,6 +141,12 @@ class SameHitMaterial(BaseModel):
     boxes: list[HighlightBox] = []
     hits: int = 0
     no_box: NoBoxReason | None = None
+    # 这份是 Word 时给（#247，同 MaterialLocation.word）：材料面板显示解析文字；其余材料不输出
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
 
 
 class SameHitLocation(BaseModel):
@@ -132,10 +174,16 @@ class MaterialReads(BaseModel):
     """一份上传材料系统读过 / 没读过的页（#254，口径见 services/page_reads）。"""
 
     name: str  # 上传材料的文件名，材料面板列表里显示；不进 URL
-    # 会话内的不透明材料引用；材料面板打不开的材料（Word，或暂存开关关闭时的文字版 PDF，#253）为 None，只列页、不能跳
+    # 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF，#253）为 None，只列页、不能跳
     material: str | None = None
     read: list[int] = []  # 读过的页码，升序
     unread: list[int] = []  # 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等）
+    # Word（#247）为 True：material 是 Word 的引用，材料面板显示解析出的文字；其余材料不输出
+    word: Literal[True] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
 
 
 class MissingFieldLocation(BaseModel):
@@ -167,6 +215,12 @@ class ConflictSource(BaseModel):
     page: int | None = None  # 材料第 N 页（1 起）
     reason: Literal["normal", "ocr_uncertain", "not_found"] | None = None
     boxes: list[HighlightBox] = []  # 画框规则同 MaterialLocation.boxes（services/material_highlight）
+    # 来源是 Word 时给（#247，同 MaterialLocation.word）：标签切换后显示 Word 解析文字；其余来源不输出
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
 
 
 class ConflictLocation(BaseModel):

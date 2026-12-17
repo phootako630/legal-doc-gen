@@ -12,6 +12,7 @@ import type {
   PendingDecision,
   SameHitMaterial,
 } from './types';
+import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
 
 /** 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」 */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
@@ -41,6 +42,11 @@ export interface MaterialPageView {
   /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
   notice?: string;
   /**
+   * Word 材料（#247）：显示系统读出的文字，不是 PDF 页；这时 materialUrl 是取 Word 文字的地址、page 为 1、
+   * 不给 boxes。提示（notice）照常显示在文字上方
+   */
+  word?: WordTextView;
+  /**
    * 材料页上方的说明（#256）：律师修改后「已修改为 ××」、画框说明（同页多处、写法不同、没找到坐标、扫描页）。
    * 由材料面板的提示层显示，不进页面渲染；没有时不给
    */
@@ -50,10 +56,12 @@ export interface MaterialPageView {
 /** 缺失字段列出的一份上传材料（#254）：读过 / 没读过的页，能在面板查看的给下载地址，律师点页码跳过去 */
 export interface MissingMaterialView {
   name: string;
-  /** 材料下载接口地址；面板打不开的材料（Word、暂存开关关闭时的文字版 PDF）不给，只列页 */
+  /** 材料下载接口地址（Word 为取文字的地址）；面板打不开的材料（暂存开关关闭时的文字版 PDF）不给，只列页 */
   materialUrl?: string;
   read: number[];
   unread: number[];
+  /** Word（#247）：点页码时显示系统读出的文字 */
+  word?: true;
   /** 名字旁的标注：面板打不开的材料标「无法在线打开」（PR #299 维护者决定第 1 点）；能打开的不给 */
   tag?: string;
 }
@@ -116,7 +124,6 @@ export interface MaterialSameHitView {
   notes?: string[];
 }
 
-// 后续各片在这里扩展：Word（#247）
 export type MaterialPanelView =
   | MaterialPageView
   | MaterialMissingView
@@ -124,7 +131,7 @@ export type MaterialPanelView =
   | MaterialConflictView
   | MaterialSameHitView;
 
-/** 没有定位的字段（Word、暂存开关关闭时的文字版 PDF 等）显示的提示 */
+/** 没有定位的字段（暂存开关关闭时的文字版 PDF 等）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
@@ -230,6 +237,11 @@ function sameHitTab(
   if (!cand.material) {
     return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
   }
+  if (cand.word) {
+    // Word（#247）：显示解析文字并标出这一份里的命中位置，没有分页，标签只写材料名
+    const url = wordTextUrl(materialUrl(runId, cand.material));
+    return { label: `${shortName(cand.name)}${tag}`, page: wordPageView(fieldKey, url, null, cand.word) };
+  }
   if (!cand.page) return { label: `${shortName(cand.name)}${tag}`, text: NO_MATERIAL_PAGE };
   const page: MaterialPageView = {
     kind: 'page',
@@ -274,9 +286,11 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
       kind: 'missing',
       fieldKey: selectedKey,
       message: FIELD_NOT_FOUND,
-      materials: loc.materials.map(({ name, material, read, unread }) =>
+      materials: loc.materials.map(({ name, material, read, unread, word }) =>
         material
-          ? { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
+          ? word
+            ? { name, materialUrl: wordTextUrl(materialUrl(caseState.run_id, material)), read, unread, word }
+            : { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
           : { name, read, unread, tag: CANNOT_OPEN_TAG },
       ),
     };
@@ -294,6 +308,10 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
       tabs: loc.sources.map((src) => sourceTab(caseState, selectedKey, src)),
       active: 0,
     };
+  }
+  if (loc.word) {
+    const url = wordTextUrl(materialUrl(caseState.run_id, loc.material));
+    return wordPageView(selectedKey, url, loc.reason, loc.word);
   }
   const view: MaterialPageView = {
     kind: 'page',
@@ -316,8 +334,11 @@ export function missingFieldPageView(
   view: MaterialMissingView,
   url: string,
   page: number,
+  word = false,
 ): MaterialPageView {
-  return { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  const pageView: MaterialPageView = { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  // Word（#247）：显示系统读出的文字，同样不标位置
+  return word ? { ...pageView, word: wordTextView() } : pageView;
 }
 
 /** 字段出处文字（冲突来源定不到页时显示） */
@@ -347,6 +368,12 @@ function sourceTab(
       label: fieldNameMap[src.field] ?? '来源',
       text: `${SOURCE_WITHOUT_PAGE}${fieldSrc(caseState, src.field)}`,
     };
+  }
+  if (src.word) {
+    // 来源是 Word（#247）：显示 Word 解析文字，没有分页，标签只写材料名
+    const url = wordTextUrl(materialUrl(caseState.run_id, src.material));
+    const word = wordPageView(fieldKey, url, src.reason, src.word);
+    return { sourceField: src.field, label: materialName(src.name), page: word };
   }
   const page: MaterialPageView = {
     kind: 'page',

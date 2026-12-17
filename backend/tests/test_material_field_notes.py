@@ -184,18 +184,17 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     loc = body["material_locations"]["contract_no"]
     assert loc["reason"] == "same_hit"
     chosen, other, word = loc["candidates"]
-    # 第一份是出处写的那份（系统所选），其余按上传顺序；Word 打不开，只列名字
+    # 第一份是出处写的那份（系统所选），其余按上传顺序；Word 显示解析文字并标出位置（#247）
     assert (chosen["name"], other["name"], word["name"]) == (_SECOND, _FIRST, _WORD)
     assert (chosen["chosen"], other["chosen"]) == (True, False)
-    assert word == {
-        "name": _WORD,
-        "chosen": False,
-        "material": None,
-        "page": None,
-        "boxes": [],
-        "hits": 0,
-        "no_box": None,
+    start = len("合同编号：")
+    assert word["material"] and word["page"] == 1 and word["chosen"] is False
+    assert word["word"] == {
+        "mark": {"start": start, "end": start + len(_CONTRACT_NO)},
+        "others": 0,
+        "unmarked": None,
     }
+    assert (word["boxes"], word["hits"], word["no_box"]) == ([], 0, None)
     for cand in (chosen, other):
         assert cand["material"] and cand["page"] == 2 and _notes(cand) == (1, None)
         (box,) = cand["boxes"]
@@ -205,12 +204,14 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     assert _CONTRACT_NO not in json.dumps(loc, ensure_ascii=False)
     # 每份候选在文字页上各记一条画框日志：字段 key、第几份、页码、结果、命中处数，不记取值、文件名
     events = [e for e in _highlight_events() if e["field"] == "contract_no"]
+    # Word 候选（#247）同一事件记一条，material 为 word、结果为 marked
     assert sorted((e["candidate"], e["result"], e["hits"]) for e in events) == [
         (0, "boxed", 1),
         (1, "boxed", 1),
+        (2, "marked", 1),
     ]
     for e in events:
-        assert set(e) <= _EVENT_KEYS | {"candidate"}
+        assert set(e) <= _EVENT_KEYS | {"candidate", "material"}
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     lines = "\n".join(line for line in raw.splitlines() if '"material_highlight"' in line)
     for secret in (_CONTRACT_NO, "虚构甲方", "虚构乙方", ".pdf"):

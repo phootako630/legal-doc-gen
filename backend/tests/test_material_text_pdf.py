@@ -2,7 +2,7 @@
 # 暂存了的文字版 PDF 与扫描件一样能在材料面板查看：值命中的字段给材料定位（文字页字面命中时带高亮框，#252），
 # 缺失字段的材料列表带材料引用，原文未找到的字段跳到出处写的页，材料下载接口能取到文件。
 # 开关关闭时与现在一致：文字版 PDF 的字段不给定位、下载接口取不到、原文未找到按「无法在线打开」提示。
-# Word 不暂存，不论开关都打不开（#247）。文字版 PDF 不送 OCR 由 test_text_pdf_staging.py 守住。
+# Word 不暂存，不论开关都显示解析出的文字（#247，细节见 test_material_word.py）。文字版 PDF 不送 OCR 由 test_text_pdf_staging.py 守住。
 # 材料、账号均为虚构；PDF 用 PyMuPDF 现场合成，经上传接口解析。
 import asyncio
 import io
@@ -105,8 +105,8 @@ def test_staging_on_text_pdf_field_located_with_box_and_downloadable(monkeypatch
     loc = body["material_locations"]["contract_no"]
     assert loc["reason"] == "normal" and loc["page"] == 2
     assert len(loc["boxes"]) == 1
-    # 出处是 Word 的字段照旧不给定位（#247）
-    assert "total_amount" not in body["material_locations"]
+    # 出处是 Word 的字段显示 Word 解析文字（#247），不受暂存开关影响
+    assert body["material_locations"]["total_amount"]["word"]["mark"] is not None
 
     res = client.get(f"/api/case/{body['_run_id']}/material/{loc['material']}")
     assert res.status_code == 200
@@ -138,7 +138,7 @@ def test_staging_off_text_pdf_field_not_located_nor_downloadable(monkeypatch, st
 
 @pytest.mark.parametrize("staging", [True, False], ids=["staging_on", "staging_off"])
 def test_missing_field_lists_text_pdf_as_viewable_only_when_staging_on(monkeypatch, staging):
-    # 缺失字段：开关打开时文字版 PDF 带材料引用（律师点页码可跳），关闭时为 None（标「无法在线打开」）；Word 都为 None。
+    # 缺失字段：开关打开时文字版 PDF 带材料引用（律师点页码可跳），关闭时为 None（标「无法在线打开」）；Word 都带引用、标 word（显示解析文字，#247）。
     # 上传时都暂存：关闭的情形是暂存过、后来关掉开关——文件还在、有暂存编号，也不能当作可查看
     _, body = _case(
         monkeypatch, staged=True, staging_now=staging, contract_title={"value": None, "src": ""}
@@ -151,13 +151,13 @@ def test_missing_field_lists_text_pdf_as_viewable_only_when_staging_on(monkeypat
         assert pdf["material"] == body["material_locations"]["contract_no"]["material"]
     else:
         assert pdf["material"] is None
-    assert word["name"] == _WORD and word["material"] is None
+    assert word["name"] == _WORD and word["material"] and word["word"] is True
 
 
 @pytest.mark.parametrize("staging", [True, False], ids=["staging_on", "staging_off"])
 def test_unverified_text_pdf_field_follows_staging_switch(monkeypatch, staging):
     # 原文未找到：开关打开时文字版 PDF 能打开——写了页码的跳到那一页（不画框），没写页码的是 no_page；
-    # 开关关闭时文字版 PDF 打不开（上传时暂存过也一样），一律 cannot_open。出处写 Word 的不论开关都是 cannot_open
+    # 开关关闭时文字版 PDF 打不开（上传时暂存过也一样），一律 cannot_open。出处写 Word 的不论开关都显示 Word 解析文字、不标位置（#247）
     _, body = _case(
         monkeypatch,
         staged=True,
@@ -169,7 +169,9 @@ def test_unverified_text_pdf_field_follows_staging_switch(monkeypatch, staging):
     locations = body["material_locations"]
     for key in ("contract_title", "handover_clause_text", "install_address"):
         assert "原文未找到" in body["extracted_fields"][key]["src"], key
-    assert locations["install_address"] == {"reason": "not_found_unviewable", "cause": "cannot_open"}
+    word_loc = locations["install_address"]
+    assert word_loc["reason"] == "not_found" and word_loc["page"] == 1
+    assert word_loc["word"] == {"mark": None, "others": 0, "unmarked": None}
     if staging:
         assert locations["contract_title"] == {
             "material": locations["contract_no"]["material"],
