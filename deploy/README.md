@@ -210,7 +210,7 @@ docker compose exec backend python scripts/cost_report.py --days 7
 
 ```bash
 docker compose exec backend sh -c 'ls data/daily_summary; cat data/daily_summary/$(date -d yesterday +%F).md'
-docker compose exec backend python scripts/daily_summary.py --date 2026-10-24   # 手动重新生成某天（只写文件，不发邮件）
+docker compose exec backend python scripts/daily_summary.py --date 2026-10-24   # 手动重新生成某天
 docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --send-mail   # 同时发这天的每日反馈汇总（已发过的不重发）
 ```
 
@@ -230,8 +230,9 @@ docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --
   - 没配 `SMTP_HOST` 或 `FEEDBACK_MAIL_TO` 时只写小结文件、不报错。
   - 发不出时每小时重试，从首次尝试发送起满 24 小时放弃，并在下一封邮件的「需要关注」里写明哪天没发出；服务停了几天、恢复后补写的小结各补发一封。发信途中服务被重启（如部署正好碰上），重启后的下一轮也会补发。每次失败在 `docker compose logs backend` 里记一条警告，只有日期、次数和异常类型，不含邮件内容和密码。
   - 保证「至少发一次」：服务恰在邮件服务器收下邮件后、记下「已发送」前被重启，这一天可能收到两封。
+  - 例外：发信失败、发送状态又写不进去（状态目录权限出错或被删）时，这一天不会重试，也不会在下一封邮件里提醒，只在 `docker compose logs backend` 里留一条 ERROR「没发出，且记不下发送状态」。
   - 发送状态记在数据卷 `daily_summary_mail/YYYY-MM-DD.json`（只有首次尝试时间、发送时间、失败次数、首次失败时间），与小结同一保留期。发信前先记一条「待发」，没有发送记录的日期不会补发：配邮箱之前写的旧小结、从备份恢复的小结都不会发出去。
-  - 手动重新生成小结（`scripts/daily_summary.py`）默认不发邮件，加 `--send-mail` 才发。
+  - 手动跑 `scripts/daily_summary.py`：重新生成已有的小结（或服务早已不补的旧日期）默认不发邮件，加 `--send-mail` 才发；替服务写出它还没写的那一天（如 8 点前手动跑昨天）时，配了邮箱就照常发，否则服务看到文件已在、这一天就永远不发了。脚本与服务恰好同时写这一天时可能多发一封。今天及以后的日期脚本不生成。
   - 邮件只发给维护者本人：意见反馈原文可能被律师写进案件信息，不要转发或贴到 GitHub。
 
 ### 6.1 案件 eval（开发用）

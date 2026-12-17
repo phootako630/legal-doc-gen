@@ -402,6 +402,12 @@ def test_state_write_failure_never_breaks_summary(monkeypatch, caplog, mail_ok):
     assert not os.path.exists(stale)  # purge_old 照常执行
     assert "OSError" in caplog.text
     assert "No space" not in caplog.text and "虚构" not in caplog.text
+    # 没发出又记不下状态：不会重试也不会提醒，要用 ERROR 级别让维护者在日志里看得到
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    if mail_ok:
+        assert errors == []
+    else:
+        assert errors == ["每日反馈汇总 2026-10-23 没发出，且记不下发送状态：不会重试，也不会在下一封邮件里提醒"]
     assert "每日小结生成失败" not in caplog.text
 
 
@@ -413,7 +419,7 @@ def test_one_bad_day_does_not_stop_retrying_others(monkeypatch, caplog):
     # 10-23 的状态文件被改坏（时间读不出来）
     path = os.path.join(os.path.normpath(config.DAILY_SUMMARY_DIR) + "_mail", "2026-10-23.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"failures": 1, "first_failure_at": "坏时间"}, f)
+        json.dump({"failures": 1, "attempted_at": "坏时间"}, f)
     mailer = FakeMailer()
     _loop([SEND_TIME + timedelta(hours=1)], mailer)
     assert [s[-10:] for s, _ in mailer.sent] == ["2026-10-24"]
@@ -423,17 +429,71 @@ def test_one_bad_day_does_not_stop_retrying_others(monkeypatch, caplog):
 # ── 手动重新生成小结的脚本默认不发信（#326 第 1 轮评审第 2 条）
 
 
+CLI_NOW = _bj(date(2026, 10, 25), 10)
+
+
+def _mail_dir_exists() -> bool:
+    return os.path.exists(os.path.normpath(config.DAILY_SUMMARY_DIR) + "_mail")
+
+
 def test_cli_does_not_send_mail_by_default(smtp):
-    assert cli.main(["--date", "2026-10-24", "--no-key-check"]) == 0
-    assert os.path.exists(ds.summary_path(DAY))
+    # 重新生成已有的小结（没有发送状态：配邮箱前写的 / 从备份恢复的）默认不发
+    os.makedirs(config.DAILY_SUMMARY_DIR)
+    open(ds.summary_path(DAY), "w").close()
+    assert cli.main(["--date", "2026-10-24", "--no-key-check"], now=CLI_NOW) == 0
+    assert "运行小结 2026-10-24" in _summary_text()
     assert smtp.instances == []
-    assert not os.path.exists(os.path.normpath(config.DAILY_SUMMARY_DIR) + "_mail")
+    assert not _mail_dir_exists()
 
 
 def test_cli_send_mail_sends_once(smtp, capsys):
-    assert cli.main(["--date", "2026-10-24", "--no-key-check", "--send-mail"]) == 0
+    os.makedirs(config.DAILY_SUMMARY_DIR)
+    open(ds.summary_path(DAY), "w").close()
+    assert cli.main(["--date", "2026-10-24", "--no-key-check", "--send-mail"], now=CLI_NOW) == 0
     assert [m["Subject"] for c in smtp.instances for m in c.messages] == [
         "[起诉状系统反馈] 每日反馈汇总 2026-10-24"]
     assert "每日反馈汇总：已发送" in capsys.readouterr().out
-    cli.main(["--date", "2026-10-24", "--no-key-check", "--send-mail"])  # 已发过的不重发
+    cli.main(["--date", "2026-10-24", "--no-key-check", "--send-mail"], now=CLI_NOW)  # 已发过的不重发
     assert sum(len(c.messages) for c in smtp.instances) == 1
+
+
+def _sent_days(smtp) -> list[str]:
+    return [m["Subject"][-10:] for c in smtp.instances for m in c.messages]
+
+
+def test_cli_writing_day_service_still_owes_sends_it(smtp, monkeypatch):
+    # 8 点前手动跑脚本（不带 --send-mail）替服务写出了昨天：这一天照常发，不能因为服务看到文件已在就丢了
+    monkeypatch.setattr(config, "DAILY_SUMMARY_HOUR", 8)
+    os.makedirs(config.DAILY_SUMMARY_DIR)
+    open(ds.summary_path(date(2026, 10, 23)), "w").close()
+    assert cli.main(["--no-key-check"], now=_bj(date(2026, 10, 25), 7, 30)) == 0
+    _loop([_bj(date(2026, 10, 25), 9), _bj(date(2026, 10, 25), 10), _bj(date(2026, 10, 26), 9)], None)
+    assert _sent_days(smtp) == ["2026-10-24", "2026-10-25"]
+
+
+def test_cli_regenerating_existing_or_old_day_does_not_send(smtp, monkeypatch):
+    monkeypatch.setattr(config, "DAILY_SUMMARY_HOUR", 8)
+    os.makedirs(config.DAILY_SUMMARY_DIR)
+    open(ds.summary_path(date(2026, 10, 23)), "w").close()
+    open(ds.summary_path(DAY), "w").close()  # 已有小结、没有发送状态
+    assert cli.main(["--date", "2026-10-24", "--no-key-check"], now=CLI_NOW) == 0
+    assert cli.main(["--date", "2026-10-01", "--no-key-check"], now=CLI_NOW) == 0  # 很旧、服务早已不补的日期
+    assert smtp.instances == []
+    assert not _mail_dir_exists()
+
+
+def test_cli_owed_day_without_smtp_only_writes_file(monkeypatch, capsys):
+    # conftest 已清掉 SMTP 配置：替服务写出的那一天也只写文件、不报错、不提示发信
+    monkeypatch.setattr(config, "DAILY_SUMMARY_HOUR", 8)
+    assert cli.main(["--no-key-check"], now=_bj(date(2026, 10, 25), 7, 30)) == 0
+    assert os.path.exists(ds.summary_path(DAY))
+    assert not _mail_dir_exists()
+    assert "每日反馈汇总" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("day", ["2026-10-25", "2026-10-26"])
+def test_cli_rejects_today_or_later(smtp, capsys, day):
+    assert cli.main(["--date", day, "--no-key-check", "--send-mail"], now=CLI_NOW) != 0
+    assert not os.path.exists(ds.summary_path(date.fromisoformat(day)))
+    assert smtp.instances == [] and not _mail_dir_exists()
+    assert "还没过完" in capsys.readouterr().out

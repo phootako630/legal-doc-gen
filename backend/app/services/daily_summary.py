@@ -274,12 +274,13 @@ def _written_days(directory: str) -> list[date]:
     return days
 
 
-def due_days(now: datetime) -> list[date]:
-    """该写而没写的日期，从早到晚。now（北京时间）没过 DAILY_SUMMARY_HOUR 点时昨天还不算到期。
+def due_days(now: datetime, by_hour: bool = True) -> list[date]:
+    """该写而没写的日期，从早到晚。now（北京时间）没过 DAILY_SUMMARY_HOUR 点时昨天还不算到期；
+    by_hour=False 不看钟点、算到昨天（手动脚本用来判断它是不是替服务写出了服务还欠着的那一天）。
     从最近一份已写小结的次日补到昨天（服务停了几天也逐日补齐，#103 评审），最多回溯运行日志的保留期；
     一份都没写过（刚上线）只写昨天，不给上线前的日子补一堆空小结。"""
     now = now.astimezone(BEIJING)
-    last = now.date() - timedelta(days=1 if now.hour >= config.DAILY_SUMMARY_HOUR else 2)
+    last = now.date() - timedelta(days=1 if not by_hour or now.hour >= config.DAILY_SUMMARY_HOUR else 2)
     written = _written_days(config.DAILY_SUMMARY_DIR)
     if not written:
         yesterday = now.date() - timedelta(days=1)

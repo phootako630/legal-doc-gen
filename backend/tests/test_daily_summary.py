@@ -238,7 +238,7 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
     _write_log([_line("run_start")])
     got = {}
 
-    def fake_run_for(day, with_key_check, mailer=None):
+    def fake_run_for(day, with_key_check, mailer=None, **_):
         got.update(day=day, check=with_key_check, mailer=mailer)
         path = ds.summary_path(day)
         os.makedirs(os.path.dirname(path), exist_ok=True)

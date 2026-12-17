@@ -235,7 +235,10 @@ def send_day(day: date, mailer: Mailer, now: datetime, summary_dir: str | None =
         logger.warning(
             "每日反馈汇总 %s 发送失败（第 %d 次）：%s", day.isoformat(), state["failures"], type(exc).__name__
         )
-        _try_save(day, state, summary_dir, "失败状态")
+        if not _try_save(day, state, summary_dir, "失败状态"):
+            logger.error(
+                "每日反馈汇总 %s 没发出，且记不下发送状态：不会重试，也不会在下一封邮件里提醒", day.isoformat()
+            )
         return False
     logger.info("每日反馈汇总 %s 已发送", day.isoformat())
     # 记不下「已发送」时下一轮可能重发一封：宁可重复，不丢
@@ -248,11 +251,6 @@ def send_day(day: date, mailer: Mailer, now: datetime, summary_dir: str | None =
     return True
 
 
-def _started_at(state: dict) -> datetime:
-    """24 小时的计时起点：首次尝试（旧状态没有 attempted_at 时用首次失败）。"""
-    return datetime.fromisoformat(state.get("attempted_at") or state["first_failure_at"])
-
-
 def retry_unsent(now: datetime, mailer: Mailer, summary_dir: str | None = None) -> None:
     """对没发出的日期重试；从首次尝试起满 24 小时的放弃（留给下一封邮件的「需要关注」）。
     每天单独兜底：某天的状态坏了不影响其他日期。"""
@@ -260,8 +258,8 @@ def retry_unsent(now: datetime, mailer: Mailer, summary_dir: str | None = None) 
         if state.get("sent_at") or state.get("gave_up_at"):
             continue
         try:
-            if now - _started_at(state) >= GIVE_UP_AFTER:
-                _save(day, {**state, "gave_up_at": now.isoformat()}, summary_dir)
+            if now - datetime.fromisoformat(state["attempted_at"]) >= GIVE_UP_AFTER:
+                _try_save(day, {**state, "gave_up_at": now.isoformat()}, summary_dir, "放弃状态")
                 logger.warning("每日反馈汇总 %s 24 小时内没能发出，已放弃重试", day.isoformat())
                 continue
             send_day(day, mailer, now, summary_dir)
