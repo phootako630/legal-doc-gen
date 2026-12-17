@@ -41,7 +41,9 @@ describe('意见反馈请求体', () => {
       expect(JSON.stringify(got.body)).not.toContain('虚构');
     }
     const withRun = buildGeneralFeedback({ ...input, runId: RUN });
-    if (withRun.ok) expect(Object.keys(withRun.body).sort()).toEqual(['category', 'comment', 'run_id', 'step']);
+    if (withRun.ok) {
+      expect(Object.keys(withRun.body).sort()).toEqual(['category', 'comment', 'run_id', 'step']);
+    }
   });
 
   it('空说明、只有空白的说明被拦下', () => {
