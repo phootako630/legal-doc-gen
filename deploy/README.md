@@ -161,23 +161,25 @@ docker compose exec backend python scripts/manage_users.py disable lawyer01  # �
 
 | 内容 | 说明 |
 |---|---|
-| `checkpoints.sqlite` | agent 会话（字段、律师决定）与律师反馈 |
+| `checkpoints.sqlite` | agent 会话（字段、律师决定）与律师反馈（字段反馈、意见反馈） |
 | `uploads/` | 上传的扫描件（按需 OCR 用） |
 | `branch_info.json`、`branch_history/` | 原告信息表（管理员维护，**需要备份**） |
 | `run_log.jsonl`、`run_log-YYYY-MM-DD.jsonl` | 运行日志：只记字段名、耗时、token 数、登录账号名，不含案件内容；按天切分 |
 | `auth.sqlite` | 登录账号与会话（密码只存哈希），不随案件过期清除 |
 
-- 案件会话与扫描件超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，反馈随会话一并清除。
+- 案件会话与扫描件超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，反馈随会话一并清除；没有会话号的意见反馈提交满 `CASE_RETENTION_DAYS` 天清除。
 - 运行日志按天切分（UTC 日期），切分出的旧日志保留 `RUN_LOG_RETENTION_DAYS`（默认 90 天）后自动删除。它不含案件内容，用于统计使用量与律师改动率，所以比案件数据保留得久；案件清除后日志里的会话 ID 就对不上任何案件。
 - 容器自身的 stdout 日志（`docker compose logs`）每个服务最多保留 5 个 10MB 文件。
 - 备份与恢复：见下方「6.2 备份与恢复」。
 
-- 查看律师在审核页提交的反馈（只读）：
+- 查看律师提交的反馈（只读）：审核页的字段反馈，和页头「意见反馈」按钮提交的意见反馈（分类、步骤、账号、会话号、说明原文）：
 
 ```bash
 docker compose exec backend python scripts/list_feedback.py            # 全部
 docker compose exec backend python scripts/list_feedback.py --run <会话ID>
 ```
+
+  意见反馈同一账号每小时最多提交 `GENERAL_FEEDBACK_RATE_PER_HOUR`（默认 20）条；运行日志里只有 `general_feedback` 事件的分类、步骤、有无会话和说明字数，不含说明原文。
 
 - 查看今天的运行日志：`docker compose exec backend tail -n 50 data/run_log.jsonl`（之前的在 `data/run_log-日期.jsonl`）
 - 按账号统计使用情况（哪位律师哪天分析了几个案件、生成几份文书、用了多少 token / OCR 页；不含案件内容）：
@@ -211,7 +213,23 @@ docker compose exec backend sh -c 'ls data/daily_summary; cat data/daily_summary
 docker compose exec backend python scripts/daily_summary.py --date 2026-10-24   # 手动重新生成某天
 ```
 
-  目前只写服务器文件；以后要发到运营律师邮箱，在 `services/daily_summary.deliver` 加邮件通道。`DAILY_SUMMARY_ENABLED=0` 关闭。
+  `DAILY_SUMMARY_ENABLED=0` 关闭。
+- 每日反馈汇总邮件：配好发信邮箱后，每天小结写好即发一封纯文本邮件给维护者，标题 `[起诉状系统反馈] 每日反馈汇总 YYYY-MM-DD`（日期是小结那天），没有反馈的日子也照发。正文依次是：「需要关注」（小结的告警，加上还没发出的日期）、小结全文、当天的意见反馈（含律师原文）、当天的字段反馈（只有字段名、分类和会话号前 8 位，**不含说明原文**；要看说明上服务器用 `list_feedback.py`）、近 7 天字段反馈统计（每个字段被几个不同会话标了什么分类）。磁盘上的小结文件内容不变，不含任何反馈。
+  - 在 `backend/.env` 里配置（示例见 `.env.example`），改完 `docker compose up -d backend` 生效：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `SMTP_HOST` | 空（不发信） | 发信服务器 |
+| `SMTP_PORT` | 465 | 465 用 SSL 直连；其他端口（如 587）用 STARTTLS 升级加密；不支持不加密发信 |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | 空 | 发信账号与密码（多数邮箱要用「授权码」，不是登录密码） |
+| `SMTP_FROM` | 同 `SMTP_USERNAME` | 发件人地址 |
+| `FEEDBACK_MAIL_TO` | 空（不发信） | 收件人，多个用英文逗号分隔 |
+| `FEEDBACK_MAIL_ENABLED` | 1 | 设 0 关闭发信（小结照写） |
+
+  - 没配 `SMTP_HOST` 或 `FEEDBACK_MAIL_TO` 时只写小结文件、不报错。
+  - 发不出时每小时重试，首次失败满 24 小时放弃，并在下一封邮件的「需要关注」里写明哪天没发出；服务停了几天、恢复后补写的小结各补发一封。每次失败在 `docker compose logs backend` 里记一条警告，只有日期、次数和异常类型，不含邮件内容和密码。
+  - 发送状态记在数据卷 `daily_summary_mail/YYYY-MM-DD.json`（只有发送时间、失败次数、首次失败时间），与小结同一保留期。配邮箱之前写的旧小结没有发送记录，不会补发。
+  - 邮件只发给维护者本人：意见反馈原文可能被律师写进案件信息，不要转发或贴到 GitHub。
 
 ### 6.1 案件 eval（开发用）
 
