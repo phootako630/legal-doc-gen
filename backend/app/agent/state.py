@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
+from app.services.derived_fields import DerivedSource
 from app.services.material_highlight import NoBoxReason
 
 
@@ -117,9 +118,14 @@ class SameHitLocation(BaseModel):
 
 
 class DerivedLocation(BaseModel):
-    """派生字段（#256，违约金、起算日、管辖法院等）：按律师确认的规则推出，不跳页，材料面板提示在预览页核对。"""
+    """
+    派生字段（#256）：不跳页，材料面板按值从哪来提示在预览页核对（PR #314 维护者决定第 1 点）。source 为 rule 按律师
+    确认的规则推出（违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值
+    （原告电话），归类见 services/derived_fields.DERIVED_SOURCES。
+    """
 
     reason: Literal["derived"] = "derived"
+    source: DerivedSource = "rule"
 
 
 class MaterialReads(BaseModel):

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.services import file_store, run_log
+from app.services.derived_fields import _DERIVERS, DERIVED_SOURCES, derived_source
 from app.services.lawyer_source import is_lawyer_confirmed
 from tests.test_material_highlight import (
     _CONTRACT_NO,
@@ -84,7 +85,7 @@ def test_field_from_before_upgrade_counts_as_position_not_marked(monkeypatch):
 
 
 def test_derived_fields_get_a_derived_location_without_page(monkeypatch):
-    # 派生字段（按律师确认的规则推出，如文书种类、管辖相关句子）：不跳页，定位只有 reason，材料面板提示在预览页核对
+    # 派生字段：不跳页，定位只有 reason 与值从哪来（source），材料面板按来源提示在预览页核对（PR #314 维护者决定第 1 点）
     body = _case(monkeypatch)
     derived = {
         k
@@ -93,7 +94,40 @@ def test_derived_fields_get_a_derived_location_without_page(monkeypatch):
     }
     assert derived, "虚构案件应推出至少一个派生字段"
     for key in derived:
-        assert body["material_locations"][key] == {"reason": "derived"}
+        assert body["material_locations"][key] == {
+            "reason": "derived",
+            "source": derived_source(key),
+        }
+    # 虚构案件里推出的派生字段至少有按规则推出的与律师给定的原告电话两类
+    assert body["material_locations"]["document_kind"]["source"] == "rule"
+    assert body["material_locations"]["plaintiff_phone"]["source"] == "lawyer_fixed"
+
+
+def test_derived_source_classifies_each_kind_of_derived_field():
+    # 每一类各举一例（来源依据见 derived_fields 文件头与 docs/agents/complaint-rules.md）
+    # 原告信息表：信用代码、负责人、住址（确认单第 7 题，「原告信息表」一节）
+    for key in ("plaintiff_credit_code", "plaintiff_person_in_charge", "plaintiff_address"):
+        assert derived_source(key) == "plaintiff_table"
+    # 律师给定的固定值：原告电话（确认单第 7 题「电话一律用律师给定的固定号码」）
+    assert derived_source("plaintiff_phone") == "lawyer_fixed"
+    # 按规则推出：违约金、起算日、管辖法院等
+    for key in ("penalty_amount", "penalty_start_date", "court_district", "jurisdiction_text"):
+        assert derived_source(key) == "rule"
+
+
+def test_every_derived_field_has_a_source():
+    # 新加派生字段时必须归类，不靠默认值混过去：派生表里的每个字段都在来源表里，来源表也没有多余的字段
+    assert {key for key, _, _ in _DERIVERS} == set(DERIVED_SOURCES)
+    assert set(DERIVED_SOURCES.values()) <= {"rule", "plaintiff_table", "lawyer_fixed"}
+
+
+def test_lawyer_confirmed_plaintiff_table_field_gets_no_derived_location():
+    # 律师改过的派生字段（出处以「律师」开头）不再按派生说明，与原有口径一致
+    from app.services import material_location
+
+    node = {"value": "虚构信用代码", "src": "律师人工确认修改", "derived": True}
+    out = material_location.locate_noted_fields("r" * 32, {"plaintiff_credit_code": node}, [], [], set())
+    assert out == {}
 
 
 _FIRST = "虚构甲方安装合同.pdf"

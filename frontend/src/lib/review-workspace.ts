@@ -4,6 +4,7 @@ import { fieldNameMap } from './field-map';
 import type {
   CaseState,
   ConflictSource,
+  DerivedSource,
   ExtractedFields,
   FieldOption,
   HighlightBox,
@@ -159,8 +160,12 @@ export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，�
 /** 断点选择时还没点候选值的提示（#255） */
 export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
 
-/** 派生字段的提示（#256）：不跳页 */
-export const DERIVED_FIELD = '按律师确认的规则推出，请在预览页核对';
+/** 派生字段的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
+export const DERIVED_NOTES: Record<DerivedSource, string> = {
+  rule: '按律师确认的规则推出，请在预览页核对',
+  plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
+  lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
+};
 
 /** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
 export function editedNote(value: string): string {
@@ -251,7 +256,9 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
-  if (loc.reason === 'derived') return { kind: 'empty', message: DERIVED_FIELD };
+  if (loc.reason === 'derived') {
+    return { kind: 'empty', message: DERIVED_NOTES[loc.source ?? 'rule'] };
+  }
   if (loc.reason === 'same_hit') {
     const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
     if (tabs.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };

@@ -2925,6 +2925,58 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
 ]
 
 
+# 派生字段的值从哪来（审核工作区材料面板的说明用，PR #314 维护者决定第 1 点）：按上面 _DERIVERS 逐个归类，不靠模型判断。
+#   plaintiff_table —— 取自《原告信息表》（全所共用底表，不在案件材料里）：信用代码、负责人、住址（确认单第 7 题，
+#                      docs/agents/complaint-rules.md「原告信息表」）；负责人另按规则给总公司加职务，值仍以表为准
+#   lawyer_fixed    —— 律师给定的固定值：原告电话（确认单第 7 题「电话一律用律师给定的固定号码」）
+#   rule            —— 其余按律师确认的规则由已抽取字段推出（违约金、起算日、管辖法院等）。原告名称、被告名称按规则
+#                      取自合同盖章页乙方 / 甲方（原告名称在乙方读不到时会用原告信息表补全称），归 rule，交维护者确认
+# 新加派生字段时在这里归类；tests/test_material_field_notes.py 守着两表的字段一一对应
+DerivedSource = Literal["rule", "plaintiff_table", "lawyer_fixed"]
+DERIVED_SOURCES: dict[str, DerivedSource] = {
+    "plaintiff_name_final": "rule",
+    "defendant_name": "rule",
+    "plaintiff_rep_label": "rule",
+    "plaintiff_phone": "lawyer_fixed",
+    "plaintiff_credit_code": "plaintiff_table",
+    "plaintiff_person_in_charge": "plaintiff_table",
+    "plaintiff_address": "plaintiff_table",
+    "contract_action": "rule",
+    "price_term": "rule",
+    "elevator_qty_contract": "rule",
+    "elevator_qty": "rule",
+    "handover_text": "rule",
+    "payable_ratio": "rule",
+    "claim_amount": "rule",
+    "interest_term": "rule",
+    "breach_clause_sentence": "rule",
+    "interest_rate_basis": "rule",
+    "penalty_cap": "rule",
+    "penalty_daily_text": "rule",
+    "penalty_start_date": "rule",
+    "penalty_until_date": "rule",
+    "penalty_amount": "rule",
+    "debt_term": "rule",
+    "warranty_expiry_sentence": "rule",
+    "contract_total_stated": "rule",
+    "contract_total_breakdown": "rule",
+    "supplement_sentence": "rule",
+    "paid_note": "rule",
+    "unpaid_note": "rule",
+    "document_kind": "rule",
+    "court_district": "rule",
+    "jurisdiction_text": "rule",
+    "addressee": "rule",
+    "payment_cite_location": "rule",
+    "payment_cite_text": "rule",
+    "payable_amount": "rule",
+}
+
+
+def derived_source(key: str) -> DerivedSource:
+    """派生字段的值从哪来（见 DERIVED_SOURCES）；表里没有的按规则推出算。"""
+    return DERIVED_SOURCES.get(key, "rule")
+
 def _is_empty(node: object) -> bool:
     value = node.get("value") if isinstance(node, dict) else node
     return value is None or str(value).strip() == ""

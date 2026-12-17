@@ -297,9 +297,17 @@ export interface SameHitLocation {
   candidates: SameHitMaterial[];
 }
 
-/** 派生字段（#256，后端 DerivedLocation）：按律师确认的规则推出，不跳页 */
+/**
+ * 派生字段的值从哪来（后端 DerivedSource，PR #314 维护者决定第 1 点）：rule 按律师确认的规则推出；plaintiff_table
+ * 取自《原告信息表》；lawyer_fixed 律师给定的固定值（原告电话）
+ */
+export type DerivedSource = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
+
+/** 派生字段（#256，后端 DerivedLocation）：不跳页，按值从哪来提示在预览页核对 */
 export interface DerivedLocation {
   reason: 'derived';
+  /** 旧后端不返回，按 rule 处理 */
+  source?: DerivedSource;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */

@@ -5,7 +5,7 @@ import {
   CANDIDATE_TEXT_ONLY,
   CHOSEN_TAG,
   CONFLICT_SOURCES,
-  DERIVED_FIELD,
+  DERIVED_NOTES,
   FIELD_NOT_FOUND,
   MATERIAL_CANNOT_OPEN,
   NO_BOX_NOTES,
@@ -709,19 +709,46 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     });
   });
 
-  it('派生字段 → 提示「按律师确认的规则推出，请在预览页核对」，不跳页；改过的同样标注', () => {
-    const caseState = caseWith({ jurisdiction_text: { reason: 'derived' } });
-    expect(materialPanelView({ caseState, edits: {}, selectedKey: 'jurisdiction_text' })).toEqual({
+  it('派生字段 → 按来源提示、不跳页：按规则推出 / 原告信息表 / 律师给定的固定值；改过的同样标注', () => {
+    const view = (key: string, source: 'rule' | 'plaintiff_table' | 'lawyer_fixed') =>
+      materialPanelView({
+        caseState: caseWith({ [key]: { reason: 'derived', source } }),
+        edits: {},
+        selectedKey: key,
+      });
+    expect(view('jurisdiction_text', 'rule')).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
+    expect(view('plaintiff_credit_code', 'plaintiff_table')).toEqual({
       kind: 'empty',
-      message: DERIVED_FIELD,
+      message: DERIVED_NOTES.plaintiff_table,
     });
-    expect(DERIVED_FIELD).toBe('按律师确认的规则推出，请在预览页核对');
+    expect(view('plaintiff_phone', 'lawyer_fixed')).toEqual({
+      kind: 'empty',
+      message: DERIVED_NOTES.lawyer_fixed,
+    });
+    expect(DERIVED_NOTES).toEqual({
+      rule: '按律师确认的规则推出，请在预览页核对',
+      plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
+      lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
+    });
     const edited = materialPanelView({
-      caseState,
+      caseState: caseWith({ jurisdiction_text: { reason: 'derived', source: 'rule' } }),
       edits: { jurisdiction_text: '虚构区人民法院' },
       selectedKey: 'jurisdiction_text',
     });
-    expect(edited).toEqual({ kind: 'empty', message: DERIVED_FIELD, notes: [editedNote('虚构区人民法院')] });
+    expect(edited).toEqual({
+      kind: 'empty',
+      message: DERIVED_NOTES.rule,
+      notes: [editedNote('虚构区人民法院')],
+    });
+  });
+
+  it('旧后端的派生定位没有 source → 按规则推出的提示', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ jurisdiction_text: { reason: 'derived' } }),
+      edits: {},
+      selectedKey: 'jurisdiction_text',
+    });
+    expect(view).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
   });
 
   it('多份材料同等命中 → 说明另有 N 份同样命中、来源选择不是原文核实的；按候选材料分小标签，第一份是系统所选', () => {

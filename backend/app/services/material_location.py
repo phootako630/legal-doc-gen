@@ -36,6 +36,7 @@ from typing import Any
 from app import config
 from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
+from app.services.derived_fields import derived_source
 from app.services.conflict_options import source_fields_of
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
@@ -302,8 +303,9 @@ def locate_noted_fields(
 ) -> dict[str, dict]:
     """
     审核工作区里附说明的两种字段的材料定位（#256）；located 是已有定位的字段（locate_fields 的结果），不再给：
-      derived  —— 派生字段（违约金、起算日、管辖法院等，按律师确认的规则推出）：不跳页，材料面板提示在预览页核对。
-                  律师确认过的派生字段不算（出处已是律师写的）。
+      derived  —— 派生字段：不跳页，带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
+                  见 derived_fields.DERIVED_SOURCES），材料面板按来源提示在预览页核对。律师确认过的派生字段不算
+                  （出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
@@ -314,7 +316,7 @@ def locate_noted_fields(
         if key in located or key in conflicts or not isinstance(node, dict):
             continue
         if node.get("derived") and not is_lawyer_confirmed(node):
-            out[key] = {"reason": "derived"}
+            out[key] = {"reason": "derived", "source": derived_source(key)}
         elif _is_same_hit(node):
             out[key] = {
                 "reason": "same_hit",
