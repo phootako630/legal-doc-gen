@@ -1,0 +1,36 @@
+{
+  "title": "虚构逐日违约金案 AU（违约金「按应付未付款项的0.05%逐日计付」→ 按期计付、按合同费率写，标待核实；不当一次性违约金算出 22.5 元，#317）",
+  "as_of": "2025-06-01",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "淮安虚构置业有限公司",
+    "contract_sign_date": "2024年7月15日",
+    "total_amount": 100000,
+    "paid_amount": 55000,
+    "unpaid_amount": 45000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年12月23日",
+    "claim_amount": 45000,
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "0.05%",
+      "match": "contains",
+      "review": "待核实",
+      "note": "#317：「逐日」是计算周期（不带「每」），按期计付，按合同费率原文写、标待核实；当成一次性违约金时写「不适用（违约金为固定金额或一次性比例……）」"
+    },
+    "penalty_amount": {
+      "value": null,
+      "note": "#317：按期计付的不派生一次性金额；改回不认「逐日」时算出 45000 × 0.05% = 22.5 元"
+    },
+    "breach_clause_sentence": {
+      "value": "依据合同第9.2条约定，被告未按约定付款的，按应付未付款项的0.05%逐日计付违约金",
+      "match": "contains",
+      "review": "待核实",
+      "note": "确认单（五）第 13 题：条款号只写最细一级，甲方 / 乙方换成被告 / 原告"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "淮安市清江浦区",
+    "addressee": "淮安市清江浦区人民法院"
+  }
+}
