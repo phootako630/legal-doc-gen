@@ -1113,11 +1113,14 @@ def _accrual_forms(unit: str) -> str:
 
 # 比率后写「/ 单位」：「万分之五/日」「千分之一/天」「百分之一/日」（#318），「0.05%/天」「0.5‰/天」「0.1%/d」（#319）
 _RATE_SLASH = rf"(?:[元%％‰]|分之[{_CN_NUM}\d.]+)\s*[/／]\s*"
-_PERIOD_RE = re.compile(
-    rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}|{_accrual_forms(_PERIOD_UNIT)}"
-    rf"|按{_PERIOD_UNIT}|[日月年周](?:利率|息|万分之|千分之|百分之)"
+_PLAIN_PERIOD = (
+    rf"按{_PERIOD_UNIT}|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|{_RATE_SLASH}(?:{_PERIOD_UNIT}|[dD](?![a-zA-Z]))|元\s*每\s*{_PERIOD_UNIT}"
 )
+_PERIOD_RE = re.compile(rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}|{_accrual_forms(_PERIOD_UNIT)}|{_PLAIN_PERIOD}")
+# 不算不带「每」的新写法（_accrual_forms）的计算周期：只有这些新写法与费率对上时，周期未必管着费率（「应逐日对账后
+# 一次性支付合同总价5%的违约金」「……，以日为单位计算付款期限」），见 _penalty_period（PR #321 评审）
+_BASIC_PERIOD_RE = re.compile(rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}|{_PLAIN_PERIOD}")
 # 「每……日 / 周 / 月 / 年」的周期迹象（#293 期望 2）：「每」与单位之间任意几个汉字，可夹顿号、括号、引号
 # （「每逾期、迟延付款一日」「每逾期（迟延）付款一日」「每逾期付款“一”日」），不跨逗号、句号和数字，再接数量与单位；
 # 上面认不出的写法（「每迟付一日」「每延后支付款项一个星期」「每年度」）都算。开发口径（宁缺勿造）：只要条款里出现
@@ -1287,11 +1290,19 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
     但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
     都没有 →「无」。
+
+    条款原文里与费率 / 金额对上的周期只有不带「每」的新写法（「逐日」「以日为单位」「按逾期天数」「一月一计」，
+    _accrual_forms）、抽出的费率自身又不带周期时，也判「认不出」：这些写法可能说的是对账、付款期限或解除条件
+    （「应逐日对账后一次性支付合同总价5%的违约金」），既不能按一次性违约金算，也不能当按期计付先套 LPR，
+    计付标准留【待补充】交律师（PR #321 评审）。抽出的费率带着周期（「应付未付款项的0.05%逐日」）照旧按期。
     """
-    texts = (_str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text"))
-    if any(_is_periodic(t) for t in texts):
+    rate, clause = _str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text")
+    if _is_periodic(rate):
         return "按期"
-    if any(_untied_period_hint(t) for t in texts):
+    tied = _tied_periods(clause, _RATE_RE) + _tied_periods(clause, _YUAN_RE)
+    if any(_BASIC_PERIOD_RE.search(p) for p in tied):
+        return "按期"
+    if tied or any(_untied_period_hint(t) for t in (rate, clause)):
         return "认不出"
     return "无"
 

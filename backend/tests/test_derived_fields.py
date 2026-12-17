@@ -1769,12 +1769,8 @@ def test_issues_317_318_319_period_wordings_keep_contract_rate(clause, rate):
 @pytest.mark.parametrize(
     "clause",
     [
-        "甲方逾期付款的，按欠款的1%逐日计付违约金。",
-        "甲方逾期付款的，违约金按逾期天数乘以欠款的1%计算。",
-        "甲方逾期付款的，违约金为欠款的1%，以日为单位计算。",  # 周期在费率后一分句，「计算」领起
         "甲方逾期付款的，按欠款的万分之五/日支付违约金。",
         "甲方逾期付款的，每逾期一个季度，按欠款的1%支付违约金。",
-        "甲方逾期付款的，违约金按欠款的1%一月一计。",
         "甲方逾期付款的，违约金为欠款的0.1%/d。",
     ],
 )
@@ -1786,6 +1782,53 @@ def test_issues_317_318_319_rate_without_period_writes_lpr(clause):
     assert "penalty_amount" not in derived
     assert derived["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
     assert "待核实" in derived["interest_rate_basis"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，按欠款的1%逐日计付违约金。",
+        "甲方逾期付款的，违约金按逾期天数乘以欠款的1%计算。",
+        "甲方逾期付款的，违约金为欠款的1%，以日为单位计算。",  # 周期在费率后一分句，「计算」领起
+        "甲方逾期付款的，违约金按欠款的1%一月一计。",
+        "甲方逾期付款的，违约金按欠款的1%一个季度一计。",
+    ],
+)
+def test_issues_317_319_accrual_wording_rate_without_period_left_to_lawyer(clause):
+    # 条款里只有不带「每」的新写法、抽出的费率不带周期：认不出，计付标准留【待补充】，不套 LPR（PR #321 评审）
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(clause, rate="欠款的1%")
+    assert _penalty_period(fields) == "认不出"
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate="欠款的1%"))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "按照【待补充】计至实际付清之日止" in render_complaint(_period_case(clause, rate="欠款的1%"))
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，应逐日对账后一次性支付合同总价5%的违约金。",
+        "甲方逾期付款的，应一次性支付合同总价5%的违约金，以日为单位计算付款期限。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，按逾期天数确定是否解除合同。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，付款期限以日为单位计算。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，于2024年3月1日一计。",
+    ],
+)
+def test_issues_317_319_accrual_wording_beside_lump_rate_left_to_lawyer(clause):
+    # Codex 评审 P1：不带「每」的新写法未必管着费率；抽出的费率「合同总价5%」不带周期时，既不按一次性违约金算 5000 元，
+    # 也不当按期计付先套 LPR，计付标准留【待补充】交律师
+    from app.services.complaint_renderer import render_complaint
+
+    fields = _period_case(clause, rate="合同总价5%")
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate="合同总价5%"))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "【待补充】" in render_complaint(_period_case(clause, rate="合同总价5%"))
 
 
 @pytest.mark.parametrize(
@@ -1937,9 +1980,10 @@ def test_issues_317_319_n_unit_per_count_left_to_lawyer(clause):
 
 
 def test_issues_319_one_quarter_per_count_is_periodic():
+    # 抽出的费率带着「一个季度一计」：按期，照写费率（费率不带周期的见 accrual_wording_rate_without_period）
     from app.services.derived_fields import _penalty_period
 
-    fields = _period_case("甲方逾期付款的，违约金按欠款的1%一个季度一计。", rate="欠款的1%")
+    fields = _period_case("甲方逾期付款的，违约金按欠款的1%一个季度一计。", rate="按欠款的1%一个季度一计")
     assert _penalty_period(fields) == "按期"
     assert "penalty_amount" not in apply_derived_fields(fields)
 
