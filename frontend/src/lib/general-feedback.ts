@@ -11,7 +11,7 @@ export const GENERAL_FEEDBACK_CATEGORIES: { value: GeneralFeedbackCategory; labe
   { value: 'suggestion', label: '建议' },
 ];
 
-/** 与字段反馈的说明上限相同（后端 routers/general_feedback.COMMENT_MAX_LENGTH） */
+/** 与字段反馈的说明上限相同（后端 services/feedback_records.COMMENT_MAX_LENGTH） */
 export const GENERAL_FEEDBACK_MAX_LENGTH = 1000;
 
 /** POST /api/general-feedback 的请求体 */

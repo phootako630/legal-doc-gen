@@ -153,6 +153,15 @@ async def can_access(run_id: str, user: str | None) -> bool:
     return row is None or row[0] is None or row[0] == user
 
 
+async def accessible(run_id: str, user: str | None) -> bool:
+    """会话登记过、未过保留期、且该账号能访问（字段反馈、意见反馈记会话号前共用这一条判断）。"""
+    return (
+        await run_exists(run_id)
+        and not await is_expired(run_id)
+        and await can_access(run_id, user)
+    )
+
+
 async def is_expired(run_id: str, retention_days: float | None = None) -> bool:
     """会话是否已超过保留期。没有登记记录的视为未过期（由 checkpoint 是否存在另行判断）。"""
     await get_saver()

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from app import config
 
+# 两种反馈说明原文的字数上限（routers/feedback 与 routers/general_feedback 共用，前端 lib/general-feedback 同值）
+COMMENT_MAX_LENGTH = 1000
 # 字段反馈分类（routers/feedback.FeedbackCategory）→ 中文
 FIELD_CATEGORY_LABELS = {
     "wrong_value": "值不对",

@@ -15,15 +15,13 @@ from app.agent import checkpoint
 from app.routers.auth import client_ip
 from app.routers.client_errors import ClientStep
 from app.services import run_log
+from app.services.feedback_records import COMMENT_MAX_LENGTH
 from app.services.rate_limit import SlidingWindowLimiter
 
 router = APIRouter()
 
 # 界面显示为 出错了 / 不好用 / 建议（固定枚举，可安全写入运行日志）
 GeneralFeedbackCategory = Literal["bug", "hard_to_use", "suggestion"]
-# 与字段反馈的说明上限相同
-COMMENT_MAX_LENGTH = 1000
-
 limiter = SlidingWindowLimiter(limit=config.GENERAL_FEEDBACK_RATE_PER_HOUR, window_s=3600)
 
 
@@ -51,25 +49,13 @@ class GeneralFeedbackResponse(BaseModel):
     ok: bool
 
 
-async def _accessible_run_id(run_id: str | None, user: str | None) -> str | None:
-    """会话号只在当前账号能访问、且未过期时记下；否则不记（照常保存反馈，不拒绝）。"""
-    if run_id is None:
-        return None
-    if (
-        not await checkpoint.run_exists(run_id)
-        or await checkpoint.is_expired(run_id)
-        or not await checkpoint.can_access(run_id, user)
-    ):
-        return None
-    return run_id
-
-
 @router.post("/general-feedback", response_model=GeneralFeedbackResponse)
 async def general_feedback(req: GeneralFeedbackRequest, request: Request) -> GeneralFeedbackResponse:
     user = run_log.current_user()
     if not limiter.allow(user or client_ip(request)):
         raise HTTPException(status_code=429, detail="提交过于频繁，请稍后再试")
-    run_id = await _accessible_run_id(req.run_id, user)
+    # 会话号只在当前账号能访问、且未过期时记下；否则不记（照常保存反馈，不拒绝）
+    run_id = req.run_id if req.run_id and await checkpoint.accessible(req.run_id, user) else None
     await checkpoint.save_general_feedback(req.category, req.step, user, run_id, req.comment)
     run_log.log_event(
         "general_feedback",

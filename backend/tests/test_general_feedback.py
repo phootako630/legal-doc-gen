@@ -147,3 +147,17 @@ def test_purged_with_retention_and_with_its_run(lawyer, monkeypatch):
     asyncio.run(checkpoint.purge_expired(retention_days=-1))
     assert _saved() == []
     assert asyncio.run(checkpoint.list_feedback()) == []
+
+
+def test_enum_values_all_have_chinese_labels():
+    # 后端的分类 / 步骤枚举与每日反馈汇总、list_feedback.py 用的中文标签一一对应，新增枚举值不会漏标签
+    from typing import get_args
+
+    from app.routers.client_errors import ClientStep
+    from app.routers.feedback import FeedbackCategory
+    from app.routers.general_feedback import GeneralFeedbackCategory
+    from app.services import feedback_records as fr
+
+    assert set(get_args(ClientStep)) == set(fr.STEP_LABELS)
+    assert set(get_args(GeneralFeedbackCategory)) == set(fr.GENERAL_CATEGORY_LABELS)
+    assert set(get_args(FeedbackCategory)) == set(fr.FIELD_CATEGORY_LABELS)

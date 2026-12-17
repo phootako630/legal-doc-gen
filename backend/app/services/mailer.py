@@ -26,7 +26,7 @@ class SmtpMailer:
         port: int,
         username: str | None,
         password: str | None,
-        sender: str,
+        sender: str | None,
         recipients: list[str],
         timeout: float = 30,
     ) -> None:
@@ -41,7 +41,8 @@ class SmtpMailer:
     def _message(self, subject: str, body: str) -> EmailMessage:
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = self.sender
+        if self.sender:  # SMTP_FROM、SMTP_USERNAME 都没填时没有发件人，多数服务器会拒收，按发送失败记录
+            msg["From"] = self.sender
         msg["To"] = ", ".join(self.recipients)
         msg.set_content(body, subtype="plain", charset="utf-8")
         return msg
@@ -66,13 +67,12 @@ def configured_mailer() -> Mailer | None:
     """按 config 建 SMTP 发信器；未启用（没配主机或收件人、或开关关闭）返回 None。"""
     if not (config.FEEDBACK_MAIL_ENABLED and config.SMTP_HOST and config.FEEDBACK_MAIL_TO):
         return None
-    sender = config.SMTP_FROM or config.SMTP_USERNAME or config.FEEDBACK_MAIL_TO[0]
     return SmtpMailer(
         config.SMTP_HOST,
         config.SMTP_PORT,
         config.SMTP_USERNAME,
         config.SMTP_PASSWORD,
-        sender,
+        config.SMTP_FROM,  # 没填时 config 已回退到 SMTP_USERNAME
         list(config.FEEDBACK_MAIL_TO),
         config.SMTP_TIMEOUT,
     )

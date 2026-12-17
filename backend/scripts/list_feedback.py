@@ -14,16 +14,17 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services import feedback_records as fr  # noqa: E402
-from app.services.feedback_digest import BEIJING  # noqa: E402
+
+_CST = timezone(timedelta(hours=8))
 
 
 def _ts(created_at: float) -> str:
-    return datetime.fromtimestamp(created_at, BEIJING).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(created_at, _CST).strftime("%Y-%m-%d %H:%M")
 
 
 def _print_field(rows: list[fr.FieldFeedback]) -> None:
