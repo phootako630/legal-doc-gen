@@ -132,6 +132,16 @@ def test_repeated_text_marks_the_one_anchoring_picks():
     assert mark["others"] == 1
 
 
+def test_split_number_inside_longer_number_follows_anchoring_boundary():
+    # 值被换行拆开时锚定按去空白后的文字判数字边界（_fuzzy_hit）：前面账号里的「900\n00AZ」去空白后紧连「6222」，
+    # 锚定不取它；标出的应是后面的合同编号，也不把账号里的片段算作「另有一处」（PR #315 Codex 评审）
+    text = "其他编号：6222 900\n00AZ\n合同编号：900\n00AZ"
+    mark = word_mark(text, "90000AZ", True)
+    second = text.rindex("900")
+    assert mark["mark"] == {"start": second, "end": second + len("900\n00AZ")}
+    assert mark["others"] == 0
+
+
 def test_overlapping_repeats_count_once():
     # 「ABAB」在「ABABAB」里重叠命中两次，只是同一串字：算一处
     assert word_mark("ABABAB", "ABAB", True)["others"] == 0

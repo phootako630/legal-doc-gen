@@ -8,7 +8,8 @@
 #
 # 标出位置（word_mark）的口径同文字页画框（material_highlight，#252 维护者决定）：只标与字段值逐字相同的文字。
 #   标出   —— 锚定按字面命中（anchor_literal 为 True），命中片段（anchor）按锚定的比对口径（anchoring.literal_hits：
-#             NFKC 归一、去掉全部空白）在解析文字里找到、守数字边界（anchoring.digit_bounded）。
+#             NFKC 归一、去掉全部空白）在解析文字里找到、守数字边界（anchoring.digit_bounded，口径随锚定的命中步骤：
+#             空白写法相同的按原文判，其余按去空白后的文字判，见 _literal_spans）。
 #             同一片段出现多处时标锚定取的那一处，其余处数放 others，面板提示
 #             「文中另有 N 处相同文字」；相互重叠的命中是同一串字，只算一处。锚定先按折叠空白后的精确子串找
 #             （_exact_hit），找不到才按去掉全部空白找（_fuzzy_hit），所以「锚定取的那一处」是第一处空白写法也相同的
@@ -91,14 +92,18 @@ def _literal_spans(text: str, anchor: str) -> list[tuple[int, int]]:
     if len(owner) != len(stripped):
         return []  # 逐字归一与整段归一结果不同（组合字符等），对不准位置
     length = len(literal_hits(anchor, anchor)[0])
+    wanted = _collapsed(anchor)
     spans: list[tuple[int, int]] = []
     next_free = 0
     for h in hits:
         if h < next_free:
             continue
         start, end = owner[h], owner[h + length - 1] + 1
-        # 数字边界看原文里紧挨着的字（保留空白与换行），与文字页画框同一口径
-        if not digit_bounded(text, start, end):
+        # 数字边界按锚定认这一处的口径判（PR #315 Codex 评审）：空白写法也相同的（_exact_hit，折叠空白后比）看原文里
+        # 紧挨着的字，空白、换行隔开数字；其余（_fuzzy_hit，去掉全部空白后比）按去空白后的文字判，
+        # 账号「6222 900\n00AZ」里的「90000AZ」去空白后紧连数字，锚定不取，这里也不标、不算另一处
+        exact = _collapsed(text[start:end]) == wanted and digit_bounded(text, start, end)
+        if not (exact or digit_bounded(stripped, h, h + length)):
             continue
         spans.append((start, end))
         next_free = h + length
