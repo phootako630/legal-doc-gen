@@ -148,6 +148,9 @@ APP_VERSION = os.getenv("APP_VERSION") or None
 READY_MIN_FREE_MB = int(os.getenv("READY_MIN_FREE_MB", "500"))
 # 前端错误上报（/api/client-error）：同一账号 / IP 每分钟最多记这么多条，超出返回 429、不记
 CLIENT_ERROR_RATE_PER_MIN = int(os.getenv("CLIENT_ERROR_RATE_PER_MIN", "20"))
+# 意见反馈（/api/general-feedback，#324）：同一账号每小时最多提交这么多条，超出返回 429、不保存。
+# 律师正常提几条就够；挡住前端异常或恶意请求刷满案件库与每日反馈汇总邮件
+GENERAL_FEEDBACK_RATE_PER_HOUR = int(os.getenv("GENERAL_FEEDBACK_RATE_PER_HOUR", "20"))
 
 # 管理员口令：只有持口令者能上传 / 回退原告信息表（查看、下载不限）。
 # 系统暂无用户账号体系，先用一个服务器端口令；未配置时任何人都不能更新。
@@ -173,7 +176,7 @@ COST_PRICES_DATE = os.getenv("COST_PRICES_DATE", "")
 # ── 每日运行小结（#76）────────────────────────────────────────────────────────
 # 每天 DAILY_SUMMARY_HOUR 点（北京时间）后汇总前一天的运行日志，写到 DAILY_SUMMARY_DIR/YYYY-MM-DD.md
 # （不含案件内容）；超过下面阈值时文件开头列出「需要关注」，并在后端日志里记一条警告。
-# 以后要发邮件，在 services/daily_summary.deliver 里加通道即可。
+# 小结写好后另发一封「每日反馈汇总」邮件给维护者（见下方「每日反馈汇总」，磁盘上的小结文件内容不变）。
 DAILY_SUMMARY_ENABLED = os.getenv("DAILY_SUMMARY_ENABLED", "1") != "0"
 DAILY_SUMMARY_DIR = os.getenv("DAILY_SUMMARY_DIR", os.path.join(_DATA_DIR, "daily_summary"))
 DAILY_SUMMARY_HOUR = int(os.getenv("DAILY_SUMMARY_HOUR", "8"))
@@ -187,6 +190,22 @@ ALERT_MAX_LLM_FALLBACKS = int(os.getenv("ALERT_MAX_LLM_FALLBACKS", "3"))
 # 当天成本（元，按 COST_PRICES 换算）超过此值；0 = 不判
 ALERT_MAX_DAILY_COST = float(os.getenv("ALERT_MAX_DAILY_COST", "0"))
 # 付费备用 key 切换、Key 连通性检查失败：出现即列入「需要关注」，不设阈值
+
+# ── 每日反馈汇总邮件（#324）─────────────────────────────────────────────────────
+# 每日小结写好后，把小结、前一天的意见反馈（含原文）、字段反馈（不含说明）与近 7 天字段反馈统计
+# 拼成一封纯文本邮件发给维护者（services/feedback_digest.py）；发不出每小时重试，24 小时后放弃。
+# 没配 SMTP_HOST 或 FEEDBACK_MAIL_TO 视为未启用：只写小结文件、不报错。
+# 端口 465 用 SSL 直连，其他端口（如 587）先明文连上再 STARTTLS 升级；不支持不加密发信。
+FEEDBACK_MAIL_ENABLED = os.getenv("FEEDBACK_MAIL_ENABLED", "1") != "0"
+SMTP_HOST = (os.getenv("SMTP_HOST") or "").strip() or None
+SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
+SMTP_USERNAME = os.getenv("SMTP_USERNAME") or None
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD") or None
+# 发件人地址；不填用 SMTP_USERNAME
+SMTP_FROM = os.getenv("SMTP_FROM") or SMTP_USERNAME
+# 收件人，多个用英文逗号分隔
+FEEDBACK_MAIL_TO = [a.strip() for a in (os.getenv("FEEDBACK_MAIL_TO") or "").split(",") if a.strip()]
+SMTP_TIMEOUT = 30  # 秒
 
 # ── 登录（账号 + 会话）─────────────────────────────────────────────────────────
 # 部署时（docker-compose.yml）开启：除登录接口外所有 /api 都要求先登录。

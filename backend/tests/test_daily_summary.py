@@ -199,7 +199,7 @@ def test_daily_loop_backfills_and_checks_keys_only_for_latest(monkeypatch):
     days = [date(2026, 10, 23), DAY]
     calls = []
 
-    def fake_run_for(day, with_key_check):
+    def fake_run_for(day, with_key_check, **_):
         calls.append((day, with_key_check))
 
     monkeypatch.setattr(ds, "due_days", lambda _now: days if not calls else [])
@@ -217,7 +217,7 @@ def test_daily_loop_backfills_and_checks_keys_only_for_latest(monkeypatch):
 def test_daily_loop_survives_failure(monkeypatch, caplog):
     calls = []
 
-    def boom(day, with_key_check):
+    def boom(day, with_key_check, **_):
         calls.append(day)
         raise OSError("磁盘已满")
 
