@@ -54,6 +54,7 @@ class AnchorResult:
     position: int | None = None
     # 是否按字面命中（#252）：归一化后的子串（_exact_hit）或去空白后包含（_fuzzy_hit）为 True，matched_text 原样出现在
     # 原文里；台数、条款号、金额、日期按等价规则命中为 False，matched_text 只是值本身，原文里不一定这样写。
+    # 例外：金额、日期的等价命中处与值只差空白时为 True（#280，`_same_but_whitespace`）。
     # 只记录命中方式，不影响 hit / quality；审核工作区只给字面命中的值画框（services/material_highlight）
     literal: bool = False
 
@@ -436,6 +437,8 @@ def anchor_value(
          「某某大道39号」不因原文有「39」就命中
       3. 去空白后包含                → fuzzy
     全部失败 → none（调用方据此反幻觉置空）。
+    第 2 步的等价命中与值只差空白时（「2026年8月15日」对「2026 年 8 月 15 日」）记为按字面命中（`literal`，#280），
+    见 `_same_but_whitespace`。
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
     kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`_match_clause_no`）→ exact：
@@ -478,17 +481,29 @@ def anchor_value(
     if value_num is not None:
         pos = _match_amount(value_num, norm_source)
         if pos is not None:
-            return AnchorResult(True, "exact", raw_value, pos)
+            return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
     # 3) 日期等价（整段值是日期才做）
     date_key = _date_key(raw_value) if _is_date_value(raw_value) else None
     if date_key is not None:
         pos = _match_date(date_key, norm_source)
         if pos is not None:
-            return AnchorResult(True, "exact", raw_value, pos)
+            return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
     # 4) 去空白宽松包含
     return _fuzzy_hit(raw_value, source_text) or AnchorResult(hit=False, quality="none")
+
+
+def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
+    """
+    金额 / 日期等价命中在 norm_source 的 pos 处时，那里是不是逐字写着值、只差空白（#280）：把 pos 换算成去空白原文
+    里的下标，要正好是 `literal_hits` 的某一处命中、且守数字边界。只看等价命中的这一处，不另找别处：账号
+    「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
+    """
+    stripped, hits = literal_hits(raw_value, norm_source)
+    start = len(_strip_all_ws(norm_source[:pos]))
+    end = start + len(_strip_all_ws(raw_value))
+    return start in hits and digit_bounded(stripped, start, end)
 
 
 def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:
