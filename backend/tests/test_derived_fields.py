@@ -2046,3 +2046,57 @@ def test_issues_317_319_clause_standard_with_new_units(clause):
     basis = apply_derived_fields(_period_case(clause))["interest_rate_basis"]
     assert basis["value"] == LPR_INTEREST_BASIS
     assert "具体计付标准" in basis["src"] and "常规话术" not in basis["src"]
+
+
+# ── PR #321 第 3 轮评审：费率分句只带不带「每」的新写法时，仍收相邻的领起周期（「每逾期一日，……逐日支付」）──────────
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金。", "欠款的万分之五"),
+        ("甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金。", None),  # 费率未抽出
+        ("甲方逾期付款的，每逾期一日，按欠款的万分之五乘以逾期天数支付违约金。", "欠款的万分之五"),
+        ("甲方逾期付款的，每逾期一日，违约金按欠款的万分之五以日为单位计算。", "欠款的万分之五"),
+        ("甲方逾期付款的，违约金按日计算，按欠款的1%逐日计付。", "欠款的1%"),
+        ("甲方逾期付款的，每逾期一周，按欠款的1%逐周计付违约金。", "欠款的1%"),
+        ("甲方逾期付款的，每逾期一周，按欠款的1%逐周计付违约金。", "万分之五"),
+    ],
+)
+def test_pr321_lead_period_kept_beside_accrual_wording(clause, rate):
+    # 领起周期确认是按期计付、抽出的费率不带周期：按确认单（九）第 4 题先写 LPR、待核实，不算一次性金额
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    basis = derived["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS and "待核实" in basis["src"]
+    assert derived.get("penalty_amount", {}).get("value") is None
+
+
+def test_pr321_lead_period_beside_accrual_wording_keeps_cap():
+    clause = "甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金，最高不超过合同总价的10%。"
+    derived = apply_derived_fields(_period_case(clause, rate="欠款的万分之五"))
+    assert "最高不超过合同总价的10%" in derived["penalty_cap"]["value"]
+
+
+def test_pr321_lead_daily_amount_beside_accrual_wording():
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    assert is_daily_amount_penalty(_period_case("甲方逾期付款的，每逾期一日，逐日支付违约金100元。"))
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，应逐日对账后一次性支付合同总价5%的违约金。", "合同总价5%"),  # Codex 评审
+        ("甲方逾期付款的，应一次性支付合同总价5%的违约金，以日为单位计算付款期限。", "合同总价5%"),  # Codex 评审
+        ("甲方逾期付款的，应一次性支付违约金5000元，以日为单位计算付款期限。", "5000元"),  # 第 1 轮评审
+        ("甲方逾期付款的，逐日对账后支付违约金5000元。", "5000元"),  # 第 1 轮评审
+        ("甲方逾期付款的，逐日对账后支付违约金5000元。", None),
+    ],
+)
+def test_pr321_accrual_wording_without_lead_stays_pending(clause, rate):
+    # 回归守护：没有领起周期、只有新写法的，仍留【待补充】，不算金额、不按日
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = _period_case(clause, rate=rate)
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    assert derived["interest_rate_basis"]["value"] is None
+    assert derived.get("penalty_amount", {}).get("value") is None
+    assert not is_daily_amount_penalty(fields)

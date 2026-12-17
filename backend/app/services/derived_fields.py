@@ -1217,6 +1217,8 @@ def _tied_periods(text: str | None, mark_re: re.Pattern[str]) -> list[str]:
     （「每逾期一日，按欠款的万分之五支付违约金」「每延误一（1）周（不足一周的按一周计），违约金为……万分之二」），
     所以紧挨着费率分句的前后一个分句是「领起周期」（_lead_periods）时也算同一分句。隔得更远的
     （「每逾期一日，甲方应支付违约金，违约金按欠款的1%计算」）不算，由 _untied_period_hint 交律师。
+    费率分句自带的周期只有不带「每」的新写法（_accrual_forms：「逐日」「乘以逾期天数」「以日为单位」）时，相邻的领起周期
+    也照收（「每逾期一日，按欠款的万分之五逐日支付违约金」），否则 _penalty_period 会只看到新写法、误判「认不出」（PR #321 评审）。
     """
     if not text:
         return []
@@ -1226,8 +1228,10 @@ def _tied_periods(text: str | None, mark_re: re.Pattern[str]) -> list[str]:
             if not mark_re.search(part):
                 continue
             own = [m.group(0) for m in _PERIOD_RE.finditer(part)]
-            if own:
-                found += own
+            found += own
+            # 分句自带「每 + 单位」「按日」这类周期就不再看相邻分句；只带不带「每」的写法（「逐日」「乘以逾期天数」
+            # 「以日为单位」）时仍收相邻的领起周期：「每逾期一日，按欠款的万分之五逐日支付违约金」的「每逾期一日」不能丢
+            if any(_BASIC_PERIOD_RE.search(p) for p in own):
                 continue
             for j in (i - 1, i + 1):
                 if 0 <= j < len(parts):
@@ -1294,7 +1298,8 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     条款原文里与费率 / 金额对上的周期只有不带「每」的新写法（「逐日」「以日为单位」「按逾期天数」「一月一计」，
     _accrual_forms）、抽出的费率自身又不带周期时，也判「认不出」：这些写法可能说的是对账、付款期限或解除条件
     （「应逐日对账后一次性支付合同总价5%的违约金」），既不能按一次性违约金算，也不能当按期计付先套 LPR，
-    计付标准留【待补充】交律师（PR #321 评审）。抽出的费率带着周期（「应付未付款项的0.05%逐日」）照旧按期。
+    计付标准留【待补充】交律师（PR #321 评审）。抽出的费率带着周期（「应付未付款项的0.05%逐日」），或费率分句另有
+    「每 + 单位」「按日」这类周期领起（「每逾期一日，按欠款的万分之五逐日支付违约金」，见 _tied_periods）的，照旧按期。
     """
     rate, clause = _str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text")
     if _is_periodic(rate):
@@ -1375,6 +1380,8 @@ def interest_basis_field(fields: dict) -> dict:
             "不按一次性违约金计算金额，请律师按条款原文填写计付标准",
         }
         return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
+    # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率的
+    # 条款（_penalty_period 判「认不出」）在这里也会算作按期，不能让它落到先套 LPR
     if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
