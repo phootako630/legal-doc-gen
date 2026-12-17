@@ -326,6 +326,20 @@ def test_equivalent_hit_differing_only_in_whitespace_is_literal(value, source):
     assert (r.hit, r.quality, r.literal) == (True, "exact", True)
     # 只影响画不画框：命中位置仍是等价命中的位置（归一化原文里的下标）
     assert r.position == " ".join(source.split()).index(value[:4])
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 值带货币前缀：等价命中落在数字起点，逐字命中从「¥」「人民币」起，命中处落在逐字命中的范围内即可
+        ("¥90000.00", "合同总价：¥ 90000 .00"),
+        ("人民币90000.00元", "合同总价：人民币 90000 .00 元"),
+    ],
+)
+def test_equivalent_hit_with_currency_prefix_differing_only_in_whitespace_is_literal(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    assert r.position == " ".join(source.split()).index("90000")
     stripped, hits = literal_hits(value, source)
     assert hits
 
@@ -343,6 +357,12 @@ def test_equivalent_hit_differing_only_in_whitespace_is_literal(value, source):
         ("90000", "乙方开户账号：6222 0219 0000 1234；合同总价：90,000.00元"),
         # 等价命中处写法不同，只差空白的同一日期在后面另一处：只看等价命中的这一处，不按字面
         ("2026年8月15日", "签订日期：2026-8-15；落款：2026 年 8 月 15 日"),
+        # 带前缀的值、原文没有前缀：逐字命中不存在，不按字面
+        ("人民币90000.00元", "合同总价：90000 .00 元"),
+        # 带前缀的值、等价命中在别处：逐字命中的范围不含等价命中处，不按字面（只看等价命中的这一处）
+        ("¥90000.00", "合同总价：90,000.00；押金：¥ 90000 .00"),
+        # 逐字命中只在等价命中之前的另一处（「1,90000 .00」里，金额等价按 190000 看、不命中）：命中处不在它的范围内
+        ("90000.00", "编号：1,90000 .00；合同总价：90,000.00"),
         # 等价命中前面连着别的数字：守数字边界，不按字面
         ("2026年8月15日", "编号12026 年 8 月 15 日"),
     ],

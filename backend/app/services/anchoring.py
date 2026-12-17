@@ -498,13 +498,14 @@ def anchor_value(
 def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
     """
     金额 / 日期等价命中在 norm_source 的 pos 处时，那里是不是逐字写着值、只差空白（#280）：把 pos 换算成去空白原文
-    里的下标，要正好是 `literal_hits` 的某一处命中、且守数字边界。只看等价命中的这一处，不另找别处：账号
-    「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
+    里的下标，要落在 `literal_hits` 某一处命中的范围内、且那一处守数字边界。等价命中落在数字起点，值带货币前缀
+    （「¥90000.00」「人民币90000.00元」）时逐字命中从前缀起，所以看范围、不要求起点相等。只看等价命中的这一处，
+    不另找别处：账号「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
     """
     stripped, hits = literal_hits(raw_value, norm_source)
-    start = len(_strip_all_ws(norm_source[:pos]))
-    end = start + len(_strip_all_ws(raw_value))
-    return start in hits and digit_bounded(stripped, start, end)
+    at = len(_strip_all_ws(norm_source[:pos]))
+    length = len(_strip_all_ws(raw_value))
+    return any(h <= at < h + length and digit_bounded(stripped, h, h + length) for h in hits)
 
 
 def _exact_hit(raw_value: str, source_text: str) -> AnchorResult | None:
