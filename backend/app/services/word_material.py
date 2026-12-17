@@ -127,6 +127,21 @@ def word_mark(text: str, anchor: str | None, literal: bool | None) -> dict:
     }
 
 
+def word_log(word: dict) -> dict:
+    """
+    Word 标注的运行日志字段（PR #315 维护者决定第 3 点）：与 PDF 画框的 material_highlight 同一口径，只有类别与计数，
+    不含取值、文件名。result 为 marked（逐字命中、标出了）/ equivalent（写法不同）/ not_located（未能标出）；
+    hits 为标出时文中相同文字的处数（标出的那一处加其余处），没标出为 0；material 固定为 word，页码固定为 1。
+    """
+    marked = word.get("mark") is not None
+    return {
+        "material": "word",
+        "page": 1,
+        "result": "marked" if marked else (word.get("unmarked") or "not_located"),
+        "hits": 1 + int(word.get("others") or 0) if marked else 0,
+    }
+
+
 def word_location(
     run_id: str, file: dict, files: list[dict], node: dict, reason: str
 ) -> dict | None:

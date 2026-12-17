@@ -322,3 +322,59 @@ def test_conflict_source_from_word_carries_word_text():
     assert source["page"] == 1 and source["reason"] == "normal"
     assert source["word"]["mark"]["start"] == _WORD_TEXT.index(_ADDRESS)
     assert source["word"]["others"] == 1
+
+
+# Word 标注的运行日志（PR #315 维护者决定第 3 点）：与 PDF 画框的 material_highlight 同一口径，只记字段 key、
+# 类别（marked 逐字命中 / equivalent 写法不同 / not_located 未能标出）、计数和材料类型 word，不记取值、文件名
+_WORD_EVENT_KEYS = {"ts", "run_id", "event", "field", "page", "result", "hits", "material", "user"}
+
+
+def _word_events() -> dict[str, dict]:
+    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    events = [json.loads(line) for line in raw.splitlines() if '"material_highlight"' in line]
+    return {e["field"]: e for e in events if e.get("material") == "word"}
+
+
+def test_word_marking_logged_with_key_category_and_count_only(monkeypatch):
+    _case(
+        monkeypatch,
+        contract_title={"value": "虚构的并不存在的标题", "src": f"《{_WORD}》第1页"},
+    )
+    events = _word_events()
+    for event in events.values():
+        assert set(event) <= _WORD_EVENT_KEYS, event
+        assert event["page"] == 1
+    # 逐字命中：hits 为文中相同文字的处数（标出锚定那一处，其余处由面板提示）
+    assert (events["contract_no"]["result"], events["contract_no"]["hits"]) == ("marked", 1)
+    assert (events["install_address"]["result"], events["install_address"]["hits"]) == ("marked", 2)
+    assert (events["total_amount"]["result"], events["total_amount"]["hits"]) == ("equivalent", 0)
+    # 原文未找到不标、不记（同 PDF：原文未找到不搜坐标、不记画框日志）
+    assert "contract_title" not in events
+    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    for secret in (_WORD, _CONTRACT_NO, _ADDRESS, "900,000.00", "虚构的并不存在的标题"):
+        assert secret not in raw
+
+
+def test_word_conflict_source_logged_once():
+    # 冲突来源是 Word 时同样记；来源字段同时也有单一定位时只记一条（同 PDF）
+    import asyncio as aio
+
+    from app.services.material_highlight import add_boxes
+
+    word = {"mark": None, "others": 0, "unmarked": "not_located"}
+    loc = {"material": "c" * 32, "page": 1, "reason": "normal", "word": word}
+    locations = {
+        "install_address": {
+            "reason": "conflict",
+            "sources": [{"field": "contract_no", "name": _WORD, **loc}],
+        },
+        "contract_no": dict(loc),
+    }
+    out = aio.run(add_boxes("r" * 32, locations, {}, _files()[:1]))
+    assert out["contract_no"]["boxes"] == []
+    assert out["install_address"]["sources"][0]["boxes"] == []
+    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    lines = [json.loads(x) for x in raw.splitlines() if '"material_highlight"' in x]
+    assert [(e["field"], e["material"], e["result"], e["hits"]) for e in lines] == [
+        ("contract_no", "word", "not_located", 0)
+    ]

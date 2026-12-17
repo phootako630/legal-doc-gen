@@ -19,6 +19,7 @@
 #             （anchoring.digit_bounded），金额 90000 不会命中在账号 6222021900001234 里；同一页既有正确金额、
 #             又有包含它的账号时，只框金额那一处；小数部分也算（#289）：「90000」不框在「90000.50」里；
 #             文字页上搜不中坐标的字段。
+#   Word 材料（#247）没有坐标、不搜框，按同一事件记一条日志（material 为 word，结果与计数见 word_material.word_log）。
 #   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
 #   不记取值、文件名），结果见 TextPageResult，用来统计退回比例。读文字层出错时这份材料不给框、照常给页码，记 material_highlight_failed。
 #
@@ -50,6 +51,7 @@ from app.services import file_store, run_log
 from app.services.anchoring import digit_bounded, literal_hits
 from app.services.material_location import find_material
 from app.services.text_layer import PageKind, page_kind
+from app.services.word_material import word_log
 
 # 打开暂存的 PDF、读文字层是同步的本地 CPU 活：放专用线程池，不占默认池（登录校验等短请求用）。
 # 只给 1 个线程：画框不急，不和上传解析、按需 OCR 的渲染抢 CPU
@@ -264,6 +266,15 @@ async def add_boxes(
     def boxed(key: str, loc: dict) -> dict:
         if loc.get("page") is None:
             return loc  # 缺失、原文未找到又没有可跳页的字段、定不到页的冲突来源没有页，不给框
+        word = loc.get("word")
+        if word is not None:
+            # Word（#247）没有坐标：标出位置随定位给出，这里只记一条同口径的日志（PR #315 维护者决定第 3 点）
+            if loc.get("reason") in _HIT_REASONS and key not in logged:
+                logged.add(key)
+                run_log.log_event(
+                    "material_highlight", run_id=run_id, field=key, **word_log(word)
+                )
+            return {**loc, "boxes": []}
         hit = found.get(key)
         if hit is not None and hit.text_page and key not in logged:
             logged.add(key)
