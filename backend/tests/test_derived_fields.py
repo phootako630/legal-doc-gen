@@ -1648,17 +1648,18 @@ def test_issue_293_settlement_wording_away_from_rate_is_lump_sum(clause):
 
 
 @pytest.mark.parametrize(
-    "clause",
+    ("clause", "rate"),
     [
-        "甲方逾期付款的，每逾期1（壹）日，应向乙方支付违约金100元。",
-        "甲方逾期付款的，每延误2（贰）周，按欠款的1%支付违约金。",
-        "甲方每逾期、迟延付款一日，按欠款的1%支付违约金。",
-        "甲方每逾期（迟延）付款一日，按欠款的1%支付违约金。",
-        "甲方每逾期付款“一”日，按欠款的1%支付违约金。",
+        ("甲方逾期付款的，每逾期1（壹）日，应向乙方支付违约金100元。", None),
+        ("甲方逾期付款的，每延误2（贰）周，按欠款的1%支付违约金。", "欠款的1%"),
+        ("甲方每逾期、迟延付款一日，按欠款的1%支付违约金。", "欠款的1%"),
+        ("甲方每逾期（迟延）付款一日，按欠款的1%支付违约金。", "欠款的1%"),
+        ("甲方每逾期付款“一”日，按欠款的1%支付违约金。", "欠款的1%"),
+        ("每逾期一【1】日，甲方应支付违约金，违约金为合同总价的5%。", "合同总价的5%"),  # 方括号括注（第 3 轮评审）
     ],
 )
-def test_issue_293_brackets_and_inner_marks_never_compute_amount(clause):
-    fields = _period_case(clause, rate="欠款的1%" if "%" in clause else None)
+def test_issue_293_brackets_and_inner_marks_never_compute_amount(clause, rate):
+    fields = _period_case(clause, rate=rate)
     assert not is_lump_sum_penalty(fields)
     assert apply_derived_fields(fields).get("penalty_amount", {}).get("value") is None  # 不算出金额
 
@@ -1674,3 +1675,43 @@ def test_issue_293_object_first_lead_ties_next_clause():
     from app.services.derived_fields import _penalty_period
 
     assert _penalty_period(_period_case("每付款满一周，违约金为欠款的1%。", rate="欠款的1%")) == "按期"
+
+
+# ── PR #316 第 3 轮评审：结算豁免要看整条条款——写在违约内容之后、或条款写了算到何时 / 累计的，交律师（#293）──
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，应支付违约金，按日结算，至实际付清之日止，标准为欠款的1%。", "欠款的1%"),
+        ("甲方逾期付款的，应支付违约金，按月结算，直至付清全部欠款，违约金标准为欠款的1%。", "欠款的1%"),
+        ("甲方逾期付款的，应承担违约责任，按月结算，结算时乙方另行通知，违约金为欠款的1%。", None),
+        ("甲方逾期付款的，应支付违约金，按日结算，至实际付清之日止，违约金为1000元。", None),
+        ("甲方逾期付款的，违约金为欠款的1%，由甲方向乙方支付，按日结算。", "欠款的1%"),  # 费率在前、不相邻
+        ("甲方逾期付款的，应按日支付款项，并支付违约金，违约金为欠款的1%。", "欠款的1%"),
+        ("甲方逾期付款的，应按日付款，并支付违约金，违约金为欠款的1%。", "欠款的1%"),
+        ("甲方逾期付款的，应支付违约金。按日结算。违约金标准为欠款的1%。", "欠款的1%"),  # 跨句
+        ("按日结算，至实际付清之日止，甲方逾期付款的，违约金为欠款的1%。", "欠款的1%"),  # 结算领头、后接终点
+        ("双方按日结算，逐日累计，甲方逾期付款的，应支付欠款1%的违约金。", "欠款的1%"),
+    ],
+)
+def test_issue_293_settlement_inside_or_before_accrual_left_to_lawyer(clause, rate):
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(clause, rate=rate)
+    assert _penalty_period(fields) == "认不出"
+    assert not is_lump_sum_penalty(fields)
+    assert "penalty_amount" not in apply_derived_fields(fields)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "双方按月结算，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "甲方按月向乙方支付进度款，逾期付款的，应支付合同总价5%的违约金。",
+        "工程款按月结算，甲方应将款项支付至乙方指定账户，逾期付款的，应支付合同总价5%的违约金。",
+        "双方按月结算。甲方逾期付款的，应支付合同总价5%的违约金。",
+    ],
+)
+def test_issue_293_settlement_before_breach_still_lump_sum(clause):
+    fields = _period_case(clause, rate="合同总价5%")
+    assert is_lump_sum_penalty(fields)
+    assert apply_derived_fields(fields)["penalty_amount"]["value"] == 5000
