@@ -71,6 +71,7 @@ cp deploy/compose.env.example .env
 
 - `NGINX_MODE`：`http`（内网/验证）或 `https`（公网，必须）
 - 国内服务器把 `PIP_INDEX_URL`、`NPM_REGISTRY` 两行取消注释
+- `TEXT_PDF_STAGING_ENABLED`：文字版 PDF 暂存（#245），默认打开；出问题要回退时设为 `0`，再 `docker compose up -d` 重建 backend 容器
 
 访问账号在系统启动后创建，见第 5 步。
 

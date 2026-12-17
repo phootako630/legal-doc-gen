@@ -1,6 +1,6 @@
 # UAT / 生产一键部署：backend（FastAPI，仅内网）+ web（nginx：静态页面 + /api 反代 + Basic 认证）。
 #
-# 用法见 deploy/README.md。可选参数（端口、http/https、国内镜像源）放根目录 .env，
+# 用法见 deploy/README.md。可选参数（端口、http/https、国内镜像源、文字版 PDF 暂存开关）放根目录 .env，
 # 模板为 deploy/compose.env.example；API 密钥放 backend/.env（均不进仓库）。
 services:
   backend:
@@ -21,10 +21,11 @@ services:
       # 导出成 eval 案卷回放分析（backend/app/services/case_snapshot.py、backend/scripts/export_snapshots.py）
       SNAPSHOT_ENABLED: "1"
       # 文字版 PDF 暂存（#245，律所确认单（十二）回复「是」）：与扫描件一样存 7 天、只有发起案件的账号能看，
-      # 审核页文字版材料的「第 N 页」也能点开对照材料页
-      TEXT_PDF_STAGING_ENABLED: "1"
+      # 审核页文字版材料的「第 N 页」也能点开对照材料页。默认打开；出问题要回退时，在根目录 .env
+      # 加一行 TEXT_PDF_STAGING_ENABLED=0，再执行 docker compose up -d 重建 backend 容器（.env 不进 git，自动部署不会冲掉）
+      TEXT_PDF_STAGING_ENABLED: "${TEXT_PDF_STAGING_ENABLED:-1}"
     volumes:
-      # 案件数据（checkpoint、上传的扫描件、原告信息表、运行日志）：命名卷，重建容器不丢
+      # 案件数据（checkpoint、上传的扫描件与文字版 PDF、原告信息表、运行日志）：命名卷，重建容器不丢
       - case-data:/srv/backend/data
     # 不暴露端口：只允许经 web（带认证）访问
     expose:
