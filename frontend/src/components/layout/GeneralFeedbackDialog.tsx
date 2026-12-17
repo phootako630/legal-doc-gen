@@ -104,7 +104,12 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
 
   return (
     <>
-      <Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="shrink-0 gap-1.5"
+        onClick={() => setOpen(true)}
+      >
         <MessageSquareText className="h-4 w-4" />
         意见反馈
       </Button>
@@ -153,7 +158,12 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
               />
               <div className="flex items-start justify-between gap-3 text-xs">
                 <p className="text-amber-700">请勿填写当事人名称、金额等案件信息。</p>
-                <span className={cn('shrink-0 tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
+                <span
+                  className={cn(
+                    'shrink-0 tabular-nums',
+                    tooLong ? 'text-destructive' : 'text-muted-foreground',
+                  )}
+                >
                   {length} / {GENERAL_FEEDBACK_MAX_LENGTH} 字
                 </span>
               </div>
@@ -171,7 +181,11 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
               <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={sending}>
                 取消
               </Button>
-              <Button onClick={handleSubmit} disabled={!category || sending || tooLong} className="gap-2">
+              <Button
+                onClick={handleSubmit}
+                disabled={!category || sending || tooLong}
+                className="gap-2"
+              >
                 {sending && <Loader2 className="h-4 w-4 animate-spin" />}
                 提交
               </Button>
