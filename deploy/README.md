@@ -163,12 +163,12 @@ docker compose exec backend python scripts/manage_users.py disable lawyer01  # �
 | 内容 | 说明 |
 |---|---|
 | `checkpoints.sqlite` | agent 会话（字段、律师决定）与律师反馈 |
-| `uploads/` | 上传的扫描件（按需 OCR 用） |
+| `uploads/` | 上传的扫描件（按需 OCR、审核时查看）与暂存的文字版 PDF（审核时查看） |
 | `branch_info.json`、`branch_history/` | 原告信息表（管理员维护，**需要备份**） |
 | `run_log.jsonl`、`run_log-YYYY-MM-DD.jsonl` | 运行日志：只记字段名、耗时、token 数、登录账号名，不含案件内容；按天切分 |
 | `auth.sqlite` | 登录账号与会话（密码只存哈希），不随案件过期清除 |
 
-- 案件会话与扫描件超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，反馈随会话一并清除。
+- 案件会话与暂存的材料（扫描件、文字版 PDF）超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，反馈随会话一并清除。
 - 运行日志按天切分（UTC 日期），切分出的旧日志保留 `RUN_LOG_RETENTION_DAYS`（默认 90 天）后自动删除。它不含案件内容，用于统计使用量与律师改动率，所以比案件数据保留得久；案件清除后日志里的会话 ID 就对不上任何案件。
 - 容器自身的 stdout 日志（`docker compose logs`）每个服务最多保留 5 个 10MB 文件。
 - 备份与恢复：见下方「6.2 备份与恢复」。
@@ -267,7 +267,7 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 **备份什么**：`deploy/backup.sh` 备份原告信息表（当前版 + 全部历史版本）和账号库（只带账号与密码哈希，不带登录会话，恢复后要重新登录）。
 
 **不备份什么**：
-- 案件会话和上传的扫描件（`checkpoints.sqlite`、`uploads/`）。按约定 7 天后清除，备份会让它们留得更久；丢了只是律师重新分析一次。
+- 案件会话和暂存的上传材料（扫描件、文字版 PDF；`checkpoints.sqlite`、`uploads/`）。按约定 7 天后清除，备份会让它们留得更久；丢了只是律师重新分析一次。
 - 运行日志。不含案件内容，丢了不影响使用。
 
 **每天自动备份**（在服务器上执行一次 `crontab -e`，加一行；路径按实际仓库位置改）：
