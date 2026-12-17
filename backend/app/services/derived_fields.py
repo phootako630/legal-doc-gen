@@ -1086,32 +1086,41 @@ _PERIOD_UNIT = rf"(?:日(?!期)|天|月(?!度)|年(?!度)|{_WEEK_UNIT})"
 _DELAY_WORDS = r"逾期|延误|延期|迟延|延迟|拖延|拖欠"
 _DELAY_VERB = rf"(?:{_DELAY_WORDS}|满|超过)"
 _DELAY_OBJ = r"(?:付款|支付|付清|给付|交付|还款|缴纳|款项|货款|工程款|价款|进度款|尾款|质保金|期限)"
-_PER_LEAD = rf"每(?:{_DELAY_VERB}|{_DELAY_OBJ}){{0,4}}"
+_PER_PREFIX = rf"每(?:{_DELAY_VERB}|{_DELAY_OBJ}){{0,4}}"
 _PERIOD_QTY = r"(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟半]+)"
-_QTY_NOTE = r"(?:[（(][\d零〇一二两三四五六七八九十百]+[)）])"
+# 数字括注（「一（1）」「1（壹）」「2（贰）」）：括注里的写法与数量相同
+_QTY_NOTE = rf"(?:[（(]{_PERIOD_QTY}[)）])"
 _PER_UNIT = rf"(?:{_PERIOD_QTY}{_QTY_NOTE}?)?个?(?:自然|日历|工作)?"
 _PERIOD_RE = re.compile(
-    rf"{_PER_LEAD}{_PER_UNIT}{_PERIOD_UNIT}"
+    rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}"
     rf"|按{_PERIOD_UNIT}|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|[元%％‰]\s*[/／]\s*{_PERIOD_UNIT}|元\s*每\s*{_PERIOD_UNIT}"
 )
-# 「每……日 / 周 / 月 / 年」的周期迹象（#293 期望 2）：「每」与单位之间任意几个汉字（不跨标点、数字）再接数量与单位，
+# 「每……日 / 周 / 月 / 年」的周期迹象（#293 期望 2）：「每」与单位之间任意几个汉字，可夹顿号、括号、引号
+# （「每逾期、迟延付款一日」「每逾期（迟延）付款一日」「每逾期付款“一”日」），不跨逗号、句号和数字，再接数量与单位；
 # 上面认不出的写法（「每迟付一日」「每延后支付款项一个星期」「每年度」）都算。开发口径（宁缺勿造）：只要条款里出现
 # 「每 + 单位」字样就交律师，「每月25日前付款」「每月对账」这类与违约金无关的也会命中、留【待补充】。不算的只有：
 # 星期几、「周期 / 周末」等（同 _PERIOD_UNIT）、「日期」，「每次」（按次），「……之日」（起算点），「日内 / 日前」（期限）。
 # 只用来判断「条款看起来按期计算、系统却认不出」，不用来认周期
 _PERIOD_HINT_RE = re.compile(
-    rf"每(?!次)[\u4e00-\u9fff]{{0,12}}?{_PER_UNIT}"
+    rf"每(?!次)[\u4e00-\u9fff、（）()【】\[\]“”‘’]{{0,16}}?{_PER_UNIT}"
     rf"(?:(?<!之)日(?!期)|天|[月年]|{_WEEK_UNIT})(?![内前])"
 )
 # 分句写的是违约金 / 利息怎么算（「违约金按日计算」「逾期付款按月计息」），可以领起相邻分句里的费率；
-# 「每 + 动词」的周期（「每满一周」）同样可以
+# 「每 + 动词」的周期（「每满一周」，宾语在前的「每付款满一周」也算）同样可以。至少要有一个动词：
+# 只有宾语的「每日对账」不算领起
 _PERIOD_LEAD_RE = re.compile(rf"{_DELAY_WORDS}|违约|利息|滞纳|罚息|计(?!量|价|划)")
-_PER_DELAY_RE = re.compile(rf"每{_DELAY_VERB}")
-# 结算、对账、付款安排（「双方按月结算」「甲方按月支付进度款」「按月计量」「按月开票」）：这类分句里的周期
-# 不是违约金的计算周期。其余没和费率对上的周期（「按月累加」「按日递增」「违约金……，按月支付」）一律交律师
-# （PR #316 评审：黑名单、失败偏安全）
-_SETTLEMENT_RE = re.compile(r"结算|对账|计量|计价|付款|支付[^，,]*?款|进度款|发票|开票|结清")
+_PER_DELAY_RE = re.compile(rf"每{_DELAY_OBJ}*{_DELAY_VERB}")
+# 没和费率 / 金额对上的不带「每」的周期，默认交律师（宁缺勿造，PR #316 第 2 轮评审）；只有严格的结算 / 付款安排写法
+# 豁免、仍按一次性处理：「按 + 单位」紧接结算 / 对账 / 计量 / 计价 / 开票 / 付款 /（向某方）支付·拨付·给付（进度 / 工程 /
+# 货 / 安装 / 合同）款（「双方按月结算」「甲方按月向乙方支付进度款」「按月计量」「按月开票」），同一分句里没有写违约怎么算或
+# 算到什么时候的字样（_NOT_SETTLEMENT_RE：「按日累加至付款之日」「按月收取至结算完成」「按日结算至付清为止」都交律师），
+# 并且不紧挨费率 / 金额分句（「违约金为欠款的1%，按月结算」交律师）。领起周期（_lead_periods）一律交律师、不受豁免
+_SETTLEMENT_RE = re.compile(
+    rf"按{_PERIOD_UNIT}(?:结算|对账|计量|计价|开票|付款"
+    rf"|(?:向[^，,至]{{1,6}}?)?(?:支付|拨付|给付)(?:进度|工程|货|安装|合同)?款)"
+)
+_NOT_SETTLEMENT_RE = re.compile(r"违约|逾期|滞纳|罚|利息|累|叠加|递增|加收|收取|计(?!量|价|划)|至|直到|止")
 _BRACKET_OPEN, _BRACKET_CLOSE = "（(【[", "）)】]"
 
 
@@ -1184,18 +1193,26 @@ def _tied_periods(text: str | None, mark_re: re.Pattern[str]) -> list[str]:
 def _untied_period_hint(text: str | None) -> bool:
     """
     条款看起来按期计算、系统却没能把周期和费率 / 金额对上（#293 期望 2）：有「每……日 / 周 / 月 / 年」的字样
-    （_PERIOD_HINT_RE，含认不出的写法），或有计算周期的分句不是结算 / 付款安排（「违约金按日计算；标准：欠款的1%」
-    「……违约金，按月累加」，见 _SETTLEMENT_RE）。
+    （_PERIOD_HINT_RE，含认不出的写法），或有计算周期的分句不是严格的结算 / 付款安排（「违约金按日计算；标准：欠款的1%」
+    「……违约金，按日累加至付款之日」，见 _SETTLEMENT_RE 上方说明）。
     """
     if not text:
         return False
     if _PERIOD_HINT_RE.search(re.sub(r"\s+", "", text)):
         return True
-    return any(
-        _lead_periods(part) or (_PERIOD_RE.search(part) and not _SETTLEMENT_RE.search(part))
-        for parts in _sentence_parts(text)
-        for part in parts
-    )
+    for parts in _sentence_parts(text):
+        for i, part in enumerate(parts):
+            # 先看领起周期：「逾期付款按月计息」含「付款」，但写的是违约怎么算，不能被结算豁免
+            if _lead_periods(part):
+                return True
+            if not _PERIOD_RE.search(part):
+                continue
+            beside_mark = any(
+                _RATE_RE.search(parts[j]) or _YUAN_RE.search(parts[j]) for j in (i - 1, i + 1) if 0 <= j < len(parts)
+            )
+            if beside_mark or not _SETTLEMENT_RE.search(part) or _NOT_SETTLEMENT_RE.search(part):
+                return True
+    return False
 
 
 # 有计算周期就按「按期计付」处理，即使另有「一次性」字样：「按每日100元计算，付款时一次性
@@ -1525,9 +1542,11 @@ def penalty_amount_field(fields: dict) -> dict | None:
 #   X = 每日金额 × A 至 B 的天数（头尾都算）。A、X 一律标待核实。
 # 只处理按「日 / 天」计的固定金额；按月 / 年计的仍留【待补充】。
 # 与计算周期共用「每 + 动词 / 宾语」的写法（「每延误一日」「每逾期付款一日」「每逾期一（1）日」，PR #316 评审）；
-# 用来核对与金额同一分句的周期（_tied_periods）是不是按一日计
+# 用来核对与金额同一分句的周期（_tied_periods）是不是按一日计。按日只认「一日」，所以数量与括注都只取「一 / 1 / 壹」，
+# 不复用 _PERIOD_QTY / _QTY_NOTE（「每逾期两日」不是按日）
+_ONE = r"(?:一|1|壹)"
 _DAILY_RE = re.compile(
-    rf"{_PER_LEAD}(?:一|1|壹)?(?:[（(](?:1|一)[)）])?[日天]|按[日天]|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
+    rf"{_PER_PREFIX}{_ONE}?(?:[（(]{_ONE}[)）])?[日天]|按[日天]|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
 )
 _CN_TZ = timezone(timedelta(hours=8))
 # 付款期限：「验收合格后30日内」「验收合格之日起两个月内」「验收合格后30个工作日内」
