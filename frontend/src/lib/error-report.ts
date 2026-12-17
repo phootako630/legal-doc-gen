@@ -13,6 +13,7 @@ export type ClientApi =
   | 'generate'
   | 'validate'
   | 'feedback'
+  | 'general_feedback'
   | 'extract'
   | 'progress'
   | 'branches'
@@ -48,6 +49,7 @@ export function apiName(url: string): ClientApi {
   if (path === 'branches' || path.startsWith('branches/')) return 'branches';
   if (path.startsWith('auth/')) return 'auth';
   if (path.startsWith('case/')) return 'case';
+  if (path === 'general-feedback') return 'general_feedback';
   const known: ClientApi[] = [
     'upload',
     'analyze',

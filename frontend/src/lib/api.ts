@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { noteLoginRequired } from './auth-api';
 import { noteServerError } from './error-report';
+import type { GeneralFeedbackRequest } from './general-feedback';
 import { SOURCE_PAGE_LOAD_FAILED } from './source-page';
 
 const BASE = '/api';
@@ -279,4 +280,14 @@ export async function submitFeedback(req: FeedbackRequest): Promise<void> {
     body: JSON.stringify(req),
   });
   if (!res.ok) throw await extractError(res, '反馈提交失败');
+}
+
+/** 提交意见反馈（页头「意见反馈」按钮，#324）；请求体由 general-feedback.buildGeneralFeedback 构造。失败抛后端的中文原因 */
+export async function submitGeneralFeedback(body: GeneralFeedbackRequest): Promise<void> {
+  const res = await safeFetch(`${BASE}/general-feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await extractError(res, '意见反馈提交失败');
 }
