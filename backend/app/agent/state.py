@@ -8,6 +8,9 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
+from app.services.derived_fields import DerivedSource
+from app.services.material_highlight import NoBoxReason
+
 
 class GraphState(TypedDict, total=False):
     """LangGraph 图状态（内部）。节点按需读写、返回部分字段更新。"""
@@ -103,18 +106,68 @@ class MaterialLocation(BaseModel):
     page: int  # 材料第 N 页（1 起）
     # 定位依据，与审核页显示的状态一致：normal 审核页显示「正常」、ocr_uncertain 审核页显示「待核实」（扫描件出处补标了
     # 「OCR识别，请核实」），值都在这一页命中；not_found 值回原文没找到（审核页「待核实」，出处「原文未找到」，#254），
-    # 这一页是模型在出处里写的页。冲突见 ConflictLocation，派生见 #256；缺失见 MissingFieldLocation
+    # 这一页是模型在出处里写的页。冲突见 ConflictLocation，多份同等命中、派生见 SameHitLocation、DerivedLocation；
+    # 缺失见 MissingFieldLocation
     reason: Literal["normal", "ocr_uncertain", "not_found"] = "normal"
     # 命中位置的高亮框（#252）：出处页是文字页、值在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中多处时
     # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的、原文未找到的为空，材料面板只跳页
     # （见 services/material_highlight）
     boxes: list[HighlightBox] = []
+    # 画框说明（#256）：只给分类和计数，不含取值。hits 画上框的命中处数（大于 1 时材料面板说明「本页有 N 处相同
+    # 文字」）；no_box 值在这一页命中却没画框的原因——equivalent 原文写法与字段值不同（金额、日期、台数、条款号按
+    # 等价命中），no_coords 文字页上没找到坐标（含升级前没记字面命中的字段），scanned 扫描页。画了框、原文未找到、
+    # 读文字层出错或暂存材料已清除时为 None
+    hits: int = 0
+    no_box: NoBoxReason | None = None
     # 出处是 Word 时给（#247）：material 是 Word 的引用，page 固定为 1，材料面板显示解析出的文字；PDF 的定位不给
     word: WordText | None = None
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         return _omit_word_none(self, handler)
+
+
+class SameHitMaterial(BaseModel):
+    """
+    多份材料同等命中的字段的一份候选材料（#256）：值在这份材料的哪一页命中，画框口径同 MaterialLocation。
+    材料面板打不开的材料（暂存开关关闭时的文字版 PDF）material 为 None，只列名字；Word 带 word（#247）。
+    """
+
+    name: str  # 上传材料的文件名，材料面板的小标签上显示；不进 URL
+    # 系统所选的那份：出处文字写的、锚定按它打破平局选中的。出处里认不出是哪一份时，没有一份为 True
+    chosen: bool = False
+    material: str | None = None
+    page: int | None = None  # 值在这份材料命中的页（1 起）；材料打不开或这份材料没分页时为 None
+    boxes: list[HighlightBox] = []
+    hits: int = 0
+    no_box: NoBoxReason | None = None
+    # 这份是 Word 时给（#247，同 MaterialLocation.word）：材料面板显示解析文字；其余材料不输出
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
+
+
+class SameHitLocation(BaseModel):
+    """
+    值同等质量地命中几份上传材料的字段（#256）：系统按模型标注的出处选了一份，不是原文核实出的来源。
+    系统所选的那份（chosen，出处文字写的）排第一，其余按上传顺序；律师在材料面板逐份切换查看。
+    """
+
+    reason: Literal["same_hit"] = "same_hit"
+    candidates: list[SameHitMaterial] = []
+
+
+class DerivedLocation(BaseModel):
+    """
+    派生字段（#256）：不跳页，材料面板按值从哪来提示在预览页核对（PR #314 维护者决定第 1 点）。source 为 rule 按律师
+    确认的规则推出（违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值
+    （原告电话），归类见 services/derived_fields.DERIVED_SOURCES。
+    """
+
+    reason: Literal["derived"] = "derived"
+    source: DerivedSource = "rule"
 
 
 class MaterialReads(BaseModel):
@@ -192,7 +245,8 @@ class CaseState(BaseModel):
     # 只含文件名、不含 file_id；与比图状态的 scanned_filenames（只看 is_scanned）不是一回事
     source_page_filenames: list[str] = []
     # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation、原文未找到又没有
-    # 可跳页的 UnviewableLocation（#254），或冲突字段的 ConflictLocation（#255）}；
+    # 可跳页的 UnviewableLocation（#254）、冲突字段的 ConflictLocation（#255），或多份材料同等命中的 SameHitLocation、
+    # 派生字段的 DerivedLocation（#256）}；
     # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
     material_locations: dict[
         str,
@@ -200,7 +254,9 @@ class CaseState(BaseModel):
             MaterialLocation
             | MissingFieldLocation
             | UnviewableLocation
-            | ConflictLocation,
+            | ConflictLocation
+            | SameHitLocation
+            | DerivedLocation,
             Field(discriminator="reason"),
         ],
     ] = {}

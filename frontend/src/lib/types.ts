@@ -211,12 +211,18 @@ export interface CaseState {
   source_page_filenames?: string[];
   /**
    * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
-   * （#254），冲突字段按来源列出（#255）；没有定位的字段不出现；
+   * （#254），冲突字段按来源列出（#255），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；
+   * 没有定位的字段不出现；
    * 功能开关关闭或旧后端时为空 / 不返回
    */
   material_locations?: Record<
     string,
-    MaterialLocation | MissingFieldLocation | UnviewableLocation | ConflictLocation
+    | MaterialLocation
+    | MissingFieldLocation
+    | UnviewableLocation
+    | ConflictLocation
+    | SameHitLocation
+    | DerivedLocation
   >;
 }
 
@@ -256,6 +262,10 @@ export interface MaterialLocation {
    * 旧后端不返回该字段
    */
   boxes?: HighlightBox[];
+  /** 画上框的命中处数（#256）；大于 1 时材料面板说明「本页有 N 处相同文字」。旧后端不返回 */
+  hits?: number;
+  /** 值在这一页命中却没画框的原因（#256）；画了框、原文未找到等为 null。旧后端不返回 */
+  no_box?: NoBoxReason | null;
   /**
    * 出处是 Word 时给（#247，后端 WordText）：material 是 Word 的引用，page 固定为 1，材料面板显示系统解析出的文字；
    * PDF 的定位不给
@@ -277,6 +287,50 @@ export interface WordTextLocation {
   others: number;
   /** 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；其余为 null */
   unmarked: 'equivalent' | 'not_located' | null;
+}
+
+/**
+ * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与字段值不同（金额、日期、台数、条款号按等价命中）；
+ * no_coords 文字页上没找到坐标；scanned 扫描页
+ */
+export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
+
+/** 多份材料同等命中的字段的一份候选材料（#256，后端 SameHitMaterial），画框口径同 MaterialLocation */
+export interface SameHitMaterial {
+  /** 上传材料的文件名，小标签上显示 */
+  name: string;
+  /** 系统所选的那份（出处文字写的）；出处里认不出是哪一份时都为 false */
+  chosen: boolean;
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
+  material: string | null;
+  page: number | null;
+  boxes: HighlightBox[];
+  hits: number;
+  no_box: NoBoxReason | null;
+  /** 这份是 Word 时给（#247）：material 是 Word 的引用，材料面板显示解析文字；其余材料不给 */
+  word?: WordTextLocation;
+}
+
+/**
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了一份（chosen，排第一），
+ * 不是原文核实出来的；其余按上传顺序
+ */
+export interface SameHitLocation {
+  reason: 'same_hit';
+  candidates: SameHitMaterial[];
+}
+
+/**
+ * 派生字段的值从哪来（后端 DerivedSource，PR #314 维护者决定第 1 点）：rule 按律师确认的规则推出；plaintiff_table
+ * 取自《原告信息表》；lawyer_fixed 律师给定的固定值（原告电话）
+ */
+export type DerivedSource = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
+
+/** 派生字段（#256，后端 DerivedLocation）：不跳页，按值从哪来提示在预览页核对 */
+export interface DerivedLocation {
+  reason: 'derived';
+  /** 旧后端不返回，按 rule 处理 */
+  source?: DerivedSource;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */

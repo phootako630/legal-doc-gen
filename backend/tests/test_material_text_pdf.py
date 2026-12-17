@@ -178,6 +178,8 @@ def test_unverified_text_pdf_field_follows_staging_switch(monkeypatch, staging):
             "page": 1,
             "reason": "not_found",
             "boxes": [],
+            "hits": 0,
+            "no_box": None,
         }
         assert locations["handover_clause_text"] == {
             "reason": "not_found_unviewable",

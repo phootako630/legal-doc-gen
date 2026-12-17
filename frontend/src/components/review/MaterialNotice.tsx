@@ -1,18 +1,37 @@
-// 材料页上方的提示条（#254）：原文未找到的待核实字段跳到模型出处写的页时，提示律师这一页没找到这个值、请核对。
+// 材料页上方的提示层：notice 是要律师留意的提示（#254 原文未找到的待核实字段：这一页没找到这个值、请核对）；
+// notes 是帮律师看懂面板的说明（#256：律师修改后「已修改为 ××」，画框说明——同页多处、原文写法不同、没找到坐标、
+// 扫描页）。只叠在内容上方，不碰页面渲染与画框，PDF 页与以后的 Word 文本视图都套这一层。
 import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
 
-export default function MaterialNotice({ notice, children }: { notice?: string; children: ReactNode }) {
-  if (!notice) return children;
+interface MaterialNoticeProps {
+  notice?: string;
+  notes?: readonly string[];
+  children: ReactNode;
+}
+
+export default function MaterialNotice({ notice, notes, children }: MaterialNoticeProps) {
+  if (!notice && !notes?.length) return children;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <p
-        role="note"
-        className="flex items-center gap-2 rounded-md border border-status-review-border bg-status-review-bg px-3 py-2 text-sm text-status-review"
-      >
-        <Info className="h-4 w-4 shrink-0" />
-        {notice}
-      </p>
+      {notes?.map((note) => (
+        <p
+          key={note}
+          role="note"
+          className="rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-foreground"
+        >
+          {note}
+        </p>
+      ))}
+      {notice && (
+        <p
+          role="note"
+          className="flex items-center gap-2 rounded-md border border-status-review-border bg-status-review-bg px-3 py-2 text-sm text-status-review"
+        >
+          <Info className="h-4 w-4 shrink-0" />
+          {notice}
+        </p>
+      )}
       <div className="min-h-0 flex-1">{children}</div>
     </div>
   );

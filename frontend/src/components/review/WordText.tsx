@@ -1,7 +1,7 @@
 // 材料面板里的 Word 材料（#247）：显示系统读出的文字（只读、保留段落换行），标出字段值的位置并滚动过去。
 // 标哪一处由视图模型给出（后端按锚定结果算好，见 lib/word-material），这里不自己在文字里搜。
-// 顶部说明文字以原文件为准；同一片段出现多处时提示「文中另有 N 处相同文字」。字段提示（原文未找到、写法不同等）
-// 由外层 MaterialNotice 显示在本组件上方，与 PDF 同一提示层。
+// 顶部说明文字以原文件为准。字段提示（原文未找到）与说明（文中另有 N 处相同文字、写法不同、律师修改后等）由外层
+// MaterialNotice 显示在本组件上方，与 PDF 同一提示层。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fetchMaterialText } from '@/lib/api';
 import { materialLoadErrorMessage } from '@/lib/review-workspace';
@@ -53,7 +53,6 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <p className="text-xs text-muted-foreground">{word.note}</p>
-      {parts && word.repeats && <p className="text-xs text-status-review">{word.repeats}</p>}
       <div ref={boxRef} className="min-h-0 flex-1 overflow-auto rounded-md border bg-white p-3">
         <p
           aria-label="Word 材料的文字"

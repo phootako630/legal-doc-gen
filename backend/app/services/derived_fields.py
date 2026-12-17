@@ -1065,7 +1065,7 @@ def _to_litigant_terms(text: str) -> str:
     return text.replace("甲方", "被告").replace("乙方", "原告")
 
 
-# 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等），又有计算周期
+# 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
 # （「日万分之五」「年利率6%」「每日按……0.05%」「每逾期一日」「按日」「每延误一（1）周」）。
 # 只表示触发期限的「逾期超过30日」不算周期；写明「一次性」的一律不算（#30 复审）
 _RATE_RE = re.compile(r"万分之|千分之|百分之|‰|%|％|厘")
@@ -1076,31 +1076,191 @@ _RATE_RE = re.compile(r"万分之|千分之|百分之|‰|%|％|厘")
 # 「周期」「周年」「周转」「周末」不是按周计；「周五」「星期五」是星期几（「按周五对账」「每周五对账」），
 # 但「每周五百元」的「五百」是金额，仍算按周
 _WEEKDAY_AHEAD = r"[一二三四五六日天](?![十百千万元])"
-_PERIOD_UNIT = rf"(?:[日天月年]|周(?!期|年|转|末|{_WEEKDAY_AHEAD})|星期(?!{_WEEKDAY_AHEAD}))"
+# 按周计的单位（与周期迹象 _PERIOD_HINT_RE 共用）
+_WEEK_UNIT = rf"周(?!期|年|转|末|{_WEEKDAY_AHEAD})|星期(?!{_WEEKDAY_AHEAD})"
+# 「日期」「年度」「月度」也不是计算周期（「按日期付款」「按年度结算」「按月度结算」，#293）
+_PERIOD_UNIT = rf"(?:日(?!期)|天|月(?!度)|年(?!度)|{_WEEK_UNIT})"
+# 「每」后面可接的动词、宾语与任意数量（#293）：「每逾期两周」「每逾期十日」「每满一周」「每拖欠一周」「每超过30日」
+# 「每逾期满一个月」「每逾期十五（15）日」「每逾期一个工作日」；动词后常带宾语，动词与宾语可交替出现
+# （「每逾期付款一周」「每迟延支付一个月」「每超过付款期限一个月」「每逾期支付工程款一日」「每拖欠款项一周」，PR #316 评审）
+_DELAY_WORDS = r"逾期|延误|延期|迟延|延迟|拖延|拖欠"
+_DELAY_VERB = rf"(?:{_DELAY_WORDS}|满|超过)"
+_DELAY_OBJ = r"(?:付款|支付|付清|给付|交付|还款|缴纳|款项|货款|工程款|价款|进度款|尾款|质保金|期限)"
+_PER_PREFIX = rf"每(?:{_DELAY_VERB}|{_DELAY_OBJ}){{0,4}}"
+_PERIOD_QTY = r"(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟半]+)"
+# 数字括注（「一（1）」「1（壹）」「2（贰）」「一【1】」）：括注里的写法与数量相同
+_QTY_NOTE = rf"(?:[（(【\[]{_PERIOD_QTY}[)）】\]])"
+_PER_UNIT = rf"(?:{_PERIOD_QTY}{_QTY_NOTE}?)?个?(?:自然|日历|工作)?"
 _PERIOD_RE = re.compile(
-    rf"每(?:逾期|延期|迟延|延迟|拖延|延误)?(?:一|1)?(?:[（(]\s*1\s*[)）])?个?{_PERIOD_UNIT}"
+    rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}"
     rf"|按{_PERIOD_UNIT}|[日月年周](?:利率|息|万分之|千分之|百分之)"
     rf"|[元%％‰]\s*[/／]\s*{_PERIOD_UNIT}|元\s*每\s*{_PERIOD_UNIT}"
 )
+# 「每……日 / 周 / 月 / 年」的周期迹象（#293 期望 2）：「每」与单位之间任意几个汉字，可夹顿号、括号、引号
+# （「每逾期、迟延付款一日」「每逾期（迟延）付款一日」「每逾期付款“一”日」），不跨逗号、句号和数字，再接数量与单位；
+# 上面认不出的写法（「每迟付一日」「每延后支付款项一个星期」「每年度」）都算。开发口径（宁缺勿造）：只要条款里出现
+# 「每 + 单位」字样就交律师，「每月25日前付款」「每月对账」这类与违约金无关的也会命中、留【待补充】。不算的只有：
+# 星期几、「周期 / 周末」等（同 _PERIOD_UNIT）、「日期」，「每次」（按次），「……之日」（起算点），「日内 / 日前」（期限）。
+# 只用来判断「条款看起来按期计算、系统却认不出」，不用来认周期
+_PERIOD_HINT_RE = re.compile(
+    rf"每(?!次)[\u4e00-\u9fff、（）()【】\[\]“”‘’]{{0,16}}?{_PER_UNIT}"
+    rf"(?:(?<!之)日(?!期)|天|[月年]|{_WEEK_UNIT})(?![内前])"
+)
+# 分句写的是违约金 / 利息怎么算（「违约金按日计算」「逾期付款按月计息」），可以领起相邻分句里的费率；
+# 「每 + 动词」的周期（「每满一周」，宾语在前的「每付款满一周」也算）同样可以。至少要有一个动词：
+# 没有动词的「每日对账」「每付款一日」不算领起
+_PERIOD_LEAD_RE = re.compile(rf"{_DELAY_WORDS}|违约|利息|滞纳|罚息|计(?!量|价|划)")
+_PER_DELAY_RE = re.compile(rf"每{_DELAY_OBJ}*{_DELAY_VERB}")
+# 没和费率 / 金额对上的不带「每」的周期，默认交律师（宁缺勿造，PR #316 第 2 轮评审）；只有严格的结算 / 付款安排写法
+# 豁免、仍按一次性处理：「按 + 单位」紧接结算 / 对账 / 计量 / 计价 / 开票 / 付款 /（向某方）支付·拨付·给付（进度 / 工程 /
+# 货 / 安装 / 合同）款（「双方按月结算」「甲方按月向乙方支付进度款」「按月计量」「按月开票」），同一分句里没有写违约怎么算或
+# 算到什么时候的字样（_NOT_SETTLEMENT_RE：「按日累加至付款之日」「按月收取至结算完成」「按日结算至付清为止」都交律师），
+# 不紧挨在费率 / 金额分句之前（「按月结算，违约金为欠款的1%」交律师），并且写在违约内容之前：条款里它前面（含前面各句）
+# 没有违约字样、费率或金额（「……违约金，按日结算，至实际付清之日止，标准为欠款的1%」「违约金为欠款的1%，……，按日结算」
+# 交律师），整条条款也没有写违约金算到何时、怎么累计（_ACCRUAL_RE：「按日结算，至实际付清之日止，甲方逾期付款的……」
+# 交律师，PR #316 第 3 轮评审）。领起周期（_lead_periods）一律交律师、不受豁免
+_SETTLEMENT_RE = re.compile(
+    rf"按{_PERIOD_UNIT}(?:结算|对账|计量|计价|开票|付款"
+    rf"|(?:向[^，,至]{{1,6}}?)?(?:支付|拨付|给付)(?:进度|工程|货|安装|合同)?款)"
+)
+_NOT_SETTLEMENT_RE = re.compile(r"违约|逾期|滞纳|罚|利息|累|叠加|递增|加收|收取|计(?!量|价|划)|至|直到|止")
+_ACCRUAL_RE = re.compile(r"直至|直到|至[^，,]{0,20}?(?:之日|日止|为止|止|付清|结清|完毕)|累|逐[日天周月年]|叠加|递增")
+_BRACKET_OPEN, _BRACKET_CLOSE = "（(【[", "）)】]"
 
 
 _YUAN_RE = re.compile(r"\d[\d,，]*(?:\.\d+)?\s*万?\s*元")
+
+
+def _sentence_parts(text: str) -> list[list[str]]:
+    """
+    条款按句（句号、分号、问号、叹号）切开，每句再按逗号切成分句；括号里的逗号（「（不足一周的，按一周计）」）
+    与金额千分位逗号（「10,000元」）不切。先去掉空白：PDF 抽出的文字常在词中间断行。
+    """
+    sentences = []
+    for sentence in re.split(r"[。；;！!？?]", re.sub(r"\s+", "", text)):
+        parts, start, depth = [], 0, 0
+        for i, ch in enumerate(sentence):
+            if ch in _BRACKET_OPEN:
+                depth += 1
+            elif ch in _BRACKET_CLOSE:
+                depth = max(depth - 1, 0)
+            elif ch in ",，" and depth == 0 and not (
+                i and sentence[i - 1].isdigit() and re.match(r"\d{3}(?!\d)", sentence[i + 1 :])
+            ):
+                parts.append(sentence[start:i])
+                start = i + 1
+        parts.append(sentence[start:])
+        sentences.append([p for p in parts if p])
+    return sentences
+
+
+def _has_mark(part: str) -> bool:
+    """分句里有费率或金额。"""
+    return bool(_RATE_RE.search(part) or _YUAN_RE.search(part))
+
+
+def _lead_periods(part: str) -> list[str]:
+    """
+    能领起相邻分句费率 / 金额的计算周期：分句本身没有费率、金额，有计算周期，而且写的是违约怎么算
+    （「每逾期一日」「每满一周」「违约金按日计算」，见 _PERIOD_LEAD_RE）。不是返回空列表。
+    """
+    if _has_mark(part):
+        return []
+    periods = [m.group(0) for m in _PERIOD_RE.finditer(part)]
+    if periods and (_PERIOD_LEAD_RE.search(part) or any(_PER_DELAY_RE.match(p) for p in periods)):
+        return periods
+    return []
+
+
+def _tied_periods(text: str | None, mark_re: re.Pattern[str]) -> list[str]:
+    """
+    与费率 / 金额（mark_re）在同一分句的计算周期原文（#293 期望 3：费率与周期须在同一分句才算按期计付）。
+
+    分句边界取逗号，不取句号 / 分号：「双方按月结算，甲方逾期付款的，应支付合同总价5%的违约金」里「按月」管的是结算，
+    与违约金隔着逗号，不能算按月计付；只按句号 / 分号切就会误判。但合同最常见的写法是周期领起、费率在下一分句
+    （「每逾期一日，按欠款的万分之五支付违约金」「每延误一（1）周（不足一周的按一周计），违约金为……万分之二」），
+    所以紧挨着费率分句的前后一个分句是「领起周期」（_lead_periods）时也算同一分句。隔得更远的
+    （「每逾期一日，甲方应支付违约金，违约金按欠款的1%计算」）不算，由 _untied_period_hint 交律师。
+    """
+    if not text:
+        return []
+    found: list[str] = []
+    for parts in _sentence_parts(text):
+        for i, part in enumerate(parts):
+            if not mark_re.search(part):
+                continue
+            own = [m.group(0) for m in _PERIOD_RE.finditer(part)]
+            if own:
+                found += own
+                continue
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(parts):
+                    found += _lead_periods(parts[j])
+    return found
+
+
+def _untied_period_hint(text: str | None) -> bool:
+    """
+    条款看起来按期计算、系统却没能把周期和费率 / 金额对上（#293 期望 2）：有「每……日 / 周 / 月 / 年」的字样
+    （_PERIOD_HINT_RE，含认不出的写法），或有计算周期的分句不能豁免为结算 / 付款安排（「违约金按日计算；标准：欠款的1%」
+    「……违约金，按日累加至付款之日」「……应支付违约金，按日结算，至实际付清之日止」，豁免条件见 _SETTLEMENT_RE 上方说明：
+    分句本身是严格的结算写法、不紧挨在费率 / 金额之前、写在违约内容之前、整条条款没有算到何时 / 累计的字样）。
+    """
+    if not text:
+        return False
+    squeezed = re.sub(r"\s+", "", text)
+    if _PERIOD_HINT_RE.search(squeezed):
+        return True
+    accrual = bool(_ACCRUAL_RE.search(squeezed))
+    breach_before = False  # 条款前文（含前面各句）已写违约字样、费率或金额
+    for parts in _sentence_parts(text):
+        for i, part in enumerate(parts):
+            # 先看领起周期：「逾期付款按月计息」含「付款」，但写的是违约怎么算，不能被结算豁免
+            if _lead_periods(part):
+                return True
+            if _PERIOD_RE.search(part) and (
+                breach_before
+                or accrual
+                or (i + 1 < len(parts) and _has_mark(parts[i + 1]))
+                or not _SETTLEMENT_RE.search(part)
+                or _NOT_SETTLEMENT_RE.search(part)
+            ):
+                return True
+            breach_before = breach_before or _has_mark(part) or bool(_NOT_SETTLEMENT_RE.search(part))
+    return False
 
 
 # 有计算周期就按「按期计付」处理，即使另有「一次性」字样：「按每日100元计算，付款时一次性
 # 结清」里的「一次性」说的是付款方式，不是只计一次（#36 复审）。只有没有任何计算周期、
 # 写「一次性支付 / 逾期超过30日支付5000元」的，才算一次性金额
 def _is_periodic_rate(text: str | None) -> bool:
-    return bool(text and _RATE_RE.search(text) and _PERIOD_RE.search(text))
+    return bool(_tied_periods(text, _RATE_RE))
 
 
 def _is_periodic_amount(text: str | None) -> bool:
     """按期计付的固定金额（「每逾期一日支付违约金100元」「100元/日」），不是一次性总额。"""
-    return bool(text and _YUAN_RE.search(text) and _PERIOD_RE.search(text))
+    return bool(_tied_periods(text, _YUAN_RE))
 
 
 def _is_periodic(text: str | None) -> bool:
     return _is_periodic_rate(text) or _is_periodic_amount(text)
+
+
+PenaltyPeriod = Literal["按期", "认不出", "无"]
+
+
+def _penalty_period(fields: dict) -> PenaltyPeriod:
+    """
+    甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
+    但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
+    都没有 →「无」。
+    """
+    texts = (_str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text"))
+    if any(_is_periodic(t) for t in texts):
+        return "按期"
+    if any(_untied_period_hint(t) for t in texts):
+        return "认不出"
+    return "无"
 
 
 def is_lump_sum_penalty(fields: dict) -> bool:
@@ -1108,18 +1268,16 @@ def is_lump_sum_penalty(fields: dict) -> bool:
     合同约定的违约金没有按日 / 周 / 月 / 年计算的标准（固定金额、一次性比例或未识别到），
     诉请改写为「支付违约金¥X元」、不写「以……为基数……计至实际付清之日止」
     （律师确认单（四）第 1 题）。律师改过计算标准时以律师为准，不切换。
+    写着「每……日 / 周 / 月 / 年」却认不出周期或费率的不算一次性（#293），见 interest_basis_field。
     """
     if is_lawyer_confirmed(fields.get("interest_rate_basis")):
         return False
-    breach = _str_value(fields, "breach_interest_rate_text")
-    clause = _str_value(fields, "breach_clause_text")
     # 按日 / 周 / 月 / 年持续计付的（比率或每期固定金额），以及条款原文按期计算、只是费率没抽出来的，
     # 都不算一次性金额（见 interest_basis_field）
     return (
         _breach_is_penalty(fields)
         and loan_rate_reference(fields) is None  # 按贷款利率（含加成）计的是按期计付，不是一次性金额
-        and not _is_periodic(breach)
-        and not _is_periodic(clause)
+        and _penalty_period(fields) == "无"
     )
 
 
@@ -1164,6 +1322,15 @@ def interest_basis_field(fields: dict) -> dict:
             "value": "不适用（违约金按每日固定金额计算，诉请写金额与起算日）",
             "src": "按律师规则：合同约定按日计付的固定金额违约金，不按利率计算",
         }
+    if _breach_is_penalty(fields) and _penalty_period(fields) == "认不出":
+        # 写着「每……日 / 周 / 月 / 年」或违约按期计算，系统却认不出确切周期或费率（#293）：不当一次性违约金算金额，
+        # 也不先套 LPR，费率留【待补充】交律师（与按周 / 月 / 年计的每期固定金额留【待补充】的现做法一致）
+        result = {
+            "value": None,
+            "src": "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率，"
+            "不按一次性违约金计算金额，请律师按条款原文填写计付标准",
+        }
+        return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
     if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
@@ -1389,8 +1556,12 @@ def penalty_amount_field(fields: dict) -> dict | None:
 #   A = 按付款条件推定的起算日（付款期限届满的次日）；B = 生成起诉状当日；
 #   X = 每日金额 × A 至 B 的天数（头尾都算）。A、X 一律标待核实。
 # 只处理按「日 / 天」计的固定金额；按月 / 年计的仍留【待补充】。
+# 与计算周期共用「每 + 动词 / 宾语」的写法（「每延误一日」「每逾期付款一日」「每逾期一（1）日」，PR #316 评审）；
+# 用来核对与金额同一分句的周期（_tied_periods）是不是按一日计。按日只认「一日」，所以数量与括注都只取「一 / 1 / 壹」，
+# 不复用 _PERIOD_QTY / _QTY_NOTE（「每逾期两日」不是按日）
+_ONE = r"(?:一|1|壹)"
 _DAILY_RE = re.compile(
-    r"每(?:逾期)?(?:一|1)?[日天]|按[日天]|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
+    rf"{_PER_PREFIX}{_ONE}?(?:[（(]{_ONE}[)）])?[日天]|按[日天]|元\s*[/／]\s*[日天]|元\s*每\s*[日天]"
 )
 _CN_TZ = timezone(timedelta(hours=8))
 # 付款期限：「验收合格后30日内」「验收合格之日起两个月内」「验收合格后30个工作日内」
@@ -1419,8 +1590,11 @@ def _add_months(d: date, months: int) -> date:
 
 
 def _is_daily_amount(text: str | None) -> bool:
+    """按日计的固定金额：与金额同一分句的计算周期是按日（#293：「双方每日对账，……支付违约金5000元」不算）。"""
     return bool(
-        text and _YUAN_RE.search(text) and _DAILY_RE.search(text) and not _RATE_RE.search(text)
+        text
+        and not _RATE_RE.search(text)
+        and any(_DAILY_RE.fullmatch(p) for p in _tied_periods(text, _YUAN_RE))
     )
 
 
@@ -2924,6 +3098,58 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("payable_amount", payable_amount_field, True),
 ]
 
+
+# 派生字段的值从哪来（审核工作区材料面板的说明用，PR #314 维护者决定第 1 点）：按上面 _DERIVERS 逐个归类，不靠模型判断。
+#   plaintiff_table —— 取自《原告信息表》（全所共用底表，不在案件材料里）：信用代码、负责人、住址（确认单第 7 题，
+#                      docs/agents/complaint-rules.md「原告信息表」）；负责人另按规则给总公司加职务，值仍以表为准
+#   lawyer_fixed    —— 律师给定的固定值：原告电话（确认单第 7 题「电话一律用律师给定的固定号码」）
+#   rule            —— 其余按律师确认的规则由已抽取字段推出（违约金、起算日、管辖法院等）。原告名称、被告名称按规则
+#                      取自合同盖章页乙方 / 甲方（原告名称在乙方读不到时会用原告信息表补全称），归 rule，交维护者确认
+# 新加派生字段时在这里归类；tests/test_material_field_notes.py 守着两表的字段一一对应
+DerivedSource = Literal["rule", "plaintiff_table", "lawyer_fixed"]
+DERIVED_SOURCES: dict[str, DerivedSource] = {
+    "plaintiff_name_final": "rule",
+    "defendant_name": "rule",
+    "plaintiff_rep_label": "rule",
+    "plaintiff_phone": "lawyer_fixed",
+    "plaintiff_credit_code": "plaintiff_table",
+    "plaintiff_person_in_charge": "plaintiff_table",
+    "plaintiff_address": "plaintiff_table",
+    "contract_action": "rule",
+    "price_term": "rule",
+    "elevator_qty_contract": "rule",
+    "elevator_qty": "rule",
+    "handover_text": "rule",
+    "payable_ratio": "rule",
+    "claim_amount": "rule",
+    "interest_term": "rule",
+    "breach_clause_sentence": "rule",
+    "interest_rate_basis": "rule",
+    "penalty_cap": "rule",
+    "penalty_daily_text": "rule",
+    "penalty_start_date": "rule",
+    "penalty_until_date": "rule",
+    "penalty_amount": "rule",
+    "debt_term": "rule",
+    "warranty_expiry_sentence": "rule",
+    "contract_total_stated": "rule",
+    "contract_total_breakdown": "rule",
+    "supplement_sentence": "rule",
+    "paid_note": "rule",
+    "unpaid_note": "rule",
+    "document_kind": "rule",
+    "court_district": "rule",
+    "jurisdiction_text": "rule",
+    "addressee": "rule",
+    "payment_cite_location": "rule",
+    "payment_cite_text": "rule",
+    "payable_amount": "rule",
+}
+
+
+def derived_source(key: str) -> DerivedSource:
+    """派生字段的值从哪来（见 DERIVED_SOURCES）；表里没有的按规则推出算。"""
+    return DERIVED_SOURCES.get(key, "rule")
 
 def _is_empty(node: object) -> bool:
     value = node.get("value") if isinstance(node, dict) else node
