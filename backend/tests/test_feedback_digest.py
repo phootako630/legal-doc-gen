@@ -241,6 +241,8 @@ class FakeSMTP:
 
     instances: list["FakeSMTP"] = []
     fail_login = False
+    # send_message 的返回值：至少一个收件人被接受时，smtplib 不抛异常、只返回被拒的收件人
+    refused: dict = {}
 
     def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port, self.ssl = host, port, context is not None
@@ -264,11 +266,12 @@ class FakeSMTP:
 
     def send_message(self, msg):
         self.messages.append(msg)
+        return dict(FakeSMTP.refused)
 
 
 @pytest.fixture
 def smtp(monkeypatch):
-    FakeSMTP.instances, FakeSMTP.fail_login = [], False
+    FakeSMTP.instances, FakeSMTP.fail_login, FakeSMTP.refused = [], False, {}
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
     monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTP)
     monkeypatch.setattr(config, "SMTP_HOST", "smtp.example.invalid")
@@ -497,3 +500,22 @@ def test_cli_rejects_today_or_later(smtp, capsys, day):
     assert not os.path.exists(ds.summary_path(date.fromisoformat(day)))
     assert smtp.instances == [] and not _mail_dir_exists()
     assert "还没过完" in capsys.readouterr().out
+
+
+def test_partly_refused_recipients_count_as_failure_and_retry(smtp, monkeypatch, caplog):
+    # 部分收件人被拒（smtplib 不抛异常，只返回被拒名单）：不能记成已发送，下一轮重试；日志不含收件人地址
+    monkeypatch.setattr(config, "DAILY_SUMMARY_HOUR", 8)
+    smtp.refused = {"dev2@example.invalid": (450, b"mailbox busy dev2@example.invalid")}
+    _loop([SEND_TIME], None)
+    state_path = os.path.join(os.path.normpath(config.DAILY_SUMMARY_DIR) + "_mail", "2026-10-24.json")
+    with open(state_path, encoding="utf-8") as f:
+        state = json.load(f)
+    assert state["failures"] == 1 and not state.get("sent_at")
+    assert "每日反馈汇总 2026-10-24 发送失败（第 1 次）：SMTPRecipientsRefused" in caplog.text
+
+    smtp.refused = {}
+    _loop([SEND_TIME + timedelta(hours=1)], None)
+    assert sum(len(c.messages) for c in smtp.instances) == 2  # 重试时整封重发
+    with open(state_path, encoding="utf-8") as f:
+        assert json.load(f).get("sent_at")
+    assert "dev2@example.invalid" not in caplog.text and "dev1@example.invalid" not in caplog.text

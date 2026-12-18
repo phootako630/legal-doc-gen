@@ -60,7 +60,12 @@ class SmtpMailer:
                 smtp.starttls(context=context)
             if self.username:
                 smtp.login(self.username, self.password or "")
-            smtp.send_message(self._message(subject, body))
+            # 至少一个收件人被接受时 smtplib 不抛异常，只返回被拒的收件人：有被拒的就按发送失败处理，
+            # 进入失败与重试流程（异常里带被拒地址，调用方只记异常类型）。重试时整封重发，
+            # 已收到的收件人会再收一封，属于「至少发一次」
+            refused = smtp.send_message(self._message(subject, body))
+            if refused:
+                raise smtplib.SMTPRecipientsRefused(refused)
 
 
 def configured_mailer() -> Mailer | None:
