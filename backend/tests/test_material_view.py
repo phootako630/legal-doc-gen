@@ -1,4 +1,4 @@
-# 审核工作区 S1（#246）的后端接口：功能开关、案件结果里的材料定位、材料下载接口、「查看字段材料」事件。
+# 审核工作区 S1（#246）的后端接口：案件结果里的材料定位、材料下载接口、「查看字段材料」事件。
 # 材料下载供 PDF.js 分段读取：支持 Range；只有发起分析的账号能取（别人的、过期的会话一律 404，不透露是否存在）；
 # 禁止缓存；URL 只含会话内的不透明材料引用，不含文件名，也不接受客户端传入的暂存编号。
 # 材料、账号均为虚构；扫描件用 PyMuPDF 现场生成的纯图片页模拟，扫描页的识别文字直接放进 pages。
@@ -67,27 +67,14 @@ def _start_case(
     return asyncio.run(runner.run_analyze(files, True, owner=owner)).run_id
 
 
-def _client(monkeypatch, user: str, workspace: bool = True) -> TestClient:
+def _client(monkeypatch, user: str) -> TestClient:
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user(user, "虚构的足够长密码123")
     from app.main import app
 
     client = TestClient(app)
     client.cookies.update({"session": auth_store.create_session(user)})
     return client
-
-
-def test_workspace_switch_off_by_default(monkeypatch):
-    monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    auth_store.create_user("lawyer01", "虚构的足够长密码123")
-    from app.main import app
-
-    client = TestClient(app)
-    client.cookies.update({"session": auth_store.create_session("lawyer01")})
-    res = client.get("/api/features")
-    assert res.status_code == 200
-    assert res.json() == {"review_workspace": False}
 
 
 def test_scanned_normal_field_located_to_material_page(monkeypatch):
@@ -447,22 +434,6 @@ def test_filename_and_file_id_never_in_url_or_headers(monkeypatch):
     headers = json.dumps(dict(client.get(url).headers), ensure_ascii=False)
     assert "虚构" not in headers and "filename" not in headers.lower()
     assert file_id not in json.dumps(client.get(f"/api/case/{run_id}").json())
-
-
-def test_switch_off_keeps_case_result_and_hides_download(monkeypatch):
-    # 开关关闭（默认）：案件结果不带材料定位，与旧版一致；下载接口按不存在处理
-    run_id = _start_case(monkeypatch)
-    client = _client(monkeypatch, "lawyer01")
-    url = _material_url(client, run_id)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", False)
-    assert client.get(f"/api/case/{run_id}").json()["material_locations"] == {}
-    assert client.get(url).status_code == 404
-    assert client.get("/api/features").json() == {"review_workspace": False}
-
-
-def test_switch_on_reported_to_frontend(monkeypatch):
-    client = _client(monkeypatch, "lawyer01")
-    assert client.get("/api/features").json() == {"review_workspace": True}
 
 
 def _views(raw: str) -> list[dict]:

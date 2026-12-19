@@ -240,14 +240,10 @@ class CaseState(BaseModel):
     highlight_list: str = ""
     readiness: int = 0
     pending: PendingDecision | None = None
-    # 能「查看原件」的文件名：与查看原件接口、材料面板同一条件 material_location.is_viewable（#309）——暂存了原件的扫描件
-    # （含部分扫描的 PDF），暂存开关当前打开时另加暂存了的文字版 PDF。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
-    # 只含文件名、不含 file_id；与比图状态的 scanned_filenames（只看 is_scanned）不是一回事
-    source_page_filenames: list[str] = []
     # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation、原文未找到又没有
     # 可跳页的 UnviewableLocation（#254）、冲突字段的 ConflictLocation（#255），或多份材料同等命中的 SameHitLocation、
     # 派生字段的 DerivedLocation（#256）}；
-    # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
+    # 没有定位的字段不出现
     material_locations: dict[
         str,
         Annotated[

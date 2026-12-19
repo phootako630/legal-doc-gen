@@ -2,7 +2,7 @@
 # 证据原件。指上传文件的提示改说「上传材料 / 合同材料」；确实要律师看纸质原件的（签章页日期戳淡、被印章遮挡）
 # 保留「原件」。出处文字改了措辞，审核页与 snapshot_quality 按出处文字还原的状态必须不变。
 from app.agent import nodes as nodes_mod
-from app.routers import source_page
+from app.routers import material
 from app.routers.files import unread_pages_warning
 from app.services import derived_fields
 from app.services.complaint_renderer import render_complaint
@@ -37,9 +37,7 @@ def _upload_wording_messages() -> dict[str, str]:
         "没有验收报告台数": str(qty),
         "上传页扫描文字层提醒": unread_pages_warning("虚构合同.pdf", [2, 3]),
         "上传页同名改称": renamed_notes([("安装合同.pdf", "安装合同(2).pdf")])[0],
-        "查看材料页：会话过期": source_page.NOT_FOUND,
-        "查看材料页：文字版": source_page.TEXT_ONLY,
-        "查看材料页：同名": source_page.AMBIGUOUS,
+        "材料面板：会话过期": material.NOT_FOUND,
         "战略合同未读到（出处）": derived_fields.STRATEGIC_UNRESOLVED_NOTE,
         "战略合同未读到（校验面板）": check_strategic_dispute("", True).message,
     }
@@ -57,7 +55,7 @@ def test_upload_file_hints_say_material_not_original():
     assert f"（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）" in msgs["起诉状页数上限提醒"]
     assert "材料中没有验收报告，验收合格的台数无从印证" in msgs["没有验收报告台数"]
     assert "出处和查看材料按新名称区分" in msgs["上传页同名改称"]
-    assert source_page.NOT_FOUND.startswith("材料页不存在")
+    assert material.NOT_FOUND.startswith("材料不存在")
     # 维护者决定（PR #288）：战略合同可能根本没上传，改说「查看战略合同」
     assert "请上传战略合同，或查看战略合同后确定文书类型与管辖，待核实" in msgs["战略合同未读到（出处）"]
     assert "请上传战略合同，或查看战略合同后确定文书类型" in msgs["战略合同未读到（校验面板）"]

@@ -76,9 +76,8 @@ def _contract() -> dict:
     )
 
 
-def _client(monkeypatch, workspace: bool = True) -> TestClient:
+def _client(monkeypatch) -> TestClient:
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
     from app.main import app
 
@@ -202,7 +201,8 @@ def test_conflict_source_on_text_page_is_boxed_like_a_single_location(monkeypatc
     assert (source["field"], source["page"], source["name"]) == ("contract_no", 2, _CONTRACT)
     assert len(source["boxes"]) == 1
     events = _highlight_events()
-    assert [(e["field"], e["page"], e["result"]) for e in events] == [("contract_no", 2, "boxed")]
+    # 分析交付时与取案件时各算一次材料定位，各记一条
+    assert [(e["field"], e["page"], e["result"]) for e in events] == [("contract_no", 2, "boxed")] * 2
 
 
 def test_old_checkpoint_candidates_without_structured_sources_still_work(monkeypatch):
@@ -230,15 +230,6 @@ def test_old_checkpoint_candidates_without_structured_sources_still_work(monkeyp
     after = res.json()
     assert after["pending"] is None
     assert after["extracted_fields"]["elevator_qty"]["value"] == "5"
-
-
-def test_switch_off_gives_no_conflict_locations(monkeypatch):
-    run_id, client = _qty_conflict_case(monkeypatch)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", False, raising=False)
-    off = client.get(f"/api/case/{run_id}").json()
-    assert off["material_locations"] == {}
-    # 候选的结构化来源与开关无关：断点数据照常带上
-    assert off["pending"]["field_options"]["elevator_qty"][0]["source_fields"]
 
 
 # ── 台数确认断点（kind=confirm）也带结构化来源（PR #310 维护者决定第 1、2 点）────────────────────────────

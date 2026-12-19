@@ -25,14 +25,14 @@ function keyTarget(el: EventTarget): FieldKeyTarget {
 }
 
 /**
- * order：审核页显示的字段 key（按显示顺序）；onSelect 不传即功能开关关闭，按键一律不处理。
+ * order：审核页显示的字段 key（按显示顺序）。
  * 返回 rowRef(key) 给每个字段行登记操作，onKeyDown 挂在字段表的滚动容器上——只在焦点落在字段表里时生效，
  * 不抢材料面板、分隔条等处的方向键。
  */
 export function useFieldKeyboard(
   order: readonly string[],
   selectedKey: string | null,
-  onSelect: ((key: string, via?: SelectVia) => void) | undefined,
+  onSelect: (key: string, via?: SelectVia) => void,
 ) {
   const rows = useRef(new Map<string, FieldRowHandle>());
 
@@ -46,7 +46,7 @@ export function useFieldKeyboard(
 
   const onKeyDown = (e: KeyboardEvent) => {
     // 带修饰键的组合（如 Shift+回车换行、Alt+↑）不当作逐项核对
-    if (!onSelect || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const action = fieldKeyAction({ order, selectedKey, key: e.key, target: keyTarget(e.target) });
     if (!action) return;
     e.preventDefault(); // 不让方向键同时滚动表格（到首尾停在原处时也一样）

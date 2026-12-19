@@ -153,7 +153,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
           </Alert>
         )}
 
-        {/* 同名材料自动编号（#121）：出处和查看原件按新名称区分 */}
+        {/* 同名材料自动编号（#121）：出处和材料面板按新名称区分 */}
         {uploadResult && (uploadResult.renamed?.length ?? 0) > 0 && (
           <Alert className="border-amber-300 bg-amber-50 text-amber-900">
             <TriangleAlert className="h-4 w-4 text-amber-600" />

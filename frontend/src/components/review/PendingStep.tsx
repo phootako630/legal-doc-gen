@@ -1,6 +1,6 @@
 // 审核步里的断点（冲突 / 确认）：律师逐字段定取值后经 /api/resume 恢复（PendingResolver）。
-// 审核工作区开关打开时（#255）断点也放进工作区布局：律师点某个候选值，右侧材料面板显示它的来源（各来源分小标签），
-// 选之前能先核对；选哪个值仍由律师定，系统不替律师选。开关关闭时与旧版一致，只有 PendingResolver。
+// 断点也放进审核工作区布局（#255）：律师点某个候选值，右侧材料面板显示它的来源（各来源分小标签），
+// 选之前能先核对；选哪个值仍由律师定，系统不替律师选。
 import { useState } from 'react';
 import type { LiveValidations } from '@/lib/live-validations';
 import { candidateSourceView, pendingInputs, type CandidateFocus } from '@/lib/review-workspace';
@@ -9,7 +9,7 @@ import { PendingResolver } from './PendingResolver';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
 
-/** 开关打开时的工作区状态（与审核页共用：侧栏标签、抽屉开合）；不传即开关关闭 */
+/** 工作区状态（与审核页共用：侧栏标签、抽屉开合） */
 export interface PendingWorkspace {
   tab: SidebarTab;
   drawerOpen: boolean;
@@ -22,7 +22,7 @@ interface PendingStepProps {
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
   onBack: () => void;
-  workspace?: PendingWorkspace;
+  workspace: PendingWorkspace;
   onTabChange: (tab: SidebarTab) => void;
   onDrawerOpenChange: (open: boolean) => void;
 }
@@ -59,10 +59,9 @@ export function PendingStep({
       pending={pending}
       values={values}
       onValuesChange={(next) => setInputs({ of: pending, values: next })}
-      onOptionFocus={workspace ? handleFocus : undefined}
+      onOptionFocus={handleFocus}
     />
   );
-  if (!workspace) return resolver;
   const focus = candidate?.of === pending ? candidate.focus : null;
   return (
     <ReviewWorkspaceLayout
