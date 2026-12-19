@@ -148,16 +148,20 @@ def test_derived_page_needs_a_viewable_material_and_a_matching_page():
 
 
 def test_derived_page_uses_anchored_page_when_src_names_no_page():
-    # 上游出处常写「《合同》签章页」不写「第N页」（生产案件的合同甲方 / 乙方），页码来自回原文锚定命中的页：
-    # 锚定命中时出处的文件名已改成命中的那份（extraction._with_verified_source），页码与文件对得上，照样跳页
+    # 上游出处常写「《合同》签章页」不写「第N页」（生产案件的合同甲方 / 乙方），派生出处只沿用文件名（_CITE_RE
+    # 去掉「签章页」），页码来自回原文锚定命中的页：锚定命中时出处的文件名已改成命中的那份
+    # （extraction._with_verified_source），页码与文件对得上，照样跳页
     files = [{"filename": _SCAN, "file_id": "f1", "is_scanned": True, "page_count": 3}]
-    for src in (f"《{_SCAN}》签章页；按律师规则", f"《{_SCAN}》；按律师规则：以合同盖章页甲方为准"):
+    for src in (
+        f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准",
+        f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准（合同为扫描件，OCR识别，请核实）",
+    ):
         assert _derived_page("r1", {"page": 1, "src": src}, files) == {"material": material_ref("r1", "f1"), "page": 1}
     # 没有锚定页、出处写的页与锚定页对不上、超出页数的仍不给
     for node in (
-        {"page": None, "src": f"《{_SCAN}》签章页"},
-        {"page": 3, "src": f"《{_SCAN}》第2页"},
-        {"page": 5, "src": f"《{_SCAN}》签章页"},
+        {"page": None, "src": f"《{_SCAN}》；按律师规则"},
+        {"page": 3, "src": f"《{_SCAN}》第2页；按律师规则"},
+        {"page": 5, "src": f"《{_SCAN}》；按律师规则"},
     ):
         assert _derived_page("r1", node, files) == {}, node
 

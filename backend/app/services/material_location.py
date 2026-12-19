@@ -343,9 +343,9 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
 def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     """
     派生字段沿用的上游出处那一页（derived_fields._with_cite：被告名称、原告名称等「以合同为准」的值，出处开头写
-    「《合同.pdf》第3页；」或「《合同.pdf》签章页；」并带锚定页码）：出处写的材料能在材料面板查看、出处写了页码时
-    与锚定页一致（知道页数时还要在页数之内）时给 {material, page}，材料面板跳到这一页并注明按规则取自这里；
-    其余给空，照旧只提示在预览页核对。
+    「《合同.pdf》第3页；」并带锚定页码；上游出处只写「签章页」「封面」等、没写页码时，_CITE_RE 只留文件名，开头是
+    「《合同.pdf》；」）：出处写的材料能在材料面板查看、出处写了页码时与锚定页一致（知道页数时还要在页数之内）时给
+    {material, page}，材料面板跳到这一页并注明按规则取自这里；其余给空，照旧只提示在预览页核对。
     同名材料有几份分不清、Word（没有分页）都不给。只跳页不画框：派生值不一定与原文逐字相同。
     """
     page = node.get("page")
