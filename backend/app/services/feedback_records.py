@@ -29,7 +29,7 @@ GENERAL_CATEGORY_LABELS = {
 # 所在步骤（routers/client_errors.ClientStep）→ 中文
 STEP_LABELS = {
     "upload": "上传",
-    "processing": "处理中",
+    "processing": "智能分析",
     "review": "审核",
     "preview": "预览",
     "other": "其他",

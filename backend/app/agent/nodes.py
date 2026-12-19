@@ -151,7 +151,7 @@ def _build_conflict_pending(conflicts: list[ValidationCheck], fields: dict) -> d
     deduped = [k for k in field_keys if not (k in seen or seen.add(k))]
     return {
         "kind": "conflict",
-        "question": "检测到数据冲突，请律师核实并确定取值：\n" + "；".join(msgs),
+        "question": "检测到数据冲突，请核实并确定取值：\n" + "；".join(msgs),
         "options": [],
         "field_keys": deduped,
         # 各字段的候选值（{key: [{value, source}]}），前端逐字段显示成可点选的按钮

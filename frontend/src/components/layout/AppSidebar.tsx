@@ -1,6 +1,7 @@
 // 工作台左侧导航：产品标识、功能入口（起诉状生成 / 原告信息表）、账号区与使用声明。
 // 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
 import { Building2, FileText, Info } from 'lucide-react';
+import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
@@ -33,8 +34,8 @@ export function AppSidebar(props: AppSidebarProps) {
       <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
         <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
         <div className="min-w-0">
-          <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">起诉状生成系统</p>
-          <p className="truncate text-[11px] leading-tight text-sidebar-foreground/70">安装合同纠纷</p>
+          <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">{PRODUCT_NAME}</p>
+          <p className="truncate text-[11px] leading-tight text-sidebar-foreground/70">{PRODUCT_SUBTITLE}</p>
         </div>
       </div>
 

@@ -34,7 +34,7 @@ export function Stepper({ currentStep }: StepperProps) {
             <li key={step.key} className="flex items-center gap-2">
               <span
                 aria-current={isActive ? 'step' : undefined}
-                title={step.label}
+                title={isActive ? undefined : step.label}
                 className={cn(
                   'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium whitespace-nowrap',
                   isActive && 'bg-primary text-primary-foreground',

@@ -1,4 +1,4 @@
-// 第二步：AI 处理中——启动 agent（/api/analyze），轮询后端真实阶段驱动进度展示
+// 第二步：智能分析——启动 agent（/api/analyze），轮询后端真实阶段驱动进度展示
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { StepProgress, type SubStep, type SubStepStatus } from './StepProgress';
