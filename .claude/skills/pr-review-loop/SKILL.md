@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 评审意见分四级，整个循环围着「必须改」转：
 
-- **必须改**：会出错、违背 issue，或违反 `CODING_STANDARDS.md` / `AGENTS.md` 的硬性规定。
+- **必须改**：会出错、违背 issue，或违反 `CODING_STANDARDS.md` / `AGENTS.md` 的硬性规定；往 `docs/agents/complaint-rules.md` 律师规则里写判断细节也算（见 [templates.md](templates.md)「评审」）。
 - **建议**：不改也不会出错。
 - **范围外**：与本 issue 无关，另开 issue。
 - **需律师确认**：涉及法律判断，且 `docs/agents/complaint-rules.md` 里现有律师规则判定不了。
