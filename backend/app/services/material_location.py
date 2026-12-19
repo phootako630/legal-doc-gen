@@ -320,6 +320,26 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     return out
 
 
+def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
+    """
+    派生字段沿用的上游出处那一页（derived_fields._with_cite：被告名称、原告名称等「以合同为准」的值，出处开头写
+    「《合同.pdf》第3页；」并带页码）：出处写的材料能在材料面板查看、页码与出处一致且在材料页数之内时给
+    {material, page}，材料面板跳到这一页并注明按规则取自这里；其余给空，照旧只提示在预览页核对。
+    同名材料有几份分不清、Word（没有分页）都不给。只跳页不画框：派生值不一定与原文逐字相同。
+    """
+    page = node.get("page")
+    name, cited = cited_file_page(str(node.get("src") or ""))
+    if not isinstance(page, int) or cited != page:
+        return {}
+    same_name = [f for f in files if (f.get("filename") or "") == name]
+    if len(same_name) != 1 or not is_viewable(same_name[0]):
+        return {}
+    file = same_name[0]
+    if not 1 <= page <= (file.get("page_count") or 0):
+        return {}
+    return {"material": material_ref(run_id, file["file_id"]), "page": page}
+
+
 def locate_noted_fields(
     run_id: str,
     fields: dict,
@@ -329,9 +349,10 @@ def locate_noted_fields(
 ) -> dict[str, dict]:
     """
     审核工作区里附说明的两种字段的材料定位（#256）；located 是已有定位的字段（locate_fields 的结果），不再给：
-      derived  —— 派生字段：不跳页，带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
-                  见 derived_fields.DERIVED_SOURCES），材料面板按来源提示在预览页核对。律师确认过的派生字段不算
-                  （出处已是律师写的）。
+      derived  —— 派生字段：带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
+                  见 derived_fields.DERIVED_SOURCES）。出处沿用了上游字段的材料与页码（_derived_page）时另带
+                  material、page，材料面板跳到那一页并注明按规则取自这里；其余不跳页，按来源提示在预览页核对。
+                  律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
@@ -342,7 +363,11 @@ def locate_noted_fields(
         if key in located or key in conflicts or not isinstance(node, dict):
             continue
         if node.get("derived") and not is_lawyer_confirmed(node):
-            out[key] = {"reason": "derived", "source": derived_source(key)}
+            out[key] = {
+                "reason": "derived",
+                "source": derived_source(key),
+                **_derived_page(run_id, node, files),
+            }
         elif _is_same_hit(node):
             out[key] = {
                 "reason": "same_hit",

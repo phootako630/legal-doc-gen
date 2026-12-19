@@ -11,6 +11,7 @@ from app.agent import runner
 from app.services import file_store, run_log
 from app.services.derived_fields import _DERIVERS, DERIVED_SOURCES, derived_source
 from app.services.lawyer_source import is_lawyer_confirmed
+from app.services.material_location import _derived_page, material_ref
 from tests.test_material_highlight import (
     _CONTRACT_NO,
     _EVENT_KEYS,
@@ -85,12 +86,16 @@ def test_field_from_before_upgrade_counts_as_position_not_marked(monkeypatch):
 
 
 def test_derived_fields_get_a_derived_location_without_page(monkeypatch):
-    # 派生字段：不跳页，定位只有 reason 与值从哪来（source），材料面板按来源提示在预览页核对（PR #314 维护者决定第 1 点）
+    # 派生字段的出处没沿用上游的材料与页码：不跳页，定位只有 reason 与值从哪来（source），材料面板按来源提示在预览页
+    # 核对（PR #314 维护者决定第 1 点）
     body = _case(monkeypatch)
     derived = {
         k
         for k, node in body["extracted_fields"].items()
-        if isinstance(node, dict) and node.get("derived") and not is_lawyer_confirmed(node)
+        if isinstance(node, dict)
+        and node.get("derived")
+        and not is_lawyer_confirmed(node)
+        and node.get("page") is None
     }
     assert derived, "虚构案件应推出至少一个派生字段"
     for key in derived:
@@ -101,6 +106,42 @@ def test_derived_fields_get_a_derived_location_without_page(monkeypatch):
     # 虚构案件里推出的派生字段至少有按规则推出的与律师给定的原告电话两类
     assert body["material_locations"]["document_kind"]["source"] == "rule"
     assert body["material_locations"]["plaintiff_phone"]["source"] == "lawyer_fixed"
+
+
+def test_derived_field_citing_a_viewable_page_jumps_there(monkeypatch):
+    # 被告名称以合同盖章页甲方为准，出处沿用甲方的「《合同》第2页」并带页码：材料面板跳到这一页（只跳页、不画框：
+    # 派生值不一定与原文逐字相同），仍带值从哪来，面板注明按规则取自这里
+    body = _case(monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》第2页"})
+    node = body["extracted_fields"]["defendant_name"]
+    assert node["derived"] and node["page"] == 2 and node["src"].startswith(f"《{_SCAN}》第2页")
+    loc = body["material_locations"]["defendant_name"]
+    assert loc["reason"] == "derived" and loc["source"] == "rule"
+    assert loc["page"] == 2
+    assert loc["material"] == body["material_locations"]["contract_no"]["material"]
+    assert set(loc) == {"reason", "source", "material", "page"}  # 不画框
+    # 不含取值
+    assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
+
+
+def test_derived_page_needs_a_viewable_material_and_a_matching_page():
+    # 出处写的页与页码一致、材料能查看、页码在页数之内才给页；其余照旧只提示（不跳到对不上的页）
+    files = [
+        {"filename": _SCAN, "file_id": "f1", "is_scanned": True, "page_count": 3},
+        {"filename": "虚构文字版合同.pdf", "file_id": None, "page_count": 3},
+    ]
+    ok = _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页；按律师规则"}, files)
+    assert ok == {"material": material_ref("r1", "f1"), "page": 2}
+    for node in (
+        {"page": None, "src": f"《{_SCAN}》第2页；按律师规则"},  # 上游没有页码
+        {"page": 3, "src": f"《{_SCAN}》第2页；按律师规则"},  # 页码与出处对不上
+        {"page": 5, "src": f"《{_SCAN}》第5页；按律师规则"},  # 超出页数
+        {"page": 2, "src": "《虚构文字版合同.pdf》第2页；按律师规则"},  # 没暂存、打不开
+        {"page": 2, "src": "《不在本案的合同.pdf》第2页；按律师规则"},
+        {"page": 2, "src": "按律师规则：以合同盖章页甲方为准"},  # 出处没写材料
+    ):
+        assert _derived_page("r1", node, files) == {}, node
+    twins = [*files, {"filename": _SCAN, "file_id": "f2", "is_scanned": True, "page_count": 3}]
+    assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, twins) == {}  # 同名分不清
 
 
 def test_derived_source_classifies_each_kind_of_derived_field():
