@@ -1,0 +1,28 @@
+{
+  "title": "虚构扫描未约定管辖案 AV（扫描合同全文读完仍没有争议解决条款 → 依民诉法第二十四条向被告住所地法院起诉；被告工商住址未填，法院留空）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "镇江虚构建设有限公司",
+    "contract_sign_date": "2024年5月20日",
+    "total_amount": 80000,
+    "paid_amount": 40000,
+    "unpaid_amount": 40000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年11月22日",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": null,
+      "note": "确认单（九）第 2 题选 C：被告工商登记住址未填时法院留空，等律师填写后再推断，不按审批表买方地址（镇江市京口区）推断；按工程所在地会推成无锡市梁溪区"
+    },
+    "jurisdiction_text": {
+      "value": "第二十四条",
+      "match": "contains",
+      "note": "扫描合同每页都识别出正文、全文读完仍没有争议条款，按未约定依民诉法第二十四条（complaint-rules「管辖句」：每份主合同都确认全文读到才算读完）；有页没读到时管辖句留给律师，不含本句。句中法院留【待补充】不影响本项（allow_placeholder）",
+      "allow_placeholder": true
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district：致送法院待律师填写工商住址后再推"
+    }
+  }
+}

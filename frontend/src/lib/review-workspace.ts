@@ -1,5 +1,6 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
+import { isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
 import type {
   CaseState,
@@ -14,7 +15,10 @@ import type {
 } from './types';
 import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
 
-/** 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」 */
+/**
+ * 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」；
+ * 也用来看跳页的派生字段值是不是空的（换一条提示）
+ */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
   Partial<Pick<CaseState, 'extracted_fields'>>;
 
@@ -39,7 +43,10 @@ export interface MaterialPageView {
    * 不同，搜到的位置会和后端锚定结果对不上
    */
   boxes?: HighlightBox[];
-  /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
+  /**
+   * 材料页上方的醒目提示：原文未找到的待核实字段（这一页没有找到这个值，#254）；派生字段跳到出处页（值是推出来的，
+   * 不一定在这一页原样出现）。没有时不给
+   */
   notice?: string;
   /**
    * Word 材料（#247）：显示系统读出的文字，不是 PDF 页；这时 materialUrl 是取 Word 文字的地址、page 为 1、
@@ -167,12 +174,30 @@ export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，�
 /** 断点选择时还没点候选值的提示（#255） */
 export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
 
-/** 派生字段的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
+/** 派生字段没有出处页时的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
 export const DERIVED_NOTES: Record<DerivedSource, string> = {
   rule: '按律师确认的规则推出，请在预览页核对',
   plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
   lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
 };
+
+/**
+ * 派生字段跳到出处页时，材料页上方的提示（按值从哪来分开写）：值是推出来的，不一定在这一页原样出现，免得律师在
+ * 这一页里来回找这个值。目前带出处页的只有按规则推出的（被告名称、原告名称等「以合同为准」），另两种也写好以防
+ * 后端以后给页
+ */
+export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
+  rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的材料页，写法可能不同，请对照核对',
+  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+};
+
+/**
+ * 派生字段带出处页、值却是空的（如违约金计付标准认不出周期，出处带违约条款页）：这一页上没有可核对的值，换成请律师
+ * 对照原文填写，不说「写法可能不同」
+ */
+export const DERIVED_BLANK_PAGE_NOTICE =
+  '这一项按律师确认的规则没能推出；下方是相关的材料页，请对照原文填写';
 
 /** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
 export function editedNote(value: string): string {
@@ -269,7 +294,19 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
   if (loc.reason === 'derived') {
-    return { kind: 'empty', message: DERIVED_NOTES[loc.source ?? 'rule'] };
+    const source = loc.source ?? 'rule';
+    if (!loc.material || !loc.page) return { kind: 'empty', message: DERIVED_NOTES[source] };
+    // 出处沿用了上游材料与页码：跳到这一页，不画框（后端也不给）——派生值不一定与原文逐字相同，
+    // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找；值是空的，请律师对照这一页填写
+    return {
+      kind: 'page',
+      fieldKey: selectedKey,
+      materialUrl: materialUrl(caseState.run_id, loc.material),
+      page: loc.page,
+      notice: isBlankValue(caseState, selectedKey)
+        ? DERIVED_BLANK_PAGE_NOTICE
+        : DERIVED_PAGE_NOTICES[source],
+    };
   }
   if (loc.reason === 'same_hit') {
     const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
@@ -339,6 +376,13 @@ export function missingFieldPageView(
   const pageView: MaterialPageView = { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
   // Word（#247）：显示系统读出的文字，同样不标位置
   return word ? { ...pageView, word: wordTextView() } : pageView;
+}
+
+/** 系统给的字段值是空的（`isMissingValue`）；案件状态没带字段时不算空，照常提示 */
+function isBlankValue(caseState: WorkspaceCase, key: string): boolean {
+  const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
+  if (!node || typeof node !== 'object' || !('value' in node)) return false;
+  return isMissingValue(key, (node as { value: unknown }).value);
 }
 
 /** 字段出处文字（冲突来源定不到页时显示） */
