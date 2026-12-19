@@ -680,8 +680,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
                     budget -= spent
                 did_ocr = did_ocr or got
                 if left <= 0:
-                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」
-                    known = {p["page"] for p in ocr_pages if is_read(p)}
+                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」。按 _known_pages 的严格口径算读到：
+                    # OCR 只回来「- 3 -」这类页码的页不能证明那页没有条款
+                    known = set(_known_pages({"pages": ocr_pages}))
                     total = f.get("page_count") or pdf_page_count(pdf)
                     hit_limit = hit_limit or any(n not in known for n in range(1, total + 1))
             # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败、原件缺失都一样，PR #204 评审）。
