@@ -69,7 +69,7 @@ from app.services.extraction import (
 )
 from app.services.derived_fields import (
     BREACH_ABSENT_NOTE,
-    BREACH_PART_READ_NOTE,
+    BREACH_PAGES_READ_NOTE,
     DISPUTE_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
@@ -786,17 +786,14 @@ def _mark_dispute_absent(fields: dict, files: list[dict]) -> None:
 
 def _mark_breach_absent(fields: dict, files: list[dict], stopped_early: dict[str, set[int]] | None = None) -> bool:
     """
-    按需 OCR 后违约条款三个字段（`_BREACH_KEYS`）都为空时，按主合同读到的程度改写三者出处，value 保持 null；改了返回
+    按需 OCR 后违约条款三个字段（`_BREACH_KEYS`）都为空时，按主合同读到的页改写三者出处，value 保持 null；改了返回
     True（#344）。上传阶段扫描件还没正文，模型把出处写成「《x.pdf》为扫描件暂未识别（OCR识别，请核实）」，OCR 后条款
     仍缺失时这句一直留着，和派生字段 interest_term 的「合同未约定甲方逾期付款违约金」矛盾，律师会以为系统没读合同。
 
-    逐份主合同看（扫描的战略 / 框架合同须全文读完，否则不改）：
-    - 读完了（文字版；扫描件每一页都有文字）：「《安装合同.pdf》合同已全文读完，未见甲方逾期付款违约条款」；
-    - 读到违约条款正文页就停了（`_ocr_for_targets` 找到目标即停，stopped_early 记着没再去读的页；读过的页里
-      `locate_clause_bodies` 认得出违约条款正文，如只有乙方违约金），没读的页都是停下后没去读的：「《安装合同.pdf》
-      已读到合同违约条款部分，未见甲方逾期付款违约条款；合同第21–25页未识别，待核实」，页码按连续区间写；
-    - 其余（有页识别失败 / 超时、原件缺失）：整句不改，交律师看原件。
-    多份主合同按文件分别写、以「；」相连；每份都读完时并成一句「《甲.pdf》、《乙.pdf》合同已全文读完，……」。
+    逐份主合同写（`_breach_pages_note`；扫描的战略 / 框架合同须全文读完，否则不改）：全文读完的写
+    「合同已全文读完，未见甲方逾期付款违约条款」；找到目标条款就停的写读了哪些页、哪些页没读并标待核实；有页识别失败 /
+    超时、原件缺失的整句不改，交律师看原件。多份主合同按文件分别写、以「；」相连；每份都读完时并成一句
+    「《甲.pdf》、《乙.pdf》合同已全文读完，……」。
 
     下列情形照旧不改：已标页数上限（OCR_BUDGET_HINT）或按目录读完（TOC_CLAUSES_READ_NOTE）；违约条款原文、条款位置或
     利率有任一已抽到（只差利率不是「没有违约条款」）；抽到的利率出自乙方延迟交货、已去掉（SELLER_RATE_DROPPED_NOTE，
@@ -814,18 +811,13 @@ def _mark_breach_absent(fields: dict, files: list[dict], stopped_early: dict[str
     strategic = [f for f in files if f.get("identified_type") == "战略合同" and f.get("is_scanned")]
     if not any(f.get("is_scanned") for f in main) or not all(_fully_read(f) for f in strategic):
         return False
-    unread = [_breach_part_unread(f, stopped_early or {}) for f in main]
-    if any(u is None for u in unread):
+    notes = [_breach_pages_note(f, stopped_early or {}) for f in main]
+    if any(n is None for n in notes):
         return False
-    if not any(unread):
-        src = f"{_cited_names(main)}{BREACH_ABSENT_NOTE}"
+    if any(notes):
+        src = "；".join(f"{_cited_names([f])}{n or BREACH_ABSENT_NOTE}" for f, n in zip(main, notes))
     else:
-        src = "；".join(
-            f"{_cited_names([f])}{BREACH_PART_READ_NOTE}；合同第{format_page_ranges(u)}页未识别，待核实"
-            if u
-            else f"{_cited_names([f])}{BREACH_ABSENT_NOTE}"
-            for f, u in zip(main, unread)
-        )
+        src = f"{_cited_names(main)}{BREACH_ABSENT_NOTE}"
     if all(s == src for s in srcs):
         return False
     for key, node in zip(_BREACH_KEYS, nodes):
@@ -833,21 +825,21 @@ def _mark_breach_absent(fields: dict, files: list[dict], stopped_early: dict[str
     return True
 
 
-def _breach_part_unread(f: dict, stopped_early: dict[str, set[int]]) -> list[int] | None:
+def _breach_pages_note(f: dict, stopped_early: dict[str, set[int]]) -> str | None:
     """
-    一份主合同为找违约条款读到了哪一步（`_mark_breach_absent`）：全文读完为空列表；读到违约条款正文页就停了的，
-    返回停下后没去读的页码；其余（有页识别失败 / 超时、没读到违约条款正文、原件缺失）为 None。
+    一份主合同在违约字段出处里怎么写（`_mark_breach_absent`）：全文读完（文字版；扫描件每一页都有文字）为空串；
+    `_ocr_for_targets` 找到目标条款就停、没读的页都是停下后没去读的（stopped_early 按 file_id 记着），写
+    「合同第1–20页已识别，未见甲方逾期付款违约条款；第21–25页未识别，待核实」，页码按连续区间写。停下时找的是违约条款
+    还是付款 / 争议条款都这样写，不看读过的页里有没有违约条款正文。有页识别失败 / 超时（去读过、没读到）或原件缺失为 None。
     """
     if not f.get("is_scanned"):
-        return [] if (f.get("text") or "").strip() else None
+        return "" if (f.get("text") or "").strip() else None
     if _fully_read(f):
-        return []
-    skipped = stopped_early.get(f.get("file_id") or "")
-    _, unread = read_and_unread(f)
-    read = [p for p in f.get("pages") or [] if is_read(p)]
-    if not skipped or not set(unread) <= skipped or "breach" not in locate_clause_bodies(read):
+        return ""
+    read, unread = read_and_unread(f)
+    if not read or not unread or not set(unread) <= stopped_early.get(f.get("file_id") or "", set()):
         return None
-    return unread
+    return BREACH_PAGES_READ_NOTE.format(read=format_page_ranges(read), unread=format_page_ranges(unread))
 
 
 def _main_contracts_read(files: list[dict]) -> list[dict]:
