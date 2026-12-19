@@ -46,6 +46,7 @@ from app.services.extraction import (
     count_acceptance_units,
     CODE_COUNT_MARK,
     STRATEGIC_CLAUSE_KEYS,
+    SELLER_RATE_DROPPED_NOTE,
     STRATEGIC_LABEL,
     apply_dual_contract_amounts,
     apply_integrated_contract_amounts,
@@ -67,6 +68,7 @@ from app.services.extraction import (
     unread_scan_note,
 )
 from app.services.derived_fields import (
+    BREACH_ABSENT_NOTE,
     DISPUTE_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
@@ -121,6 +123,8 @@ _ALL_CLAUSE_KEYS = [
     "handover_clause_text",  # 确认单（五）第 6 题：约定移交物业才写「移交物业」
     "contract_total_in_contract",  # 确认单（五）第 8 题：有补充协议时写原合同总价
 ]
+# 违约条款的三个字段：合同全文读完仍都为空时一并改写出处（`_mark_breach_absent`）
+_BREACH_KEYS = ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location")
 # 以合同为准的字段：律师取合同盖章页/封面/协议书（签约日期、合同名称、合同台数、安装地址）。
 # OCR 合同后若取得这些值，覆盖此前从审批表/验收报告推测的值。
 _CONTRACT_AUTHORITATIVE_KEYS = [
@@ -733,7 +737,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
         apply_registry_source_guard(fields, files)
     if hit_limit:
         _mark_ocr_budget_hit(fields, missing, need_warranty, _all_main_clause_sections_read(contracts))
-    if not did_ocr and not hit_limit:
+    # 合同都读完了仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
+    breach_absent = _mark_breach_absent(fields, files)
+    if not did_ocr and not hit_limit and not breach_absent:
         return {}
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used}
     if did_ocr:
@@ -764,11 +770,55 @@ def _mark_dispute_absent(fields: dict, files: list[dict]) -> None:
     src = str(node.get("src") or "") if isinstance(node, dict) else ""
     if DISPUTE_ABSENT_NOTE in src or OCR_BUDGET_HINT in src or (isinstance(node, dict) and node.get("strategic_ref")):
         return
-    main = [f for f in files if f.get("identified_type") == "合同"]
-    if not main or not all(not f.get("is_scanned") and (f.get("text") or "").strip() or _fully_read(f) for f in main):
+    main = _main_contracts_read(files)
+    if not main:
         return
-    names = "、".join(f"《{f.get('filename', '合同')}》" for f in main)
-    fields["dispute_clause_text"] = {**(node if isinstance(node, dict) else {}), "value": None, "src": f"{names}{DISPUTE_ABSENT_NOTE}"}
+    fields["dispute_clause_text"] = {**(node if isinstance(node, dict) else {}), "value": None, "src": f"{_cited_names(main)}{DISPUTE_ABSENT_NOTE}"}
+
+
+def _mark_breach_absent(fields: dict, files: list[dict]) -> bool:
+    """
+    按需 OCR 后违约条款三个字段（`_BREACH_KEYS`）都为空、且每份主合同都全文读到了（文字版；扫描件每一页都有文字）、
+    扫描的战略 / 框架合同也都全文读完时，把三者出处都改成「《安装合同.pdf》合同已全文读完，未见甲方逾期付款违约条款」，
+    value 保持 null；改了返回 True（#344）。
+    上传阶段扫描件还没正文，模型把出处写成「《x.pdf》为扫描件暂未识别（OCR识别，请核实）」，OCR 后条款仍缺失时这句
+    一直留着，和派生字段 interest_term 的「合同未约定甲方逾期付款违约金」矛盾，律师会以为系统没读合同。
+    下列情形照旧不改，交律师看原件：有一页没读到（含退回去用的扫描文字层页）；已标页数上限（OCR_BUDGET_HINT）或按目录
+    读完（TOC_CLAUSES_READ_NOTE）；违约条款原文、条款位置或利率有任一已抽到（只差利率不是「没有违约条款」）；
+    抽到的利率出自乙方延迟交货、已去掉（SELLER_RATE_DROPPED_NOTE，原出处说明了去掉的缘由）。
+    主合同都是文字版时也不改：上传阶段模型已读过全文，它写的出处（如「仅有乙方逾期交货违约金条款，无甲方逾期付款
+    违约条款」）更具体，也没有「暂未识别」可换。
+    派生规则与起诉状不看这句：三个字段都为空时照旧按合同未约定写逾期付款利息 + 一年期 LPR。
+    """
+    if any(not _is_missing(fields, k) for k in _BREACH_KEYS):
+        return False
+    nodes = [fields.get(k) if isinstance(fields.get(k), dict) else {} for k in _BREACH_KEYS]
+    srcs = [str(n.get("src") or "") for n in nodes]
+    if any(hint in s for s in srcs for hint in (OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE)):
+        return False
+    main = _main_contracts_read(files)
+    strategic = [f for f in files if f.get("identified_type") == "战略合同" and f.get("is_scanned")]
+    if not any(f.get("is_scanned") for f in main) or not all(_fully_read(f) for f in strategic):
+        return False
+    src = f"{_cited_names(main)}{BREACH_ABSENT_NOTE}"
+    if all(s == src for s in srcs):
+        return False
+    for key, node in zip(_BREACH_KEYS, nodes):
+        fields[key] = {**node, "value": None, "src": src}
+    return True
+
+
+def _main_contracts_read(files: list[dict]) -> list[dict]:
+    """每份主合同都全文读到了（文字版有正文；扫描件每一页都有文字）时返回这些主合同；没有主合同或有一份没读完返回空列表。"""
+    main = [f for f in files if f.get("identified_type") == "合同"]
+    if all(not f.get("is_scanned") and (f.get("text") or "").strip() or _fully_read(f) for f in main):
+        return main
+    return []
+
+
+def _cited_names(files: list[dict]) -> str:
+    """出处里列文件名：「《合同一.pdf》、《合同二.pdf》」。"""
+    return "、".join(f"《{f.get('filename', '合同')}》" for f in files)
 
 
 def _all_main_clause_sections_read(contracts: list[dict]) -> bool:

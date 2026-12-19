@@ -1,0 +1,148 @@
+# 扫描主合同按需 OCR 读完全部页仍没有甲方逾期付款违约条款时，违约条款字段出处的写法（#344）。
+# 上传阶段模型写的「扫描件暂未识别」要换成「合同已全文读完，未见甲方逾期付款违约条款」；有页没读到、页数上限、
+# 按目录读完、违约条款原文已抽到的照旧不改。OCR 与 LLM 一律打桩，材料为虚构数据。
+import asyncio
+from unittest.mock import AsyncMock
+
+from app.agent import nodes as nodes_mod
+from app.agent.nodes import _mark_breach_absent
+from app.services import file_store
+from app.services.complaint_renderer import render_complaint
+from app.services.derived_fields import (
+    BREACH_ABSENT_NOTE,
+    OCR_BUDGET_HINT,
+    TOC_CLAUSES_READ_NOTE,
+    apply_derived_fields,
+)
+from app.services.extraction import SELLER_RATE_DROPPED_NOTE
+
+_NAME = "虚构安装合同.pdf"
+_UNREAD = f"《{_NAME}》为扫描件暂未识别（OCR识别，请核实）"
+_ABSENT = f"《{_NAME}》{BREACH_ABSENT_NOTE}"
+_BREACH_KEYS = ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location")
+
+# OCR 读出的合同正文：有付款、争议条款，违约责任只写了乙方的，没有甲方逾期付款的约定
+_PAGES = {
+    1: "电梯安装合同\n甲方：虚构置业有限公司\n乙方：虚构电梯安装有限公司",
+    2: "第五条　付款：验收合格后３０日内，甲方支付合同总价的９５％；余款５％为质保金。",
+    3: "第六条　乙方逾期完工的，每逾期一日按合同总价的万分之三向甲方支付违约金。",
+    4: "第八条　争议：协商不成的，向工程所在地人民法院起诉。\n（以下无正文）",
+}
+_CLAUSES = {
+    "payment_clause_location": {"value": "第五条", "src": f"《{_NAME}》"},
+    "payment_clause_text": {"value": "验收合格后３０日内，甲方支付合同总价的９５％", "src": f"《{_NAME}》"},
+    "dispute_clause_location": {"value": "第八条", "src": f"《{_NAME}》"},
+    "dispute_clause_text": {"value": "协商不成的，向工程所在地人民法院起诉", "src": f"《{_NAME}》"},
+}
+
+
+def _scanned(page_count: int = 4, name: str = _NAME, kind: str = "合同") -> dict:
+    return {
+        "filename": name,
+        "identified_type": kind,
+        "is_scanned": True,
+        "text": "",
+        "pages": [],
+        "page_count": page_count,
+        "file_id": file_store.put(f"%PDF-{name}".encode()),
+    }
+
+
+def _upload_fields() -> dict:
+    """上传阶段的抽取结果：扫描合同还没正文，违约条款三个字段出处是模型写的「暂未识别」。"""
+    return {
+        "total_amount": {"value": 100000, "src": "《虚构审批表.pdf》"},
+        "payment_clause_text": {"value": None, "src": _UNREAD},
+        "dispute_clause_text": {"value": None, "src": _UNREAD},
+        **{k: {"value": None, "src": _UNREAD} for k in _BREACH_KEYS},
+    }
+
+
+def _run(monkeypatch, ocr, files=None, fields=None, clauses=_CLAUSES) -> dict:
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value=clauses))
+    state = {"files": files or [_scanned()], "extracted_fields": fields or _upload_fields()}
+    return asyncio.run(nodes_mod.ocr_augment_node(state))
+
+
+async def _ocr_all(_pdf, n):
+    return _PAGES.get(n, "附件：电梯技术参数表")
+
+
+def test_scanned_contract_fully_read_without_breach_clause(monkeypatch):
+    out = _run(monkeypatch, AsyncMock(side_effect=_ocr_all))
+    fields = out["extracted_fields"]
+    assert out["ocr_pages_used"] == 4
+    for key in _BREACH_KEYS:
+        assert fields[key]["value"] is None
+        assert fields[key]["src"] == _ABSENT
+    # 派生规则与起诉状写法不变：按合同未约定写逾期付款利息 + 一年期 LPR
+    apply_derived_fields(fields)
+    assert fields["interest_term"]["value"] == "逾期付款利息"
+    assert fields["interest_term"]["src"] == "合同未约定甲方逾期付款违约金"
+    assert fields["interest_rate_basis"]["src"] == "常规话术（合同未约定甲方逾期付款利率）"
+    breach_line = next(ln for ln in render_complaint(fields).splitlines() if "被告逾期支付合同款已构成违约" in ln)
+    assert "逾期付款利息" in breach_line and "一年期贷款市场报价利率" in breach_line
+
+
+def test_one_page_unread_keeps_upload_src(monkeypatch):
+    async def ocr(_pdf, n):
+        if n == 3:
+            raise TimeoutError("第 3 页 OCR 超时")
+        return _PAGES[n]
+
+    fields = _run(monkeypatch, AsyncMock(side_effect=ocr))["extracted_fields"]
+    for key in _BREACH_KEYS:
+        assert fields[key]["src"] == _UNREAD
+
+
+def test_budget_hit_keeps_budget_hint(monkeypatch):
+    # 前 10 页都没有条款正文，读到上限仍有 30 页没读
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    out = _run(monkeypatch, AsyncMock(return_value="附件：电梯技术参数表"), files=[_scanned(page_count=40)])
+    fields = out["extracted_fields"]
+    assert out["ocr_pages_used"] == 10
+    assert OCR_BUDGET_HINT in fields["breach_interest_rate_text"]["src"]
+    assert all(BREACH_ABSENT_NOTE not in fields[k]["src"] for k in _BREACH_KEYS)
+
+
+def test_breach_clause_extracted_without_rate_is_not_absent(monkeypatch):
+    # 违约条款原文已抽到、只差利率：不是「没有违约条款」，照旧
+    clause = {"value": "甲方逾期付款的，应支付逾期付款利息。", "src": f"《{_NAME}》"}
+    fields = _run(monkeypatch, AsyncMock(side_effect=_ocr_all), clauses={**_CLAUSES, "breach_clause_text": clause})[
+        "extracted_fields"
+    ]
+    assert fields["breach_clause_text"]["value"] == "甲方逾期付款的，应支付逾期付款利息。"
+    assert fields["breach_interest_rate_text"]["src"] == _UNREAD
+
+
+def test_every_main_contract_named():
+    text = {"filename": "虚构补充合同.pdf", "identified_type": "合同", "is_scanned": False, "text": "第一条　总则……"}
+    scanned = dict(_scanned(page_count=2), pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
+    fields = _upload_fields()
+    assert _mark_breach_absent(fields, [text, scanned])
+    assert fields["breach_clause_text"]["src"] == f"《虚构补充合同.pdf》、《{_NAME}》{BREACH_ABSENT_NOTE}"
+    assert not _mark_breach_absent(fields, [text, scanned])  # 已改过：不算改动
+
+
+def test_other_cases_left_unchanged():
+    full = dict(_scanned(page_count=2), pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
+    half = dict(full, pages=[{"page": 1, "text": "第一条"}])
+
+    def marked(files, **override) -> bool:
+        fields = {**_upload_fields(), **override}
+        return _mark_breach_absent(fields, files)
+
+    assert marked([full])
+    assert not marked([])  # 没有主合同
+    # 主合同都是文字版：上传阶段模型已读过全文，保留它写的出处
+    assert not marked([{"filename": "虚构合同.pdf", "identified_type": "合同", "is_scanned": False, "text": "第一条　总则"}])
+    assert not marked([full, dict(half, filename="虚构合同二.pdf")])  # 有一份没读完
+    # 扫描的战略合同可能补出违约条款：没读完不下结论
+    assert not marked([full, dict(half, filename="虚构战略合同.pdf", identified_type="战略合同")])
+    assert marked([full, dict(full, filename="虚构战略合同.pdf", identified_type="战略合同")])
+    toc = f"{TOC_CLAUSES_READ_NOTE}，未见甲方逾期付款违约条款；合同其余页（技术规范等）未全部识别，待核实"
+    assert not marked([full], breach_interest_rate_text={"value": None, "src": toc})
+    dropped = {"value": None, "raw_value": "乙方逾期交货每日万分之三", "src": f"《{_NAME}》第3页{SELLER_RATE_DROPPED_NOTE}"}
+    assert not marked([full], breach_interest_rate_text=dropped)
+    assert not marked([full], breach_interest_clause_location={"value": "第九条", "src": f"《{_NAME}》"})
