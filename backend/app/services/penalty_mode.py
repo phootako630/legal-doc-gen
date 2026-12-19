@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
 from app import config
+from app.services.cn_numerals import cn_int
 from app.services.prompt_loader import load_prompt
 
 PENALTY_MODE_KEY = "penalty_mode"
@@ -78,12 +79,58 @@ def _inside(part: Any, whole: str) -> bool:
     return bool(text) and text in whole
 
 
+# 周期原文里的单位字样 → 单位（与 _UNITS 同一套）。「日期」「日历」「月度 / 月份」「年度」「周期 / 周末 / 周转」「季节」
+# 不是计算单位；「工作日」「自然日」「日历日」的前缀由 _QTY_BEFORE_UNIT_RE 吃掉，单位看前缀定；「/d」是按日（#319）
+_UNIT_WORD_RE = re.compile(r"日(?![期历])|天|周(?![期末转年])|星期|礼拜|旬|季(?!节)度?|月(?![度份])|年(?!度)|(?<=[/／])[dD]")
+_UNIT_OF_WORD = {"天": "日", "d": "日", "D": "日", "星期": "周", "礼拜": "周", "季": "季度"}
+_QTY = r"\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟半]+"
+# 紧挨在单位字样前的数量：「十五（15）个工作日」「半个月」「两周」；没写数量（「每日」「按日」「逐月」「每个月」）也能匹配
+_QTY_BEFORE_UNIT_RE = re.compile(rf"(?:({_QTY})(?:[（(【\[]({_QTY})[)）】\]])?)?个?(自然|日历|工作)?$")
+_NUMERAL_CHARS = "零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟半个."
+
+
+def _qty_value(text: str) -> float | None:
+    if text == "半":
+        return 0.5
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return float(text)
+    number = cn_int(text)
+    return float(number) if number is not None else None
+
+
+def period_quantity(text: Any) -> tuple[float, str] | None:
+    """
+    代码从周期原文读出数量与单位，口径与 period_label 一致：没写数字的（「每日」「每天」「按日」「逐月」「每个月」
+    「/日」「按逾期天数」）记 1，「半个月」记 0.5，「一个季度」「每季」记 1 个季度，「十五（15）日」括注须与数量相同。
+    一段原文里出现几处单位时须读出同一个结果（「一月一计」「每逾期一日按日」）。读不出（「一个半月」「一百日」
+    这类本模块不换算的写法、括注与数量不同、没有单位字样、几处结果不同）返回 None，由调用方按核对不上处理。
+    """
+    compact = _compact(text)
+    found: set[tuple[float, str]] = set()
+    for unit_match in _UNIT_WORD_RE.finditer(compact):
+        before = compact[: unit_match.start()]
+        m = _QTY_BEFORE_UNIT_RE.search(before)
+        raw_qty, note, prefix = m.group(1), m.group(2), m.group(3)
+        # 数量之前紧挨着的还是数字 / 「个」（「一个半月」只认到「半」）：读不全，不猜
+        ahead = before[: m.start()][-1:]
+        if ahead and (ahead in _NUMERAL_CHARS or ahead.isdigit()):
+            return None
+        qty = _qty_value(raw_qty) if raw_qty else 1.0
+        if qty is None or qty <= 0 or (note is not None and _qty_value(note) != qty):
+            return None
+        word = unit_match.group(0)
+        unit = "工作日" if prefix == "工作" and word in ("日", "天") else _UNIT_OF_WORD.get(word, word)
+        found.add((qty, unit))
+    return found.pop() if len(found) == 1 else None
+
+
 def _verified(node: dict, clause: str) -> PenaltyMode:
     """
     代码核对（AGENTS.md 原则①②：模型只抽，比对由代码做）：依据片段去空白后须是条款原文的子串；按期时周期原文、
-    标准原文须落在依据片段里，单位须是 日 / 工作日 / 周 / 旬 / 月 / 季度 / 年 之一、数量为正数；一次性写了标准原文的，
-    标准原文也须落在片段里。核对不过按「看不出」。核对只防编造、改写原文，防不了「片段是原文、读法错了」，
-    那一侧靠 derived_fields._period_verdict 的正则否决。
+    标准原文须落在依据片段里，单位须是 日 / 工作日 / 周 / 旬 / 月 / 季度 / 年 之一、数量为正数，而且代码从周期原文
+    读出的数量与单位（period_quantity）须与模型给的一致：模型把「每十日」读成每 1 日会把频率放大十倍，读不出也不收；
+    一次性写了标准原文的，标准原文也须落在片段里。核对不过按「看不出」。核对只防编造、改写原文与读错周期原文，
+    防不了「片段是原文、读法错了」（拿了不管违约金的周期），那一侧靠 derived_fields._period_verdict 的正则否决。
     """
     mode = node.get("value")
     if mode == "看不出":
@@ -101,6 +148,8 @@ def _verified(node: dict, clause: str) -> PenaltyMode:
     period = node.get("period") if isinstance(node.get("period"), dict) else {}
     qty, unit, period_text = _qty(period.get("qty")), period.get("unit"), period.get("text")
     if qty is None or unit not in _UNITS or not _inside(period_text, evidence) or not _inside(standard, evidence):
+        return PenaltyMode("看不出", note=_UNVERIFIED_NOTE)
+    if period_quantity(period_text) != (qty, unit):
         return PenaltyMode("看不出", note=_UNVERIFIED_NOTE)
     return PenaltyMode(
         "按期",

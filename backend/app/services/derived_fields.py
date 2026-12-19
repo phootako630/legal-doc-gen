@@ -49,7 +49,7 @@ from app.services.payment_nodes import (
     owed_stages,
     parse_payment_stages,
 )
-from app.services.penalty_mode import PenaltyMode, checked_mode, period_label, rate_text
+from app.services.penalty_mode import PenaltyMode, checked_mode, period_label, period_quantity, rate_text
 from app.services.validators import parse_amount, parse_date, parse_qty
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
@@ -1426,15 +1426,31 @@ _UNIT_WORDS = (
 )
 
 
-def _regex_units(fields: dict) -> set[str]:
-    """正则与费率 / 金额对上的周期（抽出的费率与条款原文）各是什么单位；正则没对上任何周期时为空集。"""
+def _regex_periods(fields: dict) -> list[str]:
+    """正则与费率 / 金额对上的周期原文（抽出的费率与条款原文）。"""
     rate, clause = _str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text")
+    return [p for text in (rate, clause) for p in _tied_periods(text, _RATE_RE) + _tied_periods(text, _YUAN_RE)]
+
+
+def _regex_units(fields: dict) -> set[str]:
+    """正则与费率 / 金额对上的周期各是什么单位；正则没对上任何周期时为空集。"""
     units = set()
-    for text in (rate, clause):
-        for period in _tied_periods(text, _RATE_RE) + _tied_periods(text, _YUAN_RE):
-            unit = next((u for word, u in _UNIT_WORDS if word in period), None)
-            units.add(unit or ("日" if re.search(r"[/／]\s*[dD]", period) else ""))
+    for period in _regex_periods(fields):
+        unit = next((u for word, u in _UNIT_WORDS if word in period), None)
+        units.add(unit or ("日" if re.search(r"[/／]\s*[dD]", period) else ""))
     return units - {""}
+
+
+def _regex_qty_differs(fields: dict, mode: PenaltyMode) -> bool:
+    """
+    正则对上的周期里，与识别同单位、代码也读得出数量的（period_quantity），有数量与识别结果不同的：「每逾期一日，
+    按欠款的万分之五支付违约金」识别成每 10 日。读不出数量的周期不算冲突（单位已由 _regex_units 比过）。
+    """
+    for period in _regex_periods(fields):
+        parsed = period_quantity(period)
+        if parsed and parsed[1] == mode.unit and parsed[0] != mode.qty:
+            return True
+    return False
 
 
 def _breach_has_standard(fields: dict) -> bool:
@@ -1451,9 +1467,9 @@ def _period_verdict(fields: dict) -> _PeriodVerdict:
     与改动前完全一样。有识别结果时按 #334 对比试验建议的不对称组合（变体 D）：
     - 按笔 / 按次 / 按期款触发（#306，正则判「无」且 _per_item_penalty）照旧优先，留【待补充】；条款既没写费率也没写
       金额的照旧（没有可算的标准，识别结果不改变写法）。
-    - 识别为按期、原文核对通过：按期，周期取识别的数量与单位。正则对上了周期而单位都不同、或正则在条款里找不到
-      任何周期迹象（判「无」）时算冲突 → 认不出。每期固定金额还须正则也认出按日才按日累计（is_daily_amount_penalty），
-      否则留【待补充】（_model_periodic_basis）。
+    - 识别为按期、原文核对通过：按期，周期取识别的数量与单位。正则对上了周期而单位都不同、正则对上的同单位周期
+      读出的数量与识别不同（_regex_qty_differs）、或正则在条款里找不到任何周期迹象（判「无」）时算冲突 → 认不出。
+      每期固定金额还须正则也认出按日才按日累计（is_daily_amount_penalty），否则留【待补充】（_model_periodic_basis）。
     - 识别为一次性：正则也找不到任何周期迹象（判「无」）才按一次性；否则认不出。试验里模型在「违约金为欠款的1%，
       按月对账结清」这类结算族条款上会自信地判一次性、两次运行还会翻，一次性这一侧不能只听模型。
     - 识别为看不出、原文核对不过、调用失败 → 认不出。
@@ -1467,7 +1483,7 @@ def _period_verdict(fields: dict) -> _PeriodVerdict:
         if regex == "无":
             return _PeriodVerdict("认不出", True, f"系统识别为{period_label(mode)}计算，但条款里找不到对应的计算周期字样")
         units = _regex_units(fields)
-        if units and mode.unit not in units:
+        if (units and mode.unit not in units) or _regex_qty_differs(fields, mode):
             return _PeriodVerdict("认不出", True, f"系统识别为{period_label(mode)}计算，与条款里费率旁写的计算周期对不上")
         return _PeriodVerdict("按期", True, model=mode)
     if mode.mode == "一次性":

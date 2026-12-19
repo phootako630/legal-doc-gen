@@ -133,6 +133,65 @@ def test_period_label(qty, unit, label):
     assert penalty_mode.period_label(penalty_mode.PenaltyMode("按期", qty=qty, unit=unit)) == label
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 没写数字的记 1
+        ("每日", (1, "日")), ("每天", (1, "日")), ("按日", (1, "日")), ("逐月", (1, "月")), ("每个月", (1, "月")),
+        ("/日", (1, "日")), ("0.1%/d", (1, "日")), ("按逾期天数", (1, "日")), ("一月一计", (1, "月")),
+        # 中文数字、阿拉伯数字（含全角）、括注、「半个月」「一个季度」「工作日」
+        ("每逾期十日", (10, "日")), ("每两周", (2, "周")), ("每半个月", (0.5, "月")), ("半个月一计", (0.5, "月")),
+        ("每一个季度", (1, "季度")), ("每季", (1, "季度")), ("每逾期一个工作日", (1, "工作日")),
+        ("每逾期十五（15）日", (15, "日")), ("每延误一（1）周", (1, "周")), ("超过30日", (30, "日")),
+        ("每逾期１５日", (15, "日")), ("以一个月为计算周期", (1, "月")),
+        # 读不出：「一个半月」只认得到「半」、本模块不换算「一百」、括注与数量不同、没有单位、几处数量不同
+        ("每逾期一个半月", None), ("每一百日", None), ("每逾期十五（16）日", None), ("每期", None),
+        ("每十日按日", None), (None, None),
+    ],
+)
+def test_period_quantity_reads_text(text, expected):
+    assert penalty_mode.period_quantity(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("clause", "raw"),
+    [
+        # 数量对不上：「每十日」读成每 1 日（PR #341 Codex 评审）、「每两周」读成每 1 周、括注写法读成括注外的数
+        ("甲方逾期付款的，每十日按欠款的1%支付违约金。",
+         _periodic(1, "日", "每十日", "欠款的1%", "每十日按欠款的1%支付违约金")),
+        ("甲方逾期付款的，每两周按欠款的1%支付违约金。",
+         _periodic(1, "周", "每两周", "欠款的1%", "每两周按欠款的1%支付违约金")),
+        ("甲方逾期付款的，每逾期十五（16）日，按欠款的1%支付违约金。",
+         _periodic(15, "日", "每逾期十五（16）日", "欠款的1%", "每逾期十五（16）日，按欠款的1%支付违约金")),
+        # 读不出数量：「一个半月」、「一百日」
+        ("甲方逾期付款的，每逾期一个半月，按欠款的5%支付违约金。",
+         _periodic(1.5, "月", "每逾期一个半月", "欠款的5%", "每逾期一个半月，按欠款的5%支付违约金")),
+        ("甲方逾期付款的，每一百日按欠款的5%支付违约金。",
+         _periodic(100, "日", "每一百日", "欠款的5%", "每一百日按欠款的5%支付违约金")),
+        # 单位对不上：「每逾期一日」读成每月
+        ("甲方逾期付款的，每逾期一日，按欠款的万分之五支付违约金。",
+         _periodic(1, "月", "每逾期一日", "欠款的万分之五", "每逾期一日，按欠款的万分之五支付违约金")),
+    ],
+)
+def test_period_text_misread_is_unverifiable(mode_on, clause, raw):
+    mode = penalty_mode.checked_mode(_case(clause, mode=raw))
+    assert mode is not None and mode.mode == "看不出" and "核对不上" in mode.note
+
+
+def test_period_qty_misread_writes_lpr_not_daily(mode_on):
+    # PR #341 Codex 评审：周期原文「每十日」、标准与依据照抄原文，模型给 qty=1。核对前写成「每日欠款的1%」（频率放大
+    # 十倍）；现在核对不上 → 认不出，写了费率先写 LPR、待核实（确认单（九）第 4 题）
+    fields = _case(
+        "甲方逾期付款的，每十日按欠款的1%支付违约金。",
+        mode=_periodic(1, "日", "每十日", "欠款的1%", "每十日按欠款的1%支付违约金"),
+    )
+    assert _penalty_period(fields) == "认不出"
+    basis = _basis(fields)
+    assert basis["value"] == LPR_INTEREST_BASIS and "核对不上" in basis["src"] and "待核实" in basis["src"]
+    claim = _claim(fields)
+    assert "每日" not in claim and "一年期贷款市场报价利率" in claim
+
+
 # ── D：识别为按期 ────────────────────────────────────────────────────────────
 
 
@@ -151,6 +210,15 @@ def test_period_label(qty, unit, label):
         # #318：标准原文自带周期的照抄，不重复补周期
         ("甲方逾期付款的，按万分之五/日支付违约金。",
          _periodic(1, "日", "/日", "万分之五/日", "按万分之五/日支付违约金"), "万分之五/日"),
+        # 周期原文读出的数量与识别一致（PR #341 Codex 评审后核对数量）
+        ("甲方逾期付款的，每两周按欠款的1%支付违约金。",
+         _periodic(2, "周", "每两周", "欠款的1%", "每两周按欠款的1%支付违约金"), "每2周欠款的1%"),
+        ("甲方逾期付款的，每半个月按欠款的1%支付违约金。",
+         _periodic(0.5, "月", "每半个月", "欠款的1%", "每半个月按欠款的1%支付违约金"), "每半个月欠款的1%"),
+        ("甲方逾期付款的，每一个季度按欠款的3%支付违约金。",
+         _periodic(1, "季度", "每一个季度", "欠款的3%", "每一个季度按欠款的3%支付违约金"), "每季度欠款的3%"),
+        ("甲方逾期付款的，每逾期十日，按欠款的1%支付违约金。",
+         _periodic(10, "日", "每逾期十日", "欠款的1%", "每逾期十日，按欠款的1%支付违约金"), "每10日欠款的1%"),
     ],
 )
 def test_periodic_rate_uses_recognized_period(mode_on, clause, raw, value):
@@ -182,15 +250,31 @@ def test_periodic_rate_already_recognized_by_regex_is_unchanged(mode_on):
 
 
 def test_periodic_unit_disagreeing_with_regex_is_unrecognizable(mode_on):
-    # 正则在费率旁认出按日，识别却是按月：冲突 → 认不出，写了费率先写 LPR、待核实（确认单（九）第 4 题）
+    # 正则在费率旁认出按日，识别却取了条款里管结清的「按月」：冲突 → 认不出，写了费率先写 LPR、待核实（确认单（九）第 4 题）
+    clause = "甲方逾期付款的，每逾期一日，按欠款的万分之五支付违约金，按月结清。"
     fields = _case(
-        "甲方逾期付款的，每逾期一日，按欠款的万分之五支付违约金。",
+        clause,
         "每日万分之五的标准",
-        _periodic(1, "月", "每逾期一日", "欠款的万分之五", "每逾期一日，按欠款的万分之五支付违约金"),
+        _periodic(1, "月", "按月", "欠款的万分之五", "每逾期一日，按欠款的万分之五支付违约金，按月结清"),
     )
+    assert penalty_mode.checked_mode(fields).mode == "按期"  # 原文核对能过，冲突由正则否决
     assert _penalty_period(fields) == "认不出"
     basis = _basis(fields)
-    assert basis["value"] == LPR_INTEREST_BASIS and "对不上" in basis["src"] and "待核实" in basis["src"]
+    assert basis["value"] == LPR_INTEREST_BASIS and "费率旁写的计算周期对不上" in basis["src"] and "待核实" in basis["src"]
+
+
+def test_periodic_qty_disagreeing_with_regex_is_unrecognizable(mode_on):
+    # 单位相同、数量不同：正则在费率旁认出「每逾期一日」，识别却取了管结算的「每十日」→ 冲突 → 认不出
+    fields = _case(
+        "甲方逾期付款的，每逾期一日，按欠款的万分之五支付违约金，每十日结算一次。",
+        mode=_periodic(
+            10, "日", "每十日", "欠款的万分之五", "每逾期一日，按欠款的万分之五支付违约金，每十日结算一次"
+        ),
+    )
+    assert penalty_mode.checked_mode(fields).mode == "按期"
+    assert _penalty_period(fields) == "认不出"
+    basis = _basis(fields)
+    assert basis["value"] == LPR_INTEREST_BASIS and "费率旁写的计算周期对不上" in basis["src"]
 
 
 def test_periodic_without_any_regex_period_trace_is_unrecognizable(mode_on):
@@ -237,14 +321,15 @@ def test_periodic_fixed_amount_by_month_left_blank(mode_on):
 
 
 def test_periodic_daily_answer_cannot_turn_monthly_amount_into_daily(mode_on):
-    # 识别成每日、正则认出的是每月：冲突 → 认不出，固定金额留【待补充】，不按日累计
+    # 识别取了管结清的「按日」、正则在金额旁认出的是每月：冲突 → 认不出，固定金额留【待补充】，不按日累计
     fields = _case(
-        "甲方每逾期付款一个月，应支付违约金5000元。",
-        mode=_periodic(1, "日", "每逾期付款一个月", "5000元", "甲方每逾期付款一个月，应支付违约金5000元"),
+        "甲方每逾期付款一个月，应支付违约金5000元，按日结清。",
+        mode=_periodic(1, "日", "按日", "5000元", "甲方每逾期付款一个月，应支付违约金5000元，按日结清"),
     )
+    assert penalty_mode.checked_mode(fields).mode == "按期"
     assert _penalty_period(fields) == "认不出" and not is_daily_amount_penalty(fields)
     basis = _basis(fields)
-    assert basis["value"] is None and "对不上" in basis["src"]
+    assert basis["value"] is None and "费率旁写的计算周期对不上" in basis["src"]
 
 
 # ── D：识别为一次性 ──────────────────────────────────────────────────────────
