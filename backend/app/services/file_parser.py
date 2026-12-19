@@ -77,6 +77,27 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 ]
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
+# 水印行：整行（去掉空白后）是同一个 2–10 字短词连续出现 2 次及以上，如「万象签   万象签   万象签」
+_WATERMARK_LINE = re.compile(r"(\S{2,10}?)\1+")
+
+
+def _without_watermark_lines(text: str) -> str:
+    """
+    去掉电子签章平台的水印行，只给认类型用（#343）。文字版合同在签章平台盖过章，每页文字层开头是
+    一行行「万象签   万象签   万象签」，几十处水印排在标题前，把标题挤出 `_title_lines` 的标题区和
+    正文开头 `_CONTENT_HEAD_CHARS` 字，文件名又是「XX0000000-A_20240101000000.pdf」这类编号，就认成「未知」。
+
+    判定从严：整行去空白后只由同一个 2–10 字的短词重复组成（至少 2 次）才算水印行。「合同书」「电梯安装合同」
+    这类单独一行的短标题、一行里只出现一次的「万象签」都不是重复，照留；水印和正文在同一行的不处理。
+    只影响认类型：`text` / `pages` 原样保留，出处定位照旧按原文。文字版、半扫描、扫描文字层、扫描件首页 OCR、
+    Word 认类型都经 `_identify_type`，在那里去一次即可。
+    """
+    return "\n".join(
+        line
+        for line in text.splitlines()
+        if not _WATERMARK_LINE.fullmatch(re.sub(r"\s+", "", line))
+    )
+
 
 def _title_lines(text: str) -> str:
     """
@@ -97,10 +118,12 @@ def _identify_type(filename: str, text: str = "") -> DocType:
     """
     先按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
     写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
+    看正文前先去掉签章平台的水印行（`_without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return doc_type
+    text = _without_watermark_lines(text)
     title = _title_lines(text)
     if re.search(r"战略合同|战略合作|战略协议|框架合同|框架协议", title):
         return "战略合同"

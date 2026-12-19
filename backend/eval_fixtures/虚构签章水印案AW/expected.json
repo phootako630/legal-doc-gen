@@ -1,0 +1,28 @@
+{
+  "title": "虚构签章水印案 AW（文字版合同每页开头是电子签章平台水印行、文件名没有类型关键词 → 认类型时去掉水印行，认出合同、照常抽合同条款，#343）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "南京虚构实业有限公司",
+    "contract_sign_date": "2024年3月1日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月10日",
+    "interest_term": "违约金",
+    "payment_cite_location": {"value": "5.2", "match": "contains"},
+    "breach_clause_sentence": {
+      "value": "依据合同第十四条约定，被告逾期付款的，应按应付未付款的每日万分之三向原告支付违约金",
+      "match": "contains",
+      "review": "待核实"
+    },
+    "dispute_clause_location": {
+      "value": "第十五条及第一条",
+      "source": "XX9000050-A",
+      "note": "只有合同里有的条款：合同没认出类型（「未知」）就不进抽取，这几项都拿不到"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "南京市建邺区",
+    "addressee": "南京市建邺区人民法院"
+  }
+}
