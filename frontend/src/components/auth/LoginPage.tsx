@@ -39,8 +39,8 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <AppLogo className="h-10 w-10" />
           <div>
-            <h1 className="text-lg font-semibold text-foreground">起诉状助手</h1>
-            <p className="text-xs text-muted-foreground">安装合同纠纷 · 自动化生成系统</p>
+            <h1 className="text-lg font-semibold text-foreground">起诉状生成系统</h1>
+            <p className="text-xs text-muted-foreground">安装合同纠纷</p>
           </div>
         </div>
 

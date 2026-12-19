@@ -33,7 +33,7 @@ export function AppSidebar(props: AppSidebarProps) {
       <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
         <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
         <div className="min-w-0">
-          <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">起诉状助手</p>
+          <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">起诉状生成系统</p>
           <p className="truncate text-[11px] leading-tight text-sidebar-foreground/70">安装合同纠纷</p>
         </div>
       </div>
