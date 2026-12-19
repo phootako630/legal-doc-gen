@@ -193,6 +193,18 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
 };
 
 /**
+ * 派生字段的出处只写「签章页」「封面」等、没写页码（后端 page_from_anchor）：跳到的是上游值在材料中出现的页（名称
+ * 第一次出现的那页，常是封面），不一定是出处说的盖章页，不能说成「它依据的材料页」，请律师对照核对。按值从哪来分开写
+ */
+export const DERIVED_ANCHORED_PAGE_NOTICES: Record<DerivedSource, string> = {
+  rule: '这一项按律师确认的规则推出；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+  plaintiff_table:
+    '这一项取自原告信息表；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+  lawyer_fixed:
+    '这一项是律师给定的固定号码；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+};
+
+/**
  * 派生字段带出处页、值却是空的（如违约金计付标准认不出周期，出处带违约条款页）：这一页上没有可核对的值，换成请律师
  * 对照原文填写，不说「写法可能不同」
  */
@@ -280,6 +292,15 @@ function sameHitTab(
   };
 }
 
+/**
+ * 材料面板顶部注明正在看哪个字段：律师点开材料页后看 PDF，容易忘了这是哪个字段的出处。名称与左侧字段表同一个
+ * （fieldNameMap，没有中文名的退回 key）；还没选中字段（empty）时不注明
+ */
+export function panelFieldLabel(view: MaterialPanelView): string | null {
+  if (view.kind === 'empty') return null;
+  return fieldNameMap[view.fieldKey] ?? view.fieldKey;
+}
+
 export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
   const { edits, selectedKey } = input;
   const view = baseView(input);
@@ -297,15 +318,15 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
     const source = loc.source ?? 'rule';
     if (!loc.material || !loc.page) return { kind: 'empty', message: DERIVED_NOTES[source] };
     // 出处沿用了上游材料与页码：跳到这一页，不画框（后端也不给）——派生值不一定与原文逐字相同，
-    // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找；值是空的，请律师对照这一页填写
+    // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找；值是空的，请律师对照这一页填写。
+    // 出处没写页码（page_from_anchor）时这一页只是值出现的页，不一定是出处说的盖章页，换一句提示
+    const pageNotices = loc.page_from_anchor ? DERIVED_ANCHORED_PAGE_NOTICES : DERIVED_PAGE_NOTICES;
     return {
       kind: 'page',
       fieldKey: selectedKey,
       materialUrl: materialUrl(caseState.run_id, loc.material),
       page: loc.page,
-      notice: isBlankValue(caseState, selectedKey)
-        ? DERIVED_BLANK_PAGE_NOTICE
-        : DERIVED_PAGE_NOTICES[source],
+      notice: isBlankValue(caseState, selectedKey) ? DERIVED_BLANK_PAGE_NOTICE : pageNotices[source],
     };
   }
   if (loc.reason === 'same_hit') {

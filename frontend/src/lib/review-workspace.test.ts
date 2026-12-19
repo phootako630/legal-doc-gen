@@ -5,6 +5,7 @@ import {
   CANDIDATE_TEXT_ONLY,
   CHOSEN_TAG,
   CONFLICT_SOURCES,
+  DERIVED_ANCHORED_PAGE_NOTICES,
   DERIVED_BLANK_PAGE_NOTICE,
   DERIVED_NOTES,
   DERIVED_PAGE_NOTICES,
@@ -23,6 +24,7 @@ import {
   materialPanelView,
   missingFieldPageView,
   multipleHitsNote,
+  panelFieldLabel,
   pendingInputs,
   plainOptions,
   sameHitMessage,
@@ -783,6 +785,41 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     });
   });
 
+  it('派生字段的出处没写页码、按值在材料中出现的页跳过去（page_from_anchor）→ 提示不一定是出处所说的位置，按来源分文案', () => {
+    const view = (source: 'rule' | 'plaintiff_table' | 'lawyer_fixed', value: string | null = '虚构梧桐置业有限公司') =>
+      materialPanelView({
+        caseState: {
+          ...caseWith({
+            defendant_name: { reason: 'derived', source, material: MATERIAL, page: 1, page_from_anchor: true },
+          }),
+          extracted_fields: {
+            defendant_name: { value, src: '《虚构安装合同.pdf》；按律师规则：以合同盖章页甲方 / 买方名称为准' },
+          } as unknown as ExtractedFields,
+        },
+        edits: {},
+        selectedKey: 'defendant_name',
+      });
+    const page = (notice: string) => ({
+      kind: 'page',
+      fieldKey: 'defendant_name',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 1,
+      notice,
+    });
+    expect(view('rule')).toEqual(page(DERIVED_ANCHORED_PAGE_NOTICES.rule));
+    expect(view('plaintiff_table')).toEqual(page(DERIVED_ANCHORED_PAGE_NOTICES.plaintiff_table));
+    expect(view('lawyer_fixed')).toEqual(page(DERIVED_ANCHORED_PAGE_NOTICES.lawyer_fixed));
+    // 值是空的：这一页上没有可核对的值，照旧请律师对照原文填写
+    expect(view('rule', null)).toEqual(page(DERIVED_BLANK_PAGE_NOTICE));
+    expect(DERIVED_ANCHORED_PAGE_NOTICES).toEqual({
+      rule: '这一项按律师确认的规则推出；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+      plaintiff_table:
+        '这一项取自原告信息表；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+      lawyer_fixed:
+        '这一项是律师给定的固定号码；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+    });
+  });
+
   it('派生字段带出处页、值却是空的（违约金计付标准认不出周期，出处带违约条款页）→ 照样跳页，提示没能推出、请对照原文填写', () => {
     const view = (value: string | null, key = 'interest_rate_basis') =>
       materialPanelView({
@@ -974,5 +1011,24 @@ describe('materialPanelView：冲突字段律师改过同样标注（#256 × #25
     });
     expect(view.kind).toBe('conflict');
     expect(view.kind === 'conflict' && view.notes).toEqual([editedNote('3')]);
+  });
+});
+
+describe('panelFieldLabel：材料面板顶部注明正在看哪个字段', () => {
+  it('有选中字段的各种视图 → 用字段表同一个中文名；没有中文名的退回 key', () => {
+    const page = { kind: 'page' as const, fieldKey: 'contract_sign_date', materialUrl: '/x', page: 12 };
+    expect(panelFieldLabel(page)).toBe('签约日期');
+    expect(panelFieldLabel({ kind: 'missing', fieldKey: 'defendant_address', message: FIELD_NOT_FOUND, materials: [] })).toBe(
+      '被告住址',
+    );
+    expect(panelFieldLabel({ kind: 'conflict', fieldKey: 'elevator_qty', message: '', tabs: [], active: 0 })).toBe(
+      '台数（验收，写入起诉状）',
+    );
+    expect(panelFieldLabel({ kind: 'same_hit', fieldKey: 'contract_no', message: '', tabs: [] })).toBe('合同编号');
+    expect(panelFieldLabel({ ...page, fieldKey: 'not_a_field' })).toBe('not_a_field');
+  });
+
+  it('还没有选中字段 → 不注明', () => {
+    expect(panelFieldLabel({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' })).toBeNull();
   });
 });

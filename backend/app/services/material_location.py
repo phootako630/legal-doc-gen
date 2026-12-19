@@ -343,19 +343,27 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
 def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     """
     派生字段沿用的上游出处那一页（derived_fields._with_cite：被告名称、原告名称等「以合同为准」的值，出处开头写
-    「《合同.pdf》第3页；」并带页码）：出处写的材料能在材料面板查看、页码与出处一致（知道页数时还要在页数之内）时给
-    {material, page}，材料面板跳到这一页并注明按规则取自这里；其余给空，照旧只提示在预览页核对。
+    「《合同.pdf》第3页；」并带锚定页码；上游出处只写「签章页」「封面」等、没写页码时，_CITE_RE 只留文件名，开头是
+    「《合同.pdf》；」）：出处写的材料能在材料面板查看、出处写了页码时与锚定页一致（知道页数时还要在页数之内）时给
+    {material, page}，材料面板跳到这一页并注明按规则取自这里；出处没写页码时另给 page_from_anchor：锚定取的是值
+    在材料中出现的页（同等命中的多处取页码最前的），不一定是出处说的签章页，材料面板据此换一句提示。
+    其余给空，照旧只提示在预览页核对。
     同名材料有几份分不清、Word（没有分页）都不给。只跳页不画框：派生值不一定与原文逐字相同。
     """
     page = node.get("page")
     name, cited = cited_file_page(str(node.get("src") or ""))
-    if not isinstance(page, int) or cited != page:
+    # 出处常只写「《合同》签章页」不写页码：页码来自锚定命中，锚定时出处的文件名已改成命中的那份
+    # （extraction._with_verified_source），照样可用；出处写了页码却与锚定页不同的不给
+    if not isinstance(page, int) or (cited is not None and cited != page):
         return {}
     file = _viewable_named(name, files)
     # 页码来自上游字段回原文锚定命中的页，本就在材料之内：页数只在知道时核对（见 _page_within）
     if not file or not _page_within(file, page, trust_unknown_count=True):
         return {}
-    return {"material": material_ref(run_id, file["file_id"]), "page": page}
+    out: dict = {"material": material_ref(run_id, file["file_id"]), "page": page}
+    if cited is None:
+        out["page_from_anchor"] = True
+    return out
 
 
 def locate_noted_fields(
@@ -369,7 +377,8 @@ def locate_noted_fields(
     审核工作区里附说明的两种字段的材料定位（#256）；located 是已有定位的字段（locate_fields 的结果），不再给：
       derived  —— 派生字段：带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
                   见 derived_fields.DERIVED_SOURCES）。出处沿用了上游字段的材料与页码（_derived_page）时另带
-                  material、page，材料面板跳到那一页并注明按规则取自这里；其余不跳页，按来源提示在预览页核对。
+                  material、page（出处没写页码、按锚定页跳时再带 page_from_anchor），材料面板跳到那一页并注明
+                  按规则取自这里；其余不跳页，按来源提示在预览页核对。
                   律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
