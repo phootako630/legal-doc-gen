@@ -49,6 +49,7 @@ from app.services.payment_nodes import (
     owed_stages,
     parse_payment_stages,
 )
+from app.services.penalty_mode import PenaltyMode, checked_mode, period_label, rate_text
 from app.services.validators import parse_amount, parse_date, parse_qty
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
@@ -1382,9 +1383,9 @@ def _is_periodic(text: str | None) -> bool:
 PenaltyPeriod = Literal["按期", "认不出", "无"]
 
 
-def _penalty_period(fields: dict) -> PenaltyPeriod:
+def _regex_penalty_period(fields: dict) -> PenaltyPeriod:
     """
-    甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
+    正则对甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期判断：费率 / 金额与周期在同一分句 →「按期」；没对上、
     但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
     都没有 →「无」。
 
@@ -1403,6 +1404,82 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
         return "认不出"
     return "无"
+
+
+@dataclass(frozen=True)
+class _PeriodVerdict:
+    """
+    计算周期的结论。by_model：结论经过系统专用识别（开关打开、有识别结果）；note：识别后判「认不出」的原因
+    （写进出处，None 时沿用正则的说法）；model：判「按期」时系统识别的周期与标准（核对过原文）。
+    """
+
+    period: PenaltyPeriod
+    by_model: bool = False
+    note: str | None = None
+    model: PenaltyMode | None = None
+
+
+# 正则对上费率 / 金额的周期原文 → 单位，与系统识别的单位比对用；「工作日」要先于「日」认
+_UNIT_WORDS = (
+    ("工作日", "工作日"), ("旬", "旬"), ("季", "季度"), ("星期", "周"), ("礼拜", "周"), ("周", "周"),
+    ("月", "月"), ("年", "年"), ("日", "日"), ("天", "日"),
+)
+
+
+def _regex_units(fields: dict) -> set[str]:
+    """正则与费率 / 金额对上的周期（抽出的费率与条款原文）各是什么单位；正则没对上任何周期时为空集。"""
+    rate, clause = _str_value(fields, "breach_interest_rate_text"), _str_value(fields, "breach_clause_text")
+    units = set()
+    for text in (rate, clause):
+        for period in _tied_periods(text, _RATE_RE) + _tied_periods(text, _YUAN_RE):
+            unit = next((u for word, u in _UNIT_WORDS if word in period), None)
+            units.add(unit or ("日" if re.search(r"[/／]\s*[dD]", period) else ""))
+    return units - {""}
+
+
+def _breach_has_standard(fields: dict) -> bool:
+    """抽出的费率或条款原文里甲方违约金的分句（_own_sentence_parts）写了费率或金额。"""
+    texts = [_str_value(fields, "breach_interest_rate_text") or ""] + [
+        part for parts in _own_sentence_parts(_str_value(fields, "breach_clause_text") or "") for part in parts
+    ]
+    return any(_has_mark(t) for t in texts)
+
+
+def _period_verdict(fields: dict) -> _PeriodVerdict:
+    """
+    计算周期：开关关（config.PENALTY_MODE_LLM）或没有系统专用识别结果时就是正则的判断（_regex_penalty_period），
+    与改动前完全一样。有识别结果时按 #334 对比试验建议的不对称组合（变体 D）：
+    - 按笔 / 按次 / 按期款触发（#306，正则判「无」且 _per_item_penalty）照旧优先，留【待补充】；条款既没写费率也没写
+      金额的照旧（没有可算的标准，识别结果不改变写法）。
+    - 识别为按期、原文核对通过：按期，周期取识别的数量与单位。正则对上了周期而单位都不同、或正则在条款里找不到
+      任何周期迹象（判「无」）时算冲突 → 认不出。每期固定金额还须正则也认出按日才按日累计（is_daily_amount_penalty），
+      否则留【待补充】（_model_periodic_basis）。
+    - 识别为一次性：正则也找不到任何周期迹象（判「无」）才按一次性；否则认不出。试验里模型在「违约金为欠款的1%，
+      按月对账结清」这类结算族条款上会自信地判一次性、两次运行还会翻，一次性这一侧不能只听模型。
+    - 识别为看不出、原文核对不过、调用失败 → 认不出。
+    认不出的写法沿用现有律师规则（确认单（九）第 4 题：写了费率先写 LPR、待核实；每期固定金额留【待补充】）。
+    """
+    regex = _regex_penalty_period(fields)
+    mode = checked_mode(fields)
+    if mode is None or (regex == "无" and _per_item_penalty(fields)) or not _breach_has_standard(fields):
+        return _PeriodVerdict(regex)
+    if mode.mode == "按期":
+        if regex == "无":
+            return _PeriodVerdict("认不出", True, f"系统识别为{period_label(mode)}计算，但条款里找不到对应的计算周期字样")
+        units = _regex_units(fields)
+        if units and mode.unit not in units:
+            return _PeriodVerdict("认不出", True, f"系统识别为{period_label(mode)}计算，与条款里费率旁写的计算周期对不上")
+        return _PeriodVerdict("按期", True, model=mode)
+    if mode.mode == "一次性":
+        if regex == "无":
+            return _PeriodVerdict("无", True)
+        return _PeriodVerdict("认不出", True, "系统识别为一次性违约金，与条款里按日 / 周 / 月 / 年等计算的字样不一致")
+    return _PeriodVerdict("认不出", True, mode.note)
+
+
+def _penalty_period(fields: dict) -> PenaltyPeriod:
+    """甲方逾期付款违约金的计算周期：「按期」「认不出」「无」，见 _period_verdict。"""
+    return _period_verdict(fields).period
 
 
 def is_lump_sum_penalty(fields: dict) -> bool:
@@ -1478,6 +1555,42 @@ def _unrecognized_amount_only(fields: dict) -> bool:
     return not any(_RATE_RE.search(t) for t in texts) and any(_YUAN_RE.search(t) for t in texts)
 
 
+def _model_periodic_basis(fields: dict, mode: PenaltyMode) -> dict:
+    """
+    系统专用识别为按期计付（#334，_period_verdict）时的计付标准，输出沿用现有律师规则：
+    - 抽出的费率自身带周期（正则认得出）：照写抽出的费率，与正则认出按期时相同；
+    - 每期固定金额：按日、且正则也认出按日的已由 is_daily_amount_penalty 处理（会按日累计出金额，不让识别结果单独
+      决定）；其余（按周 / 月 / 年计，或正则没认出按日）留【待补充】（补充答复 Q6）；
+    - 比率：按识别的周期 + 标准原文写（「每日欠款的1%」），标待核实，出处带条款原文所在页码；
+    - 标准原文既不是比率也不是金额：按认不出写 LPR、待核实（确认单（九）第 4 题）。
+    """
+    breach = _str_value(fields, "breach_interest_rate_text")
+    if _is_periodic_rate(breach):
+        return {
+            "value": breach,
+            "src": "按律师规则：合同约定了甲方逾期付款利率，采用合同约定，待核实",
+            "channel": "text",
+        }
+    label, standard = period_label(mode), mode.standard_text or ""
+    cited = _str_value(fields, "breach_clause_text")
+    if _unrecognized_amount_only(fields) or (_YUAN_RE.search(standard) and not _RATE_RE.search(standard)):
+        result = {
+            "value": None,
+            "src": f"合同约定按期计付的固定金额违约金（系统识别为{label}计），写法待律师确认，不按一次性违约金计算金额，"
+            "不套用 LPR",
+        }
+        return _with_cite(result, fields, "breach_clause_text") if cited else result
+    if not _RATE_RE.search(standard):
+        return _unrecognized_standard_lpr(fields, f"合同违约条款按期计算（系统识别为{label}计），但识别不出约定费率")
+    result = {
+        "value": rate_text(mode),
+        "src": f"按律师规则：合同约定按期计付，系统按条款原文「{mode.evidence}」识别为{label}计，采用合同约定，"
+        "待核实：请按条款原文核对",
+        "channel": "text",
+    }
+    return _with_cite(result, fields, "breach_clause_text") if cited else result
+
+
 def interest_basis_field(fields: dict) -> dict:
     """
     合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。
@@ -1507,20 +1620,30 @@ def interest_basis_field(fields: dict) -> dict:
         # 按笔 / 按次触发的违约金（#306 待律师确认）：不算一次性金额、不套 LPR，计付标准留【待补充】
         result = {"value": None, "src": _PER_ITEM_SRC}
         return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
-    if _breach_is_penalty(fields) and _penalty_period(fields) == "认不出":
+    verdict = _period_verdict(fields)
+    if _breach_is_penalty(fields) and verdict.period == "认不出":
         # 写着「每……日 / 周 / 月 / 年」或违约按期计算，系统却认不出确切周期或费率（#293）：不当一次性违约金算金额。
         # 每期固定金额（没有比率、只有金额）同下面按周 / 月 / 年计的固定金额，写法待律师确认，留【待补充】（补充答复 Q6）
+        # 经系统专用识别判认不出的（#334，_period_verdict），出处写识别给出的原因
         if _unrecognized_amount_only(fields):
-            result = {
-                "value": None,
-                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」等字样），但系统识别不出确切的计算周期，"
-                "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
-            }
+            src = (
+                f"合同违约条款约定固定金额违约金，{verdict.note}，写法待律师确认，不按一次性违约金计算金额，不套用 LPR"
+                if verdict.note
+                else "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」等字样），但系统识别不出确切的计算周期，"
+                "写法待律师确认，不按一次性违约金计算金额，不套用 LPR"
+            )
+            result = {"value": None, "src": src}
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
         return _unrecognized_standard_lpr(
-            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率"
+            fields,
+            f"合同违约条款写有计付费率，但{verdict.note}"
+            if verdict.note
+            else "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率",
         )
+    if _breach_is_penalty(fields) and verdict.model is not None:
+        # 系统专用识别为按期、核对过原文（#334）：周期取识别结果，不再要求正则认出同一分句的写法
+        return _model_periodic_basis(fields, verdict.model)
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」
     if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
@@ -1801,7 +1924,11 @@ def is_daily_amount_penalty(fields: dict) -> bool:
     clause = _str_value(fields, "breach_clause_text")
     if _is_periodic_rate(breach) or _is_periodic_rate(clause):
         return False
-    return _is_daily_amount(breach) or _is_daily_amount(clause)
+    if not (_is_daily_amount(breach) or _is_daily_amount(clause)):
+        return False
+    # 经系统专用识别的（#334）：还须识别为每 1 日计，正则与识别都认出按日才按日累计出金额
+    verdict = _period_verdict(fields)
+    return not verdict.by_model or (verdict.model is not None and verdict.model.unit == "日" and verdict.model.qty == 1)
 
 
 def _debt_is_retention(fields: dict) -> bool:
