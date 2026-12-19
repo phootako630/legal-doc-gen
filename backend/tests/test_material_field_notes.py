@@ -19,9 +19,11 @@ from tests.test_material_highlight import (
     _SITE,
     _case,
     _close_to,
+    _fields,
     _highlight_events,
     _line_box,
     _material_pdf,
+    _start_case,
     _strip_literal_flag,
     _text_page_layer,
 )
@@ -121,6 +123,45 @@ def test_derived_field_citing_a_viewable_page_jumps_there(monkeypatch):
     assert set(loc) == {"reason", "source", "material", "page"}  # 不画框
     # 不含取值
     assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
+
+
+def test_derived_field_citing_seal_page_without_page_number_jumps_to_anchored_page(monkeypatch):
+    # 生产案件里合同甲方的出处常写「《合同》签章页」不写页码：经抽取锚定、派生、定位整条链，被告名称的出处只沿用
+    # 文件名（「《合同》；按律师规则……」），页码是甲方回原文锚定命中的页，材料面板照样跳到这一页
+    body = _case(monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"})
+    upstream = body["extracted_fields"]["contract_party_a"]
+    node = body["extracted_fields"]["defendant_name"]
+    assert upstream["page"] == 2  # 「虚构梧桐」只在第 2 页（文字页）出现
+    assert node["derived"] and node["page"] == upstream["page"] and node["src"].startswith(f"《{_SCAN}》；")
+    loc = body["material_locations"]["defendant_name"]
+    assert loc["reason"] == "derived" and loc["source"] == "rule"
+    assert loc["page"] == upstream["page"]
+    assert loc["material"] == body["material_locations"]["contract_no"]["material"]
+    assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
+
+
+def test_derived_field_does_not_jump_after_lawyer_changed_upstream_value(monkeypatch):
+    # 律师在冲突断点改了合同甲方（nodes._apply_decisions 只改 value / src，锚定页码留着）：派生的被告名称沿用的是
+    # 律师给的值，出处不再写材料，即使节点上还带着旧页码，材料面板也不跳到那一页，只按来源提示
+    conflict = {
+        "paid_amount": {"value": 638667.2, "src": "《虚构审批表.pdf》"},
+        "unpaid_amount": {"value": 256266.8, "src": "《虚构审批表.pdf》"},
+    }
+    run_id = _start_case(
+        monkeypatch,
+        _fields(contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"}, **conflict),
+    )
+    asyncio.run(
+        runner.run_resume(
+            run_id, {"total_amount": 894934, "contract_party_a": "虚构律师改过公司"}, "lawyer01"
+        )
+    )
+    body = _case(monkeypatch, run_id=run_id)
+    upstream = body["extracted_fields"]["contract_party_a"]
+    assert upstream["src"] == "律师确认修改" and upstream["page"] == 2
+    node = body["extracted_fields"]["defendant_name"]
+    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == 2
+    assert body["material_locations"]["defendant_name"] == {"reason": "derived", "source": "rule"}
 
 
 def test_derived_page_needs_a_viewable_material_and_a_matching_page():
