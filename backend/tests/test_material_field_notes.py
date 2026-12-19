@@ -140,6 +140,9 @@ def test_derived_page_needs_a_viewable_material_and_a_matching_page():
         {"page": 2, "src": "按律师规则：以合同盖章页甲方为准"},  # 出处没写材料
     ):
         assert _derived_page("r1", node, files) == {}, node
+    # 页数没记下（分析请求曾漏传 page_count，状态里是 0）：页码来自锚定命中的页，照样给
+    unknown = [{**files[0], "page_count": 0}]
+    assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, unknown)["page"] == 2
     twins = [*files, {"filename": _SCAN, "file_id": "f2", "is_scanned": True, "page_count": 3}]
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, twins) == {}  # 同名分不清
 

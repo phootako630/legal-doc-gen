@@ -146,6 +146,8 @@ export async function analyzeCase(
         is_scanned: f.is_scanned,
         identified_type: f.identified_type,
         detected_type: f.detected_type ?? null,
+        // 总页数：缺了后端记成 0，材料面板按页数核对的跳页（原文未找到跳到出处写的页等）一律跳不了
+        page_count: f.page_count,
         pages: f.pages ?? [],
         scan_layer_pages: f.scan_layer_pages ?? [],
         file_id: f.file_id ?? null,
