@@ -280,6 +280,15 @@ function sameHitTab(
   };
 }
 
+/**
+ * 材料面板顶部注明正在看哪个字段：律师点开材料页后看 PDF，容易忘了这是哪个字段的出处。名称与左侧字段表同一个
+ * （fieldNameMap，没有中文名的退回 key）；还没选中字段（empty）时不注明
+ */
+export function panelFieldLabel(view: MaterialPanelView): string | null {
+  if (view.kind === 'empty') return null;
+  return fieldNameMap[view.fieldKey] ?? view.fieldKey;
+}
+
 export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
   const { edits, selectedKey } = input;
   const view = baseView(input);

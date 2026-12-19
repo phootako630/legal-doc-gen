@@ -23,6 +23,7 @@ import {
   materialPanelView,
   missingFieldPageView,
   multipleHitsNote,
+  panelFieldLabel,
   pendingInputs,
   plainOptions,
   sameHitMessage,
@@ -974,5 +975,24 @@ describe('materialPanelView：冲突字段律师改过同样标注（#256 × #25
     });
     expect(view.kind).toBe('conflict');
     expect(view.kind === 'conflict' && view.notes).toEqual([editedNote('3')]);
+  });
+});
+
+describe('panelFieldLabel：材料面板顶部注明正在看哪个字段', () => {
+  it('有选中字段的各种视图 → 用字段表同一个中文名；没有中文名的退回 key', () => {
+    const page = { kind: 'page' as const, fieldKey: 'contract_sign_date', materialUrl: '/x', page: 12 };
+    expect(panelFieldLabel(page)).toBe('签约日期');
+    expect(panelFieldLabel({ kind: 'missing', fieldKey: 'defendant_address', message: FIELD_NOT_FOUND, materials: [] })).toBe(
+      '被告住址',
+    );
+    expect(panelFieldLabel({ kind: 'conflict', fieldKey: 'elevator_qty', message: '', tabs: [], active: 0 })).toBe(
+      '台数（验收，写入起诉状）',
+    );
+    expect(panelFieldLabel({ kind: 'same_hit', fieldKey: 'contract_no', message: '', tabs: [] })).toBe('合同编号');
+    expect(panelFieldLabel({ ...page, fieldKey: 'not_a_field' })).toBe('not_a_field');
+  });
+
+  it('还没有选中字段 → 不注明', () => {
+    expect(panelFieldLabel({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' })).toBeNull();
   });
 });
