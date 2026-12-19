@@ -260,6 +260,17 @@ def test_frontend_never_references_backend_secrets():
     assert not offenders, f"前端代码不能出现后端密钥名或密钥：{offenders}"
 
 
+def test_nginx_serves_mjs_as_javascript():
+    """
+    材料面板的 PDF.js worker 打包成 .mjs，nginx 自带的 mime.types 没有 .mjs：不单独配，就按 application/octet-stream
+    返回，加上 nosniff，浏览器拒绝执行，材料面板一律「上传材料加载失败：网络问题」（生产环境出过）。
+    """
+    worker = (FRONTEND_SRC / "lib" / "pdf-document.ts").read_text(encoding="utf-8")
+    assert "pdf.worker.min.mjs" in worker, "PDF.js worker 不再是 .mjs 时，连同 deploy/nginx/app.conf 那段一起删掉本测试"
+    conf = (REPO / "deploy" / "nginx" / "app.conf").read_text(encoding="utf-8")
+    assert re.search(r"types\s*\{\s*application/javascript\s+mjs;\s*\}", conf), "deploy/nginx/app.conf 要把 .mjs 配成 application/javascript"
+
+
 # ── 真实案卷不进仓库 ───────────────────────────────────────────────────────────
 
 
