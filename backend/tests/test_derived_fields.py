@@ -1512,7 +1512,7 @@ def test_issue_293_weekly_amount_with_object_not_lump_sum():
         "甲方每逾期付款一次，应支付合同总价5%的违约金。",  # 按次，不是计算周期
         "甲方每逾期付款的，自逾期之日起应支付合同总价5%的违约金。",
         "甲方逾期付款的，自每笔款项逾期之日起，应支付合同总价5%的违约金。",  # 「之日」是起算点
-        "甲方每次逾期付款超过30日的，应支付合同总价5%的违约金。",  # 「每次」+ 触发期限
+        # 「每次 + 触发期限」按次触发，留【待补充】（#306），见 test_issue_306_per_item_penalty_left_to_lawyer
         "每台设备验收合格后30日内付款，逾期的应支付合同总价5%的违约金。",  # 付款期限
     ],
 )
@@ -2373,11 +2373,22 @@ def test_issue_293_r1_other_period_still_lump_sum(clause):
         "每期款项逾期超过15日的，甲方应支付该期款项5%的违约金。",
     ],
 )
-def test_issue_293_r1_per_payment_trigger_is_not_period(clause):
-    # 「每笔 / 每次 / 每期……逾期超过 N 日」是触发期限，不是认不出的周期：仍是一次性违约金，不改写 LPR
-    fields = apply_derived_fields(_periodic_case(clause, None))
-    assert is_lump_sum_penalty(fields)
-    assert fields["interest_rate_basis"]["value"].startswith("不适用")
+def test_issue_306_per_item_penalty_left_to_lawyer(clause):
+    # #306 三例：「每笔 / 每次 / 每期……逾期超过 N 日」是触发期限，不是计算周期（不套 LPR）；违约金可能每笔都计，
+    # 律师确认前不按一次性违约金算金额，计付标准留【待补充】，出处提示按笔 / 按次触发、待核实（维护者决定）
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import _penalty_period
+
+    for rate in (None, "合同总价5%"):
+        fields = _periodic_case(clause, rate)
+        assert _penalty_period(fields) == "无"
+        assert not is_lump_sum_penalty(fields)
+        derived = apply_derived_fields(_periodic_case(clause, rate))
+        assert "penalty_amount" not in derived
+        basis = derived["interest_rate_basis"]
+        assert basis["value"] is None
+        assert "按笔 / 按次触发" in basis["src"] and "待核实" in basis["src"]
+        assert "按照【待补充】计至实际付清之日止" in render_complaint(_periodic_case(clause, rate))
 
 
 # ── #293 第 2 轮评审：另一句 / 同句的周期说的是乙方违约、催告、顺延，或是按笔触发期限 ────────────────────
@@ -2394,12 +2405,6 @@ _LUMP_5PCT = "甲方逾期付款的，应支付合同总价5%的违约金"
         f"{_LUMP_5PCT}。乙方延误工期每满一周，应支付违约金。",
         f"{_LUMP_5PCT}。乙方每逾期一日可书面催告一次。",
         f"{_LUMP_5PCT}；乙方每逾期完工一日，应向甲方支付违约金。",
-        # 「每逾期一笔 / 一次 / 一期……超过 / 满 N 日」是按笔触发期限，不是认不出的周期
-        "甲方每逾期一笔款项超过30日的，应支付合同总价5%的违约金。",
-        "甲方每逾期一次付款超过两周的，应支付合同总价5%的违约金。",
-        "每拖欠一期进度款满30日的，甲方应支付合同总价5%的违约金。",
-        "甲方每未付一笔款项超过30日的，应支付合同总价5%的违约金。",
-        "甲方每有一笔款项超过30日的，应支付合同总价5%的违约金。",
         # 同句逗号连着的催告 / 顺延分句，「每 + 逾期类动词」不放宽
         "甲方逾期付款的，乙方每逾期一日可书面催告一次，甲方应支付合同总价5%违约金。",
         f"{_LUMP_5PCT}，甲方每延迟一日付款，乙方有权顺延工期。",
@@ -2411,10 +2416,29 @@ def test_issue_293_r2_foreign_period_still_lump_sum(clause):
     assert fields["penalty_amount"]["value"] == 5000
 
 
-def test_issue_293_r2_per_payment_fixed_amount_is_lump_sum():
-    fields = apply_derived_fields(_periodic_case("甲方每逾期一次付款超过30日的，应支付违约金5000元。", "违约金5000元"))
-    assert is_lump_sum_penalty(fields)
-    assert fields["penalty_amount"]["value"] == 5000
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # 「每逾期一笔 / 一次 / 一期……超过 / 满 / 逾 N 日」同样是按笔触发期限：不是周期，留【待补充】（#306）
+        "甲方每逾期一笔款项超过30日的，应支付合同总价5%的违约金。",
+        "甲方每逾期一次付款超过两周的，应支付合同总价5%的违约金。",
+        "每拖欠一期进度款满30日的，甲方应支付合同总价5%的违约金。",
+        "甲方每未付一笔款项超过30日的，应支付合同总价5%的违约金。",
+        "甲方每有一笔款项超过30日的，应支付合同总价5%的违约金。",
+        "甲方每逾期一期款项逾30日的，应支付合同总价5%的违约金。",
+        "甲方每逾期一次付款超过30日的，应支付违约金5000元。",  # 固定金额同样不照抄
+    ],
+)
+def test_issue_306_per_item_variants_left_to_lawyer(clause):
+    from app.services.derived_fields import _penalty_period
+
+    fields = _periodic_case(clause, "合同总价5%")
+    assert _penalty_period(fields) == "无"
+    derived = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
+    assert not is_lump_sum_penalty(derived)
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "按笔 / 按次触发" in derived["interest_rate_basis"]["src"]
 
 
 @pytest.mark.parametrize(
@@ -2513,8 +2537,6 @@ def test_issue_293_r3_periodic_rate_not_lump_sum(clause, rate):
         (f"{_LUMP_5PCT}。乙方每逾期完工一日，应向甲方支付违约金500元。", None),
         (f"{_LUMP_5PCT}。乙方每超过约定工期一日，应按合同总价万分之五向甲方支付违约金。", 5000),
         (f"乙方每超过约定工期一日，应按合同总价万分之五向甲方支付违约金；{_LUMP_5PCT}。", 5000),
-        # 守护用例（改动前也成立）：「逾30日」仍是按笔门槛
-        ("甲方每逾期一期款项逾30日的，应支付合同总价5%的违约金。", 5000),
     ],
 )
 def test_issue_293_r3_plaintiff_period_with_own_rate_still_lump_sum(clause, amount):

@@ -1135,7 +1135,7 @@ _BASIC_PERIOD_RE = re.compile(rf"{_PER_PREFIX}{_PER_UNIT}{_PERIOD_UNIT}|{_PLAIN_
 # 几次见 #306）；后面没有「超过 / 满 / 达 / 逾」门槛的（「每逾期一期付款一日」「每逾期一期付款逾一日」）仍算迹象
 _PER_ITEM_TRIGGER = (
     rf"(?:{_DELAY_WORDS}|未付|未支付|有)?(?:[一1]|任何一|任一)?个?[笔次期批项台宗]"
-    r"[^，,；;。]{0,8}?(?:超过|满|达到?|逾(?![一1][日天]))"
+    r"[^，,；;。]{0,8}?(?:超过|满|达到?|逾(?!期|[一1][日天]))"
 )
 _PERIOD_HINT_RE = re.compile(
     rf"每(?!次)(?!{_PER_ITEM_TRIGGER})[\u4e00-\u9fff、（）()【】\[\]“”‘’]{{0,16}}?{_PER_UNIT}"
@@ -1420,7 +1420,23 @@ def is_lump_sum_penalty(fields: dict) -> bool:
         _breach_is_penalty(fields)
         and loan_rate_reference(fields) is None  # 按贷款利率（含加成）计的是按期计付，不是一次性金额
         and _penalty_period(fields) == "无"
+        and not _per_item_penalty(fields)  # 按笔 / 按次触发的不按一次性算（#306），见 interest_basis_field
     )
+
+
+# 按笔 / 按次触发的违约金（「每笔款项逾期超过30日的」「甲方每次逾期付款超过30日的」「每期款项逾期超过15日的」）：
+# 触发期限不是计算周期（_PER_ITEM_TRIGGER），但违约金可能每笔都要计一次，只算一笔会少算。律师确认前（#306）
+# 不按一次性违约金算金额，也不套 LPR，计付标准留【待补充】交律师（开发口径，律师未明确）
+_PER_ITEM_PENALTY_RE = re.compile(rf"每{_PER_ITEM_TRIGGER}")
+_PER_ITEM_SRC = "合同违约金按笔 / 按次触发（每笔款项逾期达到约定期限即计违约金），系统不按一次性违约金计算金额，请律师按条款原文填写计付标准，待核实"
+
+
+def _per_item_penalty(fields: dict) -> bool:
+    """甲方违约条款（抽出的费率与条款原文里甲方违约金的分句，见 _own_sentence_parts）写着按笔 / 按次触发的期限。"""
+    texts = [re.sub(r"\s+", "", _str_value(fields, "breach_interest_rate_text") or "")] + [
+        part for parts in _own_sentence_parts(_str_value(fields, "breach_clause_text") or "") for part in parts
+    ]
+    return any(_PER_ITEM_PENALTY_RE.search(t) for t in texts)
 
 
 def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
@@ -1475,6 +1491,10 @@ def interest_basis_field(fields: dict) -> dict:
             "value": "不适用（违约金按每日固定金额计算，诉请写金额与起算日）",
             "src": "按律师规则：合同约定按日计付的固定金额违约金，不按利率计算",
         }
+    if _breach_is_penalty(fields) and _penalty_period(fields) == "无" and _per_item_penalty(fields):
+        # 按笔 / 按次触发的违约金（#306 待律师确认）：不算一次性金额、不套 LPR，计付标准留【待补充】
+        result = {"value": None, "src": _PER_ITEM_SRC}
+        return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
     if _breach_is_penalty(fields) and _penalty_period(fields) == "认不出":
         # 写着「每……日 / 周 / 月 / 年」或违约按期计算，系统却认不出确切周期或费率（#293）：不当一次性违约金算金额。
         # 每期固定金额（没有比率、只有金额）同下面按周 / 月 / 年计的固定金额，写法待律师确认，留【待补充】（补充答复 Q6）
