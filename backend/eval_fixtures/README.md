@@ -108,6 +108,8 @@ python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/bas
 
 新规则落地时，先在 `_build/build_fixtures.py` 里补一个能体现该规则的虚构案件（或在已有案件上改材料），写好 `expected.json`（标准答案按律师规则写，不是照抄系统输出），录制缓存，确认结论后 `--update-baseline`。
 
+没有模型密钥、录不了缓存时，允许以材料相近案件的录制返回为底手工构造缓存（按新材料替换取值，经回放缓存按请求哈希写入），须在上面案件表与该案 `NOTES.md` 注明缓存是手工构造的、底本是哪个案件、改了哪些值，日后有密钥时用 `--mode live` 补录并按 NOTES.md 核对。
+
 ## 相关工具
 
 用法与细节见各脚本文件头；涉及真实案卷的产物（导出的案卷，裁判校准的配对、标注表与报告）同样**只放服务器 / 会话临时目录，不进仓库**。
