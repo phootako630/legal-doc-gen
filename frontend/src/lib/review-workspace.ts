@@ -39,7 +39,10 @@ export interface MaterialPageView {
    * 不同，搜到的位置会和后端锚定结果对不上
    */
   boxes?: HighlightBox[];
-  /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
+  /**
+   * 材料页上方的醒目提示：原文未找到的待核实字段（这一页没有找到这个值，#254）；派生字段跳到出处页（值是推出来的，
+   * 不一定在这一页原样出现）。没有时不给
+   */
   notice?: string;
   /**
    * Word 材料（#247）：显示系统读出的文字，不是 PDF 页；这时 materialUrl 是取 Word 文字的地址、page 为 1、
@@ -167,11 +170,25 @@ export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，�
 /** 断点选择时还没点候选值的提示（#255） */
 export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
 
-/** 派生字段的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
+/** 派生字段没有出处页时的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
 export const DERIVED_NOTES: Record<DerivedSource, string> = {
   rule: '按律师确认的规则推出，请在预览页核对',
   plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
   lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
+};
+
+/**
+ * 派生字段跳到出处页时，材料页上方的提示（按值从哪来分开写）：值是推出来的，不一定在这一页原样出现，免得律师在
+ * 这一页里来回找这个值。目前带出处页的只有按规则推出的（被告名称、原告名称等「以合同为准」），另两种也写好以防
+ * 后端以后给页
+ */
+export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
+  rule:
+    '这一项是按律师确认的规则推出的，不是从材料里原样摘录的；下方是它依据的材料页，原文写法可能与字段值不同，请对照核对',
+  plaintiff_table:
+    '这一项取自原告信息表，不是从材料里原样摘录的；下方是出处注明的材料页，原文写法可能与字段值不同，请对照核对',
+  lawyer_fixed:
+    '这一项是律师给定的固定号码，不是从材料里原样摘录的；下方是出处注明的材料页，原文写法可能与字段值不同，请对照核对',
 };
 
 /** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
@@ -269,7 +286,17 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
   if (loc.reason === 'derived') {
-    return { kind: 'empty', message: DERIVED_NOTES[loc.source ?? 'rule'] };
+    const source = loc.source ?? 'rule';
+    if (!loc.material || !loc.page) return { kind: 'empty', message: DERIVED_NOTES[source] };
+    // 出处沿用了上游材料与页码：跳到这一页，不画框（后端也不给）——派生值不一定与原文逐字相同，
+    // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找
+    return {
+      kind: 'page',
+      fieldKey: selectedKey,
+      materialUrl: materialUrl(caseState.run_id, loc.material),
+      page: loc.page,
+      notice: DERIVED_PAGE_NOTICES[source],
+    };
   }
   if (loc.reason === 'same_hit') {
     const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));

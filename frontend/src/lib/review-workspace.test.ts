@@ -6,6 +6,7 @@ import {
   CHOSEN_TAG,
   CONFLICT_SOURCES,
   DERIVED_NOTES,
+  DERIVED_PAGE_NOTICES,
   FIELD_NOT_FOUND,
   MATERIAL_CANNOT_OPEN,
   NO_BOX_NOTES,
@@ -747,6 +748,63 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
       caseState: caseWith({ jurisdiction_text: { reason: 'derived' } }),
       edits: {},
       selectedKey: 'jurisdiction_text',
+    });
+    expect(view).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
+  });
+
+  it('派生字段带出处页（被告名称等「以合同为准」）→ 跳到这一页、不画框，醒目提示值是推出来的，按来源分文案', () => {
+    const view = (source?: 'rule' | 'plaintiff_table' | 'lawyer_fixed') =>
+      materialPanelView({
+        caseState: caseWith({
+          defendant_name: { reason: 'derived', source, material: MATERIAL, page: 3 },
+        }),
+        edits: {},
+        selectedKey: 'defendant_name',
+      });
+    const page = (notice: string) => ({
+      kind: 'page',
+      fieldKey: 'defendant_name',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+      notice,
+    });
+    expect(view('rule')).toEqual(page(DERIVED_PAGE_NOTICES.rule));
+    expect(view('plaintiff_table')).toEqual(page(DERIVED_PAGE_NOTICES.plaintiff_table));
+    expect(view('lawyer_fixed')).toEqual(page(DERIVED_PAGE_NOTICES.lawyer_fixed));
+    // 旧后端没有 source：按规则推出
+    expect(view()).toEqual(page(DERIVED_PAGE_NOTICES.rule));
+    expect(DERIVED_PAGE_NOTICES).toEqual({
+      rule: '这一项是按律师确认的规则推出的，不是从材料里原样摘录的；下方是它依据的材料页，原文写法可能与字段值不同，请对照核对',
+      plaintiff_table:
+        '这一项取自原告信息表，不是从材料里原样摘录的；下方是出处注明的材料页，原文写法可能与字段值不同，请对照核对',
+      lawyer_fixed:
+        '这一项是律师给定的固定号码，不是从材料里原样摘录的；下方是出处注明的材料页，原文写法可能与字段值不同，请对照核对',
+    });
+  });
+
+  it('派生字段带出处页且律师改过 → 「已修改为 ××」叠在说明里，派生提示照旧', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        defendant_name: { reason: 'derived', source: 'rule', material: MATERIAL, page: 3 },
+      }),
+      edits: { defendant_name: '虚构梧桐安装工程有限公司' },
+      selectedKey: 'defendant_name',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'defendant_name',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+      notice: DERIVED_PAGE_NOTICES.rule,
+      notes: [editedNote('虚构梧桐安装工程有限公司')],
+    });
+  });
+
+  it('派生字段只有 material 没有 page → 不跳页，照旧提示在预览页核对', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ defendant_name: { reason: 'derived', material: MATERIAL } }),
+      edits: {},
+      selectedKey: 'defendant_name',
     });
     expect(view).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
   });
