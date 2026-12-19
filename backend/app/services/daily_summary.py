@@ -1,8 +1,10 @@
 # 每日运行小结（#76）：汇总前一天的运行日志，超过阈值列入「需要关注」，写到服务器文件。
 #
 # 只读运行日志（本身不含案件内容）并检查 Key 连通性，小结里只有次数、比例、金额和检查结果，
-# 不出现 run_id 以外的任何案件信息，以后改发邮件也不用再脱敏。
+# 不出现 run_id 以外的任何案件信息。
 # 「前一天」按北京时间算（中国不实行夏令时，固定 UTC+8，不依赖容器里的时区数据）。
+# 小结文件写好后，配了邮箱就再发一封每日反馈汇总（#324，services/feedback_digest.py）：小结 + 律师反馈，
+# 在发送时拼接，小结文件内容不变；发不出的日期每轮循环重试。
 from __future__ import annotations
 
 import asyncio
@@ -13,15 +15,18 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
+from typing import Callable
 
 from app import config
-from app.services import cost_summary, run_log
+from app.services import cost_summary, feedback_digest, run_log
+from app.services.mailer import Mailer, configured_mailer
 
 logger = logging.getLogger(__name__)
 
 BEIJING = timezone(timedelta(hours=8))
 _CHECK_INTERVAL_S = 3600
-# Key 检查是阻塞的 HTTP 请求：放专用线程，不占默认线程池（见 CODING_STANDARDS.md「阻塞调用与线程池」）
+# Key 检查、读案件库、发邮件都是阻塞的：放专用线程，不占默认线程池（见 CODING_STANDARDS.md「阻塞调用与线程池」）
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="daily-summary")
 
 
@@ -177,7 +182,7 @@ def summary_path(day: date, directory: str | None = None) -> str:
 
 
 def deliver(day: date, text: str, found: list[str], directory: str | None = None) -> str:
-    """写到服务器文件（目录 0700、文件 0600）。以后加邮件等通道也在这里。
+    """写到服务器文件（目录 0700、文件 0600）。
     先写临时文件再原子替换：写到一半失败（如磁盘满）不会留下残缺的正式文件，
     due_days 看不到它，下一轮会重试（#103 评审）。"""
     path = summary_path(day, directory)
@@ -231,15 +236,32 @@ def _read_log_lines() -> list[str]:
     raise last  # type: ignore[misc]
 
 
-def run_for(day: date, with_key_check: bool = True, directory: str | None = None) -> str:
-    """生成 day 的小结并写文件，返回文件路径。"""
+def run_for(
+    day: date,
+    with_key_check: bool = True,
+    directory: str | None = None,
+    mailer: Mailer | None = None,
+    now: datetime | None = None,
+) -> str:
+    """生成 day 的小结并写文件，返回文件路径。传了 mailer 时写好后发 day 的每日反馈汇总（已发过的不重发），
+    不传只写文件（手动重新生成小结默认不发信）；发信失败不抛异常，由 daily_loop 重试。"""
     stats = collect(_read_log_lines(), day, config.COST_PRICES)
     keys = check_keys() if with_key_check else []
     found = alerts(stats, keys)
     text = render(stats, keys, found, config.COST_PRICES_DATE)
     path = deliver(day, text, found, directory)
+    now = now or datetime.now(BEIJING)
+    if mailer is not None:
+        feedback_digest.send_day(day, mailer, now, directory)
     purge_old(directory)
+    feedback_digest.purge_old(now.astimezone(BEIJING).date(), directory)
     return path
+
+
+def retry_digests(now: datetime, mailer: Mailer | None = None) -> None:
+    """对没发出的每日反馈汇总重试（从首次尝试起满 24 小时放弃）；没有发信器（没配邮箱）时什么都不做。"""
+    if mailer is not None:
+        feedback_digest.retry_unsent(now, mailer)
 
 
 def _written_days(directory: str) -> list[date]:
@@ -252,12 +274,13 @@ def _written_days(directory: str) -> list[date]:
     return days
 
 
-def due_days(now: datetime) -> list[date]:
-    """该写而没写的日期，从早到晚。now（北京时间）没过 DAILY_SUMMARY_HOUR 点时昨天还不算到期。
+def due_days(now: datetime, by_hour: bool = True) -> list[date]:
+    """该写而没写的日期，从早到晚。now（北京时间）没过 DAILY_SUMMARY_HOUR 点时昨天还不算到期；
+    by_hour=False 不看钟点、算到昨天（手动脚本用来判断它是不是替服务写出了服务还欠着的那一天）。
     从最近一份已写小结的次日补到昨天（服务停了几天也逐日补齐，#103 评审），最多回溯运行日志的保留期；
     一份都没写过（刚上线）只写昨天，不给上线前的日子补一堆空小结。"""
     now = now.astimezone(BEIJING)
-    last = now.date() - timedelta(days=1 if now.hour >= config.DAILY_SUMMARY_HOUR else 2)
+    last = now.date() - timedelta(days=1 if not by_hour or now.hour >= config.DAILY_SUMMARY_HOUR else 2)
     written = _written_days(config.DAILY_SUMMARY_DIR)
     if not written:
         yesterday = now.date() - timedelta(days=1)
@@ -273,15 +296,30 @@ def due_days(now: datetime) -> list[date]:
     return days
 
 
-async def daily_loop(interval_s: float = _CHECK_INTERVAL_S) -> None:
+async def daily_loop(
+    interval_s: float = _CHECK_INTERVAL_S,
+    mailer: Mailer | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(BEIJING),
+) -> None:
     """每小时看一次有没有该写的小结；服务重启错过时间点也会逐日补写。随服务关闭被取消。
-    Key 连通性只在最近一天的小结里查（补写的旧日子查了也不代表当时），某天失败就停在那天，下轮再试。"""
+    Key 连通性只在最近一天的小结里查（补写的旧日子查了也不代表当时），某天失败就停在那天，下轮再试。
+    每轮先重试之前没发出的每日反馈汇总，再写新小结（写好即发，补写的日子各发一封）；
+    重试放在前面，本轮刚失败的日期要等下一轮（约一小时后）才重试。
+    mailer 不传时按 config 取 SMTP 发信器（没配邮箱则只写小结）；mailer / clock 供测试替换。"""
     loop = asyncio.get_running_loop()
     while True:
-        days = due_days(datetime.now(BEIJING))
+        now = clock()
+        sender = mailer or configured_mailer()
+        try:
+            await loop.run_in_executor(_executor, retry_digests, now, sender)
+        except Exception as exc:  # noqa: BLE001 — 发信状态读写失败（如磁盘满）不能影响服务
+            logger.warning("每日反馈汇总重试失败：%s", type(exc).__name__)
+        days = due_days(now)
         for day in days:
             try:
-                await loop.run_in_executor(_executor, run_for, day, day == days[-1])
+                await loop.run_in_executor(
+                    _executor, partial(run_for, day, day == days[-1], mailer=sender, now=now)
+                )
             except Exception as exc:  # noqa: BLE001 — 小结失败不能影响服务
                 logger.warning("每日小结生成失败：%s", type(exc).__name__)
                 break

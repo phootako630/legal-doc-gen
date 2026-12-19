@@ -89,7 +89,7 @@ Details: [Evaluation](#evaluation).
 | Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin token. |
 | Login | Accounts are created by an admin on the server (there is no sign-up). Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. |
-| Operations | The run log records field keys, timings, tokens and account names, never case content. On top of it:<br>• usage per account, and a list of lawyer feedback<br>• cost per case / node / model (from configured unit prices), fixed error categories, how long lawyers wait at breakpoints and how often they abandon<br>• a daily summary written on the server, with alerts when thresholds are crossed (failed analyses, OCR failure rate, model fallbacks, paid-key use, key connectivity)<br>• browser errors and API 5xx reported from the frontend (error type and step only, never the message text)<br>GitHub Actions deploys after approval. Health checks are split into liveness (`/healthz`) and readiness (`/readyz`: database read/write, free disk, keys configured), and a deploy that is not ready rolls back automatically. |
+| Operations | The run log records field keys, timings, tokens and account names, never case content. On top of it:<br>• usage per account, and a list of lawyer feedback (field feedback from the review page, and general feedback sent from the header button on any step)<br>• cost per case / node / model (from configured unit prices), fixed error categories, how long lawyers wait at breakpoints and how often they abandon<br>• a daily summary written on the server, with alerts when thresholds are crossed (failed analyses, OCR failure rate, model fallbacks, paid-key use, key connectivity); when a sending mailbox is configured, a daily feedback digest email to the maintainer (the summary, the previous day's general feedback, field feedback without the lawyers' comments, and 7-day field feedback counts)<br>• browser errors and API 5xx reported from the frontend (error type and step only, never the message text)<br>GitHub Actions deploys after approval. Health checks are split into liveness (`/healthz`) and readiness (`/readyz`: database read/write, free disk, keys configured), and a deploy that is not ready rolls back automatically. |
 | Production case snapshots | Each case keeps a snapshot: the uploaded originals, the recorded LLM / OCR responses, each breakpoint's question and the lawyer's answer, the fields and validation results handed to the lawyer, and the fields the lawyer finally confirmed. Kept for 180 days, directories 0700 and files 0600; a failed snapshot write never affects the lawyer's flow. Uses:<br>• export as eval cases and replay them strictly on a developer laptop at no cost, with the lawyer's final version as the expected answer<br>• extraction-quality statistics straight from the snapshots: which fields lawyers change most, silent errors, whether confidence tracks the edit rate, and whether a breakpoint always gets the same answer |
 
 ---
@@ -141,7 +141,7 @@ flowchart TB
             RR["POST /api/resume (resume breakpoint)<br/>GET /api/case/{run_id} (resume after refresh)"]
             RG["POST /api/generate (template render)"]
             RB["/api/branches/* (plaintiff info table)"]
-            RF["POST /api/feedback"]
+            RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
 
             subgraph Agent["LangGraph state graph"]
                 N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
@@ -262,7 +262,7 @@ legal-doc-gen/
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,files,analyze,resume,generate,branches,feedback,extract}.py
+│   │   ├── routers/{auth,files,analyze,resume,generate,branches,feedback,general_feedback,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader

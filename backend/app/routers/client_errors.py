@@ -18,7 +18,8 @@ router = APIRouter()
 ClientErrorKind = Literal["uncaught", "unhandled_rejection", "api_5xx"]
 ClientStep = Literal["upload", "processing", "review", "preview", "other"]
 ClientApi = Literal[
-    "upload", "analyze", "analyze_result", "resume", "case", "generate", "validate", "feedback", "extract",
+    "upload", "analyze", "analyze_result", "resume", "case", "generate", "validate", "feedback",
+    "general_feedback", "extract",
     "progress", "branches", "auth", "other",
 ]
 
