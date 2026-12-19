@@ -326,12 +326,12 @@ def test_unread_dispute_clause_is_left_to_lawyer():
 
 def test_dispute_absent_marked_only_when_every_main_contract_fully_read():
     # 只有每份主合同都全文读到（文字版；扫描件每页都有文字）时才写「已全文读完」标记（#176 评审）
-    from app.agent.nodes import _mark_dispute_absent
+    from app.services.clause_absence import mark_dispute_absent
     from app.services.derived_fields import DISPUTE_ABSENT_NOTE
 
     def run(files):
         fields = {"dispute_clause_text": {"value": None, "src": ""}}
-        _mark_dispute_absent(fields, files)
+        mark_dispute_absent(fields, files)
         return DISPUTE_ABSENT_NOTE in fields["dispute_clause_text"]["src"]
 
     text_contract = {"filename": "合同.pdf", "identified_type": "合同", "is_scanned": False, "text": "第一条 总则……"}
@@ -347,7 +347,7 @@ def test_dispute_absent_marked_only_when_every_main_contract_fully_read():
     assert not run([text_contract, scanned_part])  # 有一份没读完
     # 已有页数上限提示的不改
     fields = {"dispute_clause_text": {"value": None, "src": "扫描识别页数已达上限，合同可能未读完"}}
-    _mark_dispute_absent(fields, [scanned_full])
+    mark_dispute_absent(fields, [scanned_full])
     assert DISPUTE_ABSENT_NOTE not in fields["dispute_clause_text"]["src"]
 
 
@@ -358,7 +358,7 @@ def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
     from unittest.mock import AsyncMock
 
     from app.agent import nodes as nodes_mod
-    from app.agent.nodes import _mark_dispute_absent
+    from app.services.clause_absence import mark_dispute_absent
     from app.services import file_store
     from app.services.derived_fields import DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT
 
@@ -373,5 +373,5 @@ def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
     fields = out["extracted_fields"]
     assert OCR_BUDGET_HINT not in str(fields.get("dispute_clause_text", {}).get("src") or "")  # 没碰上限
 
-    _mark_dispute_absent(fields, out["files"])
+    mark_dispute_absent(fields, out["files"])
     assert DISPUTE_ABSENT_NOTE not in str(fields.get("dispute_clause_text", {}).get("src") or "")
