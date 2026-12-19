@@ -135,6 +135,10 @@ TEXT_PDF_STAGING_ENABLED = os.getenv("TEXT_PDF_STAGING_ENABLED", "0") == "1"
 # 线上案件快照（#157）：LLM / OCR 调用的返回与律师导出时的案件快照，供导出成 eval 案卷回放分析。
 # 内容是案卷原文，与案件数据同一套保密要求；保留期由律所同意为半年，超期自动清除。
 SNAPSHOT_ENABLED = os.getenv("SNAPSHOT_ENABLED", "0") == "1"
+# 违约金计付方式专用识别（#334 原型，默认关）：打开后，抽到甲方逾期付款违约条款原文就单独再调一次模型，
+# 识别按期 / 一次性 / 看不出与周期（prompts/prompt-penalty-mode.md），代码核对原文后与现有正则不对称组合
+# （services/penalty_mode.py、derived_fields._period_verdict）。关闭时不发这次调用，起诉状与 master 完全一致
+PENALTY_MODE_LLM = os.getenv("PENALTY_MODE_LLM", "0") == "1"
 SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", os.path.join(_DATA_DIR, "snapshots"))
 SNAPSHOT_RETENTION_DAYS = int(os.getenv("SNAPSHOT_RETENTION_DAYS", "180"))
 # 代码版本（部署时的提交号，deploy.sh 构建镜像时写入）；本地开发没有时由快照现取 git 提交号

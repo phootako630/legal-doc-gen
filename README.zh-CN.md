@@ -329,6 +329,8 @@ pnpm dev                   # http://localhost:5173，/api/* 代理转发到 :800
 
 本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭）。不设时审核工作区仍可查看扫描件和 Word 材料，Word 不受该开关影响。
 
+违约金计付方式识别原型（[#334](https://github.com/phootako630/legal-doc-gen/issues/334)）：在 `backend/.env` 里设 `PENALTY_MODE_LLM=1`，每个案件对甲方逾期付款违约条款单独多调一次模型（提示词 `prompts/prompt-penalty-mode.md`），判断违约金按期累计还是一次性。结果由代码与条款原文核对、再与现有规则组合（`derived_fields._period_verdict`），存成内部字段，不在审核页显示。默认关闭；关闭时不发这次调用，起诉状与改动前完全一致。
+
 检查与测试：
 
 ```bash

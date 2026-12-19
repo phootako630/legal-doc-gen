@@ -28,6 +28,8 @@ def isolated_case_storage(tmp_path, monkeypatch):
     # 每日反馈汇总邮件：本机 .env 配了 SMTP 也不发真实邮件；测发信的用例注入假发信器
     monkeypatch.setattr(config, "SMTP_HOST", None)
     monkeypatch.setattr(config, "FEEDBACK_MAIL_TO", [])
+    # 违约金计付方式专用识别（#334 原型）：本机 .env 打开了也按默认关跑，测这个功能的用例自行打开
+    monkeypatch.setattr(config, "PENALTY_MODE_LLM", False)
     guard.reset()
     client_errors.limiter.reset()
     general_feedback.limiter.reset()
