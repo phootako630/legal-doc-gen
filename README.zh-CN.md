@@ -8,7 +8,7 @@
 >
 > **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号由管理员创建，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量。
 >
-> **进行中**：**审核工作区**（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）把字段表和上传材料并排放，各子任务都已合并，但在功能开关后面，生产环境尚未打开。审核基线采集达标、律所确认后打开开关上线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)）。
+> **新近上线**：**审核工作区**（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）把字段表和上传材料并排放，已通过生产验收（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)），现为唯一的审核界面；功能开关和旧「材料第 N 页」弹窗已删除（[#260](https://github.com/phootako630/legal-doc-gen/issues/260)）。
 
 ## 使用演示
 
@@ -18,7 +18,7 @@
 
 ![上传与处理](docs/media/demo-upload.gif)
 
-**2. 审核工作区（功能开关后）**：点字段，右侧材料面板跳到出处页，文字页上框出命中位置；↑ / ↓ 切换字段。
+**2. 审核工作区**：点字段，右侧材料面板跳到出处页，文字页上框出命中位置；↑ / ↓ 切换字段。
 
 ![审核工作区](docs/media/demo-review.gif)
 
@@ -86,8 +86,8 @@
 | 交叉校验 | 金额勾稽（总额 = 已付 + 未付）、签约 / 合同 / 验收三源台数、信用代码校验位、日期 |
 | 律师填写规则 | 多轮《起诉状规则确认单》落成代码（`services/derived_fields.py`、`services/payment_nodes.py`），覆盖以下内容：<br>• 原告拼接（总公司 + 分公司 / 独立公司）<br>• 买卖 / 安装措辞<br>• 台数口径（含 VGE 家用电梯）<br>• 付款节点引用（按「已付 + 欠款」的累计比例找欠款对应的条款项）<br>• 补充协议、战略 / 框架合同（只取其中的条款）<br>• 违约金与逾期利息（按费率、一次性金额、按日固定金额、上限）<br>• 已付 / 欠款比例<br>• 管辖法院与管辖句<br>• 仲裁申请书切换 |
 | 断点问律师 | 字段冲突、台数不一致、合同有质保金（选「支付至 X% 合同款」）时暂停，律师选定后继续 |
-| 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。「材料第 N 页」可打开扫描件或文字版 PDF 的出处页（文字版 PDF 与扫描件一样暂存 7 天）。从预览页返回修改不丢改动；刷新页面前浏览器先确认，刷新后可「继续上次的案件」 |
-| 审核工作区（功能开关后） | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出读过 / 没读过的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。由 `REVIEW_WORKSPACE_ENABLED=1` 打开，前端运行时经 `GET /api/features` 读取 |
+| 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。扫描件和文字版 PDF 可在审核工作区查看（文字版 PDF 与扫描件一样暂存 7 天）。从预览页返回修改不丢改动；刷新页面前浏览器先确认，刷新后可「继续上次的案件」 |
+| 审核工作区 | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出读过 / 没读过的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。这是唯一的审核界面，没有开关可退回旧页面 |
 | 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
 | 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；凭管理员口令上传新版或回退历史版本 |
 | 登录 | 管理员在服务器上建账号（无注册入口），7 天免登录，律师可自行改密码，连续输错密码会锁定 |
@@ -146,7 +146,7 @@ flowchart TB
             RB["/api/branches/*（原告信息表）"]
             RF["POST /api/feedback（字段反馈）<br/>POST /api/general-feedback（意见反馈）"]
             RV["POST /api/validate（改字段后重算校验）"]
-            RM["GET /api/case/{run_id}/material/*（审核工作区）<br/>POST /api/case/{run_id}/page（材料页图片）<br/>GET /api/features · POST /api/client-error"]
+            RM["GET /api/case/{run_id}/material/*（审核工作区）<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph 状态图"]
                 N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
@@ -273,7 +273,7 @@ legal-doc-gen/
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）
-│       ├── hooks/                   # useComplaintFlow、useFeatures、useLiveValidations、useFieldKeyboard、useReviewLayout 等
+│       ├── hooks/                   # useComplaintFlow、useLiveValidations、useFieldKeyboard、useReviewLayout 等
 │       └── lib/                     # 接口调用、审核字段与分组、审核工作区、PDF / Word 材料、
 │                                    # 即时校验、错误上报、html-doc-generator（Word 导出）
 │
@@ -281,14 +281,14 @@ legal-doc-gen/
 │   ├── app/
 │   │   ├── main.py  config.py
 │   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
-│   │   │            material,source_page,features,client_errors,extract}.py
+│   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph 状态图 + SQLite checkpoint
 │   │   └── services/                                         # 框架无关纯函数工具
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
-│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material  page_image
+│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup（预留）
 │   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
@@ -327,7 +327,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173，/api/* 代理转发到 :8000
 ```
 
-本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地试审核工作区，在 `backend/.env` 里设 `REVIEW_WORKSPACE_ENABLED=1` 和 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时两者默认关闭）。
+本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭；不设则只能查看扫描件）。
 
 检查与测试：
 
@@ -367,7 +367,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 
 - 部署方式：`docker compose up -d --build` 一键启动 nginx、HTTPS、登录和案件数据卷。
 - 自动部署：合入 master 且 CI 通过后，由管理员在 GitHub 上批准，再自动部署到服务器，失败自动回滚。
-- 功能开关：文字版 PDF 暂存（`TEXT_PDF_STAGING_ENABLED`）经律所确认，在 `docker-compose.yml` 里默认打开，出问题在根目录 `.env` 设 0 回退；审核工作区（`REVIEW_WORKSPACE_ENABLED`）上线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)）前保持关闭。
+- 功能开关：文字版 PDF 暂存（`TEXT_PDF_STAGING_ENABLED`）经律所确认，在 `docker-compose.yml` 里默认打开，出问题在根目录 `.env` 设 0 回退；审核工作区已上线，没有开关；旧服务器 `backend/.env` 里残留的 `REVIEW_WORKSPACE_ENABLED` 一行已不起作用，可删除。
 - 每日反馈汇总邮件：在 `backend/.env` 配好 `SMTP_*` 与 `FEEDBACK_MAIL_TO`，每天把运行小结与律师反馈发给维护者；不配只写小结文件。
 - 完整步骤：账号管理、证书、备份、查看反馈与使用统计，见 [deploy/README.md](./deploy/README.md)。
 
@@ -387,7 +387,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 | 6b | 按需 OCR（扫描合同 / 扫描验收报告逐页读，命中即停） | ✅ |
 | 7 | 企业信息联网查询：接口已预留，查询 API 尚未接入，目前由律师在审核页补录工商信息 | 🚧 |
 | — | 上线：登录、SQLite 持久化与过期清除、Docker + HTTPS、自动部署 | ✅ |
-| 8 | 审核工作区：字段与上传材料并排核对（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）。已在功能开关后完成，正在采集上线前基线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)） | 🚧 |
+| 8 | 审核工作区：字段与上传材料并排核对（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）。已通过生产验收上线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)），开关与旧弹窗已删除（[#260](https://github.com/phootako630/legal-doc-gen/issues/260)） | ✅ |
 
 ---
 
