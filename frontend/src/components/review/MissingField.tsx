@@ -33,7 +33,7 @@ export default function MissingField({
     <div className="flex h-full min-h-0 flex-col gap-2">
       <Button variant="ghost" size="xs" className="self-start" onClick={() => setPicked(null)}>
         <ArrowLeft />
-        返回读过 / 没读过的页
+        返回已读取 / 未读取的页
       </Button>
       <div className="min-h-0 flex-1">
         {renderPage(missingFieldPageView(view, picked.url, picked.page, picked.word))}
@@ -59,7 +59,7 @@ function MissingFieldMaterials({
         <p className="text-muted-foreground">本案没有上传材料的读取记录</p>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">系统读过和没读过的材料页如下，点页码查看。</p>
+          <p className="text-xs text-muted-foreground">系统已读取和未读取的材料页如下，点击页码查看。</p>
           {view.materials.map((m, i) => (
             <MaterialPages key={i} material={m} onPick={onPick} />
           ))}
@@ -86,8 +86,8 @@ function MaterialPages({
           <span className="rounded border px-1.5 py-0.5 font-normal text-muted-foreground">{tag}</span>
         )}
       </h4>
-      <PageRow label="没读过" pages={unread} url={materialUrl} onPick={pick} emphasize />
-      <PageRow label="读过" pages={read} url={materialUrl} onPick={pick} />
+      <PageRow label="未读取" pages={unread} url={materialUrl} onPick={pick} emphasize />
+      <PageRow label="已读取" pages={read} url={materialUrl} onPick={pick} />
     </section>
   );
 }

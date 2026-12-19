@@ -265,7 +265,7 @@ const QTY_CONFLICT: ConflictLocation = {
 
 const PENDING: PendingDecision = {
   kind: 'conflict',
-  question: '检测到数据冲突，请律师核实并确定取值',
+  question: '检测到数据冲突，请核实并确定取值',
   options: [],
   field_keys: ['elevator_qty'],
   field_options: { elevator_qty: [{ value: '6', source: '审批表写 6 台' }] },

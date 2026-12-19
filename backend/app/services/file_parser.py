@@ -132,7 +132,7 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
             _PARSE_POOL, _parse_docx, filename, content, identified_type
         )
     else:
-        raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 .pdf / .docx")
+        raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 PDF 和 Word（.docx）文件")
     # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None
     result["source_id"] = case_snapshot.put_material(content)
     return result

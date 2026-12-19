@@ -36,10 +36,11 @@ function Readiness({ value }: { value: number }) {
 
 export function AppTopBar({ title, step, caseState, edits }: AppTopBarProps) {
   const ct = caseState ? caseTitle(caseState.extracted_fields, edits) : null;
+  // @container：步骤条按顶栏实际宽度切换紧凑样式（见 Stepper）；标题区 overflow-hidden 兜底，极窄时也不会被步骤条盖住
   return (
-    <header className="sticky top-0 z-20 flex h-header shrink-0 items-center gap-6 border-b border-border bg-white px-6">
-      <div className="flex min-w-0 flex-1 items-baseline gap-3">
-        <h1 className="shrink-0 text-base font-semibold">{title}</h1>
+    <header className="@container sticky top-0 z-20 flex h-header shrink-0 items-center gap-6 border-b border-border bg-white px-6">
+      <div className="flex min-w-0 flex-1 items-baseline gap-3 overflow-hidden">
+        <h1 className="shrink-0 whitespace-nowrap text-base font-semibold">{title}</h1>
         {ct?.parties && (
           <p className="truncate text-sm text-muted-foreground" title={ct.parties}>
             {ct.parties}

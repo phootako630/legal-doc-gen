@@ -1,4 +1,8 @@
-// 上传大小限制：单个文件与一次上传的总大小（与服务器 nginx 的 client_max_body_size 100m 对应）
+// 上传限制：支持的格式说明，单个文件与一次上传的总大小（与服务器 nginx 的 client_max_body_size 100m 对应）
+
+/** 界面上支持格式的统一写法（上传页说明、拖拽区提示、格式不支持的报错都用它） */
+export const ACCEPTED_FORMATS_LABEL = 'PDF 和 Word（.docx）';
+
 export const MAX_FILE_MB = 20;
 // nginx 限制整个请求 100MB（deploy/nginx/app.conf），留出表单编码的余量
 export const MAX_TOTAL_MB = 95;

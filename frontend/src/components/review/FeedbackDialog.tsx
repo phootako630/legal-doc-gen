@@ -33,9 +33,9 @@ interface FeedbackDialogProps {
 }
 
 const CATEGORIES: { value: FeedbackCategory; label: string }[] = [
-  { value: 'wrong_value', label: '值不对' },
-  { value: 'missing', label: '缺失 / 没抽到' },
-  { value: 'wrong_source', label: '来源或页码不对' },
+  { value: 'wrong_value', label: '取值错误' },
+  { value: 'missing', label: '缺失或未抽取' },
+  { value: 'wrong_source', label: '来源或页码错误' },
   { value: 'other', label: '其他' },
 ];
 
@@ -112,7 +112,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
         {done ? (
           <p className="flex items-center gap-2 py-4 text-sm text-emerald-700">
             <CheckCircle2 className="h-4 w-4" />
-            已收到，谢谢！
+            已收到，感谢反馈。
           </p>
         ) : (
           <div className="flex flex-col gap-3">
@@ -140,7 +140,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
               onChange={(e) => setComment(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder="补充说明（选填）：比如正确的值应该是什么、在哪一页"
+              placeholder="补充说明（选填）：例如正确的取值及所在页码"
               aria-label="补充说明"
             />
             <p className="text-xs text-muted-foreground">

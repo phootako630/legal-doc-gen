@@ -73,7 +73,7 @@ def test_saved_with_account_from_login_session(lawyer):
 
 @pytest.mark.parametrize("bad", [
     {"category": "wrong_value"},           # 字段反馈的分类不算
-    {"category": "出错了"},
+    {"category": "功能异常"},  # 中文显示文字不是合法分类值
     {"step": "settings"},
     {"run_id": "A" * 32},
     {"run_id": "a" * 31},

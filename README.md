@@ -1,4 +1,4 @@
-# Complaint Assistant · Elevator Installation-Contract Dispute Automation (v2)
+# Elevator Installation-Contract Dispute Complaint Generation System (v2)
 
 **English** | [中文](./README.zh-CN.md)
 

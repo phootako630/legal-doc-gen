@@ -232,7 +232,7 @@ def check_elevator_qty(
     if acceptance is None and not confirmed:
         # 没有验收报告、律师也没定台数：审批表与合同不一致即冲突
         return ValidationCheck(
-            key, False, f"台数不一致：{detail}。请律师核实以哪一口径为准。", related
+            key, False, f"台数不一致：{detail}。请核实以哪一口径为准。", related
         )
     if confirmed:
         note = confirmed
@@ -251,7 +251,7 @@ def check_elevator_qty(
                 "请核对验收报告是否齐全、有无补充协议或口头取消部分电梯"
             )
     elif contract is None:
-        note = f"合同台数未读到，按验收报告 {acceptance} 台写，请律师核验"
+        note = f"合同台数未读到，按验收报告 {acceptance} 台写，请核验"
     else:
         note = f"按律师规则以验收报告 {acceptance} 台为准"
     return ValidationCheck(key, True, f"台数不一致：{detail}。{note}。", related, needs_review=True)
@@ -366,7 +366,7 @@ def check_payment_progress(
         key,
         True,
         f"已付 + 欠款占合同总价 {due_text}%，与付款条款各节点的累计比例（{cums}）都对不上：可能调过价、"
-        "实际台数与合同不同或质保金到期时间不统一，请律师手动核对。",
+        "实际台数与合同不同或质保金到期时间不统一，请手动核对。",
         related,
         needs_review=True,
     )

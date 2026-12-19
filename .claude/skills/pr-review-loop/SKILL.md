@@ -13,9 +13,9 @@ disable-model-invocation: true
 
 评审意见分四级，整个循环围着「必须改」转：
 
-- **必须改**：会出错、违背 issue，或违反 `CODING_STANDARDS.md` / `AGENTS.md` 的硬性规定；往 `docs/agents/complaint-rules.md` 律师规则里写判断细节也算（见 [templates.md](templates.md)「评审」）。
-- **建议**：不改也不会出错。
-- **范围外**：与本 issue 无关，另开 issue。
+- **必须改**：会出错、违背 issue，或违反 `CODING_STANDARDS.md` / `AGENTS.md` 的硬性规定；往 `docs/agents/complaint-rules.md` 律师规则里写判断细节也算（见 [templates.md](templates.md)「评审」）。评审构造的写法，只在会悄悄写出确定结果时才算。
+- **建议**：不改也不会出错；评审构造的写法，系统已保守交律师的，也只算建议。
+- **范围外**：与本 issue 无关，另开 issue；构造的写法不开，除非来自真实材料。
 - **需律师确认**：涉及法律判断，且 `docs/agents/complaint-rules.md` 里现有律师规则判定不了。
 
 停止条件：
@@ -59,7 +59,7 @@ disable-model-invocation: true
 - 主会话推送，然后在 PR 上**逐条回复**这一轮：
   - 成立的：写已修复，附 commit 和新增测试。
   - 不成立或不在本 PR 改的：写驳回理由，加进驳回清单。
-  - 范围外的：另开 issue，标签 `needs-triage`，内容用虚构信息，在回复里附上 issue 编号。
+  - 范围外的：另开 issue，标签 `needs-triage`，内容用虚构信息，在回复里附上 issue 编号。构造的写法不开（见「分级与停止」），只在回复里记下。
 - PR 描述有说法被评审指出不准确的，一起改正。
 - 回到第 2 步开下一轮。
 
