@@ -147,6 +147,21 @@ def test_derived_page_needs_a_viewable_material_and_a_matching_page():
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, twins) == {}  # 同名分不清
 
 
+def test_derived_page_uses_anchored_page_when_src_names_no_page():
+    # 上游出处常写「《合同》签章页」不写「第N页」（生产案件的合同甲方 / 乙方），页码来自回原文锚定命中的页：
+    # 锚定命中时出处的文件名已改成命中的那份（extraction._with_verified_source），页码与文件对得上，照样跳页
+    files = [{"filename": _SCAN, "file_id": "f1", "is_scanned": True, "page_count": 3}]
+    for src in (f"《{_SCAN}》签章页；按律师规则", f"《{_SCAN}》；按律师规则：以合同盖章页甲方为准"):
+        assert _derived_page("r1", {"page": 1, "src": src}, files) == {"material": material_ref("r1", "f1"), "page": 1}
+    # 没有锚定页、出处写的页与锚定页对不上、超出页数的仍不给
+    for node in (
+        {"page": None, "src": f"《{_SCAN}》签章页"},
+        {"page": 3, "src": f"《{_SCAN}》第2页"},
+        {"page": 5, "src": f"《{_SCAN}》签章页"},
+    ):
+        assert _derived_page("r1", node, files) == {}, node
+
+
 def test_page_within_trusts_unknown_page_count_only_for_anchored_pages():
     # 页码在页数之内才算；页数没记下（0）时，锚定命中的页（派生、多份同等命中）照样给，模型写的页（原文未找到）不给
     known, unknown = {"page_count": 3}, {"page_count": 0}
