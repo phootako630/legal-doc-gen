@@ -11,7 +11,7 @@ from app.agent import runner
 from app.services import file_store, run_log
 from app.services.derived_fields import _DERIVERS, DERIVED_SOURCES, derived_source
 from app.services.lawyer_source import is_lawyer_confirmed
-from app.services.material_location import _derived_page, material_ref
+from app.services.material_location import _derived_page, _page_within, material_ref
 from tests.test_material_highlight import (
     _CONTRACT_NO,
     _EVENT_KEYS,
@@ -145,6 +145,18 @@ def test_derived_page_needs_a_viewable_material_and_a_matching_page():
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, unknown)["page"] == 2
     twins = [*files, {"filename": _SCAN, "file_id": "f2", "is_scanned": True, "page_count": 3}]
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, twins) == {}  # 同名分不清
+
+
+def test_page_within_trusts_unknown_page_count_only_for_anchored_pages():
+    # 页码在页数之内才算；页数没记下（0）时，锚定命中的页（派生、多份同等命中）照样给，模型写的页（原文未找到）不给
+    known, unknown = {"page_count": 3}, {"page_count": 0}
+    for trust in (True, False):
+        assert _page_within(known, 3, trust_unknown_count=trust)
+        assert not _page_within(known, 4, trust_unknown_count=trust)
+        assert not _page_within(known, 0, trust_unknown_count=trust)
+        assert not _page_within(known, None, trust_unknown_count=trust)
+    assert _page_within(unknown, 9, trust_unknown_count=True)
+    assert not _page_within(unknown, 1, trust_unknown_count=False)
 
 
 def test_derived_source_classifies_each_kind_of_derived_field():

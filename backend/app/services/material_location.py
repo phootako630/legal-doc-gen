@@ -72,6 +72,32 @@ def find_material(run_id: str, ref: str, files: list[dict]) -> str | None:
     return None
 
 
+def _viewable_named(name: str | None, files: list[dict]) -> dict | None:
+    """
+    出处写的文件名对应的那一份上传材料，且能在材料面板查看（is_viewable）；没有、打不开、或同名的有几份时 None
+    ——升级前的会话可能有同名材料，分不清是哪一份就不定位，免得律师核对错材料。
+    """
+    same_name = [f for f in files if (f.get("filename") or "") == (name or "")]
+    if len(same_name) != 1 or not is_viewable(same_name[0]):
+        return None
+    return same_name[0]
+
+
+def _page_within(file: dict, page: object, *, trust_unknown_count: bool) -> bool:
+    """
+    page 是不是这份材料里的页（1 起、不超过页数）。状态里页数为 0 表示没记下（旧会话；分析请求曾漏传 page_count）：
+      trust_unknown_count=False —— 页码是模型在出处里写的（原文未找到跳页）：可能写错，页数不知道时无从核对，不给页；
+      trust_unknown_count=True  —— 页码是值回原文锚定命中的页（多份材料同等命中、派生字段沿用上游出处），本就在材料
+                                    之内：页数只在知道时核对，不知道时照样给。
+    """
+    if not isinstance(page, int) or page < 1:
+        return False
+    count = file.get("page_count") or 0
+    if count == 0:
+        return trust_unknown_count
+    return page <= count
+
+
 def _conflict_keys(validations: list[dict]) -> set[str]:
     """确定性校验判为冲突的字段（口径同前端 build-review-fields 的 collectConflictKeys）。"""
     keys: set[str] = set()
@@ -165,13 +191,6 @@ def locate_fields(
     for f in files:
         by_name.setdefault(f.get("filename") or "", []).append(f)
 
-    def viewable_named(name: str | None) -> dict | None:
-        same_name = by_name.get(name or "") or []
-        # 升级前的会话可能有同名材料：分不清是哪一份，不定位，免得律师核对错材料
-        if len(same_name) != 1 or not is_viewable(same_name[0]):
-            return None
-        return same_name[0]
-
     def page_of(status: str | None, node: dict) -> dict | None:
         """值命中或原文未找到的字段跳到哪一页；原文未找到又没有可跳页的给原因；其余 None。"""
         if status == "not_found":
@@ -184,8 +203,9 @@ def locate_fields(
                 return {**word_location(run_id, cited[0], files, node, "not_found"), "name": name}
             if len(cited) == 1 and not is_viewable(cited[0]):
                 return {"reason": "not_found_unviewable", "cause": "cannot_open"}
-            if (file := viewable_named(name)) and page is not None and (
-                1 <= page <= (file.get("page_count") or 0)
+            # 页码是模型写的：页数不知道时无从核对，不跳（见 _page_within）
+            if (file := _viewable_named(name, files)) and _page_within(
+                file, page, trust_unknown_count=False
             ):
                 return {
                     "material": material_ref(run_id, file["file_id"]),
@@ -195,7 +215,7 @@ def locate_fields(
                 }
             return {"reason": "not_found_unviewable", "cause": "no_page"}
         if status == "located":
-            file = viewable_named(node["source_file"])
+            file = _viewable_named(node["source_file"], files)
             same_name = by_name.get(node["source_file"]) or []
             if not file and len(same_name) == 1 and is_word(same_name[0]):
                 word = word_location(run_id, same_name[0], files, node, _reason(node))
@@ -314,7 +334,7 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
             "chosen": is_chosen,
             "material": material_ref(run_id, file["file_id"]),
         }
-        if isinstance(page, int) and 1 <= page <= (file.get("page_count") or page):
+        if _page_within(file, page, trust_unknown_count=True):  # 页码是锚定命中的页
             item.update(page=page, anchor=anchor, anchor_literal=literal)
         out.append(item)
     return out
@@ -331,13 +351,9 @@ def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     name, cited = cited_file_page(str(node.get("src") or ""))
     if not isinstance(page, int) or cited != page:
         return {}
-    same_name = [f for f in files if (f.get("filename") or "") == name]
-    if len(same_name) != 1 or not is_viewable(same_name[0]):
-        return {}
-    file = same_name[0]
-    # 页码来自上游字段回原文锚定命中的页，本就在材料之内；页数只在知道时核对（分析请求曾漏传 page_count，
-    # 状态里记成 0，同 _same_hit_candidates）
-    if not 1 <= page <= (file.get("page_count") or page):
+    file = _viewable_named(name, files)
+    # 页码来自上游字段回原文锚定命中的页，本就在材料之内：页数只在知道时核对（见 _page_within）
+    if not file or not _page_within(file, page, trust_unknown_count=True):
         return {}
     return {"material": material_ref(run_id, file["file_id"]), "page": page}
 
