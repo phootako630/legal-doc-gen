@@ -54,7 +54,7 @@ def material_ref(run_id: str, file_id: str) -> str:
 
 def is_viewable(file: dict) -> bool:
     """
-    能在页面上查看的材料（材料面板、材料下载接口、「查看原件」接口与按钮共用这一个判断，#309）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
+    能在页面上查看的材料（材料面板与材料下载接口共用这一个判断，#309）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
     （#253）。开关按当前值判断：开着时暂存过、后来关掉的文字版 PDF，文件虽还在，也不给查看、不给下载，与开关从未
     打开时一致。Word 不暂存（没有暂存编号），这里不认；材料面板显示它的解析文字，另由 services/word_material 判断（#247）。
     这里只决定能不能查看，与按需 OCR 无关：OCR 仍只认扫描件（同时看 is_scanned 与暂存编号），文字版 PDF 不送 OCR。

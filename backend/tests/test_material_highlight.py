@@ -133,7 +133,6 @@ def _start_case(
 
 def _case(
     monkeypatch,
-    workspace: bool = True,
     run_id: str | None = None,
     text_page: Callable[[str], str] | None = None,
     **fields: dict,
@@ -141,7 +140,6 @@ def _case(
     monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
     run_id = run_id or _start_case(monkeypatch, _fields(**fields), text_page)
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
     from app.main import app
 
@@ -450,17 +448,6 @@ def test_unverified_field_not_found_in_source_gets_no_box(monkeypatch):
     assert "contract_title" not in {e["field"] for e in _highlight_events()}
 
 
-def test_switch_off_gives_no_boxes(monkeypatch):
-    # 开关关闭：案件结果不带材料定位（也就没有框），与旧版一致；不搜坐标、不记日志
-    run_id = _start_case(
-        monkeypatch,
-        _fields(install_address={"value": _ADDRESS, "src": f"《{_SCAN}》第2页"}),
-    )
-    body = _case(monkeypatch, workspace=False, run_id=run_id)
-    assert body["material_locations"] == {}
-    assert _highlight_events() == []
-
-
 @pytest.mark.parametrize(
     ("key", "value"),
     [
@@ -527,7 +514,6 @@ def _broken_text_layer(page):
 def test_text_layer_error_keeps_case_and_page_without_boxes(monkeypatch):
     # 读文字层出了意外的错：分析照常完成、取案件照常 200，这份材料的字段照常给页码、不给框；
     # 日志只记字段 key 与异常类型名，不记异常原文、取值、文件名
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", True, raising=False)
     monkeypatch.setattr(material_highlight, "_line_chars", _broken_text_layer)
     body = _case(monkeypatch)
     loc = body["material_locations"]["contract_no"]

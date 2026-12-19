@@ -67,11 +67,10 @@ def _files() -> list[dict]:
     ]
 
 
-def _case(monkeypatch, workspace: bool = True, **fields: dict) -> dict:
+def _case(monkeypatch, **fields: dict) -> dict:
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{**_FIELDS, **fields}]))
     run_id = asyncio.run(runner.run_analyze(_files(), True, owner="lawyer01")).run_id
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
     from app.main import app
 
@@ -152,16 +151,6 @@ def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
     for key, cause in expected.items():
         assert "原文未找到" in body["extracted_fields"][key]["src"], key
         assert body["material_locations"][key] == {"reason": "not_found_unviewable", "cause": cause}, key
-
-
-def test_switch_off_keeps_case_result_unchanged(monkeypatch):
-    body = _case(
-        monkeypatch,
-        workspace=False,
-        contract_title={"value": None, "src": ""},
-        handover_clause_text={"value": "虚构的并不存在的移交条款", "src": f"《{_SCAN}》第2页"},
-    )
-    assert body["material_locations"] == {}
 
 
 def test_unverified_without_not_found_note_not_located_as_not_found():

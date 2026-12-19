@@ -207,13 +207,11 @@ export interface CaseState {
   highlight_list: string;
   readiness: number;
   pending: PendingDecision | null;
-  /** 能「查看原件」的文件名：扫描件且暂存了原件，与查看原件接口同一条件（#217）；旧后端不返回 */
-  source_page_filenames?: string[];
   /**
    * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
    * （#254），冲突字段按来源列出（#255），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；
    * 没有定位的字段不出现；
-   * 功能开关关闭或旧后端时为空 / 不返回
+   * 旧后端时不返回
    */
   material_locations?: Record<
     string,

@@ -1,4 +1,4 @@
-# 审核工作区 S1（#246）的后端接口：功能开关、案件结果里的材料定位、材料下载接口、「查看字段材料」事件。
+# 审核工作区 S1（#246）的后端接口：案件结果里的材料定位、材料下载接口、「查看字段材料」事件。
 # 材料下载供 PDF.js 分段读取：支持 Range；只有发起分析的账号能取（别人的、过期的会话一律 404，不透露是否存在）；
 # 禁止缓存；URL 只含会话内的不透明材料引用，不含文件名，也不接受客户端传入的暂存编号。
 # 材料、账号均为虚构；扫描件用 PyMuPDF 现场生成的纯图片页模拟，扫描页的识别文字直接放进 pages。
@@ -67,27 +67,14 @@ def _start_case(
     return asyncio.run(runner.run_analyze(files, True, owner=owner)).run_id
 
 
-def _client(monkeypatch, user: str, workspace: bool = True) -> TestClient:
+def _client(monkeypatch, user: str) -> TestClient:
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user(user, "虚构的足够长密码123")
     from app.main import app
 
     client = TestClient(app)
     client.cookies.update({"session": auth_store.create_session(user)})
     return client
-
-
-def test_workspace_switch_off_by_default(monkeypatch):
-    monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    auth_store.create_user("lawyer01", "虚构的足够长密码123")
-    from app.main import app
-
-    client = TestClient(app)
-    client.cookies.update({"session": auth_store.create_session("lawyer01")})
-    res = client.get("/api/features")
-    assert res.status_code == 200
-    assert res.json() == {"review_workspace": False}
 
 
 def test_scanned_normal_field_located_to_material_page(monkeypatch):
@@ -449,22 +436,6 @@ def test_filename_and_file_id_never_in_url_or_headers(monkeypatch):
     assert file_id not in json.dumps(client.get(f"/api/case/{run_id}").json())
 
 
-def test_switch_off_keeps_case_result_and_hides_download(monkeypatch):
-    # 开关关闭（默认）：案件结果不带材料定位，与旧版一致；下载接口按不存在处理
-    run_id = _start_case(monkeypatch)
-    client = _client(monkeypatch, "lawyer01")
-    url = _material_url(client, run_id)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", False)
-    assert client.get(f"/api/case/{run_id}").json()["material_locations"] == {}
-    assert client.get(url).status_code == 404
-    assert client.get("/api/features").json() == {"review_workspace": False}
-
-
-def test_switch_on_reported_to_frontend(monkeypatch):
-    client = _client(monkeypatch, "lawyer01")
-    assert client.get("/api/features").json() == {"review_workspace": True}
-
-
 def _views(raw: str) -> list[dict]:
     return [
         json.loads(line) for line in raw.splitlines() if '"field_material_view"' in line
@@ -499,3 +470,44 @@ def test_field_material_view_of_other_account_gets_404(monkeypatch):
     )
     assert res.status_code == 404
     assert _views(open(run_log.RUN_LOG_PATH, encoding="utf-8").read()) == []
+
+
+# ── 同名材料（#121）：原「材料第 N 页」接口的同名用例改由材料定位守住（#260）────────────────────────────
+_SECOND = "虚构梧桐项目安装合同(2).pdf"
+
+
+def _same_name_case(monkeypatch, src: str) -> tuple[TestClient, str, dict, bytes]:
+    """两份同名扫描件；字段出处为 src。返回客户端、会话编号、案件结果与第二份的字节。"""
+    fields = {**_FIELDS, "contract_no": {"value": _CONTRACT_NO, "src": src}}
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
+    scan = {"identified_type": "未知", "is_scanned": True, "page_count": 3}
+    pages = [{"page": 1, "text": "虚构安装合同"}, {"page": 2, "text": f"合同编号：{_CONTRACT_NO}"},
+             {"page": 3, "text": "（以下无正文）"}]
+    first, second = _scan_pdf(3), _scan_pdf(3) + b"\n% second"
+    files = [
+        {"filename": _TEXT, "identified_type": "审批表", "text": "虚构审批表", "file_id": None},
+        scan | {"filename": _SCAN, "text": "虚构安装合同", "pages": pages[:1],
+                "file_id": file_store.put(first)},
+        scan | {"filename": _SCAN, "text": f"合同编号：{_CONTRACT_NO}", "pages": pages,
+                "file_id": file_store.put(second)},
+    ]
+    run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
+    client = _client(monkeypatch, "lawyer01")
+    return client, run_id, client.get(f"/api/case/{run_id}").json(), second
+
+
+def test_same_name_scans_numbered_and_each_located(monkeypatch):
+    # 第二份同名扫描件自动改称「…(2).pdf」，按新名称定位到的就是第二份，材料引用与第一份不同
+    client, run_id, body, second = _same_name_case(monkeypatch, f"《{_SECOND}》第2页")
+    loc = body["material_locations"]["contract_no"]
+    assert loc["page"] == 2 and loc["material"]
+    res = client.get(f"/api/case/{run_id}/material/{loc['material']}")
+    assert res.status_code == 200 and res.content == second
+
+
+def test_legacy_same_name_session_not_located(monkeypatch):
+    # 升级前的会话里两份材料仍同名：分不清字段出自哪一份，不给可跳的材料页，免得律师核对错材料
+    monkeypatch.setattr(runner, "unique_filenames", lambda names: (names, []))
+    _client_, _run_id, body, _second = _same_name_case(monkeypatch, f"《{_SCAN}》第2页")
+    loc = body["material_locations"].get("contract_no")
+    assert loc is None or not loc.get("material")

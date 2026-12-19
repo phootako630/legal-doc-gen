@@ -15,7 +15,6 @@ import type {
 import { noteLoginRequired } from './auth-api';
 import { noteServerError } from './error-report';
 import type { GeneralFeedbackRequest } from './general-feedback';
-import { SOURCE_PAGE_LOAD_FAILED } from './source-page';
 
 const BASE = '/api';
 
@@ -188,27 +187,6 @@ export async function fetchCase(runId: string, signal?: AbortSignal): Promise<Ca
   const res = await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}`, { signal });
   if (!res.ok) throw await extractError(res, '取回上次的案件失败');
   return res.json() as Promise<CaseState>;
-}
-
-/**
- * 扫描件某一页的图片（审核页「材料第 N 页」，#111）；field 只用于后端统计看过材料的字段。
- * 文件名放请求体、不放 URL：nginx / uvicorn 的访问日志会记下完整请求行，文件名常含公司名。
- */
-export async function fetchSourcePage(
-  runId: string,
-  file: string,
-  page: number,
-  field: string,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  const res = await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}/page`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file, page, field }),
-    signal,
-  });
-  if (!res.ok) throw await extractError(res, SOURCE_PAGE_LOAD_FAILED);
-  return res.blob();
 }
 
 /**
