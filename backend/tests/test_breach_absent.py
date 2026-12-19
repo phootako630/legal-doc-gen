@@ -1,5 +1,6 @@
-# 扫描主合同按需 OCR 读完全部页仍没有甲方逾期付款违约条款时，违约条款字段出处的写法（#344）。
-# 上传阶段模型写的「扫描件暂未识别」要换成「合同已全文读完，未见甲方逾期付款违约条款」；有页没读到、页数上限、
+# 扫描主合同按需 OCR 后仍没有甲方逾期付款违约条款时，违约条款字段出处的写法（#344）。
+# 上传阶段模型写的「扫描件暂未识别」要换掉：全文读完 →「合同已全文读完，未见甲方逾期付款违约条款」；读到违约条款
+# 正文页就停了 →「已读到合同违约条款部分，……；合同第6–25页未识别，待核实」。有页识别失败 / 超时、页数上限、
 # 按目录读完、违约条款原文已抽到的照旧不改。OCR 与 LLM 一律打桩，材料为虚构数据。
 import asyncio
 from unittest.mock import AsyncMock
@@ -10,11 +11,13 @@ from app.services import file_store
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import (
     BREACH_ABSENT_NOTE,
+    BREACH_PART_READ_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
     apply_derived_fields,
 )
 from app.services.extraction import SELLER_RATE_DROPPED_NOTE
+from app.services.page_reads import format_page_ranges
 
 _NAME = "虚构安装合同.pdf"
 _UNREAD = f"《{_NAME}》为扫描件暂未识别（OCR识别，请核实）"
@@ -146,3 +149,84 @@ def test_other_cases_left_unchanged():
     dropped = {"value": None, "raw_value": "乙方逾期交货每日万分之三", "src": f"《{_NAME}》第3页{SELLER_RATE_DROPPED_NOTE}"}
     assert not marked([full], breach_interest_rate_text=dropped)
     assert not marked([full], breach_interest_clause_location={"value": "第九条", "src": f"《{_NAME}》"})
+
+
+# ── 读到违约条款正文页就停（25 页的扫描合同读了第 1–5 页）────────────────────────
+# 付款、争议条款和签章页都已从别处读到，只剩违约条款这个目标：第 3 页只有乙方的逾期支付违约金，
+# 正文特征认作违约条款已找到，第一批读完即停；抽取认不出甲方逾期付款的约定
+_STOP_PAGES = {
+    1: "电梯安装合同\n甲方：虚构置业有限公司\n乙方：虚构电梯安装有限公司",
+    2: "第五条　付款：验收合格后３０日内，甲方支付合同总价的９５％。",
+    3: "第六条　违约责任：乙方逾期支付农民工工资的，按每日万分之三向甲方支付违约金。",
+    4: "第七条　争议：协商不成的，向工程所在地人民法院起诉。",
+    5: "第八条　其他：本合同一式肆份。",
+}
+
+
+def _breach_only_fields() -> dict:
+    return {
+        "total_amount": {"value": 100000, "src": "《虚构审批表.pdf》"},
+        "contract_sign_date": {"value": "2024年3月5日", "src": f"《{_NAME}》盖章页"},
+        "contract_party_b": {"value": "虚构电梯安装有限公司", "src": f"《{_NAME}》盖章页"},
+        **{k: dict(v, src=f"《{_NAME}》") for k, v in _CLAUSES.items()},
+        **{k: {"value": None, "src": _UNREAD} for k in _BREACH_KEYS},
+    }
+
+
+def test_stopped_at_breach_page_lists_unread_pages(monkeypatch):
+    async def ocr(_pdf, n):
+        return _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
+               clauses={})
+    fields = out["extracted_fields"]
+    assert out["ocr_pages_used"] == 5
+    want = f"《{_NAME}》{BREACH_PART_READ_NOTE}；合同第6–25页未识别，待核实"
+    for key in _BREACH_KEYS:
+        assert fields[key]["value"] is None
+        assert fields[key]["src"] == want
+    # 派生规则与起诉状写法不变
+    apply_derived_fields(fields)
+    assert fields["interest_term"]["value"] == "逾期付款利息"
+    assert fields["interest_term"]["src"] == "合同未约定甲方逾期付款违约金"
+    assert fields["interest_rate_basis"]["src"] == "常规话术（合同未约定甲方逾期付款利率）"
+    breach_line = next(ln for ln in render_complaint(fields).splitlines() if "被告逾期支付合同款已构成违约" in ln)
+    assert "逾期付款利息" in breach_line and "一年期贷款市场报价利率" in breach_line
+
+
+def test_stopped_with_timed_out_page_keeps_upload_src(monkeypatch):
+    # 第 2 页超时没读到：不是「找到违约条款就停」留下的页，不能说成读到了违约条款部分
+    async def ocr(_pdf, n):
+        if n == 2:
+            raise TimeoutError("第 2 页 OCR 超时")
+        return _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
+               clauses={})
+    for key in _BREACH_KEYS:
+        assert out["extracted_fields"][key]["src"] == _UNREAD
+
+
+def test_stop_without_breach_body_keeps_upload_src():
+    # 停下的页里认不出违约条款正文（例如为找付款 / 争议条款停的）：不能说读到了违约条款部分
+    f = dict(_scanned(page_count=6), pages=[{"page": n, "text": _PAGES.get(n, "附件")} for n in (1, 2, 3)])
+    fields = _upload_fields()
+    assert not _mark_breach_absent(fields, [f], {f["file_id"]: {4, 5, 6}})
+    assert fields["breach_clause_text"]["src"] == _UNREAD
+
+
+def test_each_main_contract_written_separately():
+    full = dict(_scanned(page_count=2, name="虚构补充合同.pdf"),
+                pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
+    part = dict(_scanned(page_count=25), pages=[{"page": n, "text": _STOP_PAGES[n]} for n in (1, 2, 3, 4, 5)])
+    fields = _upload_fields()
+    assert _mark_breach_absent(fields, [full, part], {part["file_id"]: set(range(6, 26))})
+    assert fields["breach_interest_rate_text"]["src"] == (
+        f"《虚构补充合同.pdf》{BREACH_ABSENT_NOTE}；《{_NAME}》{BREACH_PART_READ_NOTE}；合同第6–25页未识别，待核实"
+    )
+
+
+def test_page_ranges():
+    assert format_page_ranges([21, 22, 23, 24, 25, 3]) == "3、21–25"
+    assert format_page_ranges([7, 8]) == "7–8"
+    assert format_page_ranges([5, 9]) == "5、9"
