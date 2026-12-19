@@ -339,6 +339,11 @@ export interface DerivedLocation {
   material?: string;
   /** 出处写的材料第 N 页（1 起），与 material 同时出现 */
   page?: number;
+  /**
+   * 出处只写「签章页」「封面」等、没写页码时为 true：page 是上游值在材料中出现的页（后端锚定命中），不一定是出处
+   * 所说的位置。只与 material、page 一起出现；出处写了页码、旧后端都不给
+   */
+  page_from_anchor?: true;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
 from app.agent import runner
+from app.agent.state import DerivedLocation
 from app.services import file_store, run_log
 from app.services.derived_fields import _DERIVERS, DERIVED_SOURCES, derived_source
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -137,6 +138,9 @@ def test_derived_field_citing_seal_page_without_page_number_jumps_to_anchored_pa
     assert loc["reason"] == "derived" and loc["source"] == "rule"
     assert loc["page"] == upstream["page"]
     assert loc["material"] == body["material_locations"]["contract_no"]["material"]
+    # 出处没写页码：注明这一页是值在材料中出现的页，材料面板据此提示不一定是出处所说的位置（如盖章页）
+    assert loc["page_from_anchor"] is True
+    assert set(loc) == {"reason", "source", "material", "page", "page_from_anchor"}
     assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
 
 
@@ -197,7 +201,11 @@ def test_derived_page_uses_anchored_page_when_src_names_no_page():
         f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准",
         f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准（合同为扫描件，OCR识别，请核实）",
     ):
-        assert _derived_page("r1", {"page": 1, "src": src}, files) == {"material": material_ref("r1", "f1"), "page": 1}
+        assert _derived_page("r1", {"page": 1, "src": src}, files) == {
+            "material": material_ref("r1", "f1"),
+            "page": 1,
+            "page_from_anchor": True,  # 出处没写页码，页是值在材料中出现的页
+        }
     # 没有锚定页、出处写的页与锚定页对不上、超出页数的仍不给
     for node in (
         {"page": None, "src": f"《{_SCAN}》；按律师规则"},
@@ -205,6 +213,17 @@ def test_derived_page_uses_anchored_page_when_src_names_no_page():
         {"page": 5, "src": f"《{_SCAN}》；按律师规则"},
     ):
         assert _derived_page("r1", node, files) == {}, node
+
+
+def test_derived_location_outputs_page_from_anchor_only_with_a_page():
+    # page_from_anchor 只在出处没写页码、按锚定页跳页时输出；出处写了页码（老格式）、或没有页可跳时都不输出
+    ref = material_ref("r1", "f1")
+    cited = DerivedLocation(material=ref, page=2).model_dump()
+    assert cited == {"reason": "derived", "source": "rule", "material": ref, "page": 2}
+    anchored = DerivedLocation(material=ref, page=2, page_from_anchor=True).model_dump()
+    assert anchored == {**cited, "page_from_anchor": True}
+    for loc in (DerivedLocation(page_from_anchor=True), DerivedLocation(material=ref, page_from_anchor=True)):
+        assert loc.model_dump() == {"reason": "derived", "source": "rule"}
 
 
 def test_page_within_trusts_unknown_page_count_only_for_anchored_pages():
