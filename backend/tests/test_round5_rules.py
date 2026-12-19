@@ -286,6 +286,31 @@ def test_warranty_sentence_location_missing_left_blank(monkeypatch):
     assert "位置未识别" in node["src"]
 
 
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2024, 12, 26), "，根据合同第13.1条约定，案涉电梯质保期已经届满"),  # 届满日当天即算届满
+        (date(2024, 12, 25), ""),  # 前一天：未届满，不写
+    ],
+)
+def test_warranty_sentence_due_date_boundary(monkeypatch, today, expected):
+    # 届满日 = 最晚验收合格日（2022-12-26）+ 质保期 24 个月，不晚于今天才算届满；到期日只写进出处，句中不写
+    monkeypatch.setattr(derived_fields, "_today", lambda: today)
+    node = apply_derived_fields(_retention_fields())["warranty_expiry_sentence"]
+    assert node["value"] == expected
+    assert "2024年12月26日" in node["src"] and "2024" not in node["value"]
+
+
+def test_warranty_sentence_start_with_handover_notes_acceptance_basis(monkeypatch):
+    # 起算点除验收外还含移交：仍按最晚验收合格日推算，照写「已经届满」，出处注明按验收日推算
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 1, 1))
+    fields = _retention_fields()
+    fields["warranty_period"] = {"value": "24个月", "src": "《合同》第9.4条（自取得检验合格证并移交甲方之日起算）"}
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"] == "，根据合同第9.4条约定，案涉电梯质保期已经届满"
+    assert "合同起算点还含移交等条件，按验收日推算" in node["src"] and "待核实" in node["src"]
+
+
 _STAGED = "质量保留金5%分二次支付，免费维修保养期满1年后无质量问题支付3%，2年期满后无质量问题支付2%"
 _STAGED_GAP = "质量保留金取合同金额的5%，分二次支付，（1）免费维修保养期满1年后无质量问题支付合同金额的3%，(2）2年免费维修保养期期满后无质量问题支付合同金额的2%。"
 
