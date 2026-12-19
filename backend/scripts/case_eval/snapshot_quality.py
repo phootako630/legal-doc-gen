@@ -6,7 +6,7 @@
 #   - 审核页状态、来源通道、confidence 分段与改动率的对照（confidence 权重是凭经验定的，用数据检验）
 #   - 断点处律师选了第几个候选还是自填（几乎总选同一个的断点，可以考虑改成规则少问一次）
 #   - 交付时与导出时的起诉状就绪度
-#   - 审核时长、点开材料页后是否修改（#244，审核工作区 #243 上线前的基线；口径见下文「审核时长与点开材料」）
+#   - 审核时长、点开材料后是否修改（#244；审核工作区 #243 上线后按选中字段计，口径见下文「审核时长与点开材料」）
 # 只输出字段 key、类别与计数，不输出任何取值：报告可以贴到 issue（只放汇总数字）。
 #
 # 字段状态按审核页口径还原（前端 lib/build-review-fields.ts）：值为空 → 缺失；出处写着冲突 / 不一致 → 冲突；
@@ -195,8 +195,10 @@ def final_readiness(final: dict[str, Any]) -> int | None:
 #   - 生成起诉状：该 run_id 最早一条 lawyer_edits / lawyer_edits_unavailable（routers/generate.py
 #     每次生成记其中一条）。取第一次生成：律师第一次审完；之后从预览页返回再导出多半是小改或重新下载，
 #     中间可能隔夜，算进来会把审核时长拉长。
-#   - 点开：source_page_view 且 outcome=ok（routers/source_page.py）。只有 ok 是律师真的看到了材料页；
-#     其余结果（会话过期 / 别的账号 not_found、同名歧义、文字版、页码越界）律师只看到一条报错，不算点开。
+#   - 点开：field_material_view 且 field 是字段 key（routers/material.py，#246）。审核工作区每次选中字段记一条，
+#     键盘上下切换要停留约 1 秒才记（#258）；会话过期、别的账号返回 404、不记。不合规的 key 记为 null，不算。
+#     兼容旧日志：审核工作区上线前的 source_page_view（已删除的旧「材料第 N 页」接口）只算 outcome=ok——
+#     其余结果（not_found、同名歧义、文字版、页码越界）律师只看到一条报错，不算点开。
 #     只算律师最后一次导出（快照 generated_at）之前的点开：之后再点开影响不到 final。
 # 运行日志保留 RUN_LOG_RETENTION_DAYS（默认 90 天），短于快照（180 天），也可能被 RUN_LOG_ENABLED=0 关掉。
 # 日志完整以 run_start 为锚：它只在分析开始时记一次（runner._run_analyze），早于第一条 run_state。
@@ -215,7 +217,7 @@ class ReviewLog:
     started: bool = False  # 读到了分析开始（run_start）：之后的记录都在
     delivered_at: float | None = None  # 第一次交到审核页
     generated_at: float | None = None  # 第一次生成起诉状
-    views: list[tuple[float, str]] = field(default_factory=list)  # (时间, 字段 key)，只含 outcome=ok
+    views: list[tuple[float, str]] = field(default_factory=list)  # (时间, 字段 key)，见 _is_view
 
     @property
     def complete(self) -> bool:
@@ -224,6 +226,13 @@ class ReviewLog:
 
 def _earliest(current: float | None, ts: float) -> float:
     return ts if current is None else min(current, ts)
+
+
+def _is_view(event: Any, rec: dict) -> bool:
+    """律师看到了某个字段的材料：审核工作区选中字段，或旧日志里成功打开的「材料第 N 页」。"""
+    if not isinstance(rec.get("field"), str):
+        return False
+    return event == "field_material_view" or (event == "source_page_view" and rec.get("outcome") == "ok")
 
 
 def review_logs(lines: Iterable[str], run_ids: set[str]) -> dict[str, ReviewLog]:
@@ -245,7 +254,7 @@ def review_logs(lines: Iterable[str], run_ids: set[str]) -> dict[str, ReviewLog]
             log.delivered_at = _earliest(log.delivered_at, ts)
         elif event in GENERATE_EVENTS:
             log.generated_at = _earliest(log.generated_at, ts)
-        elif event == "source_page_view" and rec.get("outcome") == "ok" and isinstance(rec.get("field"), str):
+        elif _is_view(event, rec):
             log.views.append((ts, rec["field"]))
     return logs
 
@@ -424,10 +433,10 @@ def _opened_lines(s: dict[str, Any]) -> list[str]:
     lines = [
         "## 点开材料后是否修改（仅作字段级参考，界面改版前后不可比）",
         "",
-        "旧审核页只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；审核工作区点字段就显示材料，"
-        "点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。",
-        "点开 = 律师最后一次导出前成功看到了这个字段的材料页（打开失败、只看到报错的不算）；"
-        "修改 = 补填 / 清空 / 修改。",
+        "审核工作区上线前，只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；上线后律师选中字段就在右侧"
+        "显示材料，点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。",
+        "点开 = 律师最后一次导出前在审核工作区选中了这个字段（键盘上下切换停留约 1 秒才算）；上线前的旧记录"
+        "算成功打开「材料第 N 页」的（打开失败、只看到报错的不算）。修改 = 补填 / 清空 / 修改。",
         "",
     ]
     opened = s["opened"]

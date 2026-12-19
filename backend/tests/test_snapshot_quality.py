@@ -14,7 +14,7 @@ from app import config
 from app.agent import nodes as nodes_mod
 from app.agent.runner import get_case, run_analyze, run_resume
 from app.routers.generate import GenerateRequest, generate
-from app.routers.source_page import SourcePageRequest, source_page
+from app.routers.material import MaterialViewRequest, material_view
 from app.services import case_snapshot, file_store, run_log
 from scripts import snapshot_quality as cli
 from scripts.case_eval import snapshot_quality as sq
@@ -302,6 +302,33 @@ def test_opened_fields_and_silent_errors(snap):
         assert value not in report
 
 
+def _material_view(run_id: str, at: float, field: str | None) -> str:
+    return _event(run_id, "field_material_view", at, field=field)
+
+
+def test_opened_fields_read_workspace_views_and_legacy_source_page_views(snap):
+    """审核工作区每次选中字段记一条 field_material_view（#246）；旧日志里的 source_page_view（outcome=ok）照样算点开。"""
+    run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW, "generated_at": T0 + 5000})
+    lines = [
+        _event(run_id, "run_start", T0 - 120),
+        _event(run_id, "run_state", T0),
+        _material_view(run_id, T0 + 60, "defendant_name"),
+        _material_view(run_id, T0 + 70, "defendant_name"),
+        _material_view(run_id, T0 + 80, None),  # 不合规的 key 记为 null：不算
+        _view(run_id, T0 + 90, "total_amount"),  # 升级前的旧日志
+        _view(run_id, T0 + 95, "contract_no", outcome="not_found"),
+        _event(run_id, "lawyer_edits", T0 + 600),
+        _material_view(run_id, T0 + 6000, "elevator_qty"),  # 最后一次导出之后：不算
+    ]
+    s = sq.summarize(sq.load_cases(str(snap)), sq.review_logs(lines, {run_id}))
+    assert dict(s["opened"]) == {
+        "defendant_name": {"cases": 1, "views": 2, "edited": 1},
+        "total_amount": {"cases": 1, "views": 1, "edited": 0},
+    }
+    report = sq.render(s)
+    assert "选中字段" in report and "field_material_view" not in report
+
+
 def test_without_run_log_every_case_is_unknown(snap):
     _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
     s = sq.summarize(sq.load_cases(str(snap)))
@@ -328,7 +355,7 @@ def test_cli_reads_run_log(snap, tmp_path, monkeypatch, capsys):
 
 
 def test_review_log_from_live_flow(snap, monkeypatch):
-    """线上流程真实写出的运行日志：停在断点交付、刷新、续审、查看原件、生成起诉状，统计能对上。"""
+    """线上流程真实写出的运行日志：停在断点交付、刷新、续审、在审核工作区选中字段、生成起诉状，统计能对上。"""
     monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
     fields = {
         "defendant_name": {"value": "虚构甲乙置业有限公司", "src": "《审批表.pdf》"},
@@ -349,7 +376,7 @@ def test_review_log_from_live_flow(snap, monkeypatch):
         assert state.pending is not None  # 停在断点交付
         await get_case(state.run_id, "lawyer-a")  # 刷新页面
         resumed = await run_resume(state.run_id, {"total_amount": 900.0}, "lawyer-a")
-        await source_page(state.run_id, SourcePageRequest(file=scan["filename"], page=1, field="defendant_name"))
+        await material_view(state.run_id, MaterialViewRequest(field="defendant_name"))
         final = {k: dict(v) for k, v in resumed.extracted_fields.items()}
         final["defendant_name"] = {"value": "虚构甲乙置业发展有限公司", "src": "律师填写"}
         await generate(GenerateRequest(validated_json=final, run_id=state.run_id))
@@ -359,7 +386,8 @@ def test_review_log_from_live_flow(snap, monkeypatch):
     raw = [json.loads(line) for line in open(run_log.RUN_LOG_PATH, encoding="utf-8")]
     states = [datetime.fromisoformat(r["ts"]).timestamp() for r in raw
               if r["event"] == "run_state" and r["run_id"] == run_id]
-    assert len(states) == 3  # 交付、刷新、续审各一条
+    # 交付、刷新、续审各一条；选中字段时 material-view 只核对会话归属、不取案件状态，不记 run_state（#331）
+    assert len(states) == 3
     assert sum(1 for r in raw if r["event"] == "run_start" and r["run_id"] == run_id) == 1  # 日志完整的锚点
     cases = sq.load_cases(str(snap))
     logs = sq.load_review_logs({run_id})

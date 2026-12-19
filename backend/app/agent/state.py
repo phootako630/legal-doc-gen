@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+
+from app.services.derived_fields import DerivedSource
+from app.services.material_highlight import NoBoxReason
 
 
 class GraphState(TypedDict, total=False):
@@ -32,6 +35,16 @@ class GraphState(TypedDict, total=False):
 PendingKind = Literal["missing", "conflict", "confirm"]
 
 
+class ConflictOption(BaseModel):
+    """冲突断点里一个字段的候选值（#70）：value 可直接回填，source 是给律师看的出处文字。"""
+
+    value: str
+    source: str
+    # 结构化来源（#255）：值取自哪些抽取字段，材料面板按这些字段的材料定位显示候选的来源；推算值为空列表。
+    # 升级前的会话（checkpoint 里的候选没有这一项）为 None，前端退回显示 source 文字
+    source_fields: list[str] | None = None
+
+
 class PendingDecision(BaseModel):
     """agent 命中的待决断点（interrupt）——抛给前端审核页让律师决定。"""
 
@@ -39,8 +52,8 @@ class PendingDecision(BaseModel):
     question: str                  # 中文，问律师
     options: list[str] = []        # 冲突时的候选值（可空，律师自由编辑）
     field_keys: list[str] = []     # 涉及的字段 key
-    # 冲突断点：各字段的候选值及来源 {字段 key: [{value, source}]}；options 是所有字段共用的候选
-    field_options: dict[str, list[dict[str, str]]] = {}
+    # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
+    field_options: dict[str, list[ConflictOption]] = {}
 
 
 class HighlightBox(BaseModel):
@@ -55,6 +68,36 @@ class HighlightBox(BaseModel):
     y1: float
 
 
+class WordTextRange(BaseModel):
+    """Word 解析文字里的一段 [start, end)，按 UTF-16 下标（前端 JavaScript 字符串的下标）。"""
+
+    start: int
+    end: int
+
+
+class WordText(BaseModel):
+    """
+    出处是 Word 的定位（#247）：材料面板显示系统解析出的文字（GET /api/case/{run_id}/material/{material}/text），
+    不是 PDF 页。口径见 services/word_material。
+    """
+
+    # 字段值在文字里的位置（逐字命中的、锚定取的那一处）；不标时为 None
+    mark: WordTextRange | None = None
+    others: int = 0  # 文中另有几处相同文字
+    # 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；标了、或原文未找到时为 None
+    unmarked: Literal["equivalent", "not_located"] | None = None
+
+
+def _omit_word_none(
+    model: BaseModel, handler: SerializerFunctionWrapHandler
+) -> dict[str, Any]:
+    """不是 Word 的定位不输出 word：PDF 的响应与以前一致。"""
+    data = handler(model)
+    if data.get("word") is None:
+        data.pop("word", None)
+    return data
+
+
 class MaterialLocation(BaseModel):
     """审核字段的材料定位（#246）：律师点字段时材料面板跳到哪份上传材料的第几页。"""
 
@@ -63,22 +106,84 @@ class MaterialLocation(BaseModel):
     page: int  # 材料第 N 页（1 起）
     # 定位依据，与审核页显示的状态一致：normal 审核页显示「正常」、ocr_uncertain 审核页显示「待核实」（扫描件出处补标了
     # 「OCR识别，请核实」），值都在这一页命中；not_found 值回原文没找到（审核页「待核实」，出处「原文未找到」，#254），
-    # 这一页是模型在出处里写的页。冲突 / 派生见 #255、#256；缺失见 MissingFieldLocation
+    # 这一页是模型在出处里写的页。冲突见 ConflictLocation，多份同等命中、派生见 SameHitLocation、DerivedLocation；
+    # 缺失见 MissingFieldLocation
     reason: Literal["normal", "ocr_uncertain", "not_found"] = "normal"
     # 命中位置的高亮框（#252）：出处页是文字页、值在文字层里逐字搜得到坐标时给，跨行时每行一个；这一页命中多处时
     # 每处都框出，按命中在文字里的先后排列。扫描页、等价命中、文字页上搜不中的、原文未找到的为空，材料面板只跳页
     # （见 services/material_highlight）
     boxes: list[HighlightBox] = []
+    # 画框说明（#256）：只给分类和计数，不含取值。hits 画上框的命中处数（大于 1 时材料面板说明「本页有 N 处相同
+    # 文字」）；no_box 值在这一页命中却没画框的原因——equivalent 原文写法与字段值不同（金额、日期、台数、条款号按
+    # 等价命中），no_coords 文字页上没找到坐标（含升级前没记字面命中的字段），scanned 扫描页。画了框、原文未找到、
+    # 读文字层出错或暂存材料已清除时为 None
+    hits: int = 0
+    no_box: NoBoxReason | None = None
+    # 出处是 Word 时给（#247）：material 是 Word 的引用，page 固定为 1，材料面板显示解析出的文字；PDF 的定位不给
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
+
+
+class SameHitMaterial(BaseModel):
+    """
+    多份材料同等命中的字段的一份候选材料（#256）：值在这份材料的哪一页命中，画框口径同 MaterialLocation。
+    材料面板打不开的材料（暂存开关关闭时的文字版 PDF）material 为 None，只列名字；Word 带 word（#247）。
+    """
+
+    name: str  # 上传材料的文件名，材料面板的小标签上显示；不进 URL
+    # 系统所选的那份：出处文字写的、锚定按它打破平局选中的。出处里认不出是哪一份时，没有一份为 True
+    chosen: bool = False
+    material: str | None = None
+    page: int | None = None  # 值在这份材料命中的页（1 起）；材料打不开或这份材料没分页时为 None
+    boxes: list[HighlightBox] = []
+    hits: int = 0
+    no_box: NoBoxReason | None = None
+    # 这份是 Word 时给（#247，同 MaterialLocation.word）：材料面板显示解析文字；其余材料不输出
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
+
+
+class SameHitLocation(BaseModel):
+    """
+    值同等质量地命中几份上传材料的字段（#256）：系统按模型标注的出处选了一份，不是原文核实出的来源。
+    系统所选的那份（chosen，出处文字写的）排第一，其余按上传顺序；律师在材料面板逐份切换查看。
+    """
+
+    reason: Literal["same_hit"] = "same_hit"
+    candidates: list[SameHitMaterial] = []
+
+
+class DerivedLocation(BaseModel):
+    """
+    派生字段（#256）：不跳页，材料面板按值从哪来提示在预览页核对（PR #314 维护者决定第 1 点）。source 为 rule 按律师
+    确认的规则推出（违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值
+    （原告电话），归类见 services/derived_fields.DERIVED_SOURCES。
+    """
+
+    reason: Literal["derived"] = "derived"
+    source: DerivedSource = "rule"
 
 
 class MaterialReads(BaseModel):
     """一份上传材料系统读过 / 没读过的页（#254，口径见 services/page_reads）。"""
 
     name: str  # 上传材料的文件名，材料面板列表里显示；不进 URL
-    # 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料，#253）为 None，只列页、不能跳
+    # 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF，#253）为 None，只列页、不能跳
     material: str | None = None
     read: list[int] = []  # 读过的页码，升序
     unread: list[int] = []  # 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等）
+    # Word（#247）为 True：material 是 Word 的引用，材料面板显示解析出的文字；其余材料不输出
+    word: Literal[True] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
 
 
 class MissingFieldLocation(BaseModel):
@@ -98,6 +203,33 @@ class UnviewableLocation(BaseModel):
     cause: Literal["no_page", "cannot_open"]
 
 
+class ConflictSource(BaseModel):
+    """
+    冲突字段的一个来源（#255）：材料面板的一个小标签。来源字段的值命中或原文未找到时带材料、页码（口径同
+    MaterialLocation），定不到页时只有字段 key，材料面板显示该字段的出处文字。
+    """
+
+    field: str  # 来源字段 key（如 elevator_qty_by_contract）；断点候选的 source_fields 按它对上
+    name: str | None = None  # 上传材料的文件名，小标签上显示；不进 URL。定不到页时为 None
+    material: str | None = None  # 会话内的不透明材料引用；定不到页时为 None
+    page: int | None = None  # 材料第 N 页（1 起）
+    reason: Literal["normal", "ocr_uncertain", "not_found"] | None = None
+    boxes: list[HighlightBox] = []  # 画框规则同 MaterialLocation.boxes（services/material_highlight）
+    # 来源是 Word 时给（#247，同 MaterialLocation.word）：标签切换后显示 Word 解析文字；其余来源不输出
+    word: WordText | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _omit_word_none(self, handler)
+
+
+class ConflictLocation(BaseModel):
+    """冲突字段的材料定位（#255）：按来源分小标签，律师逐个切换查看；没有一个来源有值时为空列表。"""
+
+    reason: Literal["conflict"] = "conflict"
+    sources: list[ConflictSource] = []
+
+
 class CaseState(BaseModel):
     """agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。"""
 
@@ -108,17 +240,19 @@ class CaseState(BaseModel):
     highlight_list: str = ""
     readiness: int = 0
     pending: PendingDecision | None = None
-    # 能「查看原件」的文件名：扫描件（含部分扫描的 PDF）且暂存了原件，与查看原件接口同一条件
-    # （is_scanned 且有 file_id）。审核页据此显示原件按钮，新分析与刷新后取回的案件都用它（#217）。
-    # 只含文件名、不含 file_id；比图状态的 scanned_filenames（只看 is_scanned）多要求有 file_id
-    source_page_filenames: list[str] = []
-    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation，或原文未找到又没有
-    # 可跳页的 UnviewableLocation（#254）}；
-    # 没有定位的字段不出现。功能开关 REVIEW_WORKSPACE_ENABLED 关闭时为空，响应与旧版一致
+    # 审核工作区（#246）的材料定位 {字段 key: MaterialLocation、缺失字段的 MissingFieldLocation、原文未找到又没有
+    # 可跳页的 UnviewableLocation（#254）、冲突字段的 ConflictLocation（#255），或多份材料同等命中的 SameHitLocation、
+    # 派生字段的 DerivedLocation（#256）}；
+    # 没有定位的字段不出现
     material_locations: dict[
         str,
         Annotated[
-            MaterialLocation | MissingFieldLocation | UnviewableLocation,
+            MaterialLocation
+            | MissingFieldLocation
+            | UnviewableLocation
+            | ConflictLocation
+            | SameHitLocation
+            | DerivedLocation,
             Field(discriminator="reason"),
         ],
     ] = {}

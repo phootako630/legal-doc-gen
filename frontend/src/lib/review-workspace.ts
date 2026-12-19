@@ -1,10 +1,26 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import type { CaseState, HighlightBox } from './types';
+import { fieldNameMap } from './field-map';
+import type {
+  CaseState,
+  ConflictSource,
+  DerivedSource,
+  ExtractedFields,
+  FieldOption,
+  HighlightBox,
+  NoBoxReason,
+  PendingDecision,
+  SameHitMaterial,
+} from './types';
+import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
+
+/** 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」 */
+export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
+  Partial<Pick<CaseState, 'extracted_fields'>>;
 
 export interface WorkspaceInput {
-  caseState: Pick<CaseState, 'run_id' | 'material_locations'>;
-  /** 律师修改（字段 key → 值）。本片不影响材料面板，修改标注见 #256 */
+  caseState: WorkspaceCase;
+  /** 律师修改（字段 key → 值）：材料面板仍显示系统原来抽取的位置，顶部标注「已修改为 ××」（#256） */
   edits: Record<string, string>;
   selectedKey: string | null;
 }
@@ -25,15 +41,27 @@ export interface MaterialPageView {
   boxes?: HighlightBox[];
   /** 材料页上方的提示（原文未找到的待核实字段：这一页没有找到这个值，#254）；没有时不给 */
   notice?: string;
+  /**
+   * Word 材料（#247）：显示系统读出的文字，不是 PDF 页；这时 materialUrl 是取 Word 文字的地址、page 为 1、
+   * 不给 boxes。提示（notice）照常显示在文字上方
+   */
+  word?: WordTextView;
+  /**
+   * 材料页上方的说明（#256）：律师修改后「已修改为 ××」、画框说明（同页多处、写法不同、没找到坐标、扫描页）。
+   * 由材料面板的提示层显示，不进页面渲染；没有时不给
+   */
+  notes?: string[];
 }
 
 /** 缺失字段列出的一份上传材料（#254）：读过 / 没读过的页，能在面板查看的给下载地址，律师点页码跳过去 */
 export interface MissingMaterialView {
   name: string;
-  /** 材料下载接口地址；面板打不开的材料（如文字版材料）不给，只列页 */
+  /** 材料下载接口地址（Word 为取文字的地址）；面板打不开的材料（暂存开关关闭时的文字版 PDF）不给，只列页 */
   materialUrl?: string;
   read: number[];
   unread: number[];
+  /** Word（#247）：点页码时显示系统读出的文字 */
+  word?: true;
   /** 名字旁的标注：面板打不开的材料标「无法在线打开」（PR #299 维护者决定第 1 点）；能打开的不给 */
   tag?: string;
 }
@@ -44,18 +72,66 @@ export interface MaterialMissingView {
   fieldKey: string;
   message: string;
   materials: MissingMaterialView[];
+  /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
+  notes?: string[];
 }
 
 /** 材料面板不显示材料页，只显示提示文字 */
 export interface MaterialEmptyView {
   kind: 'empty';
   message: string;
+  /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
+  notes?: string[];
 }
 
-// 后续各片在这里扩展：文字版 PDF / Word（#253）、冲突来源（#255）、律师修改与派生标注（#256）、键盘切换（#258）
-export type MaterialPanelView = MaterialPageView | MaterialMissingView | MaterialEmptyView;
+/** 冲突字段的一个来源小标签（#255）：能跳页的显示那一页，定不到页的显示出处文字 */
+export interface ConflictSourceTab {
+  /** 来源字段 key；候选没有结构化来源（升级前的会话、推算值）时为 null */
+  sourceField: string | null;
+  /** 小标签文字：「材料名 第 N 页」，定不到页时为来源字段的中文名 */
+  label: string;
+  page?: MaterialPageView;
+  text?: string;
+}
 
-/** 没有定位的字段（文字版材料、冲突、派生等，后续片补定位）显示的提示 */
+/** 冲突字段的材料面板（#255）：按来源分小标签，律师逐个切换；断点选择时显示某个候选值的来源 */
+export interface MaterialConflictView {
+  kind: 'conflict';
+  fieldKey: string;
+  message: string;
+  tabs: ConflictSourceTab[];
+  /** 打开时选中的小标签；律师切换小标签由面板自己记 */
+  active: number;
+  /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
+  notes?: string[];
+}
+
+/** 多份材料同等命中的一份候选材料的小标签（#256）：能查看的显示命中页，打不开的显示原因 */
+export interface SameHitTab {
+  /** 「材料名 第 N 页」，后端标了 chosen 的那份加「（系统所选）」 */
+  label: string;
+  page?: MaterialPageView;
+  text?: string;
+}
+
+/** 多份材料同等命中的字段（#256）：顶部说明系统所选的来源不是原文核实出来的，律师逐份切换查看 */
+export interface MaterialSameHitView {
+  kind: 'same_hit';
+  fieldKey: string;
+  message: string;
+  tabs: SameHitTab[];
+  /** 律师修改后「已修改为 ××」；没有时不给 */
+  notes?: string[];
+}
+
+export type MaterialPanelView =
+  | MaterialPageView
+  | MaterialMissingView
+  | MaterialEmptyView
+  | MaterialConflictView
+  | MaterialSameHitView;
+
+/** 没有定位的字段（暂存开关关闭时的文字版 PDF 等）显示的提示 */
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
@@ -73,6 +149,56 @@ export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
 /** 缺失字段的材料列表里，打不开的材料名字旁的标注（PR #299 维护者决定第 1 点） */
 export const CANNOT_OPEN_TAG = '无法在线打开';
 
+/** 审核页冲突字段的材料面板顶部提示（#255） */
+export const CONFLICT_SOURCES = '各来源的取值不一致，点上方标签逐个查看来源';
+
+/** 审核页冲突字段只有一个来源时的顶部提示（PR #310 维护者决定第 3 点） */
+export const SINGLE_SOURCE = '这个值与其他来源不一致，下方是它自己的出处';
+
+/** 断点选择时，律师点了某个候选值：材料面板顶部提示（#255） */
+export const CANDIDATE_SOURCES = '这个候选值的来源';
+
+/** 候选值没有结构化来源（升级前的会话）或不是从材料里读的（推算值）时的提示：只显示出处文字（#255） */
+export const CANDIDATE_TEXT_ONLY = '这个候选值没有可查看的材料页，来源说明如下';
+
+/** 冲突来源定不到页时，出处文字前的说明（#255） */
+export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，出处为：';
+
+/** 断点选择时还没点候选值的提示（#255） */
+export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
+
+/** 派生字段的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
+export const DERIVED_NOTES: Record<DerivedSource, string> = {
+  rule: '按律师确认的规则推出，请在预览页核对',
+  plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
+  lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
+};
+
+/** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
+export function editedNote(value: string): string {
+  return value.trim() ? `已修改为 ${value}` : '已修改为空值';
+}
+
+/** 同一页命中多处、已全部框出时的说明（#256，#252 维护者决定第 2 点） */
+export function multipleHitsNote(hits: number): string {
+  return `本页有 ${hits} 处相同文字，已全部框出，请核对系统取的是哪一处`;
+}
+
+/** 值在材料页上命中却没画框时的说明（#256），按后端给的原因分类 */
+export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
+  equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
+  no_coords: '未能在本页标出位置，请在本页核对',
+  scanned: '扫描页暂不标出位置，请在本页核对',
+};
+
+/** 多份材料同等命中时的顶部说明（#256）：选哪份不是原文核实出来的 */
+export function sameHitMessage(others: number): string {
+  return `另有 ${others} 份材料同样命中这个值，可切换查看；系统所选的来源不是原文核实出来的，请核对`;
+}
+
+/** 多份材料同等命中的小标签里，系统所选那份的标注 */
+export const CHOSEN_TAG = '（系统所选）';
+
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
 
@@ -80,18 +206,91 @@ function materialUrl(runId: string, material: string): string {
   return `/api/case/${encodeURIComponent(runId)}/material/${encodeURIComponent(material)}`;
 }
 
-export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
+/** 画框说明：命中多处（已全部框出）或没画框的原因；旧后端不给 hits / no_box 时没有说明 */
+function boxNotes(hits: number | undefined, noBox: NoBoxReason | null | undefined): string[] {
+  if (noBox) return [NO_BOX_NOTES[noBox]];
+  return hits !== undefined && hits > 1 ? [multipleHitsNote(hits)] : [];
+}
+
+/** 一页材料加上框与画框说明 */
+function hitPage(
+  view: MaterialPageView,
+  boxes: HighlightBox[] | undefined,
+  notes: string[],
+): MaterialPageView {
+  const withBoxes = boxes?.length ? { ...view, boxes } : view;
+  return notes.length ? { ...withBoxes, notes } : withBoxes;
+}
+
+/** 材料名去掉扩展名，小标签短一些 */
+function shortName(name: string): string {
+  return name.replace(/\.[^.]+$/, '') || name;
+}
+
+function sameHitTab(
+  runId: string,
+  fieldKey: string,
+  cand: SameHitMaterial,
+): SameHitTab {
+  // 只有后端明确给了 chosen 才标「系统所选」：出处里认不出是哪一份时，排第一的只是上传顺序在前
+  const tag = cand.chosen ? CHOSEN_TAG : '';
+  if (!cand.material) {
+    return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
+  }
+  if (cand.word) {
+    // Word（#247）：显示解析文字并标出这一份里的命中位置，没有分页，标签只写材料名
+    const url = wordTextUrl(materialUrl(runId, cand.material));
+    return { label: `${shortName(cand.name)}${tag}`, page: wordPageView(fieldKey, url, null, cand.word) };
+  }
+  if (!cand.page) return { label: `${shortName(cand.name)}${tag}`, text: NO_MATERIAL_PAGE };
+  const page: MaterialPageView = {
+    kind: 'page',
+    fieldKey,
+    materialUrl: materialUrl(runId, cand.material),
+    page: cand.page,
+  };
+  return {
+    label: `${shortName(cand.name)} 第 ${cand.page} 页${tag}`,
+    page: hitPage(page, cand.boxes, boxNotes(cand.hits, cand.no_box)),
+  };
+}
+
+export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
+  const { edits, selectedKey } = input;
+  const view = baseView(input);
+  const edited = selectedKey === null ? undefined : edits[selectedKey];
+  if (edited === undefined) return view;
+  // 律师修改后仍显示系统原来抽取的位置（有框照画），顶部标注改成了什么（#256）
+  return { ...view, notes: [editedNote(edited), ...(view.notes ?? [])] };
+}
+
+function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
   if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  if (loc.reason === 'derived') {
+    return { kind: 'empty', message: DERIVED_NOTES[loc.source ?? 'rule'] };
+  }
+  if (loc.reason === 'same_hit') {
+    const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
+    if (tabs.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    return {
+      kind: 'same_hit',
+      fieldKey: selectedKey,
+      message: sameHitMessage(tabs.length - 1),
+      tabs,
+    };
+  }
   if (loc.reason === 'missing') {
     return {
       kind: 'missing',
       fieldKey: selectedKey,
       message: FIELD_NOT_FOUND,
-      materials: loc.materials.map(({ name, material, read, unread }) =>
+      materials: loc.materials.map(({ name, material, read, unread, word }) =>
         material
-          ? { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
+          ? word
+            ? { name, materialUrl: wordTextUrl(materialUrl(caseState.run_id, material)), read, unread, word }
+            : { name, materialUrl: materialUrl(caseState.run_id, material), read, unread }
           : { name, read, unread, tag: CANNOT_OPEN_TAG },
       ),
     };
@@ -99,6 +298,20 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   if (loc.reason === 'not_found_unviewable') {
     const message = loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE;
     return { kind: 'empty', message };
+  }
+  if (loc.reason === 'conflict') {
+    if (loc.sources.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    return {
+      kind: 'conflict',
+      fieldKey: selectedKey,
+      message: loc.sources.length === 1 ? SINGLE_SOURCE : CONFLICT_SOURCES,
+      tabs: loc.sources.map((src) => sourceTab(caseState, selectedKey, src)),
+      active: 0,
+    };
+  }
+  if (loc.word) {
+    const url = wordTextUrl(materialUrl(caseState.run_id, loc.material));
+    return wordPageView(selectedKey, url, loc.reason, loc.word);
   }
   const view: MaterialPageView = {
     kind: 'page',
@@ -108,8 +321,9 @@ export function materialPanelView({ caseState, selectedKey }: WorkspaceInput): M
   };
   // 原文未找到：这一页是模型出处写的页，值没在这里找到，不画框（后端也不给），只提示律师核对（#254）
   if (loc.reason === 'not_found') return { ...view, notice: VALUE_NOT_ON_PAGE };
-  // 画不画框由后端按出处页是不是文字页、坐标搜不搜得到定（#252），与 normal / ocr_uncertain 无关
-  return loc.boxes?.length ? { ...view, boxes: loc.boxes } : view;
+  // 画不画框由后端按出处页是不是文字页、坐标搜不搜得到定（#252），与 normal / ocr_uncertain 无关；
+  // 没画框的原因、同页多处由后端分类给出，这里只换成说明文字（#256）
+  return hitPage(view, loc.boxes, boxNotes(loc.hits, loc.no_box));
 }
 
 /**
@@ -120,8 +334,135 @@ export function missingFieldPageView(
   view: MaterialMissingView,
   url: string,
   page: number,
+  word = false,
 ): MaterialPageView {
-  return { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  const pageView: MaterialPageView = { kind: 'page', fieldKey: view.fieldKey, materialUrl: url, page };
+  // Word（#247）：显示系统读出的文字，同样不标位置
+  return word ? { ...pageView, word: wordTextView() } : pageView;
+}
+
+/** 字段出处文字（冲突来源定不到页时显示） */
+function fieldSrc(caseState: WorkspaceCase, key: string): string {
+  const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
+  const src = node && typeof node === 'object' ? (node as { src?: unknown }).src : undefined;
+  return typeof src === 'string' && src.trim() ? src.trim() : '出处未注明';
+}
+
+/** 上传材料名去掉扩展名，小标签短一些 */
+function materialName(name: string | null): string {
+  return name ? name.replace(/\.[^.]+$/, '') : '上传材料';
+}
+
+/**
+ * 冲突字段的一个来源小标签：能跳页的口径同单一定位——原文未找到的提示核对、不画框，画不画框由后端定；
+ * 定不到页的显示来源字段的出处文字
+ */
+function sourceTab(
+  caseState: WorkspaceCase,
+  fieldKey: string,
+  src: ConflictSource,
+): ConflictSourceTab {
+  if (!src.material || !src.page) {
+    return {
+      sourceField: src.field,
+      label: fieldNameMap[src.field] ?? '来源',
+      text: `${SOURCE_WITHOUT_PAGE}${fieldSrc(caseState, src.field)}`,
+    };
+  }
+  if (src.word) {
+    // 来源是 Word（#247）：显示 Word 解析文字，没有分页，标签只写材料名
+    const url = wordTextUrl(materialUrl(caseState.run_id, src.material));
+    const word = wordPageView(fieldKey, url, src.reason, src.word);
+    return { sourceField: src.field, label: materialName(src.name), page: word };
+  }
+  const page: MaterialPageView = {
+    kind: 'page',
+    fieldKey,
+    materialUrl: materialUrl(caseState.run_id, src.material),
+    page: src.page,
+  };
+  const shown =
+    src.reason === 'not_found'
+      ? { ...page, notice: VALUE_NOT_ON_PAGE }
+      : src.boxes?.length
+        ? { ...page, boxes: src.boxes }
+        : page;
+  return { sourceField: src.field, label: `${materialName(src.name)} 第 ${src.page} 页`, page: shown };
+}
+
+/** 断点选择时律师点的候选值：哪个字段的哪个候选 */
+export interface CandidateFocus {
+  fieldKey: string;
+  option: FieldOption;
+}
+
+export interface CandidateInput {
+  caseState: WorkspaceCase & Partial<Pick<CaseState, 'pending'>>;
+  /** 律师点的候选值；还没点时为 null */
+  focus: CandidateFocus | null;
+}
+
+/**
+ * 断点选择时的材料面板（#255）：律师点某个候选值，显示它的来源——按候选的结构化来源 source_fields 从冲突字段的
+ * 材料定位里取对应来源，各成一个小标签。候选没有结构化来源（升级前的会话）或是推算值（空列表）时退回显示候选的
+ * 出处文字，不报错。只显示来源，不替律师选：选哪个值仍由律师在左侧决定。
+ * 断点没有带来源的候选值（如台数确认断点只给几个台数）时没有可显示的来源。
+ */
+export function candidateSourceView({ caseState, focus }: CandidateInput): MaterialPanelView {
+  const options = Object.values(caseState.pending?.field_options ?? {});
+  if (!options.some((list) => list.length > 0)) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  if (!focus) return { kind: 'empty', message: PICK_A_CANDIDATE };
+  const { fieldKey, option } = focus;
+  const loc = caseState.material_locations?.[fieldKey];
+  const sources = loc?.reason === 'conflict' ? loc.sources : [];
+  const tabs = (option.source_fields ?? []).map((field) =>
+    sourceTab(
+      caseState,
+      fieldKey,
+      sources.find((s) => s.field === field) ?? {
+        field,
+        name: null,
+        material: null,
+        page: null,
+        reason: null,
+      },
+    ),
+  );
+  if (tabs.length === 0) {
+    return {
+      kind: 'conflict',
+      fieldKey,
+      message: CANDIDATE_TEXT_ONLY,
+      tabs: [{ sourceField: null, label: '来源说明', text: option.source }],
+      active: 0,
+    };
+  }
+  return { kind: 'conflict', fieldKey, message: CANDIDATE_SOURCES, tabs, active: 0 };
+}
+
+/**
+ * 断点里某个字段不带来源的快捷候选（pending.options）：同一字段已有带来源的候选（field_options，如台数确认断点的
+ * 各来源台数）时不再显示，免得同样的台数出现两遍；升级前的断点只有 options，照旧显示
+ */
+export function plainOptions(pending: PendingDecision, key: string): string[] {
+  return pending.field_options?.[key]?.length ? [] : pending.options;
+}
+
+/**
+ * 断点输入框的初值：每个待决字段取当前抽取值，律师据冲突说明修正。输入状态由不随布局切换卸载的父组件持有
+ * （工作区跨 1280 宽换布局时断点表单会重新挂载，PR #310 Codex 评审），这里只算初值
+ */
+export function pendingInputs(
+  pending: PendingDecision,
+  fields: ExtractedFields,
+): Record<string, string> {
+  const raw = fields as unknown as Record<string, { value?: unknown } | undefined>;
+  const init: Record<string, string> = {};
+  for (const key of pending.field_keys) {
+    const value = raw[key]?.value;
+    init[key] = value === null || value === undefined ? '' : String(value);
+  }
+  return init;
 }
 
 /** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */

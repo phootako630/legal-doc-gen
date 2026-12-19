@@ -11,8 +11,10 @@
 # 幂等：analyze_keys 记录「请求编号（Idempotency-Key）→ 会话」，同一编号的重复分析请求
 # 直接返回已有会话，不再重跑 OCR / LLM（见 runner.run_analyze_once）。随会话一起过期清除。
 #
-# 律师反馈：feedback 表存律师在审核页提交的问题（分类 + 可选文字说明）。文字说明可能
-# 含案件内容，属案件数据：与 checkpoint 同库同权限，随会话一起过期清除，不进运行日志。
+# 律师反馈：feedback 表存律师在审核页提交的字段反馈（分类 + 可选文字说明）；general_feedback 表存
+# 页头「意见反馈」按钮提交的意见反馈（#324：分类、所在步骤、账号、可空的会话号、说明）。文字说明可能
+# 含案件内容，属案件数据：与 checkpoint 同库同权限，随会话一起过期清除（没有会话号的按提交时间），
+# 不进运行日志。字段反馈表要求每条都有会话号，意见反馈可以没有会话，所以另建一张表、不改原表。
 from __future__ import annotations
 
 import asyncio
@@ -82,6 +84,12 @@ async def get_saver() -> AsyncSqliteSaver:
                 "field_key TEXT, category TEXT NOT NULL, comment TEXT, "
                 "created_at REAL NOT NULL)"
             )
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS general_feedback "
+                "(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, "
+                "step TEXT NOT NULL, username TEXT, run_id TEXT, comment TEXT NOT NULL, "
+                "created_at REAL NOT NULL)"
+            )
             await conn.commit()
             saver = AsyncSqliteSaver(conn)
             await saver.setup()
@@ -145,6 +153,15 @@ async def can_access(run_id: str, user: str | None) -> bool:
     return row is None or row[0] is None or row[0] == user
 
 
+async def accessible(run_id: str, user: str | None) -> bool:
+    """会话登记过、未过保留期、且该账号能访问（字段反馈、意见反馈记会话号前共用这一条判断）。"""
+    return (
+        await run_exists(run_id)
+        and not await is_expired(run_id)
+        and await can_access(run_id, user)
+    )
+
+
 async def is_expired(run_id: str, retention_days: float | None = None) -> bool:
     """会话是否已超过保留期。没有登记记录的视为未过期（由 checkpoint 是否存在另行判断）。"""
     await get_saver()
@@ -173,7 +190,7 @@ async def expired_run_ids(retention_days: float | None = None) -> list[str]:
 
 
 async def purge_expired(retention_days: float | None = None) -> int:
-    """删除超过保留期的会话（checkpoint + 登记），返回删除数量。"""
+    """删除超过保留期的会话（checkpoint + 登记 + 两种反馈），返回删除数量。"""
     saver = await get_saver()
     assert _conn is not None
     cutoff = _cutoff(retention_days)
@@ -183,9 +200,11 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM run_meta WHERE thread_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM analyze_keys WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
-    # 兜底：会话登记已不在的过期编号 / 反馈也一并清掉
+        await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
+    # 兜底：会话登记已不在的过期编号 / 反馈也一并清掉；没有会话号的意见反馈按提交时间清除
     await _conn.execute("DELETE FROM analyze_keys WHERE created_at < ?", (cutoff,))
     await _conn.execute("DELETE FROM feedback WHERE created_at < ?", (cutoff,))
+    await _conn.execute("DELETE FROM general_feedback WHERE created_at < ?", (cutoff,))
     await _conn.commit()
     return len(expired)
 
@@ -257,4 +276,30 @@ async def list_feedback(run_id: str | None = None) -> list[dict]:
     async with _conn.execute(sql + " ORDER BY created_at, id", args) as cur:
         rows = await cur.fetchall()
     keys = ("run_id", "field_key", "category", "comment", "created_at")
+    return [dict(zip(keys, row)) for row in rows]
+
+
+async def save_general_feedback(
+    category: str, step: str, username: str | None, run_id: str | None, comment: str
+) -> None:
+    """保存一条意见反馈（有会话号的随该会话删除，都按 CASE_RETENTION_DAYS 过期清除）。"""
+    await get_saver()
+    assert _conn is not None
+    await _conn.execute(
+        "INSERT INTO general_feedback (category, step, username, run_id, comment, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (category, step, username, run_id, comment, time.time()),
+    )
+    await _conn.commit()
+
+
+async def list_general_feedback() -> list[dict]:
+    """按时间顺序列出意见反馈。"""
+    await get_saver()
+    assert _conn is not None
+    keys = ("category", "step", "username", "run_id", "comment", "created_at")
+    async with _conn.execute(
+        f"SELECT {', '.join(keys)} FROM general_feedback ORDER BY created_at, id"
+    ) as cur:
+        rows = await cur.fetchall()
     return [dict(zip(keys, row)) for row in rows]

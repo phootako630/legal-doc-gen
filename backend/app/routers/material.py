@@ -1,4 +1,5 @@
 # GET  /api/case/{run_id}/material/{material}：审核工作区（#246）材料面板取上传材料，供 PDF.js 分段读取。
+# GET  /api/case/{run_id}/material/{material}/text：Word 材料（#247）的解析文字，材料面板显示并标出字段值位置。
 # POST /api/case/{run_id}/material-view：律师选中一个字段时前端报一次「查看字段材料」，供 #244 统计。
 #
 # 上传材料是客户的合同：只有发起分析的账号能取（别人的、过期的会话一律 404，同一句提示，不透露是否存在），
@@ -9,7 +10,8 @@
 # 不把整份文件读进内存。只认单段 Range（bytes=a-b、bytes=a-、bytes=-n），其他写法忽略、按没有 Range 返回整份——
 # PDF.js 只发单段，而 Starlette 合并多段的解析开销随段数平方增长（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
 # 律师选中字段的「查看字段材料」事件由前端每次选中报一次（material_view），运行日志只记字段 key。
-# 功能开关关闭时接口按不存在处理。
+# 取 Word 文字与材料下载同一口径：只有发起分析的账号能取本会话的 Word，别人的、过期的会话一律 404（同一句提示），
+# 响应禁止缓存；URL 只含会话编号和 Word 的不透明引用，不含文件名；不记运行日志（文字是合同原文）。
 import os
 import re
 
@@ -22,8 +24,8 @@ from starlette.datastructures import Headers
 from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 from starlette.types import Receive, Scope, Send
 
-from app import config
-from app.agent.runner import case_material, get_case
+from app.agent import checkpoint
+from app.agent.runner import case_material, case_word_text
 from app.services import file_store, run_log
 
 router = APIRouter()
@@ -159,11 +161,7 @@ class _SingleRangeFileResponse(FileResponse):
 async def material_file(run_id: str, material: str) -> FileResponse:
     """会话材料的 PDF 字节，支持 Range 分段读取。"""
     file_id = None
-    if (
-        config.REVIEW_WORKSPACE_ENABLED
-        and _RUN_ID_RE.fullmatch(run_id)
-        and _REF_RE.fullmatch(material)
-    ):
+    if _RUN_ID_RE.fullmatch(run_id) and _REF_RE.fullmatch(material):
         file_id = await case_material(run_id, material, run_log.current_user())
     path = file_store.path(file_id)
     if path is None:
@@ -174,6 +172,21 @@ async def material_file(run_id: str, material: str) -> FileResponse:
     )
 
 
+class WordTextResponse(BaseModel):
+    text: str  # 系统解析出的 Word 文字，段落之间换行；字段定位的 word.mark 按它的 UTF-16 下标
+
+
+@router.get("/case/{run_id}/material/{material}/text")
+async def word_material_text(run_id: str, material: str) -> JSONResponse:
+    """会话 Word 材料的解析文字（#247）。"""
+    text = None
+    if _RUN_ID_RE.fullmatch(run_id) and _REF_RE.fullmatch(material):
+        text = await case_word_text(run_id, material, run_log.current_user())
+    if text is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND, headers=_NO_STORE)
+    return JSONResponse(WordTextResponse(text=text).model_dump(), headers=_NO_STORE)
+
+
 class MaterialViewRequest(BaseModel):
     # 律师选中的字段 key；不合规的 key 记为 None（只记 key，不记取值）
     field: str | None = Field(default=None, max_length=64)
@@ -181,11 +194,16 @@ class MaterialViewRequest(BaseModel):
 
 @router.post("/case/{run_id}/material-view", status_code=204)
 async def material_view(run_id: str, req: MaterialViewRequest) -> Response:
-    """记一次「查看字段材料」（field_material_view）：每次选中字段一次，不随 PDF.js 分段请求重复计数。"""
-    case = None
-    if config.REVIEW_WORKSPACE_ENABLED and _RUN_ID_RE.fullmatch(run_id):
-        case = await get_case(run_id, run_log.current_user())
-    if case is None:
+    """
+    记一次「查看字段材料」（field_material_view）：每次选中字段一次，不随 PDF.js 分段请求重复计数。
+
+    只核对会话登记过、未过期、属于当前账号（checkpoint.accessible），不取案件状态：get_case 会重算整案
+    材料定位并记 run_state、material_highlight，律师逐项选中时成倍重复（#331）。
+    """
+    ok = _RUN_ID_RE.fullmatch(run_id) is not None and await checkpoint.accessible(
+        run_id, run_log.current_user()
+    )
+    if not ok:
         raise HTTPException(
             status_code=404, detail="上次的案件已过期或不存在，请重新上传材料"
         )

@@ -14,7 +14,7 @@ import type {
 } from './types';
 import { noteLoginRequired } from './auth-api';
 import { noteServerError } from './error-report';
-import { SOURCE_PAGE_LOAD_FAILED } from './source-page';
+import type { GeneralFeedbackRequest } from './general-feedback';
 
 const BASE = '/api';
 
@@ -190,24 +190,14 @@ export async function fetchCase(runId: string, signal?: AbortSignal): Promise<Ca
 }
 
 /**
- * 扫描件某一页的图片（审核页「材料第 N 页」，#111）；field 只用于后端统计看过材料的字段。
- * 文件名放请求体、不放 URL：nginx / uvicorn 的访问日志会记下完整请求行，文件名常含公司名。
+ * 审核工作区里 Word 材料（#247）的解析文字。url 由视图模型给出（只含会话编号与不透明材料引用，不含文件名）。
+ * 失败时抛出的错误带 HTTP 状态 status，材料面板按它提示原因（review-workspace.materialLoadErrorMessage）。
  */
-export async function fetchSourcePage(
-  runId: string,
-  file: string,
-  page: number,
-  field: string,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  const res = await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}/page`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file, page, field }),
-    signal,
-  });
-  if (!res.ok) throw await extractError(res, SOURCE_PAGE_LOAD_FAILED);
-  return res.blob();
+export async function fetchMaterialText(url: string, signal?: AbortSignal): Promise<string> {
+  const res = await safeFetch(url, { signal });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  const body = (await res.json()) as { text: string };
+  return body.text;
 }
 
 /**
@@ -268,4 +258,14 @@ export async function submitFeedback(req: FeedbackRequest): Promise<void> {
     body: JSON.stringify(req),
   });
   if (!res.ok) throw await extractError(res, '反馈提交失败');
+}
+
+/** 提交意见反馈（页头「意见反馈」按钮，#324）；请求体由 general-feedback.buildGeneralFeedback 构造。失败抛后端的中文原因 */
+export async function submitGeneralFeedback(body: GeneralFeedbackRequest): Promise<void> {
+  const res = await safeFetch(`${BASE}/general-feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await extractError(res, '意见反馈提交失败');
 }

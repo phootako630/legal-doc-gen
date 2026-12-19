@@ -9,7 +9,7 @@ from app import config
 from app.agent import checkpoint, nodes, runner
 from app.agent.graph import reset_graph
 from app.services import file_store, run_log
-from app.routers import client_errors
+from app.routers import client_errors, general_feedback
 from app.services.login_guard import guard
 
 
@@ -25,8 +25,12 @@ def isolated_case_storage(tmp_path, monkeypatch):
     # 每日小结：写临时目录，且不随 TestClient 的 lifespan 自动运行（会发 Key 检查的外部请求）
     monkeypatch.setattr(config, "DAILY_SUMMARY_DIR", str(tmp_path / "daily_summary"))
     monkeypatch.setattr(config, "DAILY_SUMMARY_ENABLED", False)
+    # 每日反馈汇总邮件：本机 .env 配了 SMTP 也不发真实邮件；测发信的用例注入假发信器
+    monkeypatch.setattr(config, "SMTP_HOST", None)
+    monkeypatch.setattr(config, "FEEDBACK_MAIL_TO", [])
     guard.reset()
     client_errors.limiter.reset()
+    general_feedback.limiter.reset()
     # 签署栏专用识别（签约日期被印章遮挡时用）默认不识别：不发外部请求，签约日期保持原值；
     # 测这个功能的用例自行打桩（#171 之后，确认单（七）第 7 题）
     monkeypatch.setattr(nodes, "ocr_signature_page", AsyncMock(return_value=""))

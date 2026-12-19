@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import checkpoint
 from app.services import run_log
+from app.services.feedback_records import COMMENT_MAX_LENGTH
 
 router = APIRouter()
 
@@ -23,7 +24,7 @@ class FeedbackRequest(BaseModel):
     # 针对的字段 key（如 defendant_name）；为空表示整体反馈
     field_key: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$")
     category: FeedbackCategory
-    comment: str | None = Field(default=None, max_length=1000)
+    comment: str | None = Field(default=None, max_length=COMMENT_MAX_LENGTH)
 
 
 class FeedbackResponse(BaseModel):
@@ -33,11 +34,7 @@ class FeedbackResponse(BaseModel):
 @router.post("/feedback", response_model=FeedbackResponse)
 async def feedback(req: FeedbackRequest) -> FeedbackResponse:
     """保存律师反馈；会话不存在或已过期时拒绝（反馈必须能对应到具体案件）。"""
-    if (
-        not await checkpoint.run_exists(req.run_id)
-        or await checkpoint.is_expired(req.run_id)
-        or not await checkpoint.can_access(req.run_id, run_log.current_user())
-    ):
+    if not await checkpoint.accessible(req.run_id, run_log.current_user()):
         raise HTTPException(status_code=404, detail="会话不存在或已过期，反馈未保存")
     comment = (req.comment or "").strip() or None
     await checkpoint.save_feedback(req.run_id, req.field_key, req.category, comment)

@@ -187,6 +187,11 @@ export interface PendingDecision {
 export interface FieldOption {
   value: string;
   source: string;
+  /**
+   * 结构化来源（#255）：值取自哪些抽取字段，材料面板按冲突字段材料定位里同名的来源显示；推算值为空列表。
+   * 升级前的会话（checkpoint 里没有）为 null 或不返回，材料面板退回显示 source 文字
+   */
+  source_fields?: string[] | null;
 }
 
 /**
@@ -202,16 +207,20 @@ export interface CaseState {
   highlight_list: string;
   readiness: number;
   pending: PendingDecision | null;
-  /** 能「查看原件」的文件名：扫描件且暂存了原件，与查看原件接口同一条件（#217）；旧后端不返回 */
-  source_page_filenames?: string[];
   /**
    * 审核工作区（#246）的材料定位 {字段 key: 定位}，缺失字段为读过 / 没读过的页，原文未找到又没有可跳页的为原因
-   * （#254）；没有定位的字段不出现；
-   * 功能开关关闭或旧后端时为空 / 不返回
+   * （#254），冲突字段按来源列出（#255），多份材料同等命中的列出各份候选材料、派生字段只给 reason（#256）；
+   * 没有定位的字段不出现；
+   * 旧后端时不返回
    */
   material_locations?: Record<
     string,
-    MaterialLocation | MissingFieldLocation | UnviewableLocation
+    | MaterialLocation
+    | MissingFieldLocation
+    | UnviewableLocation
+    | ConflictLocation
+    | SameHitLocation
+    | DerivedLocation
   >;
 }
 
@@ -242,7 +251,7 @@ export interface MaterialLocation {
   /**
    * 定位依据，与审核页显示的状态一致：normal 显示「正常」；ocr_uncertain 显示「待核实」（扫描件出处补标了
    * 「OCR识别，请核实」）；not_found 显示「待核实」（原文未找到，这一页是模型出处写的页，#254）。
-   * 冲突 / 派生见 #255、#256
+   * 冲突见 ConflictLocation，派生见 #256
    */
   reason: MaterialLocationReason;
   /**
@@ -251,18 +260,89 @@ export interface MaterialLocation {
    * 旧后端不返回该字段
    */
   boxes?: HighlightBox[];
+  /** 画上框的命中处数（#256）；大于 1 时材料面板说明「本页有 N 处相同文字」。旧后端不返回 */
+  hits?: number;
+  /** 值在这一页命中却没画框的原因（#256）；画了框、原文未找到等为 null。旧后端不返回 */
+  no_box?: NoBoxReason | null;
+  /**
+   * 出处是 Word 时给（#247，后端 WordText）：material 是 Word 的引用，page 固定为 1，材料面板显示系统解析出的文字；
+   * PDF 的定位不给
+   */
+  word?: WordTextLocation;
+}
+
+/** Word 解析文字里的一段 [start, end)（#247，后端 WordTextRange），按 UTF-16 下标（JavaScript 字符串下标） */
+export interface WordTextRange {
+  start: number;
+  end: number;
+}
+
+/** 出处是 Word 的定位（#247，后端 WordText）：只标与字段值逐字相同的文字（口径见后端 services/word_material） */
+export interface WordTextLocation {
+  /** 字段值在文字里的位置（锚定取的那一处）；不标时为 null */
+  mark: WordTextRange | null;
+  /** 文中另有几处相同文字 */
+  others: number;
+  /** 值命中却不标的原因：equivalent 原文写法不同（等价命中）；not_located 未能标出位置；其余为 null */
+  unmarked: 'equivalent' | 'not_located' | null;
+}
+
+/**
+ * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与字段值不同（金额、日期、台数、条款号按等价命中）；
+ * no_coords 文字页上没找到坐标；scanned 扫描页
+ */
+export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
+
+/** 多份材料同等命中的字段的一份候选材料（#256，后端 SameHitMaterial），画框口径同 MaterialLocation */
+export interface SameHitMaterial {
+  /** 上传材料的文件名，小标签上显示 */
+  name: string;
+  /** 系统所选的那份（出处文字写的）；出处里认不出是哪一份时都为 false */
+  chosen: boolean;
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
+  material: string | null;
+  page: number | null;
+  boxes: HighlightBox[];
+  hits: number;
+  no_box: NoBoxReason | null;
+  /** 这份是 Word 时给（#247）：material 是 Word 的引用，材料面板显示解析文字；其余材料不给 */
+  word?: WordTextLocation;
+}
+
+/**
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了一份（chosen，排第一），
+ * 不是原文核实出来的；其余按上传顺序
+ */
+export interface SameHitLocation {
+  reason: 'same_hit';
+  candidates: SameHitMaterial[];
+}
+
+/**
+ * 派生字段的值从哪来（后端 DerivedSource，PR #314 维护者决定第 1 点）：rule 按律师确认的规则推出；plaintiff_table
+ * 取自《原告信息表》；lawyer_fixed 律师给定的固定值（原告电话）
+ */
+export type DerivedSource = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
+
+/** 派生字段（#256，后端 DerivedLocation）：不跳页，按值从哪来提示在预览页核对 */
+export interface DerivedLocation {
+  reason: 'derived';
+  /** 旧后端不返回，按 rule 处理 */
+  source?: DerivedSource;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */
 export interface MaterialReads {
   /** 上传材料的文件名 */
   name: string;
-  /** 会话内的不透明材料引用；材料面板打不开的材料（如文字版材料）为 null，只列页、不能跳 */
+  /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF）为 null，只列页、不能跳 */
   material: string | null;
   /** 读过的页码，升序 */
   read: number[];
   /** 没读过的页码，升序（页数上限没识别、退回去用的扫描文字层页等） */
   unread: number[];
+  /** Word（#247）为 true：material 是 Word 的引用，材料面板显示解析出的文字；其余材料不给 */
+  word?: true;
 }
 
 /** 缺失字段的材料定位（#254，后端 MissingFieldLocation）：没有页可跳，列出每份上传材料读过 / 没读过的页 */
@@ -278,6 +358,29 @@ export interface MissingFieldLocation {
 export interface UnviewableLocation {
   reason: 'not_found_unviewable';
   cause: 'no_page' | 'cannot_open';
+}
+
+/**
+ * 冲突字段的一个来源（#255，后端 ConflictSource）：材料面板的一个小标签。能跳页的带材料、页码（口径同
+ * MaterialLocation），定不到页的只有字段 key，面板显示该字段的出处文字
+ */
+export interface ConflictSource {
+  /** 来源字段 key；断点候选的 source_fields 按它对上 */
+  field: string;
+  /** 上传材料的文件名，小标签上显示；定不到页时为 null */
+  name: string | null;
+  material: string | null;
+  page: number | null;
+  reason: MaterialLocationReason | null;
+  boxes?: HighlightBox[];
+  /** 来源是 Word 时给（#247）：标签切换后显示 Word 解析文字；其余来源不给 */
+  word?: WordTextLocation;
+}
+
+/** 冲突字段的材料定位（#255，后端 ConflictLocation）：按来源分小标签，律师逐个切换查看 */
+export interface ConflictLocation {
+  reason: 'conflict';
+  sources: ConflictSource[];
 }
 
 /** POST /api/generate 的响应 */

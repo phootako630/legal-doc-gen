@@ -1,13 +1,14 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
 // 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示。
+// 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TriangleAlert, ArrowLeft } from 'lucide-react';
 import { FieldTable, type FieldTableHandle } from './FieldTable';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
-import { PendingResolver } from './PendingResolver';
+import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
@@ -28,12 +29,8 @@ interface ReviewStepProps {
   /** 律师已做的字段修改（存在流程状态里，从预览页返回时恢复） */
   edits: Record<string, string>;
   onEditsChange: (edits: Record<string, string>) => void;
-  /** 能「查看原件」的文件名：出处点名这些文件的字段显示原件按钮 */
-  sourcePageFiles: ReadonlySet<string>;
   /** resume 后的新状态写回流程状态：返回审核页时不再弹已回答过的断点 */
   onCaseStateChange: (next: CaseState) => void;
-  /** 审核工作区功能开关（#246，后端 GET /api/features）；关闭时审核页与旧版一致 */
-  reviewWorkspace: boolean;
   onBack: () => void;
   onDone: (complaintText: string) => void;
 }
@@ -42,9 +39,7 @@ export function ReviewStep({
   caseState: current,
   edits,
   onEditsChange,
-  sourcePageFiles,
   onCaseStateChange,
-  reviewWorkspace,
   onBack,
   onDone,
 }: ReviewStepProps) {
@@ -62,7 +57,7 @@ export function ReviewStep({
     setFeedbackOpen(true);
   };
 
-  // 审核工作区（开关打开时）：选中的字段与右侧当前标签
+  // 审核工作区：选中的字段与右侧当前标签
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('report');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -131,13 +126,15 @@ export function ReviewStep({
   // ── 断点：冲突 / 确认（可 resume，往返直至 pending=null）────────────────────
   if (pending) {
     return (
-      <PendingResolver
-        pending={pending}
-        fields={current.extracted_fields}
+      <PendingStep
+        caseState={{ ...current, pending }}
+        live={live}
         loading={resumeLoading}
         error={resumeError}
         onResume={handleResume}
         onBack={onBack}
+        workspace={{ tab: sidebarTab, drawerOpen }}
+        onTabChange={setSidebarTab} onDrawerOpenChange={setDrawerOpen}
       />
     );
   }
@@ -151,10 +148,8 @@ export function ReviewStep({
       validations={live.validations}
       initialEdits={edits}
       onEditsChange={onEditsChange}
-      runId={current.run_id}
-      sourcePageFiles={sourcePageFiles}
-      selectedKey={reviewWorkspace ? selectedKey : undefined}
-      onSelect={reviewWorkspace ? handleSelect : undefined}
+      selectedKey={selectedKey}
+      onSelect={handleSelect}
       onFeedback={(f) =>
         openFeedback({
           key: f.key,
@@ -164,14 +159,11 @@ export function ReviewStep({
       }
     />
   );
-  // 开关关闭时不算材料面板（不走新代码）
-  const workspace = reviewWorkspace
-    ? {
-        tab: sidebarTab,
-        onTabChange: setSidebarTab,
-        material: materialPanelView({ caseState: current, edits, selectedKey }),
-      }
-    : undefined;
+  const workspace = {
+    tab: sidebarTab,
+    onTabChange: setSidebarTab,
+    material: materialPanelView({ caseState: current, edits, selectedKey }),
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -186,33 +178,19 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {reviewWorkspace ? (
-        // 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉
-        <ReviewWorkspaceLayout
-          table={
-            <section aria-label="字段审核" className={`${TABLE_CARD} min-h-0 flex-1`}>
-              {fieldTable}
-            </section>
-          }
-          sidebar={
-            <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />
-          }
-          drawerOpen={drawerOpen}
-          onDrawerOpenChange={setDrawerOpen}
-        />
-      ) : (
-        // 主体：字段表固定一屏高、在卡片内滚动；宽屏（≥1280）校验面板在右侧同高并排，
-        // 更窄时排到表格下方，把宽度留给值列
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
-          <section
-            aria-label="字段审核"
-            className={`${TABLE_CARD} h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px]`}
-          >
+      {/* 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉 */}
+      <ReviewWorkspaceLayout
+        table={
+          <section aria-label="字段审核" className={`${TABLE_CARD} min-h-0 flex-1`}>
             {fieldTable}
           </section>
-          <ReviewSidebar caseState={current} live={live} />
-        </div>
-      )}
+        }
+        sidebar={
+          <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />
+        }
+        drawerOpen={drawerOpen}
+        onDrawerOpenChange={setDrawerOpen}
+      />
 
       <ReviewActionBar
         generating={genLoading}

@@ -6,30 +6,45 @@
 # 比对，借别的会话的引用对不上任何材料。
 #
 # 给定位的字段，定位依据 reason 与审核页显示的状态对齐（口径同前端 build-review-fields 的 inferStatus）：
-#   normal / ocr_uncertain —— 值回原文命中（verified）、只命中一份材料、有页码、出处是暂存了文件的扫描件：跳到命中页。
+#   normal / ocr_uncertain —— 值回原文命中（verified）、只命中一份材料、有页码、出处是能在材料面板查看的材料（见下）：
+#       跳到命中页。
 #       扫描件来源的出处由系统补标「（OCR识别，请核实）」，审核页显示「待核实」，照常跳页，记 "ocr_uncertain"（#246）。
 #   missing（#254）—— 审核页显示「缺失」：不给页码，附每份上传材料读过 / 没读过的页（口径见 page_reads），
 #       能在材料面板查看的材料带材料引用，律师点页码跳过去；打不开的材料也列出，律师知道系统读没读过它。
 #   not_found（#254）—— 值回原文没找到（出处「原文未找到，待核实」）：跳到模型在出处里写的那份材料、那一页，
 #       不画框——这一页没有找到这个值，框不出任何东西。
 #   not_found_unviewable（#254，PR #299 维护者决定第 3 点）—— 原文未找到、又没有可跳的页，按原因 cause 分开提示：
-#       cannot_open 出处写的材料在本案里、但材料面板打不开（如没暂存的文字版材料）；no_page 其余（出处在这份材料
+#       cannot_open 出处写的材料在本案里、但材料面板打不开（暂存开关关闭时的文字版 PDF；Word 改为显示解析文字，#247）；no_page 其余（出处在这份材料
 #       后面没写页码、页码超出材料页数、写的材料不在本案材料里或有同名的几份分不清）。
-# 冲突、多份同等命中、派生、律师确认过的字段都不给定位，各由后续票补（#255、#256），
-# 前端没有定位时显示「暂无可查看的材料页」。文字版材料（#245 暂存、#253 显示）同样暂不定位：扫描件的判断同时看
-# is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
+#   conflict（#255）—— 审核页显示「冲突」（确定性校验判的冲突，或出处文字写了冲突 / 不一致）：不给单一页，按来源列出
+#       sources，材料面板分成小标签逐个切换。来源字段由 conflict_options.source_fields_of 给出（台数取审批表 / 合同 /
+#       验收报告三个来源字段，其余取字段自身），与断点候选的结构化来源同一口径；每个来源按上面的口径单独定位
+#       （值命中 → 命中页，原文未找到 → 出处写的页），定不到页的来源只给字段 key，材料面板显示它的出处文字。
+# 律师确认过的字段不给定位，前端没有定位时显示「暂无可查看的材料页」。
+# 派生字段、多份材料同等命中的字段（#256）由 locate_noted_fields 另给，见该函数。
+# 能在材料面板查看的材料（is_viewable）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED（#245）打开时，另加
+# 暂存了的文字版 PDF（#253）。开关关闭时文字版 PDF 打不开、不给定位，下载接口也取不到。Word 不在此列，见下。
+# 扫描件的判断（按需 OCR 等）仍同时看 is_scanned 与暂存编号，不只凭暂存编号（文字版 PDF 暂存后也有暂存编号）。
+# Word（#247）走独立分支（services/word_material）：值命中、原文未找到的定位带 word（材料面板显示解析出的文字，
+# 值命中的标出位置），页码固定为 1；缺失字段的材料列表里 Word 带引用、标 word。is_viewable 不变（只管 PDF）。
 # 高亮框由 material_highlight.add_boxes 另补（#252）：只给命中页的定位（normal / ocr_uncertain）搜框，文字页上逐字
 # 搜得到坐标的给框（命中多处全部框出），扫描页只给页码（#249）。
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
+from app import config
+from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
+from app.services.derived_fields import derived_source
+from app.services.conflict_options import source_fields_of
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import cited_file_page
+from app.services.provenance import cited_file_page, resolve_provenance
+from app.services.word_material import is_word, word_location, word_ref_of
 
 
 def material_ref(run_id: str, file_id: str) -> str:
@@ -37,15 +52,22 @@ def material_ref(run_id: str, file_id: str) -> str:
     return hashlib.sha256(f"{run_id}:{file_id}".encode()).hexdigest()[:32]
 
 
-def _viewable(file: dict) -> bool:
-    """能在材料面板查看的材料：扫描件且暂存了文件（条件同查看原件接口）。"""
-    return bool(file.get("is_scanned") and file.get("file_id"))
+def is_viewable(file: dict) -> bool:
+    """
+    能在页面上查看的材料（材料面板与材料下载接口共用这一个判断，#309）：暂存了文件的扫描件；暂存开关 TEXT_PDF_STAGING_ENABLED 打开时，另加暂存了的文字版 PDF
+    （#253）。开关按当前值判断：开着时暂存过、后来关掉的文字版 PDF，文件虽还在，也不给查看、不给下载，与开关从未
+    打开时一致。Word 不暂存（没有暂存编号），这里不认；材料面板显示它的解析文字，另由 services/word_material 判断（#247）。
+    这里只决定能不能查看，与按需 OCR 无关：OCR 仍只认扫描件（同时看 is_scanned 与暂存编号），文字版 PDF 不送 OCR。
+    """
+    if not file.get("file_id"):
+        return False
+    return bool(file.get("is_scanned")) or config.TEXT_PDF_STAGING_ENABLED
 
 
 def find_material(run_id: str, ref: str, files: list[dict]) -> str | None:
     """本会话材料里与引用对应的暂存编号；对不上任何能查看的材料返回 None。"""
     for f in files:
-        if _viewable(f) and material_ref(run_id, f["file_id"]) == ref:
+        if is_viewable(f) and material_ref(run_id, f["file_id"]) == ref:
             return f["file_id"]
     return None
 
@@ -64,8 +86,8 @@ def _conflict_keys(validations: list[dict]) -> set[str]:
 
 def _status(key: str, node: Any) -> str | None:
     """
-    审核页显示的状态里，本模块给定位的几种：missing / not_found / located（值命中）；其余（冲突、派生、
-    律师确认过、出处说不清来源等）为 None。确定性校验判的冲突在调用方先排除。
+    审核页显示的状态里，本模块给定位的几种：missing / not_found / located（值命中）/ conflict（出处文字写了冲突）；
+    其余（派生、律师确认过、出处说不清来源等）为 None。确定性校验判的冲突在调用方先排除。
     """
     if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
         return None
@@ -75,9 +97,14 @@ def _status(key: str, node: Any) -> str | None:
     if value is None or (blank and key not in _OPTIONAL_KEYS):
         return "missing"
     src = str(node.get("src") or "")
-    # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus），留给 #255
+    # 出处文字写了冲突的，审核页标冲突（同前端 inferStatus）
     if "冲突" in src or "不一致" in src:
-        return None
+        return "conflict"
+    return _hit_status(node, src)
+
+
+def _hit_status(node: dict, src: str) -> str | None:
+    """值有没有在原文里命中：not_found（原文未找到）/ located（命中、有页）/ None（说不清）。"""
     # 原文未找到：verified 为 False，且出处写着「原文未找到」——审核页按出处文字显示「待核实」，两样都在才提示核对，
     # 免得出处被别的规则改写后，面板说「请核对」而字段表显示「正常」
     if node.get("verified") is False and "原文未找到" in src:
@@ -108,24 +135,31 @@ def _material_reads(run_id: str, files: list[dict]) -> list[dict]:
     out: list[dict] = []
     for f in files:
         read, unread = read_and_unread(f)
-        out.append(
-            {
-                "name": f.get("filename") or "",
-                "material": material_ref(run_id, f["file_id"]) if _viewable(f) else None,
-                "read": read,
-                "unread": unread,
-            }
-        )
+        entry = {
+            "name": f.get("filename") or "",
+            "material": material_ref(run_id, f["file_id"]) if is_viewable(f) else None,
+            "read": read,
+            "unread": unread,
+        }
+        if word := word_ref_of(run_id, f, files):
+            entry.update(material=word, word=True)  # Word：面板显示解析出的文字（#247）
+        out.append(entry)
     return out
 
 
 def locate_fields(
-    run_id: str, fields: dict, files: list[dict], validations: list[dict]
+    run_id: str,
+    fields: dict,
+    files: list[dict],
+    validations: list[dict],
+    candidate_keys: Iterable[str] = (),
 ) -> dict[str, dict]:
     """
     审核字段 key → 材料定位：值命中或原文未找到的为 {material, page, reason}，缺失的为
-    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}；
-    没有定位的字段不出现。
+    {reason: "missing", materials}，原文未找到又没有可跳页的为 {reason: "not_found_unviewable", cause}，
+    冲突的为 {reason: "conflict", sources}；没有定位的字段不出现。
+    candidate_keys 是当前断点里带候选的字段：同样按来源列出（如台数确认断点停在校验之前，台数还没被校验判为
+    冲突），断点界面按候选的 source_fields 取来源（PR #310 维护者决定第 1 点）。
     """
     by_name: dict[str, list[dict]] = {}
     for f in files:
@@ -134,41 +168,184 @@ def locate_fields(
     def viewable_named(name: str | None) -> dict | None:
         same_name = by_name.get(name or "") or []
         # 升级前的会话可能有同名材料：分不清是哪一份，不定位，免得律师核对错材料
-        if len(same_name) != 1 or not _viewable(same_name[0]):
+        if len(same_name) != 1 or not is_viewable(same_name[0]):
             return None
         return same_name[0]
 
-    conflicts = _conflict_keys(validations)
-    reads: list[dict] | None = None
-    out: dict[str, dict] = {}
-    for key, node in fields.items():
-        status = None if key in conflicts else _status(key, node)
-        if status == "missing":
-            reads = reads if reads is not None else _material_reads(run_id, files)
-            out[key] = {"reason": "missing", "materials": reads}
-        elif status == "not_found":
+    def page_of(status: str | None, node: dict) -> dict | None:
+        """值命中或原文未找到的字段跳到哪一页；原文未找到又没有可跳页的给原因；其余 None。"""
+        if status == "not_found":
             # 模型在出处里写的材料与页码：值没在原文找到，只能把律师带到模型说的那一页
             # 文件名与页码按同一处引用取：出处引了几份材料时，页码只认紧跟第一份后面写的（PR #299 Codex 评审）
             name, page = cited_file_page(str(node.get("src") or ""))
             cited = by_name.get(name or "") or []
-            if len(cited) == 1 and not _viewable(cited[0]):
-                out[key] = {"reason": "not_found_unviewable", "cause": "cannot_open"}
-            elif (file := viewable_named(name)) and page is not None and (
+            if len(cited) == 1 and is_word(cited[0]):
+                # Word 只有一「页」（整份解析文字），出处写的页码不用核对（#247）
+                return {**word_location(run_id, cited[0], files, node, "not_found"), "name": name}
+            if len(cited) == 1 and not is_viewable(cited[0]):
+                return {"reason": "not_found_unviewable", "cause": "cannot_open"}
+            if (file := viewable_named(name)) and page is not None and (
                 1 <= page <= (file.get("page_count") or 0)
             ):
-                out[key] = {
+                return {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": page,
                     "reason": "not_found",
+                    "name": name,
                 }
-            else:
-                out[key] = {"reason": "not_found_unviewable", "cause": "no_page"}
-        elif status == "located":
+            return {"reason": "not_found_unviewable", "cause": "no_page"}
+        if status == "located":
             file = viewable_named(node["source_file"])
+            same_name = by_name.get(node["source_file"]) or []
+            if not file and len(same_name) == 1 and is_word(same_name[0]):
+                word = word_location(run_id, same_name[0], files, node, _reason(node))
+                return {**word, "name": node["source_file"]}
             if file:
-                out[key] = {
+                return {
                     "material": material_ref(run_id, file["file_id"]),
                     "page": node["page"],
                     "reason": _reason(node),
+                    "name": node["source_file"],
                 }
+        return None
+
+    def conflict_sources(key: str) -> list[dict]:
+        """冲突字段的各个来源：能跳页的带材料、页码，定不到页的只给字段 key；没有值的来源不列。"""
+        sources: list[dict] = []
+        for source_key in source_fields_of(key):
+            node = fields.get(source_key)
+            if not isinstance(node, dict) or _status(source_key, node) == "missing":
+                continue
+            # 来源字段自己也可能是冲突字段（台数三个来源都在台数校验里）：按值有没有命中定位，不看冲突
+            hit = (
+                None
+                if node.get("derived") or is_lawyer_confirmed(node)
+                else page_of(_hit_status(node, str(node.get("src") or "")), node)
+            )
+            sources.append(
+                {"field": source_key, **hit}
+                if hit and "page" in hit
+                else {"field": source_key}
+            )
+        return sources
+
+    conflicts = _conflict_keys(validations) | set(candidate_keys)
+    reads: list[dict] | None = None
+    out: dict[str, dict] = {}
+    for key in [*fields, *(k for k in conflicts if k not in fields)]:
+        node = fields.get(key)
+        status = "conflict" if key in conflicts else _status(key, node)
+        if status == "conflict":
+            out[key] = {"reason": "conflict", "sources": conflict_sources(key)}
+        elif status == "missing":
+            reads = reads if reads is not None else _material_reads(run_id, files)
+            out[key] = {"reason": "missing", "materials": reads}
+        elif loc := page_of(status, node):
+            # 单一定位不带材料名：律师看的是字段自己的出处；冲突来源的名字给小标签用
+            loc.pop("name", None)
+            out[key] = loc
+    return out
+
+
+def _is_same_hit(node: Any) -> bool:
+    """
+    值同等质量地命中几份材料、系统说不清来源的字段（锚定写回 source_file 为 None、source_candidates 不止一份，
+    见 extraction.enrich_provenance）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
+    """
+    if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
+        return False
+    value = node.get("value")
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return False
+    src = str(node.get("src") or "")
+    return (
+        node.get("verified") is True
+        and not node.get("source_file")
+        and len(node.get("source_candidates") or []) > 1
+        and "冲突" not in src
+        and "不一致" not in src
+    )
+
+
+def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
+    """
+    同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
+    片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
+    """
+    names = list(dict.fromkeys(node["source_candidates"]))
+    chosen, _ = cited_file_page(str(node.get("src") or ""))
+    if chosen in names:
+        names.remove(chosen)
+        names.insert(0, chosen)
+    by_name: dict[str, list[dict]] = {}
+    for f in files:
+        by_name.setdefault(f.get("filename") or "", []).append(f)
+    out: list[dict] = []
+    for name in names:
+        is_chosen = name == chosen
+        same_name = by_name.get(name) or []
+        file = same_name[0] if len(same_name) == 1 else None
+        word = file is not None and is_word(file)
+        if file is None or not (word or is_viewable(file)):
+            out.append({"name": name, "chosen": is_chosen})  # 打不开、或同名分不清是哪一份：只列名字
+            continue
+        if is_chosen:
+            page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
+        else:
+            prov = resolve_provenance(node["value"], f"《{name}》", [file], field_value_kind(key))
+            page, anchor, literal = prov.page, prov.matched_text, prov.anchor_literal
+        if word:
+            # Word（#247）：显示解析文字、标出这一份里的命中位置，口径同单一定位
+            hit = {"anchor": anchor, "anchor_literal": literal}
+            loc = word_location(run_id, file, files, hit, "normal") or {}
+            out.append(
+                {
+                    "name": name,
+                    "chosen": is_chosen,
+                    "material": loc.get("material"),
+                    "page": 1,
+                    "word": loc.get("word"),
+                }
+            )
+            continue
+        item: dict = {
+            "name": name,
+            "chosen": is_chosen,
+            "material": material_ref(run_id, file["file_id"]),
+        }
+        if isinstance(page, int) and 1 <= page <= (file.get("page_count") or page):
+            item.update(page=page, anchor=anchor, anchor_literal=literal)
+        out.append(item)
+    return out
+
+
+def locate_noted_fields(
+    run_id: str,
+    fields: dict,
+    files: list[dict],
+    validations: list[dict],
+    located: set[str],
+) -> dict[str, dict]:
+    """
+    审核工作区里附说明的两种字段的材料定位（#256）；located 是已有定位的字段（locate_fields 的结果），不再给：
+      derived  —— 派生字段：不跳页，带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
+                  见 derived_fields.DERIVED_SOURCES），材料面板按来源提示在预览页核对。律师确认过的派生字段不算
+                  （出处已是律师写的）。
+      same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
+                  {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
+    确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
+    """
+    conflicts = _conflict_keys(validations)
+    out: dict[str, dict] = {}
+    for key, node in fields.items():
+        if key in located or key in conflicts or not isinstance(node, dict):
+            continue
+        if node.get("derived") and not is_lawyer_confirmed(node):
+            out[key] = {"reason": "derived", "source": derived_source(key)}
+        elif _is_same_hit(node):
+            out[key] = {
+                "reason": "same_hit",
+                "candidates": _same_hit_candidates(run_id, key, node, files),
+            }
     return out

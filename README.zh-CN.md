@@ -7,6 +7,62 @@
 > **v1 → v2**：v1 是固定流水线（`upload → 清点 → 抽取 → 校验 → 生成`，控制流写死）。v2 将核心处理改为 **agentic**：由带工具的 LangGraph agent 驱动控制流，按需 OCR 扫描页，用确定性代码自校验，在关键分歧点暂停问律师（human-in-the-loop）。
 >
 > **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号由管理员创建，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量。
+>
+> **进行中**：**审核工作区**（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）把字段表和上传材料并排放，各子任务都已合并，但在功能开关后面，生产环境尚未打开。审核基线采集达标、律所确认后打开开关上线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)）。
+
+## 使用演示
+
+以下全部是虚构数据（`backend/eval_fixtures/虚构安装案A`：审批表、扫描版安装合同、三份监督检验报告）。
+
+**1. 上传、确认材料类型、AI 处理、断点问律师**：合同约定了质保金，agent 暂停，请律师选择起诉写「支付至多少合同款」。
+
+![上传与处理](docs/media/demo-upload.gif)
+
+**2. 审核工作区（功能开关后）**：点字段，右侧材料面板跳到出处页，文字页上框出命中位置；↑ / ↓ 切换字段。
+
+![审核工作区](docs/media/demo-review.gif)
+
+**3. 预览与导出 Word**：系统填入的内容黄色高亮，方便最后复核。
+
+![预览与导出](docs/media/demo-preview.gif)
+
+## 一览
+
+### 架构
+
+- **三层**：React 单页应用（上传 → 处理 → 审核 → 预览）调用 FastAPI 后端；后端运行 LangGraph agent，agent 调用 `backend/app/services/` 里与框架无关的工具。
+- **agent 图**：一个案件依次经过固定节点：
+  1. `approval_ocr`：扫描审批表 OCR。
+  2. `intake`：清点上传了哪些材料，纯代码。
+  3. `extract`：LLM 结构化抽取字段。
+  4. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
+  5. `qty_check`、`retention`、`validate`：问律师的断点。
+
+  每个断点都是 LangGraph 的 `interrupt`，案件状态 checkpoint 到 SQLite，律师作答、刷新或稍后回来，agent 都从原处继续。
+- **分工**：LLM 只把值和条款原文从材料里读出来，其余全部由确定性 Python 代码完成：
+  - 把每个值放回原文找到出处页；
+  - 金额与台数勾稽；
+  - 执行律师确认的填写规则；
+  - 起诉状模板填槽。
+
+  前端把填好的模板转成 Word 文件。律师在审核页每改一处，同一套校验立即重算（`POST /api/validate`，不调模型）。
+- **外部服务**：LLM 用 DeepSeek，备用 Qwen；OCR 用 DashScope 的 Qwen 多模态。API Key 只放服务器。
+
+详见 [系统架构](#系统架构) 与 [数据流](#数据流agent-会话--human-in-the-loop)。
+
+### 效果评估
+
+- **真实案卷**：`backend/scripts/eval_cases.py` 不经浏览器，在律师已写好诉状的真实案件上跑完整流程，逐字段打分。最近一次 14 个真实案件、312 个计分字段对了 311 个（超过 99%），没有静默错误。真实案卷只放服务器，不进仓库。
+- **虚构案卷进 CI**：每个 PR 用录制好的 OCR 与 LLM 返回严格回放 [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里 46 个完全虚构的案件，不联网、不花钱。任一字段比提交的基线变差、本应显示「正常」的字段多了提醒，或者改动发出了没录过的请求，CI 即失败。
+- **不只看准确率**：报告还统计：
+  - 来源文件取错的字段；
+  - **静默错误**：值是错的，审核页却显示正常。
+
+  每个错误或缺失的字段还只凭录制的 OCR 文字归因：抽取错误、疑似 OCR 识别错、该页没 OCR、值不是来自 OCR、规则拼接措辞。据此判断下一步该改 OCR 还是抽取。
+- **从线上回到 eval**：线上每个案件留 180 天快照。律师导出过的案件可转成 eval 案卷零费用回放，律师最终字段就是标准答案；快照还用于抽取质量报告（律师改了哪些字段、静默错误）。
+- **裁判与追踪**：规则拼接的整句可交给白名单内的 LLM 裁判打分（CI 里只提示，正在校准）；`--langfuse` 把每个案件的调用发到自托管 Langfuse 查看。
+
+详见 [效果评估](#效果评估eval)。
 
 ---
 
@@ -24,17 +80,18 @@
 
 | 功能 | 说明 |
 |---|---|
-| 材料解析 | 可解析 PDF、Word、扫描件 PDF（单个 ≤ 20 MB，一次合计 ≤ 95 MB）。扫描件不整份 OCR，agent 只读需要的页（付款 / 违约 / 争议条款、签章页、设备清单、验收报告），找到即停，单案扫描合同最多 80 页、扫描验收报告最多 30 页；文件名认不出类型的扫描件只识别第 1 页标题 |
+| 材料解析 | 可解析 PDF、Word、扫描件 PDF（单个 ≤ 20 MB，一次合计 ≤ 95 MB）。带扫描仪隐形文字层的扫描件按扫描件重新识别。扫描件不整份 OCR，agent 只读需要的页（付款 / 违约 / 争议条款、签章页、设备清单、验收报告），找到即停，单案扫描合同最多 80 页、扫描验收报告最多 30 页；文件名认不出类型的扫描件只识别第 1 页标题 |
 | 材料确认 | 上传后逐份显示系统识别的类型（审批表 / 合同 / 补充协议 / 验收报告 / 战略或框架合同），认错可下拉改，按改后的类型重算缺哪些材料 |
-| 字段抽取与锚定 | 审批表结构字段直取，合同条款原文保留。抽取值回原文逐页命中，没命中的标待核实 |
+| 字段抽取与锚定 | 审批表结构字段直取，合同条款原文保留。抽取值回原文逐页命中，没命中的标待核实。按值的种类比对：金额、日期还认等价写法（`90,000.00` ↔ `90000`），地址、台数里的数字不按金额等价算；按字面命中时守数字边界（含小数部分），`90000` 不会命中 `90000.50` 或账号里的一段。被告住址、法定代表人只取工商登记材料 |
 | 交叉校验 | 金额勾稽（总额 = 已付 + 未付）、签约 / 合同 / 验收三源台数、信用代码校验位、日期 |
 | 律师填写规则 | 多轮《起诉状规则确认单》落成代码（`services/derived_fields.py`、`services/payment_nodes.py`），覆盖以下内容：<br>• 原告拼接（总公司 + 分公司 / 独立公司）<br>• 买卖 / 安装措辞<br>• 台数口径（含 VGE 家用电梯）<br>• 付款节点引用（按「已付 + 欠款」的累计比例找欠款对应的条款项）<br>• 补充协议、战略 / 框架合同（只取其中的条款）<br>• 违约金与逾期利息（按费率、一次性金额、按日固定金额、上限）<br>• 已付 / 欠款比例<br>• 管辖法院与管辖句<br>• 仲裁申请书切换 |
 | 断点问律师 | 字段冲突、台数不一致、合同有质保金（选「支付至 X% 合同款」）时暂停，律师选定后继续 |
-| 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。从预览页返回修改不丢改动；刷新页面前浏览器先确认，刷新后可「继续上次的案件」 |
+| 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。「材料第 N 页」可打开扫描件或文字版 PDF 的出处页（文字版 PDF 与扫描件一样暂存 7 天）。从预览页返回修改不丢改动；刷新页面前浏览器先确认，刷新后可「继续上次的案件」 |
+| 审核工作区（功能开关后） | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出读过 / 没读过的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。由 `REVIEW_WORKSPACE_ENABLED=1` 打开，前端运行时经 `GET /api/features` 读取 |
 | 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
 | 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；凭管理员口令上传新版或回退历史版本 |
 | 登录 | 管理员在服务器上建账号（无注册入口），7 天免登录，律师可自行改密码，连续输错密码会锁定 |
-| 运维 | 运行日志只记字段名、耗时、token 和账号名，不记案件内容。在此基础上：<br>• 按账号统计使用量，查看律师反馈<br>• 按配置的单价统计每案 / 每节点 / 每模型的成本，错误按固定类别统计，律师在断点停留时长与放弃率<br>• 每天在服务器上写运行小结，超过阈值的项单列「需要关注」（分析中断、OCR 失败率、改用备用模型、启用付费 key、Key 连通性）<br>• 前端上报浏览器报错与接口 5xx（只报错误类型和所在步骤，不报错误原文）<br>GitHub Actions 审批后自动部署。健康检查分存活（`/healthz`）和就绪（`/readyz`：数据库读写、磁盘余量、Key 已配置）两层，新版本不就绪自动回滚 |
+| 运维 | 运行日志只记字段名、耗时、token 和账号名，不记案件内容。在此基础上：<br>• 按账号统计使用量，查看律师反馈（审核页的字段反馈，以及任何一步都能点页头「意见反馈」提交的意见反馈）<br>• 按配置的单价统计每案 / 每节点 / 每模型的成本，错误按固定类别统计，律师在断点停留时长与放弃率<br>• 每天在服务器上写运行小结，超过阈值的项单列「需要关注」（分析中断、OCR 失败率、改用备用模型、启用付费 key、Key 连通性）；配了发信邮箱时另发一封每日反馈汇总邮件给维护者（小结 + 前一天的意见反馈 + 字段反馈与近 7 天统计，字段反馈不带说明原文）<br>• 前端上报浏览器报错与接口 5xx（只报错误类型和所在步骤，不报错误原文）<br>GitHub Actions 审批后自动部署。健康检查分存活（`/healthz`）和就绪（`/readyz`：数据库读写、磁盘余量、Key 已配置）两层，新版本不就绪自动回滚 |
 | 线上案件快照 | 每个案件留一份快照：上传的原件、LLM / OCR 调用的返回、断点处的问题与律师回答、交给律师的字段与校验结论、律师最终确认的字段。保留 180 天，目录 0700、文件 0600，写快照失败不影响律师的流程。用途：<br>• 导出成 eval 案卷，在开发者电脑上零费用严格回放，律师的最终版本就是标准答案<br>• 直接统计抽取质量：哪些字段律师最常改、静默错误、confidence 与改动率是否对得上、断点是否总选同一个候选 |
 
 ---
@@ -43,7 +100,7 @@
 
 | | |
 |---|---|
-| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod + docx-js |
+| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod；审核工作区用 PDF.js（`pdfjs-dist`）；Word 导出为 Word 兼容 HTML（`.doc`，不用 docx 库） |
 | 后端 | FastAPI（Python 3.10+）+ PyMuPDF（PDF）+ python-docx（Word） |
 | Agent 编排 | LangGraph（状态图 + `interrupt` 断点 + SQLite checkpoint；只用图和检查点，不引入 LangChain 本体） |
 | OCR | Qwen 多模态（阿里云 DashScope 国际站，默认 `qwen3.8-flash`；可配付费备用 key） |
@@ -72,7 +129,8 @@ flowchart TB
     subgraph Browser["浏览器 · React SPA（登录页 + 单页 Stepper）"]
         LG["登录 / 改密码"]
         S1["Step 1 上传"] --> S2["Step 2 AI 处理中"] --> S3["Step 3 审核确认"] --> S4["Step 4 预览下载"]
-        S4 --> DOCX["html-doc-generator（docx-js）<br/>浏览器端生成 Word，保留黄色高亮"]
+        S4 --> DOCX["html-doc-generator<br/>浏览器端生成 Word（.doc），保留黄色高亮"]
+        S3 --> MP["审核工作区材料面板（PDF.js）"]
         BR["原告信息表页面"]
     end
 
@@ -86,11 +144,13 @@ flowchart TB
             RR["POST /api/resume（断点恢复）<br/>GET /api/case/{run_id}（刷新后继续）"]
             RG["POST /api/generate（模板渲染）"]
             RB["/api/branches/*（原告信息表）"]
-            RF["POST /api/feedback"]
+            RF["POST /api/feedback（字段反馈）<br/>POST /api/general-feedback（意见反馈）"]
+            RV["POST /api/validate（改字段后重算校验）"]
+            RM["GET /api/case/{run_id}/material/*（审核工作区）<br/>POST /api/case/{run_id}/page（材料页图片）<br/>GET /api/features · POST /api/client-error"]
 
             subgraph Agent["LangGraph 状态图"]
                 N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
-                N3 --> N4["report_ocr 扫描报告 OCR"] --> N5["contract_scan 设备清单 / VGE"]
+                N3 --> N4["report_ocr 扫描报告 OCR"] --> N4b["signature_ocr 签署栏识别"] --> N5["contract_scan 设备清单 / VGE"]
                 N5 --> N6["qty_check 台数断点"] --> N7["retention 质保金断点"] --> N8["validate 校验（冲突断点）"]
             end
 
@@ -101,10 +161,12 @@ flowchart TB
                 VAL["validators / confidence"]
                 DER["derived_fields 律师规则"]
                 REND["complaint_renderer 模板填槽"]
+                RC["review_checks 改字段后重算"]
+                MH["material_highlight / word_material 命中位置"]
                 BT["branch_table / branch_registry"]
             end
 
-            DB[("data/ 卷：checkpoints.sqlite · uploads/ · snapshots/<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
+            DB[("data/ 卷：checkpoints.sqlite · uploads/（扫描件 + 文字版 PDF，7 天）· snapshots/（180 天）<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
         end
     end
 
@@ -118,8 +180,10 @@ flowchart TB
     RU --> FP
     RG --> REND
     RB --> BT
+    RV --> RC --> VAL
+    MP --> RM --> MH
     N2 & N8 --> ANC & VAL & DER
-    N3 & N4 --> OCR
+    N3 & N4 & N4b --> OCR
     Agent -.checkpoint.-> DB
     N1 & N2 -.-> DS
     OCR -.-> QW
@@ -159,7 +223,11 @@ sequenceDiagram
         BE-->>FE: CaseState（字段 + 校验 + 就绪度，pending=null）
     end
 
-    律师->>FE: 审核、编辑、提交反馈，点击生成
+    律师->>FE: 审核、编辑、提交反馈
+    FE->>BE: POST /api/validate（每改一处）
+    BE->>CODE: 重算校验（非 LLM）
+    BE-->>FE: validations（面板与冲突标记和起诉状一致）
+    律师->>FE: 点击生成
     FE->>BE: POST /api/generate（最终字段）
     BE->>CODE: complaint_renderer 模板填槽（非 LLM）
     BE-->>FE: complaint_text（填空处带高亮标记）
@@ -189,7 +257,11 @@ legal-doc-gen/
 ├── AGENTS.md                        # AI 编码助手项目指令（总纲与索引）
 ├── CLAUDE.md                        # 供 Claude Code 导入 AGENTS.md
 ├── CODING_STANDARDS.md              # 编码规范（写、改或评审代码前读）
+├── REVIEW.md                        # /code-review 的定级、跳过与证据要求
+├── GLOSSARY.md                      # 领域词汇表（中文法律术语）
 ├── docs/agents/                     # 律师确认的起诉状规则，以及 issue tracker、triage 与领域文档说明
+├── docs/media/                      # README 演示 GIF（虚构数据）
+├── .claude/skills/                  # 项目 skill（run-app、case-review、lawyer-questionnaire 等）
 ├── README.md / README.zh-CN.md      # 本文件（英 / 中）
 ├── prompts/                         # LLM Prompt 与起诉状模板
 │   ├── prompt-a-extract.md          # 字段抽取（结构化）
@@ -200,27 +272,34 @@ legal-doc-gen/
 ├── frontend/                        # React 前端
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
-│       ├── hooks/{useAuth,useComplaintFlow,useAdminToken,useLeaveWarning}.ts
-│       └── lib/{api,auth-api,branch-api,build-review-fields,case-session,field-groups,field-map,
-│               html-doc-generator,materials,request-key,types,upload-limits}.ts
+│       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）
+│       ├── hooks/                   # useComplaintFlow、useFeatures、useLiveValidations、useFieldKeyboard、useReviewLayout 等
+│       └── lib/                     # 接口调用、审核字段与分组、审核工作区、PDF / Word 材料、
+│                                    # 即时校验、错误上报、html-doc-generator（Word 导出）
 │
 ├── backend/                         # Python FastAPI 后端
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,files,analyze,resume,generate,branches,feedback,extract}.py
+│   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
+│   │   │            material,source_page,features,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph 状态图 + SQLite checkpoint
 │   │   └── services/                                         # 框架无关纯函数工具
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
-│   │       ├── derived_fields  payment_nodes  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material  page_image
 │   │       ├── branch_table  branch_registry  company_lookup（预留）
-│   │       ├── auth_store  login_guard  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness（就绪度与冲突字段，agent / eval / 快照统计共用）  readiness（/readyz）
 │   │       └── case_snapshot  call_recorder  call_keys  snapshot_store              # 线上案件快照与调用录制
 │   ├── scripts/{manage_users,list_feedback,usage_report,cost_report,daily_summary}.py  # 账号 / 反馈 / 使用统计 / 成本与错误 / 每日小结
 │   ├── scripts/eval_cases.py + case_eval/                    # 案件 eval：真实案卷逐字段打分（案卷不进仓库）
 │   ├── scripts/judge_calibrate.py                            # LLM 裁判校准（与人工判断对照）
+│   ├── scripts/{prompt_length_report,payment_phrasing_stats,text_layer_diagnose}.py  # 诊断脚本
 │   ├── scripts/{export_snapshots,snapshot_quality}.py        # 线上快照 → eval 案卷 / 抽取质量信号
+│   ├── eval_fixtures/                                        # 46 个虚构案件 + 录制返回 + 基线（CI 用）
 │   └── tests/                                                # pytest（虚构数据）
 │
 ├── deploy/                          # nginx 配置、cert.sh、deploy.sh、backup.sh、中文部署指南
@@ -248,7 +327,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173，/api/* 代理转发到 :8000
 ```
 
-本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。
+本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地试审核工作区，在 `backend/.env` 里设 `REVIEW_WORKSPACE_ENABLED=1` 和 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时两者默认关闭）。
 
 检查与测试：
 
@@ -270,16 +349,26 @@ cd frontend && pnpm lint && pnpm test && pnpm build
   - 确认单（六）的律师答复已落实：质保期未届满只诉已到期部分（[#138](https://github.com/phootako630/legal-doc-gen/issues/138)）、合同甲方是项目部时起诉所属公司（[#139](https://github.com/phootako630/legal-doc-gen/issues/139)）、一体化合同写全部总价并括注设备款 + 安装款（[#140](https://github.com/phootako630/legal-doc-gen/issues/140)）、战略合作合同原文优先于补充协议（[#141](https://github.com/phootako630/legal-doc-gen/issues/141)）、条款号由代码对照原文兜底，不再随模型写法变化（[#142](https://github.com/phootako630/legal-doc-gen/issues/142)）。
   - 剩下没对上的 1 处是 OCR 把条款号识别错了。系统按设计不擅自纠正 OCR 文字，扫描件来源的值都会标待核实交律师确认。
 - **案件怎么识别**：案件目录按「合同号_合同类型」命名（如 `AH1234567_安装`），不用「安装案1」这类序号。曾有本地副本在序号目录下把一个案件的标准答案和另一个案件的材料放在了一起。
-- **虚构案卷集进 CI**：[`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里有 12 个完全虚构的案件（扫描合同按需 OCR、质保金断点、战略合作协议约定仲裁、战略合同未上传、VGE 家用电梯、一次性违约金、违约条款混写乙方违约金与甲方逾期利息、「第一期 / 第二期」分期付款、质保金未到期、一体化合同、按需 OCR 首批即停、几种管辖规则，另有两个故意带错的案件固定错误归因），连同录制好的返回一起提交。每个 PR 都在 CI 里严格回放，逐字段与提交的基线比较：任一字段变差，或者改动让系统发出了没录过的请求（比如改了提示词），CI 就失败并指出是哪个案件的哪个字段，同时给出重录命令。不需要 API Key，几秒钟跑完。
+- **虚构案卷集进 CI**：[`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里有 46 个完全虚构的案件，连同录制好的返回一起提交。每个案件固定一条业务路径或一个修过的 bug，例如：
+  - 按需 OCR：按目录读页、首批即停、扫描仪文字层认错、签约日期被印章遮挡；
+  - 质保金断点、质保金未到期、律师确认台数；
+  - 战略 / 框架合同（有无原文）、争议条款列出诉讼与仲裁时的打勾、留空或列表后选定；
+  - 违约金与逾期利息：一次性金额、按周 / 每两周计、上限、模型漏抽费率；
+  - 回原文核对：数字边界、小数、账号、门牌号、被告工商材料；
+  - 故意带错、固定错误归因的案件。
+
+  有些案件的录制返回是人为改过的，模拟模型抽错，以证明系统会标出来、而不是显示正常。每个 PR 都在 CI 里严格回放，逐字段与提交的基线比较：任一字段变差、本应显示「正常」的字段多了提醒、应有的提醒没出现，或者改动让系统发出了没录过的请求（比如改了提示词），CI 就失败并指出是哪个案件的哪个字段，同时给出重录命令。不需要 API Key。
 - **LLM 裁判**（[#90](https://github.com/phootako630/legal-doc-gen/issues/90)）：规则拼接的整句（管辖句、违约条款引用句等）律师写法不一，逐字比对会误判。这类字段可交给裁判模型判断「与律师写法法律意义上是否一致」，只给「一致 / 不一致 / 无法判断」+ 理由。只有白名单字段能交给裁判，主体、金额、日期、条款原文等一律逐字比对。裁判用国内模型（DashScope 通义千问），与抽取模型不同，调用同样录制回放；CI 里裁判结论变化只提示、不让 CI 失败。正在与律师的人工判断做校准，校准前不计入准确率。
 - **链路追踪**：`--langfuse` 把每个案件记成一条 trace，逐次看 LLM / OCR / 裁判调用的提示词和返回，逐字段结论写成 score，便于追查一个错误是 OCR 读错、模型抽错还是规则问题。trace 含案卷内容，只许发到自托管实例（发往 Langfuse Cloud 默认拒绝），部署见 [deploy/langfuse/README.md](./deploy/langfuse/README.md)。
 - **线上案件 → eval**（[#157](https://github.com/phootako630/legal-doc-gen/issues/157)）：律师导出过起诉状的线上案件，用 `scripts/export_snapshots.py` 导出成与真实案卷集同样的目录（原件、这个案件自己的调用返回、律师最终字段作标准答案），严格回放即可零费用复现律师当时看到的结果；律师改过的字段判「错误」，就是系统出错的地方。
-- **抽取质量信号**（[#74](https://github.com/phootako630/legal-doc-gen/issues/74)）：`scripts/snapshot_quality.py` 不用导出，直接从快照统计各字段的补填 / 清空 / 修改次数、静默错误（审核页标「正常」、律师却改了）、审核页状态 / 来源通道 / confidence 分段与改动率的对照、断点处律师选了第几个候选，以及交付时与导出时的就绪度；另按 run_id 读运行日志（[#244](https://github.com/phootako630/legal-doc-gen/issues/244)），统计审核时长（中位数、P90，从第一次交到审核页到第一次生成起诉状）和各字段点开材料页后是否修改。报告只有字段名和计数，不含取值。
+- **抽取质量信号**（[#74](https://github.com/phootako630/legal-doc-gen/issues/74)）：`scripts/snapshot_quality.py` 不用导出，直接从快照统计各字段的补填 / 清空 / 修改次数、静默错误（审核页标「正常」、律师却改了）、审核页状态 / 来源通道 / confidence 分段与改动率的对照、断点处律师选了第几个候选，以及交付时与导出时的就绪度；另按 run_id 读运行日志（[#244](https://github.com/phootako630/legal-doc-gen/issues/244)），统计审核时长（中位数、P90，从第一次交到审核页到第一次生成起诉状）和各字段点开材料后是否修改（审核工作区里选中字段算点开；工作区上线前的旧日志按旧「材料第 N 页」弹窗算）。报告只有字段名和计数，不含取值。
 
 ## 部署（UAT / 生产）
 
 - 部署方式：`docker compose up -d --build` 一键启动 nginx、HTTPS、登录和案件数据卷。
 - 自动部署：合入 master 且 CI 通过后，由管理员在 GitHub 上批准，再自动部署到服务器，失败自动回滚。
+- 功能开关：文字版 PDF 暂存（`TEXT_PDF_STAGING_ENABLED`）经律所确认，在 `docker-compose.yml` 里默认打开，出问题在根目录 `.env` 设 0 回退；审核工作区（`REVIEW_WORKSPACE_ENABLED`）上线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)）前保持关闭。
+- 每日反馈汇总邮件：在 `backend/.env` 配好 `SMTP_*` 与 `FEEDBACK_MAIL_TO`，每天把运行小结与律师反馈发给维护者；不配只写小结文件。
 - 完整步骤：账号管理、证书、备份、查看反馈与使用统计，见 [deploy/README.md](./deploy/README.md)。
 
 > 安全约定：API Key 只放服务器的 `backend/.env`，不进 git。真实案卷不提交到仓库，测试一律用虚构数据。
@@ -298,6 +387,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 | 6b | 按需 OCR（扫描合同 / 扫描验收报告逐页读，命中即停） | ✅ |
 | 7 | 企业信息联网查询：接口已预留，查询 API 尚未接入，目前由律师在审核页补录工商信息 | 🚧 |
 | — | 上线：登录、SQLite 持久化与过期清除、Docker + HTTPS、自动部署 | ✅ |
+| 8 | 审核工作区：字段与上传材料并排核对（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）。已在功能开关后完成，正在采集上线前基线（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)） | 🚧 |
 
 ---
 

@@ -199,7 +199,7 @@ def test_daily_loop_backfills_and_checks_keys_only_for_latest(monkeypatch):
     days = [date(2026, 10, 23), DAY]
     calls = []
 
-    def fake_run_for(day, with_key_check):
+    def fake_run_for(day, with_key_check, **_):
         calls.append((day, with_key_check))
 
     monkeypatch.setattr(ds, "due_days", lambda _now: days if not calls else [])
@@ -217,7 +217,7 @@ def test_daily_loop_backfills_and_checks_keys_only_for_latest(monkeypatch):
 def test_daily_loop_survives_failure(monkeypatch, caplog):
     calls = []
 
-    def boom(day, with_key_check):
+    def boom(day, with_key_check, **_):
         calls.append(day)
         raise OSError("磁盘已满")
 
@@ -238,8 +238,8 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
     _write_log([_line("run_start")])
     got = {}
 
-    def fake_run_for(day, with_key_check):
-        got.update(day=day, check=with_key_check)
+    def fake_run_for(day, with_key_check, mailer=None, **_):
+        got.update(day=day, check=with_key_check, mailer=mailer)
         path = ds.summary_path(day)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w", encoding="utf-8").write("小结")
@@ -248,6 +248,7 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_for", fake_run_for)
     assert cli.main(["--no-key-check"]) == 0
     assert got["day"] == datetime.now(ds.BEIJING).date() - timedelta(days=1) and got["check"] is False
+    assert got["mailer"] is None  # 手动重新生成默认不发信
     cli.main(["--date", "2026-10-24"])
     assert got["day"] == DAY and got["check"] is True
     assert "小结" in capsys.readouterr().out

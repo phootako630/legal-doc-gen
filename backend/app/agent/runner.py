@@ -13,13 +13,17 @@ from datetime import datetime, timezone
 
 from langgraph.types import Command
 
-from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
 from app.services.file_names import unique_filenames
-from app.services.material_highlight import add_boxes
-from app.services.material_location import find_material, locate_fields
+from app.services.material_highlight import add_boxes, add_same_hit_boxes
+from app.services.material_location import (
+    find_material,
+    locate_fields,
+    locate_noted_fields,
+)
+from app.services.word_material import find_word
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
 
 
@@ -44,23 +48,21 @@ def _waited_s(snapshot) -> float | None:
     return round((datetime.now(timezone.utc) - paused).total_seconds(), 1)
 
 
-def _source_page_filenames(values: dict) -> list[str]:
-    """会话材料里能查看原件的文件名（扫描件且暂存了原件）：条件同查看原件接口（routers/source_page.py）。"""
-    return [
-        f["filename"]
-        for f in values.get("files") or []
-        if f.get("is_scanned") and f.get("file_id") and f.get("filename")
-    ]
-
-
-async def _material_locations(run_id: str, values: dict, validations: list[dict]) -> dict:
-    """审核工作区的材料定位（#246）与文字页上的高亮框（#252）；功能开关关闭时不给，响应与旧版一致。"""
-    if not config.REVIEW_WORKSPACE_ENABLED:
-        return {}
+async def _material_locations(
+    run_id: str, values: dict, validations: list[dict], pending: dict | None
+) -> dict:
+    """
+    审核工作区的材料定位（#246）与文字页上的高亮框（#252）。
+    断点里带候选的字段按来源列出（#255），断点界面点候选时显示它的来源。
+    另加派生字段、多份材料同等命中的字段（#256）。
+    """
     fields = values.get("extracted_fields") or {}
     files = values.get("files") or []
-    locations = locate_fields(run_id, fields, files, validations)
-    return await add_boxes(run_id, locations, fields, files)
+    candidates = (pending or {}).get("field_options") or {}
+    locations = locate_fields(run_id, fields, files, validations, candidates)
+    locations |= locate_noted_fields(run_id, fields, files, validations, set(locations))
+    boxed = await add_boxes(run_id, locations, fields, files)
+    return await add_same_hit_boxes(run_id, boxed, files)
 
 
 def _case_from_values(
@@ -75,7 +77,6 @@ def _case_from_values(
         highlight_list=values.get("highlight_list") or "",
         readiness=values.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
-        source_page_filenames=_source_page_filenames(values),
         material_locations=material_locations,
     )
 
@@ -94,7 +95,6 @@ def _case_from_interrupt(
         validations=validations,
         readiness=payload.get("readiness") or 0,
         pending=PendingDecision(**payload["pending"]),
-        source_page_filenames=_source_page_filenames(values),
         material_locations=material_locations,
     )
 
@@ -105,7 +105,8 @@ async def _collect(run_id: str, config: dict) -> CaseState:
     payload = _interrupt_payload(snapshot)
     # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload；只在这里取一次，材料定位与案件结果共用
     validations = (payload or snapshot.values).get("validations") or []
-    locations = await _material_locations(run_id, snapshot.values, validations)
+    pending = (payload or {}).get("pending") or snapshot.values.get("pending")
+    locations = await _material_locations(run_id, snapshot.values, validations, pending)
     if payload:
         case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
     else:
@@ -401,19 +402,6 @@ async def delivered_fields(run_id: str, user: str | None = None) -> dict | None:
     return state["fields"] if state else None
 
 
-async def case_files(run_id: str, filename: str, user: str | None = None) -> list[dict]:
-    """
-    会话材料里名为 filename 的文件（审核页查看原件用）。只在本会话的材料里找，
-    客户端拿不到也传不进 file_id，不能借别的会话的编号读文件。会话过期、不存在、
-    不是该账号发起的，或没有这份材料，返回空列表；同名有多份时全部返回，由调用方判断歧义。
-    """
-    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
-        return []
-    graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
-    return [f for f in (snapshot.values or {}).get("files") or [] if f.get("filename") == filename]
-
-
 async def case_material(run_id: str, ref: str, user: str | None = None) -> str | None:
     """
     材料下载接口（#246）用：本会话材料里与不透明引用 ref 对应的暂存编号。只在本会话的材料里比对，
@@ -424,6 +412,18 @@ async def case_material(run_id: str, ref: str, user: str | None = None) -> str |
     graph = await get_graph()
     snapshot = await graph.aget_state(_config(run_id))
     return find_material(run_id, ref, (snapshot.values or {}).get("files") or [])
+
+
+async def case_word_text(run_id: str, ref: str, user: str | None = None) -> str | None:
+    """
+    取 Word 文字接口（#247）用：本会话 Word 材料里与引用 ref 对应的那份的解析文字。访问口径同 case_material：
+    会话过期、不存在、不是该账号发起的，或对不上本会话的任何 Word，返回 None。
+    """
+    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
+        return None
+    graph = await get_graph()
+    snapshot = await graph.aget_state(_config(run_id))
+    return find_word(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
 async def _analyze_and_remember(

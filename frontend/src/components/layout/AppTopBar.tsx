@@ -1,4 +1,5 @@
-// 工作台顶栏：当前页标题、案件标题（原告 与 被告 · 合同编号）、起诉状就绪度与紧凑步骤条
+// 工作台顶栏：当前页标题、案件标题（原告 与 被告 · 合同编号）、起诉状就绪度、紧凑步骤条与「意见反馈」按钮
+import { GeneralFeedbackDialog } from './GeneralFeedbackDialog';
 import { Stepper } from './Stepper';
 import { caseTitle } from '@/lib/case-title';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,8 @@ export function AppTopBar({ title, step, caseState, edits }: AppTopBarProps) {
         <Readiness value={caseState.readiness} />
       )}
       {step && <Stepper currentStep={step} />}
+      {/* 意见反馈各页共用：步骤取当前流程步骤（原告信息表页记为 other），会话号取当前案件 */}
+      <GeneralFeedbackDialog step={step ?? 'other'} runId={caseState?.run_id} />
     </header>
   );
 }

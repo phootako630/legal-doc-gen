@@ -4,10 +4,11 @@
 // 本组件由 ReviewSidebar 动态加载（React.lazy），PDF.js 跟着它单独成 chunk，登录页、上传页不加载。
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
-// 缺失字段（#254）先列读过 / 没读过的材料页（MissingField），律师点页码再显示那一页；原文未找到的字段在材料页上方
-// 提示核对（MaterialNotice）。
+// 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
+// 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
+// Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, Minus, Plus, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   boxesOnPage,
@@ -25,8 +26,10 @@ import {
   type MaterialPanelView,
 } from '@/lib/review-workspace';
 import type { HighlightBox } from '@/lib/types';
+import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import MaterialNotice from './MaterialNotice';
-import MissingField from './MissingField';
+import PanelContent from './PanelContent';
+import WordText from './WordText';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
@@ -36,23 +39,20 @@ type DocLoad =
   | { kind: 'error'; message: string };
 
 export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
-  if (view.kind === 'empty') {
-    return (
-      <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-sm text-muted-foreground">
-        {view.message}
-      </div>
-    );
-  }
-  if (view.kind === 'missing') {
-    // key：换字段时回到读过 / 没读过页列表
-    return (
-      <MissingField key={view.fieldKey} view={view} renderPage={(p) => <MaterialViewer view={p} />} />
-    );
-  }
-  return <MaterialViewer view={view} />;
+  if (view.kind === 'page') return <MaterialViewer view={view} />;
+  return <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} />} />;
 }
 
 function MaterialViewer({ view }: { view: MaterialPageView }) {
+  if (!view.word) return <PdfViewer view={view} />;
+  return (
+    <MaterialNotice notice={view.notice} notes={view.notes}>
+      <WordText url={view.materialUrl} word={view.word} />
+    </MaterialNotice>
+  );
+}
+
+function PdfViewer({ view }: { view: MaterialPageView }) {
   const [load, setLoad] = useState<DocLoad>({ kind: 'loading' });
   useEffect(() => {
     setLoad({ kind: 'loading' });
@@ -68,25 +68,11 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
     };
   }, [view.materialUrl]);
 
-  if (load.kind === 'loading') {
-    return (
-      <div className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        正在加载上传材料…
-      </div>
-    );
-  }
-  if (load.kind === 'error') {
-    return (
-      <div className="flex h-40 items-center justify-center gap-2 px-4 text-sm text-status-missing">
-        <TriangleAlert className="h-4 w-4 shrink-0" />
-        {load.message}
-      </div>
-    );
-  }
+  if (load.kind === 'loading') return <MaterialLoading />;
+  if (load.kind === 'error') return <MaterialLoadError message={load.message} />;
   // key：换字段时重置到该字段所在页
   return (
-    <MaterialNotice notice={view.notice}>
+    <MaterialNotice notice={view.notice} notes={view.notes}>
       <PageCanvas
         key={`${view.fieldKey}:${view.page}`}
         doc={load.doc}

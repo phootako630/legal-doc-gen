@@ -311,6 +311,78 @@ def test_anchor_result_records_whether_match_is_literal(value, source, kind, qua
     assert (r.hit, r.quality, r.literal) == (True, quality, literal)
 
 
+# ── 等价命中里只差空白的金额、日期（#280）：其实就是逐字相同，按字面命中，审核工作区照样画框 ──────────
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("2026年8月15日", "签订日期：2026 年 8 月 15 日"),
+        ("2026年8月15日", "签订日期：2026年 8月15 日。"),
+        ("90000.00", "总价 90000 .00 元"),
+        ("90000.00元", "合同总价：90000 .00 元整"),
+    ],
+)
+def test_equivalent_hit_differing_only_in_whitespace_is_literal(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    # 只影响画不画框：命中位置仍是等价命中的位置（归一化原文里的下标）
+    assert r.position == " ".join(source.split()).index(value[:4])
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 值带货币前缀：等价命中落在数字起点，逐字命中从「¥」「人民币」起，命中处落在逐字命中的范围内即可
+        ("¥90000.00", "合同总价：¥ 90000 .00"),
+        ("人民币90000.00元", "合同总价：人民币 90000 .00 元"),
+    ],
+)
+def test_equivalent_hit_with_currency_prefix_differing_only_in_whitespace_is_literal(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    assert r.position == " ".join(source.split()).index("90000")
+    stripped, hits = literal_hits(value, source)
+    assert hits
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 写法真的不同：仍按等价命中，不画框
+        ("2026-08-15", "签订日期：2026 年 8 月 15 日"),
+        ("2026年8月15日", "签订日期：2026-08-15"),
+        ("90000", "合同总价：人民币90,000.00元"),
+        # 字面命中挡在小数部分上（#289）：「90000」对「90000.00」只按金额等价命中
+        ("90000", "合同总价：90000.00元"),
+        # 去空白后的字面命中只在别处（按空格分组的账号里），不在等价命中的总价上：不按字面，框不画到账号上
+        ("90000", "乙方开户账号：6222 0219 0000 1234；合同总价：90,000.00元"),
+        # 等价命中处写法不同，只差空白的同一日期在后面另一处：只看等价命中的这一处，不按字面
+        ("2026年8月15日", "签订日期：2026-8-15；落款：2026 年 8 月 15 日"),
+        # 带前缀的值、原文没有前缀：逐字命中不存在，不按字面
+        ("人民币90000.00元", "合同总价：90000 .00 元"),
+        # 带前缀的值、等价命中在别处：逐字命中的范围不含等价命中处，不按字面（只看等价命中的这一处）
+        ("¥90000.00", "合同总价：90,000.00；押金：¥ 90000 .00"),
+        # 逐字命中只在等价命中之前的另一处（「1,90000 .00」里，金额等价按 190000 看、不命中）：命中处不在它的范围内
+        ("90000.00", "编号：1,90000 .00；合同总价：90,000.00"),
+        # 等价命中前面连着别的数字：守数字边界，不按字面
+        ("2026年8月15日", "编号12026 年 8 月 15 日"),
+    ],
+)
+def test_equivalent_hit_with_different_wording_stays_non_literal(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", False)
+
+
+def test_spaced_total_is_literal_at_the_total_not_the_account():
+    # 同页有总价「90000 .00」和按空格分组的账号：账号去空白后含「90000」，但字面命中只认等价命中的那一处
+    source = "乙方开户账号：6222 0219 0000 1234\n合同总价：90000 .00 元"
+    r = anchor_value("90000.00", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    norm = " ".join(source.split())
+    assert r.position == norm.index("90000 .00")
+    stripped, hits = literal_hits("90000.00", source)
+    assert hits == [stripped.index("总价:") + 3]
+
+
 def test_miss_is_not_literal():
     assert anchor_value("虚构不存在", "合同编号：WTAZ20260815").literal is False
 

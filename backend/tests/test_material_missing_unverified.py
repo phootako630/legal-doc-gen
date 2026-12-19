@@ -67,11 +67,10 @@ def _files() -> list[dict]:
     ]
 
 
-def _case(monkeypatch, workspace: bool = True, **fields: dict) -> dict:
+def _case(monkeypatch, **fields: dict) -> dict:
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{**_FIELDS, **fields}]))
     run_id = asyncio.run(runner.run_analyze(_files(), True, owner="lawyer01")).run_id
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", workspace, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
     from app.main import app
 
@@ -123,6 +122,9 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
         "page": 2,
         "reason": "not_found",
         "boxes": [],
+        # 原文未找到的不搜坐标：没有命中处数，也不说无框原因（面板另有「这一页没有找到这个值」，#256）
+        "hits": 0,
+        "no_box": None,
     }
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
     assert '"material_highlight' not in raw
@@ -131,7 +133,7 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
 def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
     # 原文未找到、却没有可跳的页：按原因给出，面板分别提示（PR #299 维护者决定第 3 点）
     #   no_page     —— 出处在这份材料后面没写页码、页码超出材料页数，或写的材料不在本案材料里
-    #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料）
+    #   cannot_open —— 出处写的材料在本案里，但材料面板打不开（如没有暂存的文字版材料；暂存了的见 test_material_text_pdf.py）
     body = _case(
         monkeypatch,
         contract_title={"value": "虚构的并不存在的标题", "src": f"《{_SCAN}》签署页"},
@@ -149,16 +151,6 @@ def test_unverified_field_without_viewable_cited_page_says_why(monkeypatch):
     for key, cause in expected.items():
         assert "原文未找到" in body["extracted_fields"][key]["src"], key
         assert body["material_locations"][key] == {"reason": "not_found_unviewable", "cause": cause}, key
-
-
-def test_switch_off_keeps_case_result_unchanged(monkeypatch):
-    body = _case(
-        monkeypatch,
-        workspace=False,
-        contract_title={"value": None, "src": ""},
-        handover_clause_text={"value": "虚构的并不存在的移交条款", "src": f"《{_SCAN}》第2页"},
-    )
-    assert body["material_locations"] == {}
 
 
 def test_unverified_without_not_found_note_not_located_as_not_found():
