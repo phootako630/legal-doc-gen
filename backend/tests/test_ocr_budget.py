@@ -124,6 +124,26 @@ def test_contract_fully_read_is_not_marked(monkeypatch):
     assert OCR_BUDGET_HINT not in src
 
 
+def test_budget_used_up_with_page_number_only_page_still_marks(monkeypatch):
+    # 页数上限刚好用完，第 3 页 OCR 只回来页码「- 3 -」：这页不算读到（与 _known_pages 同口径），
+    # 违约条款照样标页数上限，不按「合同未约定」写逾期付款利息 + LPR（宁缺勿造）
+    async def fake_ocr(_pdf, n):
+        return "- 3 -" if n == 3 else f"第{n}页虚构正文：设备参数与安装要求，与付款、违约条款无关。"
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake_ocr))
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_OCR_PAGES", 4)
+    state = {"files": [_scanned("安装合同.pdf", "合同", 4)], "extracted_fields": {}}
+    out = asyncio.run(nodes_mod.ocr_augment_node(state))
+
+    assert out["ocr_pages_used"] == 4
+    fields = out["extracted_fields"]
+    breach_src = str((fields.get("breach_interest_rate_text") or {}).get("src") or "")
+    assert OCR_BUDGET_HINT in breach_src
+    term = derived_fields.apply_derived_fields(fields)["interest_term"]
+    assert not (term["value"] == "逾期付款利息" and "合同未约定" in term["src"])
+
+
 def test_unread_breach_does_not_fall_back_to_lpr():
     # 违约条款因页数上限没读到：不写「合同未约定」、不套 LPR；真没约定（合同读完）照旧
     unread = {

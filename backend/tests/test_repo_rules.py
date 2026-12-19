@@ -260,6 +260,47 @@ def test_frontend_never_references_backend_secrets():
     assert not offenders, f"前端代码不能出现后端密钥名或密钥：{offenders}"
 
 
+def test_nginx_serves_mjs_as_javascript():
+    """
+    材料面板的 PDF.js worker 打包成 .mjs，nginx 自带的 mime.types 没有 .mjs：不单独配，就按 application/octet-stream
+    返回，加上 nosniff，浏览器拒绝执行，材料面板一律「上传材料加载失败：网络问题」（生产环境出过）。
+    """
+    worker = (FRONTEND_SRC / "lib" / "pdf-document.ts").read_text(encoding="utf-8")
+    assert "pdf.worker.min.mjs" in worker, "PDF.js worker 不再是 .mjs 时，连同 deploy/nginx/app.conf 那段一起删掉本测试"
+    conf = (REPO / "deploy" / "nginx" / "app.conf").read_text(encoding="utf-8")
+    mjs_types = re.compile(r"types\s*\{\s*application/javascript\s+mjs;\s*\}")
+    # location 里的 types 会替换整张类型表：只能写在单给 .mjs 的那段 location 里，写进 /assets/ 前缀块会让同目录
+    # 的 .js、.wasm 等都失去正确类型
+    holders = [matcher for matcher, body in _nginx_locations(conf) if mjs_types.search(body)]
+    assert holders, "deploy/nginx/app.conf 要把 .mjs 配成 application/javascript"
+    assert all("\\.mjs" in m for m in holders), f".mjs 的 types 只能写在匹配 \\.mjs 的 location 里：{holders}"
+
+
+def _nginx_locations(conf: str) -> list[tuple[str, str]]:
+    """
+    nginx 配置里每个 location 块的（匹配串, 块自己的文字）：按花括号配对，types { … } 这类块算在块内；嵌套的
+    location 块不算在外层块里（嵌套写法下 types 属于内层的 \\.mjs 块）。
+    """
+    conf = re.sub(r"#.*", "", conf)  # 注释里的「location」「types { … }」不算
+    # (匹配串, 块头起点, 块体起点, 块体终点)
+    spans: list[tuple[str, int, int, int]] = []
+    for m in re.finditer(r"^\s*location\s+([^{]+)\{", conf, re.MULTILINE):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(conf[i], 0)
+            i += 1
+        spans.append((m.group(1).strip(), m.start(), m.end(), i - 1))
+    blocks: list[tuple[str, str]] = []
+    for matcher, _, start, end in spans:
+        own, pos = "", start
+        for _, inner_head, _, inner_end in spans:
+            if start < inner_head and inner_end < end and inner_head >= pos:
+                own += conf[pos:inner_head]
+                pos = inner_end + 1
+        blocks.append((matcher, own + conf[pos:end]))
+    return blocks
+
+
 # ── 真实案卷不进仓库 ───────────────────────────────────────────────────────────
 
 

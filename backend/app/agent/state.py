@@ -161,13 +161,25 @@ class SameHitLocation(BaseModel):
 
 class DerivedLocation(BaseModel):
     """
-    派生字段（#256）：不跳页，材料面板按值从哪来提示在预览页核对（PR #314 维护者决定第 1 点）。source 为 rule 按律师
-    确认的规则推出（违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值
-    （原告电话），归类见 services/derived_fields.DERIVED_SOURCES。
+    派生字段（#256）：材料面板按值从哪来说明（PR #314 维护者决定第 1 点）。source 为 rule 按律师确认的规则推出
+    （违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值（原告电话），
+    归类见 services/derived_fields.DERIVED_SOURCES。
+    出处沿用了上游字段的材料与页码（被告名称、原告名称等「以合同为准」的值，见 material_location._derived_page）时
+    另给 material、page：材料面板跳到这一页、注明按规则取自这里，只跳页不画框；没有时不输出，面板提示在预览页核对。
     """
 
     reason: Literal["derived"] = "derived"
     source: DerivedSource = "rule"
+    material: str | None = None  # 同 MaterialLocation.material
+    page: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("material") is None or data.get("page") is None:
+            data.pop("material", None)
+            data.pop("page", None)
+        return data
 
 
 class MaterialReads(BaseModel):

@@ -680,8 +680,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
                     budget -= spent
                 did_ocr = did_ocr or got
                 if left <= 0:
-                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」
-                    known = {p["page"] for p in ocr_pages if is_read(p)}
+                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」。按 _known_pages 的严格口径算读到：
+                    # OCR 只回来「- 3 -」这类页码的页不能证明那页没有条款
+                    known = set(_known_pages({"pages": ocr_pages}))
                     total = f.get("page_count") or pdf_page_count(pdf)
                     hit_limit = hit_limit or any(n not in known for n in range(1, total + 1))
             # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败、原件缺失都一样，PR #204 评审）。
@@ -786,9 +787,12 @@ def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
 
 
 def _fully_read(f: dict) -> bool:
-    """扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。"""
+    """
+    扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。「有文字」按 `_known_pages` 的严格口径：
+    OCR 只回来「- 3 -」这类页码或残句的页不算读到，否则会误写「合同已全文读完」、管辖按未约定处理（宁缺勿造）。
+    """
     total = f.get("page_count") or 0
-    known = {p["page"] for p in f.get("pages") or [] if is_read(p)}
+    known = _known_pages(f)
     return bool(total) and all(n in known for n in range(1, total + 1))
 
 
@@ -797,7 +801,8 @@ def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, t
     OCR 页数上限用完、目标条款仍缺失：出处写明原因（审核页可见，起诉状【待补充】后也带上），
     不让律师误以为合同没有约定（#71；CODING_STANDARDS.md「LLM、OCR 与解析出错」）。不加断点：律师看出处提示自行查原件。
     例外：每份主合同都按目录读完了条款部分（toc_read）、违约条款原文和利率都没读到时，违约条款出处写明这一点、
-    不带页数上限提示，派生规则按合同未约定写逾期付款利息 + LPR 并标待核实（用户选定，2026-11-16）。
+    不带页数上限提示，派生规则按合同未约定写逾期付款利息 + LPR 并标待核实（开发口径，律师未明确，用户选定 2026-11-16，待律师确认；
+    docs/agents/complaint-rules.md「逾期利息」）。
     """
     keys = [_CLAUSE_INDICATOR[c] for c in missing]
     if need_warranty:

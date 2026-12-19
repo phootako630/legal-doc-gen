@@ -324,11 +324,21 @@ export interface SameHitLocation {
  */
 export type DerivedSource = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
 
-/** 派生字段（#256，后端 DerivedLocation）：不跳页，按值从哪来提示在预览页核对 */
+/**
+ * 派生字段（#256，后端 DerivedLocation）：按值从哪来说明。出处沿用了上游字段的材料与页码时带 material、page，
+ * 材料面板跳到这一页并提示值是推出来的、只跳页不画框；没有时不跳页，提示在预览页核对
+ */
 export interface DerivedLocation {
   reason: 'derived';
   /** 旧后端不返回，按 rule 处理 */
   source?: DerivedSource;
+  /**
+   * 出处沿用的上游材料（同 MaterialLocation.material）：被告名称、原告名称等「以合同为准」的值，出处写的材料能在
+   * 材料面板查看、页码与出处一致时才给，与 page 同时出现；旧后端、没有出处页的派生字段不给
+   */
+  material?: string;
+  /** 出处写的材料第 N 页（1 起），与 material 同时出现 */
+  page?: number;
 }
 
 /** 一份上传材料系统读过 / 没读过的页（#254，后端 MaterialReads） */

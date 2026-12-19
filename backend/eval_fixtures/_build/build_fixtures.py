@@ -15,7 +15,7 @@ _FONT = "china-s"
 
 
 def _text_pdf(path: str, pages: list[str], watermark: list[str] | None = None) -> None:
-    """文字版 PDF：每页一个文本框，自动换行。watermark：每页正文前的水印行（模拟电子签章平台水印，虚构签章水印案AV）。"""
+    """文字版 PDF：每页一个文本框，自动换行。watermark：每页正文前的水印行（模拟电子签章平台水印，虚构签章水印案AW）。"""
     doc = fitz.open()
     for text in pages:
         page = doc.new_page()
@@ -1528,7 +1528,7 @@ def _sales_case(
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
-    contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AV）。
+    contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -2502,19 +2502,73 @@ def case_daily_accrual_penalty_rate() -> None:
         })
 
 
+def case_scanned_no_dispute_clause() -> None:
+    """扫描合同没有争议解决条款（PR #340 评审）：同虚构未约定管辖案R，只是合同是扫描件。按需 OCR 读完全部 3 页（每页都识别出
+    正文）仍没有争议条款 → 争议条款出处写「合同已全文读完，未见争议解决条款」，按未约定、依民诉法第二十四条向被告住所地法院
+    起诉；被告工商登记住址未填，法院与致送留空（确认单（九）第 2 题）。有一页没读到（只识别出页码、页数上限）时不能认定未约定，
+    管辖句留给律师，门槛失败。"""
+    case = "虚构扫描未约定管辖案AV"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "镇江虚构建设有限公司", "无锡市梁溪区虚构路49号虚构广场"
+    _approval(case, f"AH9000049{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000152", "title": f"AH9000049{buyer}虚构广场项目",
+        "contract_no": "AH9000049", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构梧", "contact_phone": "13800000049",
+        "buyer_address": "镇江市京口区虚构路49号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-20", "qty": "2", "qty_actual": "2",
+        "total": "80,000.00", "paid": "40,000.00", "unpaid": "40,000.00",
+        "gov_accept": "2024-11-22", "last_pay_date": "2024-06-05", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "无锡虚构广场项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000049
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：{site}。乙方负责安装电梯2台。
+
+二、合同价格
+2.1 本合同安装总价为人民币80,000元（大写：捌万元整）。""",
+        """三、付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+四、双方责任
+4.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+4.2 甲方应按时提供符合安装条件的井道与施工用电。""",
+        f"""五、其他
+5.1 本合同未尽事宜，双方另行协商。
+5.2 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月20日""",
+    ])
+    for i, code in enumerate(["31103202202400000491", "31103202202400000492"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-49{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2024年11月15日", "approve_date": "2024年11月22日",
+            "site": site, "model": "HGP",
+        })
+
+
 def case_signature_watermark() -> None:
     """文字版合同每页文字层开头是电子签章平台水印行（#343）：17 行「万象签」各重复 6 次，去空白后 306 字排在标题
-    「电梯采购合同」前，合同文件名是「XX9000049-A_20240301093000.pdf」这类编号加时间戳、没有类型关键词 →
+    「电梯采购合同」前，合同文件名是「XX9000050-A_20240301093000.pdf」这类编号加时间戳、没有类型关键词 →
     认类型时先去掉整行只有同一短词重复的水印行，按标题认出「合同」，合同条款照常抽取。改动前标题区和正文开头
     300 字全是水印，认成「未知」，合同不进抽取（严格回放缓存未命中，门槛失败）。"""
     _sales_case(
-        "虚构签章水印案AV", "49", "南京虚构实业有限公司", "建邺区", "南京市", "虚构汇", "虚构卯",
-        {"buyer_address": "南京市秦淮区虚构路49号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+        "虚构签章水印案AW", "50", "南京虚构实业有限公司", "建邺区", "南京市", "虚构汇", "虚构卯",
+        {"buyer_address": "南京市秦淮区虚构路50号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
          "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
         {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
         _BREACH_PENALTY,
         "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
-        contract_name="XX9000049-A_20240301093000.pdf",
+        contract_name="XX9000050-A_20240301093000.pdf",
         watermark=["   ".join(["万象签"] * 6)] * 17,
     )
 
@@ -2566,5 +2620,6 @@ if __name__ == "__main__":
     case_amount_with_decimals()
     case_biweekly_penalty_rate()
     case_daily_accrual_penalty_rate()
+    case_scanned_no_dispute_clause()
     case_signature_watermark()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
