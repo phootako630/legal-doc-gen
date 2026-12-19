@@ -30,6 +30,8 @@ _PAGES = {
     3: "第六条　乙方逾期完工的，每逾期一日按合同总价的万分之三向甲方支付违约金。",
     4: "第八条　争议：协商不成的，向工程所在地人民法院起诉。\n（以下无正文）",
 }
+# 已识别的页按 `_known_pages` 的严格口径算：至少 SCANNED_PAGE_TEXT_THRESHOLD（20）个字，只有页码的页不算读到
+_LONG = "第一条　工程概况：虚构小区１＃楼电梯两台的安装、调试及验收。"
 _CLAUSES = {
     "payment_clause_location": {"value": "第五条", "src": f"《{_NAME}》"},
     "payment_clause_text": {"value": "验收合格后３０日内，甲方支付合同总价的９５％", "src": f"《{_NAME}》"},
@@ -120,7 +122,7 @@ def test_breach_clause_extracted_without_rate_is_not_absent(monkeypatch):
 
 def test_every_main_contract_named():
     text = {"filename": "虚构补充合同.pdf", "identified_type": "合同", "is_scanned": False, "text": "第一条　总则……"}
-    scanned = dict(_scanned(page_count=2), pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
+    scanned = dict(_scanned(page_count=2), pages=[{"page": 1, "text": _LONG}, {"page": 2, "text": _LONG}])
     fields = _upload_fields()
     assert _mark_breach_absent(fields, [text, scanned])
     assert fields["breach_clause_text"]["src"] == f"《虚构补充合同.pdf》、《{_NAME}》{BREACH_ABSENT_NOTE}"
@@ -128,8 +130,8 @@ def test_every_main_contract_named():
 
 
 def test_other_cases_left_unchanged():
-    full = dict(_scanned(page_count=2), pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
-    half = dict(full, pages=[{"page": 1, "text": "第一条"}])
+    full = dict(_scanned(page_count=2), pages=[{"page": 1, "text": _LONG}, {"page": 2, "text": _LONG}])
+    half = dict(full, pages=[{"page": 1, "text": _LONG}])
 
     def marked(files, **override) -> bool:
         fields = {**_upload_fields(), **override}
@@ -158,7 +160,7 @@ _STOP_PAGES = {
     2: "第五条　付款：验收合格后３０日内，甲方支付合同总价的９５％。",
     3: "第六条　违约责任：乙方逾期支付农民工工资的，按每日万分之三向甲方支付违约金。",
     4: "第七条　争议：协商不成的，向工程所在地人民法院起诉。",
-    5: "第八条　其他：本合同一式肆份。",
+    5: "第八条　其他：本合同一式肆份，甲乙双方各执贰份，自双方盖章之日起生效。",
 }
 
 
@@ -226,7 +228,7 @@ def test_stopped_for_payment_and_dispute_lists_pages(monkeypatch):
 
 def test_read_pages_listed_as_ranges():
     # 按目录先读了后面的条款页：已识别的页不连续，照样按区间列
-    f = dict(_scanned(page_count=12), pages=[{"page": n, "text": "第一条"} for n in (1, 2, 3, 9, 10)])
+    f = dict(_scanned(page_count=12), pages=[{"page": n, "text": _LONG} for n in (1, 2, 3, 9, 10)])
     fields = _upload_fields()
     assert _mark_breach_absent(fields, [f], {f["file_id"]: {4, 5, 6, 7, 8, 11, 12}})
     assert fields["breach_clause_text"]["src"] == (
@@ -239,7 +241,7 @@ def test_read_pages_listed_as_ranges():
 
 def test_each_main_contract_written_separately():
     full = dict(_scanned(page_count=2, name="虚构补充合同.pdf"),
-                pages=[{"page": 1, "text": "第一条"}, {"page": 2, "text": "第二条"}])
+                pages=[{"page": 1, "text": _LONG}, {"page": 2, "text": _LONG}])
     part = dict(_scanned(page_count=25), pages=[{"page": n, "text": _STOP_PAGES[n]} for n in (1, 2, 3, 4, 5)])
     fields = _upload_fields()
     assert _mark_breach_absent(fields, [full, part], {part["file_id"]: set(range(6, 26))})
@@ -253,3 +255,15 @@ def test_page_ranges():
     assert format_page_ranges([21, 22, 23, 24, 25, 3]) == "3、21–25"
     assert format_page_ranges([7, 8]) == "7–8"
     assert format_page_ranges([5, 9]) == "5、9"
+
+
+def test_page_with_only_page_number_is_not_read(monkeypatch):
+    # 第 5 页 OCR 只回来页码「- 5 -」：去读过、却不算读到（_known_pages 严格口径，与 _fully_read 同），
+    # 不能写进「第1–5页已识别」，也不是停下后没去读的页 → 整句不改
+    async def ocr(_pdf, n):
+        return "- 5 -" if n == 5 else _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
+               clauses={})
+    for key in _BREACH_KEYS:
+        assert out["extracted_fields"][key]["src"] == _UNREAD

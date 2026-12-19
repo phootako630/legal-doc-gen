@@ -86,7 +86,7 @@ from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import format_page_ranges, is_read, read_and_unread
+from app.services.page_reads import format_page_ranges, is_read
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -832,12 +832,16 @@ def _breach_pages_note(f: dict, stopped_early: dict[str, set[int]]) -> str | Non
     `_ocr_for_targets` 找到目标条款就停、没读的页都是停下后没去读的（stopped_early 按 file_id 记着），写
     「合同第1–20页已识别，未见甲方逾期付款违约条款；第21–25页未识别，待核实」，页码按连续区间写。停下时找的是违约条款
     还是付款 / 争议条款都这样写，不看读过的页里有没有违约条款正文。有页识别失败 / 超时（去读过、没读到）或原件缺失为 None。
+    「已识别」与 `_fully_read` 同用 `_known_pages` 的严格口径：OCR 只回来「- 3 -」这类页码的页去读过、却不算读到，
+    不能写进「已识别，未见……」，这份合同整句不改。
     """
     if not f.get("is_scanned"):
         return "" if (f.get("text") or "").strip() else None
     if _fully_read(f):
         return ""
-    read, unread = read_and_unread(f)
+    known = _known_pages(f)
+    read = sorted(known)
+    unread = [n for n in range(1, (f.get("page_count") or 0) + 1) if n not in known]
     if not read or not unread or not set(unread) <= stopped_early.get(f.get("file_id") or "", set()):
         return None
     return BREACH_PAGES_READ_NOTE.format(read=format_page_ranges(read), unread=format_page_ranges(unread))
