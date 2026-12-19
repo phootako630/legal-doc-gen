@@ -1,10 +1,10 @@
 // 登录页：账号 + 密码；账号由管理员在服务器上开通，没有注册入口
 import { useState } from 'react';
+import { Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AppLogo } from '@/components/layout/AppLogo';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
-import { Loader2, TriangleAlert } from 'lucide-react';
 
 interface LoginPageProps {
   notice: string | null;

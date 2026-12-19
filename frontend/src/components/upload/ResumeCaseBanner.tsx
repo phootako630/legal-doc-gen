@@ -58,7 +58,7 @@ export function ResumeCaseBanner({ saved, onResume, onDiscard }: ResumeCaseBanne
               {editCount > 0 ? `，已修改 ${editCount} 个字段` : ''}。继续将回到审核页。
             </>
           ) : loading ? (
-            '正在等待上次的分析完成，可能需要几分钟，请不要关闭页面…'
+            '正在等待上次的分析完成，可能需要几分钟，请不要关闭页面……'
           ) : (
             `${minutesAgo(saved.savedAt)}开始的分析在刷新页面时还没结束。继续将接回这次分析，不用重新上传。`
           )}

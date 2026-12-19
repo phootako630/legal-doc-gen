@@ -37,7 +37,7 @@ export function PendingResolver({
     onValuesChange(update(values));
 
   const isConfirm = pending.kind === 'confirm';
-  const title = isConfirm ? '待确认事项' : '待核实的冲突';
+  const title = isConfirm ? '待确认事项' : '数据冲突待确认';
   const desc = isConfirm
     ? '以下信息需要人工确认后方可继续生成'
     : '检测到数据冲突，请核对各来源后确定最终取值';

@@ -36,5 +36,5 @@ def material_note(status: MaterialStatus) -> str:
         return ""
     names = "、".join(status.missing)
     if status.can_proceed:
-        return f"未上传{names}，相关字段可能缺失，请律师补充。"
+        return f"未上传{names}，相关字段可能缺失，请补充。"
     return f"未上传{names}，律师已选择按现有材料继续分析，相关字段留待补充。"

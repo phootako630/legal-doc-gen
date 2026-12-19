@@ -126,7 +126,7 @@ def test_digest_has_subject_and_five_parts_without_field_comments(monkeypatch):
 
     general = _section(body, "三、意见反馈")
     assert "共 1 条" in general
-    assert "10:15 [功能异常] 步骤：审核；账号：lawyer01；会话：" + RUNS[0] in general
+    assert "10:15 [功能异常] 步骤：审核确认；账号：lawyer01；会话：" + RUNS[0] in general
     assert "    审核页找不到下载按钮\n    - 第二行也要保留" in general  # 原文逐行缩进保留
 
     field = _section(body, "四、字段反馈")

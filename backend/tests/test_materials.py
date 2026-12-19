@@ -11,7 +11,7 @@ def test_complete():
 def test_missing_acceptance_can_proceed_with_reminder():
     s = material_status(["审批表", "合同"])
     assert s.can_proceed and s.missing == ["验收报告"]
-    assert material_note(s) == "未上传验收报告，相关字段可能缺失，请律师补充。"
+    assert material_note(s) == "未上传验收报告，相关字段可能缺失，请补充。"
 
 
 def test_missing_required_cannot_proceed():

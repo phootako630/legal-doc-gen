@@ -121,7 +121,7 @@ def test_qty_contract_missing_follows_report():
     # 合同台数没读到、审批表与报告不一致：不暂停，按验收报告写（律师未明确，待确认单（十一）第 11 题）
     c = check_elevator_qty(10, None, 12)
     assert c.is_conflict is False and c.needs_review is True
-    assert c.message == "台数不一致：审批表 10 台；验收报告 12 台。合同台数未读到，按验收报告 12 台写，请律师核验。"
+    assert c.message == "台数不一致：审批表 10 台；验收报告 12 台。合同台数未读到，按验收报告 12 台写，请核验。"
 
 
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
@@ -156,7 +156,7 @@ def test_qty_no_acceptance_lawyer_confirmed_not_conflict(src):
 
 def test_qty_no_acceptance_unconfirmed_still_conflict():
     # 律师没定台数：照旧判冲突，请律师核实
-    msg = "台数不一致：审批表 6 台；合同 5 台。请律师核实以哪一口径为准。"
+    msg = "台数不一致：审批表 6 台；合同 5 台。请核实以哪一口径为准。"
     c = check_elevator_qty(6, 5, None)
     assert c.is_conflict is True and c.message == msg
     # 出处不是律师写的，或律师清空了台数（出处是律师、值为空）：按未确认处理

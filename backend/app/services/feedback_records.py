@@ -26,12 +26,12 @@ GENERAL_CATEGORY_LABELS = {
     "hard_to_use": "使用不便",
     "suggestion": "改进建议",
 }
-# 所在步骤（routers/client_errors.ClientStep）→ 中文
+# 所在步骤（routers/client_errors.ClientStep）→ 中文，与前端步骤条（components/layout/Stepper.tsx）一致
 STEP_LABELS = {
-    "upload": "上传",
+    "upload": "上传材料",
     "processing": "智能分析",
-    "review": "审核",
-    "preview": "预览",
+    "review": "审核确认",
+    "preview": "预览下载",
     "other": "其他",
 }
 

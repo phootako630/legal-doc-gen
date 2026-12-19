@@ -145,7 +145,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
           <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
             <TriangleAlert className="h-4 w-4 text-red-600" />
             <AlertDescription>
-              <span className="font-semibold">以下文件处理失败，内容可能没有读到：</span>
+              <span className="font-semibold">以下文件处理失败，内容可能未读取：</span>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {uploadResult.warnings.map((w, i) => (
                   <li key={i}>{w}</li>
