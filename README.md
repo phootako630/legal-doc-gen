@@ -13,7 +13,7 @@ After the lawyer reviews and confirms, the app generates a civil complaint as a 
 >
 > **Current status**: deployed for lawyer trials (UAT), to validate AI extraction accuracy and the lawyer experience. The site has a Chinese login page, admin-created accounts and HTTPS. Case state is stored in a local SQLite database, so review can resume after a restart, and it is purged automatically after 7 days. Separately, **production case snapshots** (the uploaded originals, recorded model responses and the lawyer's final fields) are kept for 180 days, with the law firm's consent, and are used only for evaluation and extraction-quality statistics.
 >
-> **In progress**: the **review workspace** ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)) puts the field table and the uploaded materials side by side. All of its parts are merged but sit behind a feature flag that is still off in production. It is switched on once the baseline review metrics are collected and the firm signs off ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)).
+> **Recently shipped**: the **review workspace** ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)) puts the field table and the uploaded materials side by side. It passed production acceptance ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)) and is now the only review view; the feature flag and the old source-page pop-up were removed ([#260](https://github.com/phootako630/legal-doc-gen/issues/260)).
 
 ## Demo
 
@@ -23,7 +23,7 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
 
 ![Upload and processing](docs/media/demo-upload.gif)
 
-**2. Review workspace (behind a feature flag).** Selecting a field opens its source page in the material panel, with a box around the matched text on text pages; ↑ / ↓ move between fields.
+**2. Review workspace.** Selecting a field opens its source page in the material panel, with a box around the matched text on text pages; ↑ / ↓ move between fields.
 
 ![Review workspace](docs/media/demo-review.gif)
 
@@ -103,8 +103,8 @@ Details: [Evaluation](#evaluation).
 | Cross-validation | Amount reconciliation (total = paid + unpaid), elevator counts across signing / contract / acceptance, credit-code check digit, dates. |
 | Lawyer drafting rules | Several rounds of lawyer-confirmed rule sheets, implemented as code in `services/derived_fields.py` and `services/payment_nodes.py`. They cover:<br>• plaintiff naming (HQ + branch, or an independent subsidiary)<br>• sales vs. installation wording<br>• elevator-count basis (including VGE home elevators)<br>• citing the payment milestones the debt falls under (matched by the cumulative ratio of paid + unpaid)<br>• supplementary agreements and strategic / framework contracts (clauses only)<br>• penalty vs. late-payment interest (rate-based, lump-sum, fixed daily amount, caps)<br>• paid / unpaid ratios<br>• competent court and jurisdiction sentence<br>• switching to an arbitration application |
 | Lawyer breakpoints | Pauses on field conflicts, count mismatches, and contracts with retention money (the lawyer picks "paid up to X% of the contract price"). It resumes once the lawyer decides. |
-| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. "Page N of the material" opens the source page of a scanned file, or of a text PDF (text PDFs are kept for 7 days like scans, so they can be viewed). Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
-| Review workspace (behind a flag) | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. Switched on by `REVIEW_WORKSPACE_ENABLED=1`, read by the frontend at runtime from `GET /api/features`. |
+| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
+| Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
 | Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin token. |
 | Login | Accounts are created by an admin on the server (there is no sign-up). Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. |
@@ -163,7 +163,7 @@ flowchart TB
             RB["/api/branches/* (plaintiff info table)"]
             RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
             RV["POST /api/validate (re-check after edits)"]
-            RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/page (page image)<br/>GET /api/features · POST /api/client-error"]
+            RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph state graph"]
                 N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
@@ -290,7 +290,7 @@ legal-doc-gen/
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
-│       ├── hooks/                   # useComplaintFlow, useFeatures, useLiveValidations, useFieldKeyboard, useReviewLayout, …
+│       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
 │       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
 │                                    # live validation, error reporting, html-doc-generator (Word export)
 │
@@ -298,14 +298,14 @@ legal-doc-gen/
 │   ├── app/
 │   │   ├── main.py  config.py
 │   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
-│   │   │            material,source_page,features,client_errors,extract}.py
+│   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
-│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material  page_image
+│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup (placeholder)
 │   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
@@ -344,7 +344,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173, /api/* proxied to :8000
 ```
 
-Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To try the review workspace locally, set `REVIEW_WORKSPACE_ENABLED=1` and `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (both default to off outside Docker).
+Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
 
 Checks and tests:
 
@@ -382,7 +382,7 @@ Unit tests check each rule in isolation. To see how the whole system does on rea
 
 - **How**: `docker compose up -d --build` starts everything in one go: nginx, HTTPS, login and the case-data volume.
 - **Auto-deploy**: after a merge to master passes CI and an admin approves it on GitHub, the server is updated automatically. A failed deploy rolls back.
-- **Feature flags**: text-PDF staging (`TEXT_PDF_STAGING_ENABLED`) is on in `docker-compose.yml`, approved by the firm; set it to 0 in the root `.env` to roll back. The review workspace (`REVIEW_WORKSPACE_ENABLED`) stays off until go-live ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)).
+- **Feature flags**: text-PDF staging (`TEXT_PDF_STAGING_ENABLED`) is on in `docker-compose.yml`, approved by the firm; set it to 0 in the root `.env` to roll back. The review workspace is live and has no flag; a leftover `REVIEW_WORKSPACE_ENABLED` line in an older server's `backend/.env` no longer does anything and can be deleted.
 - **Feedback digest email**: set `SMTP_*` and `FEEDBACK_MAIL_TO` in `backend/.env` to have the daily summary and lawyer feedback mailed to the maintainer; without them only the summary file is written.
 - **Full steps**: accounts, certificates, backups, and how to read feedback and usage reports are in [deploy/README.md](./deploy/README.md), which is in Chinese.
 
@@ -402,7 +402,7 @@ Unit tests check each rule in isolation. To see how the whole system does on rea
 | 6b | On-demand OCR (scanned contracts and reports read page by page, stopping once found) | ✅ |
 | 7 | Online company lookup: interface in place, lookup API not yet connected. Lawyers currently enter registry details on the review page. | 🚧 |
 | — | Go-live: login, SQLite persistence with expiry, Docker + HTTPS, auto-deploy | ✅ |
-| 8 | Review workspace: fields and uploaded materials side by side ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)). Built behind a flag; collecting the baseline before go-live ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)) | 🚧 |
+| 8 | Review workspace: fields and uploaded materials side by side ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)). Live after production acceptance ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)); flag and old pop-up removed ([#260](https://github.com/phootako630/legal-doc-gen/issues/260)) | ✅ |
 
 ---
 
