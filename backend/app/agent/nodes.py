@@ -24,7 +24,6 @@ from app.config import (
     AGENT_MAX_TOTAL_OCR_PAGES,
     OCR_MAX_CONCURRENCY,
     PLAINTIFF_HQ_NAME,
-    SCANNED_PAGE_TEXT_THRESHOLD,
 )
 from app.services import file_store, llm_progress, run_log
 from app.services.acceptance_report import (
@@ -39,6 +38,7 @@ from app.services.contract_toc import toc_priority_pages
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
 from app.services.lawyer_source import is_lawyer_confirmed
+from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.clause_location import refine_clause_locations
 from app.services.extraction import (
     apply_acceptance_count,
@@ -46,7 +46,6 @@ from app.services.extraction import (
     count_acceptance_units,
     CODE_COUNT_MARK,
     STRATEGIC_CLAUSE_KEYS,
-    SELLER_RATE_DROPPED_NOTE,
     STRATEGIC_LABEL,
     apply_dual_contract_amounts,
     apply_integrated_contract_amounts,
@@ -68,9 +67,6 @@ from app.services.extraction import (
     unread_scan_note,
 )
 from app.services.derived_fields import (
-    BREACH_ABSENT_NOTE,
-    BREACH_PAGES_READ_NOTE,
-    DISPUTE_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
     apply_derived_fields,
@@ -86,7 +82,7 @@ from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import format_page_ranges, is_read
+from app.services.page_reads import fully_read, is_read, known_pages
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -124,8 +120,6 @@ _ALL_CLAUSE_KEYS = [
     "handover_clause_text",  # 确认单（五）第 6 题：约定移交物业才写「移交物业」
     "contract_total_in_contract",  # 确认单（五）第 8 题：有补充协议时写原合同总价
 ]
-# 违约条款的三个字段：合同全文读完仍都为空时一并改写出处（`_mark_breach_absent`）
-_BREACH_KEYS = ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location")
 # 以合同为准的字段：律师取合同盖章页/封面/协议书（签约日期、合同名称、合同台数、安装地址）。
 # OCR 合同后若取得这些值，覆盖此前从审批表/验收报告推测的值。
 _CONTRACT_AUTHORITATIVE_KEYS = [
@@ -233,18 +227,9 @@ def _total_left(used: int) -> int:
     return max(AGENT_MAX_TOTAL_OCR_PAGES - used, 0)
 
 
-def _known_pages(f: dict) -> dict[int, dict]:
-    """已有文字（文字层或已 OCR）的页：页码 → 页。退回去用的扫描文字层页不算，仍要 OCR。"""
-    return {
-        p["page"]: p
-        for p in f.get("pages") or []
-        if len((p.get("text") or "").strip()) >= SCANNED_PAGE_TEXT_THRESHOLD and not p.get("scan_layer")
-    }
-
-
 def _unread_pages(f: dict, pdf: bytes) -> list[int]:
     """还没有文字的页码。部分扫描的文件 text 不为空，不能拿 text 是否为空判断读没读完（#79 评审）。"""
-    known = _known_pages(f)
+    known = known_pages(f)
     total = f.get("page_count") or pdf_page_count(pdf)
     return [n for n in range(1, total + 1) if n not in known]
 
@@ -252,14 +237,14 @@ def _unread_pages(f: dict, pdf: bytes) -> list[int]:
 def _read_all_pages(f: dict) -> bool:
     """原件取不到时判断这份扫描件是否已经读完：页数已知且每页都有文字（扫描文字层兜底页不算）。页数未知按没读完。"""
     total = f.get("page_count")
-    known = _known_pages(f)
+    known = known_pages(f)
     return bool(total) and all(n in known for n in range(1, total + 1))
 
 
 def _merge_pages(f: dict, new_pages: list[dict]) -> None:
     """把新读到的页与已有文字页按页码合并，回填 pages / text。已退回去用的扫描文字层页保留，同页读到 OCR 就被替换。"""
     fallback = {p["page"]: p for p in f.get("pages") or [] if p.get("scan_layer")}
-    merged = {**fallback, **_known_pages(f), **{p["page"]: p for p in new_pages}}
+    merged = {**fallback, **known_pages(f), **{p["page"]: p for p in new_pages}}
     f["pages"] = [merged[n] for n in sorted(merged)]
     f["text"] = "\n\n".join(p["text"] for p in f["pages"] if p["text"])
 
@@ -271,7 +256,7 @@ def _scan_layer_rest(f: dict, read: set[int] | None = None) -> list[dict]:
     出处照样标 OCR 待核实。read 是调用方这次已有的页码（刚读到、还没并进 pages 的也算）；已在 pages 里的兜底页不重复给。
     """
     already = {p["page"] for p in f.get("pages") or [] if p.get("scan_layer")}
-    done = set(_known_pages(f)) | (read or set()) | already
+    done = set(known_pages(f)) | (read or set()) | already
     return [
         {"page": p["page"], "text": p["text"], "scan_layer": True}
         for p in f.get("scan_layer_pages") or []
@@ -371,7 +356,7 @@ async def validate_node(state: GraphState) -> dict:
     # 争议条款最终取自战略合作协议的补充协议：提醒上传原文（#141）
     mark_strategic_supplement(fields, state.get("files", []))
     # 合同全文读完仍没有争议条款：写明，派生规则才按「未约定」定管辖（#176）
-    _mark_dispute_absent(fields, state.get("files", []))
+    mark_dispute_absent(fields, state.get("files", []))
     # 派生字段（逾期利息标准、管辖法院辖区）进审核页，律师可见可改
     apply_derived_fields(fields)
     checks = _all_checks(state, fields)
@@ -545,12 +530,12 @@ async def _ocr_for_targets(
     """
     按批并发 OCR（每批 OCR_MAX_CONCURRENCY 页），找到目标条款正文即停；返回逐页文本、剩余预算、是否 OCR 过，
     以及因找到目标而没再去读的页（没文字的；没提前停止为空集）。最后一项用来区分「找到条款就停、后面的页没读」
-    与「识别失败 / 超时没读到」：前者的页都在这个集合里，后者不在（`_mark_breach_absent`，#344）。
+    与「识别失败 / 超时没读到」：前者的页都在这个集合里，后者不在（`clause_absence.mark_breach_absent`，#344）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
     长合同的条款常在 50 页上限之后）；没有目录照原顺序。
     """
-    known = _known_pages(f)
+    known = known_pages(f)
     page_total = f.get("page_count") or pdf_page_count(pdf)
     ocr_pages: list[dict] = []
     got = False
@@ -692,9 +677,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
                     budget -= spent
                 did_ocr = did_ocr or got
                 if left <= 0:
-                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」。按 _known_pages 的严格口径算读到：
+                    # 上限用完时还有没读的页：目标若仍没找到，不能当作「合同没约定」。按 known_pages 的严格口径算读到：
                     # OCR 只回来「- 3 -」这类页码的页不能证明那页没有条款
-                    known = set(_known_pages({"pages": ocr_pages}))
+                    known = set(known_pages({"pages": ocr_pages}))
                     total = f.get("page_count") or pdf_page_count(pdf)
                     hit_limit = hit_limit or any(n not in known for n in range(1, total + 1))
             # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败、原件缺失都一样，PR #204 评审）。
@@ -747,7 +732,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
     if hit_limit:
         _mark_ocr_budget_hit(fields, missing, need_warranty, _all_main_clause_sections_read(contracts))
     # 合同都读完了仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
-    breach_absent = _mark_breach_absent(fields, files, stopped_early)
+    breach_absent = mark_breach_absent(fields, files, stopped_early)
     if not did_ocr and not hit_limit and not breach_absent:
         return {}
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used}
@@ -767,99 +752,6 @@ def _toc_clause_sections_read(f: dict) -> bool:
     return bool(priority) and all(n in known for n in priority)
 
 
-def _mark_dispute_absent(fields: dict, files: list[dict]) -> None:
-    """
-    争议条款为空、且每份主合同都全文读到了（文字版；扫描件每一页都有文字）时，在争议条款出处写明
-    「合同已全文读完，未见争议解决条款」：派生规则只凭这个标记按「未约定」处理。没有主合同、有一页没读到、
-    已标页数上限 / 未识别的，都不写（#176 评审：出处为空不能证明合同读完了）。
-    """
-    node = fields.get("dispute_clause_text")
-    if not _is_missing(fields, "dispute_clause_text"):
-        return
-    src = str(node.get("src") or "") if isinstance(node, dict) else ""
-    if DISPUTE_ABSENT_NOTE in src or OCR_BUDGET_HINT in src or (isinstance(node, dict) and node.get("strategic_ref")):
-        return
-    main = _main_contracts_read(files)
-    if not main:
-        return
-    fields["dispute_clause_text"] = {**(node if isinstance(node, dict) else {}), "value": None, "src": f"{_cited_names(main)}{DISPUTE_ABSENT_NOTE}"}
-
-
-def _mark_breach_absent(fields: dict, files: list[dict], stopped_early: dict[str, set[int]] | None = None) -> bool:
-    """
-    按需 OCR 后违约条款三个字段（`_BREACH_KEYS`）都为空时，按主合同读到的页改写三者出处，value 保持 null；改了返回
-    True（#344）。上传阶段扫描件还没正文，模型把出处写成「《x.pdf》为扫描件暂未识别（OCR识别，请核实）」，OCR 后条款
-    仍缺失时这句一直留着，和派生字段 interest_term 的「合同未约定甲方逾期付款违约金」矛盾，律师会以为系统没读合同。
-
-    逐份主合同写（`_breach_pages_note`；扫描的战略 / 框架合同须全文读完，否则不改）：全文读完的写
-    「合同已全文读完，未见甲方逾期付款违约条款」；找到目标条款就停的写读了哪些页、哪些页没读并标待核实；有页识别失败 /
-    超时、原件缺失的整句不改，交律师看原件。多份主合同按文件分别写、以「；」相连；每份都读完时并成一句
-    「《甲.pdf》、《乙.pdf》合同已全文读完，……」。
-
-    下列情形照旧不改：已标页数上限（OCR_BUDGET_HINT）或按目录读完（TOC_CLAUSES_READ_NOTE）；违约条款原文、条款位置或
-    利率有任一已抽到（只差利率不是「没有违约条款」）；抽到的利率出自乙方延迟交货、已去掉（SELLER_RATE_DROPPED_NOTE，
-    原出处说明了去掉的缘由）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
-    无甲方逾期付款违约条款」更具体，也没有「暂未识别」可换）。
-    派生规则与起诉状不看这句：三个字段都为空时照旧按合同未约定写逾期付款利息 + 一年期 LPR。
-    """
-    if any(not _is_missing(fields, k) for k in _BREACH_KEYS):
-        return False
-    nodes = [fields.get(k) if isinstance(fields.get(k), dict) else {} for k in _BREACH_KEYS]
-    srcs = [str(n.get("src") or "") for n in nodes]
-    if any(hint in s for s in srcs for hint in (OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE)):
-        return False
-    main = [f for f in files if f.get("identified_type") == "合同"]
-    strategic = [f for f in files if f.get("identified_type") == "战略合同" and f.get("is_scanned")]
-    if not any(f.get("is_scanned") for f in main) or not all(_fully_read(f) for f in strategic):
-        return False
-    notes = [_breach_pages_note(f, stopped_early or {}) for f in main]
-    if any(n is None for n in notes):
-        return False
-    if any(notes):
-        src = "；".join(f"{_cited_names([f])}{n or BREACH_ABSENT_NOTE}" for f, n in zip(main, notes))
-    else:
-        src = f"{_cited_names(main)}{BREACH_ABSENT_NOTE}"
-    if all(s == src for s in srcs):
-        return False
-    for key, node in zip(_BREACH_KEYS, nodes):
-        fields[key] = {**node, "value": None, "src": src}
-    return True
-
-
-def _breach_pages_note(f: dict, stopped_early: dict[str, set[int]]) -> str | None:
-    """
-    一份主合同在违约字段出处里怎么写（`_mark_breach_absent`）：全文读完（文字版；扫描件每一页都有文字）为空串；
-    `_ocr_for_targets` 找到目标条款就停、没读的页都是停下后没去读的（stopped_early 按 file_id 记着），写
-    「合同第1–20页已识别，未见甲方逾期付款违约条款；第21–25页未识别，待核实」，页码按连续区间写。停下时找的是违约条款
-    还是付款 / 争议条款都这样写，不看读过的页里有没有违约条款正文。有页识别失败 / 超时（去读过、没读到）或原件缺失为 None。
-    「已识别」与 `_fully_read` 同用 `_known_pages` 的严格口径：OCR 只回来「- 3 -」这类页码的页去读过、却不算读到，
-    不能写进「已识别，未见……」，这份合同整句不改。
-    """
-    if not f.get("is_scanned"):
-        return "" if (f.get("text") or "").strip() else None
-    if _fully_read(f):
-        return ""
-    known = _known_pages(f)
-    read = sorted(known)
-    unread = [n for n in range(1, (f.get("page_count") or 0) + 1) if n not in known]
-    if not read or not unread or not set(unread) <= stopped_early.get(f.get("file_id") or "", set()):
-        return None
-    return BREACH_PAGES_READ_NOTE.format(read=format_page_ranges(read), unread=format_page_ranges(unread))
-
-
-def _main_contracts_read(files: list[dict]) -> list[dict]:
-    """每份主合同都全文读到了（文字版有正文；扫描件每一页都有文字）时返回这些主合同；没有主合同或有一份没读完返回空列表。"""
-    main = [f for f in files if f.get("identified_type") == "合同"]
-    if all(not f.get("is_scanned") and (f.get("text") or "").strip() or _fully_read(f) for f in main):
-        return main
-    return []
-
-
-def _cited_names(files: list[dict]) -> str:
-    """出处里列文件名：「《合同一.pdf》、《合同二.pdf》」。"""
-    return "、".join(f"《{f.get('filename', '合同')}》" for f in files)
-
-
 def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
     """
     每份扫描主合同要么全文都读到了，要么按目录估出的条款部分都读到了，且至少一份是按目录读完的；扫描的战略合同
@@ -867,21 +759,11 @@ def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
     """
     main = [f for f in contracts if f.get("identified_type") != "战略合同"]
     toc = [_toc_clause_sections_read(f) for f in main]
-    if not (any(toc) and all(t or _fully_read(f) for f, t in zip(main, toc))):
+    if not (any(toc) and all(t or fully_read(f) for f, t in zip(main, toc))):
         return False
     # 战略 / 框架合同也可能补出违约条款（STRATEGIC_CLAUSE_KEYS）：扫描件须全文读完才下结论（#175 复审）
     strategic = [f for f in contracts if f.get("identified_type") == "战略合同" and f.get("is_scanned")]
-    return all(_fully_read(f) for f in strategic)
-
-
-def _fully_read(f: dict) -> bool:
-    """
-    扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。「有文字」按 `_known_pages` 的严格口径：
-    OCR 只回来「- 3 -」这类页码或残句的页不算读到，否则会误写「合同已全文读完」、管辖按未约定处理（宁缺勿造）。
-    """
-    total = f.get("page_count") or 0
-    known = _known_pages(f)
-    return bool(total) and all(n in known for n in range(1, total + 1))
+    return all(fully_read(f) for f in strategic)
 
 
 def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, toc_read: bool = False) -> None:

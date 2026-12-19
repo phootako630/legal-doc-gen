@@ -125,7 +125,7 @@ def test_contract_fully_read_is_not_marked(monkeypatch):
 
 
 def test_budget_used_up_with_page_number_only_page_still_marks(monkeypatch):
-    # 页数上限刚好用完，第 3 页 OCR 只回来页码「- 3 -」：这页不算读到（与 _known_pages 同口径），
+    # 页数上限刚好用完，第 3 页 OCR 只回来页码「- 3 -」：这页不算读到（与 page_reads.known_pages 同口径），
     # 违约条款照样标页数上限，不按「合同未约定」写逾期付款利息 + LPR（宁缺勿造）
     async def fake_ocr(_pdf, n):
         return "- 3 -" if n == 3 else f"第{n}页虚构正文：设备参数与安装要求，与付款、违约条款无关。"

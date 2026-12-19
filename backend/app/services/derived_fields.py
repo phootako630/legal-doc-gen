@@ -714,11 +714,11 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
-# 合同全文读完、仍没有争议解决条款时，agent 节点写入争议条款出处的标记（`nodes._mark_dispute_absent`）。
+# 合同全文读完、仍没有争议解决条款时，agent 节点写入争议条款出处的标记（`clause_absence.mark_dispute_absent`）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
 DISPUTE_ABSENT_NOTE = "合同已全文读完，未见争议解决条款"
 
-# 合同全文读完、仍没有甲方逾期付款违约条款时，agent 节点写入违约条款字段出处的说法（`nodes._mark_breach_absent`）：
+# 合同全文读完、仍没有甲方逾期付款违约条款时，agent 节点写入违约条款字段出处的说法（`clause_absence.mark_breach_absent`）：
 # 替换上传阶段「扫描件暂未识别」的出处。派生规则不看它——违约字段都为空时照旧按合同未约定处理
 BREACH_ABSENT_NOTE = "合同已全文读完，未见甲方逾期付款违约条款"
 # 扫描合同按需 OCR 找到目标条款就停了（后面的页没读）、仍没有甲方逾期付款违约条款时写的说法，填已识别 / 未识别页码
