@@ -52,6 +52,76 @@ def test_identify_type_by_content(filename, text, expected):
     assert _identify_type(filename, text) == expected
 
 
+# ── 电子签章平台水印行（#343）：文字层开头一行行「万象签   万象签 …」，把标题挤出标题区和正文开头 300 字 ──
+_WATERMARK_NAME = "XX0000000-A_20240101000000.pdf"  # 编号加时间戳，文件名里没有类型关键词
+_MARK_LINE = "         ".join(["万象签"] * 9)
+_WATERMARKED_CONTRACT = "\n".join(
+    [_MARK_LINE] * 12
+    + ["某某项目电梯设备采购合同", "合同编号：XG-0000-001", "发包方（甲方）：虚构置业有限公司", "承包方（乙方）：虚构电梯有限公司"]
+)
+
+
+def test_watermark_lines_push_title_past_content_head():
+    """样例本身成立：水印占满标题区，第一个「合同」落在去空白后第 300 字之后（真实案卷是第 303 字）。"""
+    assert re.sub(r"\s+", "", _WATERMARKED_CONTRACT).index("合同") >= file_parser._CONTENT_HEAD_CHARS
+
+
+def test_watermark_lines_ignored_when_identifying_type():
+    assert _identify_type(_WATERMARK_NAME, _WATERMARKED_CONTRACT) == "合同"
+    # 水印下面是补充协议标题：标题区同样跳过水印行
+    supplement = _WATERMARKED_CONTRACT.replace("某某项目电梯设备采购合同", "某某项目电梯设备采购合同补充协议")
+    assert _identify_type(_WATERMARK_NAME, supplement) == "补充协议"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "合同书",
+        "电梯安装合同",
+        "某某项目电梯设备采购合同",
+        "万象签",  # 一行里只出现一次的短词不算重复
+        "万象签 某某项目电梯设备采购合同",  # 水印与正文在同一行：不在 #343 范围内，整行保留
+        "甲方：虚构置业有限公司",
+    ],
+)
+def test_normal_lines_are_not_watermarks(line):
+    text = f"{line}\n{_MARK_LINE}\n乙方：虚构电梯有限公司"
+    assert file_parser._without_watermark_lines(text) == f"{line}\n乙方：虚构电梯有限公司"
+
+
+def test_short_title_still_identified_after_watermark_filter():
+    """正常短标题不能被当成水印去掉：「合同书」单独一行仍按标题认出合同。"""
+    assert _identify_type("001.pdf", "合同书\n甲方：虚构置业有限公司") == "合同"
+    assert _identify_type("001.pdf", "补充协议\n甲方：虚构置业有限公司\n第一条 未尽事宜另行约定。") == "补充协议"
+
+
+def _text_pdf(text: str) -> bytes:
+    doc = fitz.open()
+    doc.new_page().insert_textbox(fitz.Rect(40, 40, 560, 800), text, fontname="china-s", fontsize=9)
+    return doc.tobytes()
+
+
+def _word(text: str) -> bytes:
+    buf = io.BytesIO()
+    document = docx.Document()
+    for line in text.splitlines():
+        document.add_paragraph(line)
+    document.save(buf)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("filename", "build"),
+    [(_WATERMARK_NAME, _text_pdf), (_WATERMARK_NAME.replace(".pdf", ".docx"), _word)],
+    ids=["text_pdf", "docx"],
+)
+def test_watermarked_upload_identified_as_contract(filename, build):
+    """上传文字版 PDF / Word：认出合同，原文 text 里水印照留（出处定位按原文）。"""
+    parsed = _upload(filename, build(_WATERMARKED_CONTRACT))
+    assert parsed["identified_type"] == "合同"
+    assert parsed["text"].count("万象签") == 12 * 9
+
+
 def _upload(filename: str, content: bytes) -> dict:
     return asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(content))))
 
