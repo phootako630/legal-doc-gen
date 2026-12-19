@@ -100,7 +100,7 @@ export function ProcessingStep({
     try {
       result = await analyzeCase(uploadResult.files, internetAllowed, analyzeKey);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : '处理失败，请重试');
+      setErrorMsg(e instanceof Error ? e.message : '分析失败，请重试');
       setPhase('error');
       return;
     }
@@ -138,8 +138,8 @@ export function ProcessingStep({
   return (
     <Card className="shadow-sm">
       <CardHeader className="border-b border-border pb-5">
-        <CardTitle className="text-base font-semibold">AI 正在处理</CardTitle>
-        <CardDescription>请稍候，正在自动分析上传的案件材料…</CardDescription>
+        <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
+        <CardDescription>请稍候，系统正在清点材料、抽取字段并交叉校验…</CardDescription>
       </CardHeader>
       <CardContent className="px-10 py-10">
         <StepProgress

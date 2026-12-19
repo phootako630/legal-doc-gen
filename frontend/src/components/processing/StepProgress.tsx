@@ -82,7 +82,7 @@ export function StepProgress({ steps, onRetry }: StepProgressProps) {
                   )}
                   {onRetry && (
                     <Button size="sm" variant="outline" onClick={onRetry} className="w-fit border-primary/30 text-primary hover:bg-primary/5">
-                      重新尝试
+                      重试
                     </Button>
                   )}
                 </div>

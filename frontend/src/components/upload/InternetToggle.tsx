@@ -1,4 +1,4 @@
-// 联网查询开关：允许 AI 通过企业名称在线补全统一社会信用代码等信息
+// 联网查询开关：允许系统按企业名称联网补全统一社会信用代码等信息
 import { Globe } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 
@@ -17,7 +17,7 @@ export function InternetToggle({ checked, onChange }: InternetToggleProps) {
         <div>
           <p className="text-sm font-medium leading-tight">联网查询原告信息</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            允许 AI 通过企业名称在线补全统一社会信用代码等信息
+            允许系统按企业名称联网补全统一社会信用代码等信息
           </p>
         </div>
       </div>

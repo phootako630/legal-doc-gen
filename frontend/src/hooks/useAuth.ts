@@ -50,7 +50,7 @@ export function useAuth(): AuthState {
     const onRequired = () => {
       setAuthEnabled(true);
       setUsername(null);
-      setNotice('登录已失效，请重新登录');
+      setNotice('登录已过期，请重新登录');
       setPhase('login');
     };
     window.addEventListener(LOGIN_REQUIRED_EVENT, onRequired);

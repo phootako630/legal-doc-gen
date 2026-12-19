@@ -1,4 +1,4 @@
-// 页头「意见反馈」按钮与弹窗（#324）：律师在任何一步选一个分类（出错了 / 不好用 / 建议）、写几句说明后提交。
+// 页头「意见反馈」按钮与弹窗（#324）：律师在任何一步选一个分类（功能异常 / 使用不便 / 改进建议）、写几句说明后提交。
 // 所在步骤与会话号由页头从流程状态传入，律师不用填；请求体由 lib/general-feedback 构造。
 // 失败时保留已写的文字并显示后端的中文原因，律师可以直接重试。审核页的字段反馈另见 review/FeedbackDialog。
 import { useEffect, useRef, useState } from 'react';
@@ -118,14 +118,14 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
           <DialogHeader>
             <DialogTitle>意见反馈</DialogTitle>
             <DialogDescription>
-              系统哪里出错、哪里不好用，或者有什么建议，都可以告诉维护者。所在页面会自动带上。
+              请描述遇到的问题或改进建议，提交后转给系统维护人员。当前所在页面会自动记录。
             </DialogDescription>
           </DialogHeader>
 
           {done ? (
             <p className="flex items-center gap-2 py-4 text-sm text-emerald-700">
               <CheckCircle2 className="h-4 w-4" />
-              已收到，谢谢！
+              已收到，感谢反馈。
             </p>
           ) : (
             <div className="flex flex-col gap-3">
@@ -153,7 +153,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
                 onChange={(e) => setComment(e.target.value)}
                 rows={4}
                 className="max-h-60 overflow-y-auto"
-                placeholder="说明（必填）：比如在哪一步、做了什么、看到了什么"
+                placeholder="说明（必填）：例如所在步骤、进行的操作和出现的情况"
                 aria-label="说明"
               />
               <div className="flex items-start justify-between gap-3 text-xs">

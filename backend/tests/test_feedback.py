@@ -132,5 +132,5 @@ def test_list_feedback_script(monkeypatch):
     ).stdout
     assert "共 1 条反馈" in out
     assert "defendant_name" in out
-    assert "缺失 / 没抽到" in out
+    assert "缺失或未抽取" in out
     assert _COMMENT in out

@@ -8,7 +8,7 @@ import type { FlowStep } from '@/lib/types';
 
 const STEPS: { key: FlowStep; label: string }[] = [
   { key: 'upload',     label: '上传材料' },
-  { key: 'processing', label: 'AI 处理' },
+  { key: 'processing', label: '智能分析' },
   { key: 'review',     label: '审核确认' },
   { key: 'preview',    label: '预览下载' },
 ];

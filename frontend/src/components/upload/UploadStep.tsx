@@ -114,7 +114,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及
           <strong className="font-medium text-foreground/80">验收报告</strong>，
-          支持 PDF 和 Word 格式
+          支持 PDF 和 Word（.docx）
         </CardDescription>
       </CardHeader>
 

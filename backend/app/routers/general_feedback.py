@@ -20,7 +20,7 @@ from app.services.rate_limit import SlidingWindowLimiter
 
 router = APIRouter()
 
-# 界面显示为 出错了 / 不好用 / 建议（固定枚举，可安全写入运行日志）
+# 界面显示为 功能异常 / 使用不便 / 改进建议（固定枚举，可安全写入运行日志）
 GeneralFeedbackCategory = Literal["bug", "hard_to_use", "suggestion"]
 limiter = SlidingWindowLimiter(limit=config.GENERAL_FEEDBACK_RATE_PER_HOUR, window_s=3600)
 

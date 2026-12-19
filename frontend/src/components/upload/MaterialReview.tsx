@@ -16,7 +16,7 @@ export function MaterialReview({ files, onChangeType }: MaterialReviewProps) {
       <div>
         <p className="text-sm font-medium">请确认每份材料的类型</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          系统已自动识别，有误请在下拉框中改正，后续按您选的类型读取材料。
+          系统已自动识别，有误请在下拉框中改正，后续按所选类型读取材料。
         </p>
       </div>
 

@@ -37,7 +37,7 @@ export function PendingResolver({
     onValuesChange(update(values));
 
   const isConfirm = pending.kind === 'confirm';
-  const title = isConfirm ? '请律师确认' : '请律师核实冲突';
+  const title = isConfirm ? '待确认事项' : '待核实的冲突';
   const desc = isConfirm
     ? '以下信息需要人工确认后方可继续生成'
     : '检测到数据冲突，请核对各来源后确定最终取值';
@@ -106,7 +106,7 @@ export function PendingResolver({
                   </div>
                   {/* 输入框已预填现值、看不到占位提示：明确告诉律师候选之外可以自己填 */}
                   <p className="text-xs text-muted-foreground">
-                    都不对？可直接在上方输入框修改。
+                    如均不正确，可直接在上方输入框中修改。
                   </p>
                 </>
               )}
