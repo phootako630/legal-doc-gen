@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 
 from langgraph.types import Command
 
-from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
@@ -21,7 +20,6 @@ from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
     find_material,
-    is_viewable,
     locate_fields,
     locate_noted_fields,
 )
@@ -50,28 +48,14 @@ def _waited_s(snapshot) -> float | None:
     return round((datetime.now(timezone.utc) - paused).total_seconds(), 1)
 
 
-def _source_page_filenames(values: dict) -> list[str]:
-    """
-    会话材料里能查看原件的文件名：条件同查看原件接口（routers/source_page.py）与材料面板，都按
-    material_location.is_viewable（暂存了的扫描件；暂存开关当前打开时另加暂存了的文字版 PDF，#309）。
-    """
-    return [
-        f["filename"]
-        for f in values.get("files") or []
-        if is_viewable(f) and f.get("filename")
-    ]
-
-
 async def _material_locations(
     run_id: str, values: dict, validations: list[dict], pending: dict | None
 ) -> dict:
     """
-    审核工作区的材料定位（#246）与文字页上的高亮框（#252）；功能开关关闭时不给，响应与旧版一致。
+    审核工作区的材料定位（#246）与文字页上的高亮框（#252）。
     断点里带候选的字段按来源列出（#255），断点界面点候选时显示它的来源。
     另加派生字段、多份材料同等命中的字段（#256）。
     """
-    if not config.REVIEW_WORKSPACE_ENABLED:
-        return {}
     fields = values.get("extracted_fields") or {}
     files = values.get("files") or []
     candidates = (pending or {}).get("field_options") or {}
@@ -93,7 +77,6 @@ def _case_from_values(
         highlight_list=values.get("highlight_list") or "",
         readiness=values.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
-        source_page_filenames=_source_page_filenames(values),
         material_locations=material_locations,
     )
 
@@ -112,7 +95,6 @@ def _case_from_interrupt(
         validations=validations,
         readiness=payload.get("readiness") or 0,
         pending=PendingDecision(**payload["pending"]),
-        source_page_filenames=_source_page_filenames(values),
         material_locations=material_locations,
     )
 
@@ -418,19 +400,6 @@ async def delivered_fields(run_id: str, user: str | None = None) -> dict | None:
     """交给律师审核时的字段（见 delivered_state）。"""
     state = await delivered_state(run_id, user)
     return state["fields"] if state else None
-
-
-async def case_files(run_id: str, filename: str, user: str | None = None) -> list[dict]:
-    """
-    会话材料里名为 filename 的文件（审核页查看原件用）。只在本会话的材料里找，
-    客户端拿不到也传不进 file_id，不能借别的会话的编号读文件。会话过期、不存在、
-    不是该账号发起的，或没有这份材料，返回空列表；同名有多份时全部返回，由调用方判断歧义。
-    """
-    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
-        return []
-    graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
-    return [f for f in (snapshot.values or {}).get("files") or [] if f.get("filename") == filename]
 
 
 async def case_material(run_id: str, ref: str, user: str | None = None) -> str | None:

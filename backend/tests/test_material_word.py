@@ -78,7 +78,6 @@ _FIELDS = {
 
 def _client(monkeypatch, user: str) -> TestClient:
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", True, raising=False)
     auth_store.create_user(user, "虚构的足够长密码123")
     from app.main import app
 
@@ -289,13 +288,6 @@ def test_word_text_not_from_other_session_or_as_pdf(monkeypatch):
     assert client.get(f"/api/case/{first}/material/{ref}").status_code == 404
     assert client.get(f"/api/case/{first}/material/{scan_ref}").status_code == 200
     assert client.get(f"/api/case/{first}/material/{scan_ref}/text").status_code == 404
-
-
-def test_word_text_hidden_when_switch_off(monkeypatch):
-    client, run_id, body = _case(monkeypatch)
-    url = _text_url(run_id, body["material_locations"]["contract_no"])
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", False)
-    assert client.get(url).status_code == 404
 
 
 def test_word_filename_and_text_never_in_url_or_run_log(monkeypatch):

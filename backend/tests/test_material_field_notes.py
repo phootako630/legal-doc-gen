@@ -204,12 +204,10 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     assert _CONTRACT_NO not in json.dumps(loc, ensure_ascii=False)
     # 每份候选在文字页上各记一条画框日志：字段 key、第几份、页码、结果、命中处数，不记取值、文件名
     events = [e for e in _highlight_events() if e["field"] == "contract_no"]
-    # Word 候选（#247）同一事件记一条，material 为 word、结果为 marked
-    assert sorted((e["candidate"], e["result"], e["hits"]) for e in events) == [
-        (0, "boxed", 1),
-        (1, "boxed", 1),
-        (2, "marked", 1),
-    ]
+    # Word 候选（#247）同一事件记一条，material 为 word、结果为 marked；分析交付时与取案件时各算一次定位，各记一组
+    assert sorted((e["candidate"], e["result"], e["hits"]) for e in events) == sorted(
+        [(0, "boxed", 1), (1, "boxed", 1), (2, "marked", 1)] * 2
+    )
     for e in events:
         assert set(e) <= _EVENT_KEYS | {"candidate", "material"}
     raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()

@@ -1,6 +1,6 @@
 // agent 断点决策 UI：把 interrupt 抛出的 pending（冲突/确认）呈现给律师，
 // 律师逐字段确定取值后提交，经 /api/resume 恢复 agent（可多轮往返直至 pending=null）。
-// 审核工作区开关打开时（#255），点某个候选值同时在右侧材料面板显示它的来源（onOptionFocus）；选哪个值仍由律师定。
+// 审核工作区（#255）：点某个候选值同时在右侧材料面板显示它的来源（onOptionFocus）；选哪个值仍由律师定。
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,8 +18,8 @@ interface PendingResolverProps {
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
   onBack: () => void;
-  /** 律师点了某个字段的候选值（审核工作区：材料面板显示它的来源）；不传即开关关闭 */
-  onOptionFocus?: (key: string, option: FieldOption) => void;
+  /** 律师点了某个字段的候选值（审核工作区：材料面板显示它的来源） */
+  onOptionFocus: (key: string, option: FieldOption) => void;
 }
 
 export function PendingResolver({
@@ -91,7 +91,7 @@ export function PendingResolver({
                         disabled={loading}
                         onClick={() => {
                           setValues((s) => ({ ...s, [key]: opt.value }));
-                          onOptionFocus?.(key, opt);
+                          onOptionFocus(key, opt);
                         }}
                         className={`flex max-w-full flex-col items-start rounded border px-2.5 py-1 text-left disabled:opacity-50 ${
                           values[key] === opt.value

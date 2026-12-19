@@ -102,7 +102,7 @@ async def upload(
                 logger.warning("第 %d 份文件解析失败：%s%s", idx, type(e).__name__, detail)
                 warnings.append(f"{upload_file.filename}：解析失败 — {_SERVER_ERROR_HINT}")
 
-    # 同名材料自动编号：出处、查看原件按文件名认文件，一次会话内须唯一（#121）
+    # 同名材料自动编号：出处、材料面板按文件名认文件，一次会话内须唯一（#121）
     names, renamed = unique_filenames([f.filename for f in parsed])
     for f, name in zip(parsed, names):
         f.filename = name

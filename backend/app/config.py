@@ -137,10 +137,6 @@ TEXT_PDF_STAGING_ENABLED = os.getenv("TEXT_PDF_STAGING_ENABLED", "0") == "1"
 SNAPSHOT_ENABLED = os.getenv("SNAPSHOT_ENABLED", "0") == "1"
 SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", os.path.join(_DATA_DIR, "snapshots"))
 SNAPSHOT_RETENTION_DAYS = int(os.getenv("SNAPSHOT_RETENTION_DAYS", "180"))
-# 审核工作区（#246，规格 #251）：审核页右侧「材料」面板与材料下载接口。默认关闭，关闭时审核页与旧版一致
-# （「原件第 N 页」弹窗）；基线采集（#244）期间不能露出，上线（#259）时在生产配置设 1 打开，出问题设回 0 即回退。
-# 前端经 GET /api/features 读取，不随前端构建写死
-REVIEW_WORKSPACE_ENABLED = os.getenv("REVIEW_WORKSPACE_ENABLED", "0") == "1"
 # 代码版本（部署时的提交号，deploy.sh 构建镜像时写入）；本地开发没有时由快照现取 git 提交号
 APP_VERSION = os.getenv("APP_VERSION") or None
 # 就绪检查（/readyz）：数据目录所在磁盘剩余空间低于此值（MB）即未就绪。

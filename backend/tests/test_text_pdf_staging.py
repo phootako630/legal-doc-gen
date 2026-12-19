@@ -208,4 +208,4 @@ def test_scanned_pdf_unchanged_by_staging_switch(monkeypatch, staging):
 
     assert res.status_code == 200, res.text
     assert ocr.await_count >= 1
-    assert res.json()["source_page_filenames"] == ["虚构电梯安装合同.pdf"]
+    assert "source_page_filenames" not in res.json()  # 旧「材料第 N 页」弹窗已删除（#260）

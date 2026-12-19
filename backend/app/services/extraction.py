@@ -1293,7 +1293,7 @@ def _with_verified_source(src: str, prov) -> str:
     written = src_page(src)
     if prov.page is not None and written is not None and written != prov.page:
         # 模型写的那一页没有这个值（值在那一页能命中时锚定会优先取它）：页码改成实际命中页，
-        # 审核页出处文字与「原件第 N 页」按钮一致（#120）
+        # 审核页出处文字与「材料第 N 页」页码、材料面板跳到的页一致（#120）
         src = replace_src_page(src, prov.page)
     return src
 

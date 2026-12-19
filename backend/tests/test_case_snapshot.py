@@ -14,7 +14,7 @@ from starlette.datastructures import UploadFile
 
 from app import config
 from app.agent import nodes as nodes_mod
-from app.agent.runner import case_files, run_analyze, run_resume
+from app.agent.runner import run_analyze, run_resume
 from app.routers.analyze import FileInput
 from app.routers.generate import GenerateRequest, generate
 from app.services import case_snapshot, run_log
@@ -93,7 +93,13 @@ def test_full_flow_snapshot(snap, monkeypatch):
     assert (snap / "branch" / f"{case['branch_table']}.json").read_text(encoding="utf-8") == '{"虚构": 1}'
 
     # source_id 只进快照，不进分析流程（提示词须与 eval 回放时一致）
-    stored = asyncio.run(case_files(run_id, parsed["filename"], "lawyer-a"))
+    async def stored_files() -> list[dict]:
+        from app.agent.graph import get_graph
+
+        snapshot = await (await get_graph()).aget_state({"configurable": {"thread_id": run_id}})
+        return [f for f in snapshot.values["files"] if f.get("filename") == parsed["filename"]]
+
+    stored = asyncio.run(stored_files())
     assert stored and "source_id" not in stored[0]
 
     for dirpath, _dirs, names in os.walk(snap):
