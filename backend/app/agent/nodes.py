@@ -786,9 +786,12 @@ def _all_main_clause_sections_read(contracts: list[dict]) -> bool:
 
 
 def _fully_read(f: dict) -> bool:
-    """扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。"""
+    """
+    扫描合同的每一页都已有文字（退回去用的扫描文字层页不算）。「有文字」按 `_known_pages` 的严格口径：
+    OCR 只回来「- 3 -」这类页码或残句的页不算读到，否则会误写「合同已全文读完」、管辖按未约定处理（宁缺勿造）。
+    """
     total = f.get("page_count") or 0
-    known = {p["page"] for p in f.get("pages") or [] if is_read(p)}
+    known = _known_pages(f)
     return bool(total) and all(n in known for n in range(1, total + 1))
 
 

@@ -336,8 +336,9 @@ def test_dispute_absent_marked_only_when_every_main_contract_fully_read():
 
     text_contract = {"filename": "合同.pdf", "identified_type": "合同", "is_scanned": False, "text": "第一条 总则……"}
     scanned_full = {"filename": "扫描合同.pdf", "identified_type": "合同", "is_scanned": True, "page_count": 2,
-                    "pages": [{"page": 1, "text": "第一条"}, {"page": 2, "text": "（以下无正文）"}]}
-    scanned_part = dict(scanned_full, pages=[{"page": 1, "text": "第一条"}])
+                    "pages": [{"page": 1, "text": "第一条 工程概况：虚构项目电梯设备的供货与安装"},
+                              {"page": 2, "text": "第九条 其他：本合同一式四份。（以下无正文）"}]}
+    scanned_part = dict(scanned_full, pages=scanned_full["pages"][:1])
     scanned_none = dict(scanned_full, pages=[])
     approval = {"filename": "审批表.pdf", "identified_type": "审批表", "is_scanned": False, "text": "合同号"}
     assert run([approval, text_contract]) and run([scanned_full])
@@ -348,3 +349,29 @@ def test_dispute_absent_marked_only_when_every_main_contract_fully_read():
     fields = {"dispute_clause_text": {"value": None, "src": "扫描识别页数已达上限，合同可能未读完"}}
     _mark_dispute_absent(fields, [scanned_full])
     assert DISPUTE_ABSENT_NOTE not in fields["dispute_clause_text"]["src"]
+
+
+def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
+    # 扫描合同第 3 页 OCR 只回来页码「- 3 -」，其余页都有正常文字：这一页等于没读到，
+    # 不能写「合同已全文读完，未见争议解决条款」，管辖不按「未约定」处理（complaint-rules「派生字段」：每份主合同都确认全文读到）
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.agent import nodes as nodes_mod
+    from app.agent.nodes import _mark_dispute_absent
+    from app.services import file_store
+    from app.services.derived_fields import DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT
+
+    async def fake(_pdf, n):
+        return "- 3 -" if n == 3 else f"第{n}页虚构正文：设备参数与安装要求，与付款、争议条款无关。"
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    contract = {"filename": "安装合同.pdf", "identified_type": "合同", "is_scanned": True, "text": "",
+                "pages": [], "page_count": 4, "file_id": file_store.put(b"%PDF-page-number-only")}
+    out = asyncio.run(nodes_mod.ocr_augment_node({"files": [contract], "extracted_fields": {}}))
+    fields = out["extracted_fields"]
+    assert OCR_BUDGET_HINT not in str(fields.get("dispute_clause_text", {}).get("src") or "")  # 没碰上限
+
+    _mark_dispute_absent(fields, out["files"])
+    assert DISPUTE_ABSENT_NOTE not in str(fields.get("dispute_clause_text", {}).get("src") or "")
