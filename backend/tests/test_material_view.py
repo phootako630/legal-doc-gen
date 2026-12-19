@@ -499,3 +499,54 @@ def test_field_material_view_of_other_account_gets_404(monkeypatch):
     )
     assert res.status_code == 404
     assert _views(open(run_log.RUN_LOG_PATH, encoding="utf-8").read()) == []
+
+
+def _events(raw: str, name: str) -> int:
+    return sum(1 for line in raw.splitlines() if f'"{name}"' in line)
+
+
+def test_field_material_view_does_not_recompute_case(monkeypatch):
+    # #331：上报只核对会话归属，不取完整案件状态——不重算材料定位，不再记 run_state 与 material_highlight，
+    # 只多一条 field_material_view。material_highlight 只在取案件状态（_collect）里记，这里的扫描件样例
+    # 不画框、本就不记；断言 _collect 没被调用即守住它（文字页画框日志见 test_material_highlight.py）
+    monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
+    run_id = _start_case(monkeypatch)
+    client = _client(monkeypatch, "lawyer01")
+    client.get(f"/api/case/{run_id}")  # 审核页加载案件：照常定位、记 run_state
+    before = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    assert _events(before, "run_state") > 0
+    collect = AsyncMock(side_effect=AssertionError("上报不应取完整案件状态"))
+    monkeypatch.setattr(runner, "_collect", collect)
+    res = client.post(f"/api/case/{run_id}/material-view", json={"field": "contract_no"})
+    assert res.status_code == 204
+    collect.assert_not_called()
+    after = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    for name, added in [
+        ("field_material_view", 1),
+        ("run_state", 0),
+        ("material_highlight", 0),
+    ]:
+        assert _events(after, name) - _events(before, name) == added, name
+
+
+_GONE = "上次的案件已过期或不存在，请重新上传材料"
+
+
+def test_field_material_view_of_gone_case_gets_404_with_same_message(monkeypatch):
+    # 别的账号的、过期的、不存在的会话：同一句 404 提示（不透露是否存在），不记日志
+    monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
+    run_id = _start_case(monkeypatch)
+    owner = _client(monkeypatch, "lawyer01")
+    other = _client(monkeypatch, "lawyer02")
+    body = {"field": "contract_no"}
+    responses = [
+        other.post(f"/api/case/{run_id}/material-view", json=body),
+        owner.post(f"/api/case/{'0' * 32}/material-view", json=body),
+        owner.post("/api/case/not-a-run-id/material-view", json=body),
+    ]
+    monkeypatch.setattr(config, "CASE_RETENTION_DAYS", -1)
+    responses.append(owner.post(f"/api/case/{run_id}/material-view", json=body))
+    for res in responses:
+        assert res.status_code == 404
+        assert res.json() == {"detail": _GONE}
+    assert _views(open(run_log.RUN_LOG_PATH, encoding="utf-8").read()) == []
