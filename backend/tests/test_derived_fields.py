@@ -2365,6 +2365,38 @@ def test_issue_293_r1_other_period_still_lump_sum(clause):
 
 
 @pytest.mark.parametrize(
+    ("clause", "amount"),
+    [
+        # 没有逾期字样的分期付款安排、「每期」只是起算点：不是按期款触发，仍按一次性违约金处理。
+        # 第一例条款里另有 20% 的比例，一次性金额按「多个比例」不自动计算（与 #306 无关）
+        ("每期应付款为合同总价的20%，甲方逾期付款的，应支付合同总价5%的违约金。", None),
+        ("每期付款前乙方开具发票，甲方逾期付款的，应支付合同总价5%的违约金。", 5000),
+        ("甲方逾期付款的，自每期款项逾期之日起，应支付合同总价5%的违约金。", 5000),
+    ],
+)
+def test_issue_306_per_installment_boundary_stays_lump_sum(clause, amount):
+    fields = _periodic_case(clause, "合同总价5%")
+    assert is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
+    assert derived["interest_rate_basis"]["value"].startswith("不适用")
+    assert derived["penalty_amount"]["value"] == amount
+    assert "按笔 / 按次触发" not in derived["penalty_amount"]["src"]
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每逾期一日，按欠款的万分之五支付违约金。", "每逾期一日，按欠款的万分之五"),
+        ("甲方逾期付款的，每逾期一个月，按欠款的1%支付违约金。", "每逾期一个月，按欠款的1%"),
+    ],
+)
+def test_issue_306_per_installment_does_not_hit_periods(clause, rate):
+    # 「每逾期一日 / 一个月」是计算周期，不算按期款触发：照写合同费率
+    derived = apply_derived_fields(_periodic_case(clause, rate))
+    assert derived["interest_rate_basis"]["value"] == rate
+
+
+@pytest.mark.parametrize(
     "clause",
     [
         "每笔款项逾期超过30日的，甲方应按合同总价5%支付违约金。",
@@ -2431,6 +2463,10 @@ def test_issue_293_r2_foreign_period_still_lump_sum(clause):
         "甲方每次逾期付款的，应支付合同总价5%的违约金。",
         "每笔款项逾期的，甲方应支付合同总价5%的违约金。",
         "甲方每逾期一笔款项，应向乙方支付违约金5000元。",
+        # 「每期」按期款逾期计的也归入（维护者决定）
+        "每期款项逾期的，甲方应支付合同总价5%的违约金。",
+        "每期款项逾期的，甲方应按该期款项5%支付违约金。",
+        "甲方每逾期一期付款，应支付违约金5000元。",
     ],
 )
 def test_issue_306_per_item_variants_left_to_lawyer(clause):
