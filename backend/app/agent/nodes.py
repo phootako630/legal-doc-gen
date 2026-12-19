@@ -26,7 +26,7 @@ from app.config import (
     PLAINTIFF_HQ_NAME,
     SCANNED_PAGE_TEXT_THRESHOLD,
 )
-from app.services import file_store, llm_progress, run_log
+from app.services import file_store, llm_progress, penalty_mode, run_log
 from app.services.acceptance_report import (
     first_install_address,
     first_pages_without_date,
@@ -178,7 +178,10 @@ async def _validate_prose(
     prompt = load_prompt(
         "prompt-a-validate.md",
         {
-            "extracted_json": json.dumps(fields, ensure_ascii=False),
+            # 内部字段（系统专用识别结果）不是给律师看的，不交给说明文本生成
+            "extracted_json": json.dumps(
+                {k: v for k, v in fields.items() if k != penalty_mode.PENALTY_MODE_KEY}, ensure_ascii=False
+            ),
             "deterministic_checks": format_checks_for_llm(checks),
         },
     )
@@ -1338,6 +1341,27 @@ async def contract_scan_node(state: GraphState) -> dict:
     if did_ocr:
         update["files"] = files
     return update
+
+
+async def penalty_mode_node(state: GraphState) -> dict:
+    """
+    违约金计付方式专用识别（#334 原型，config.PENALTY_MODE_LLM 默认关；关时什么都不做）：违约条款原文已抽到
+    （抽取、按需 OCR 都在前面）就对这段原文单独调一次模型，结果存进内部字段 penalty_mode，由派生规则核对原文后
+    与现有正则组合（derived_fields._period_verdict）。单独一次小调用、不改主抽取提示词：已录的回放缓存都不失效，
+    开关关时与改动前完全一致，便于开 / 关对比。放在断点节点（台数核对、质保金确认、校验）之前：断点恢复会从头
+    重跑断点节点，调用不能放在里面。调用失败不中断分析：原因记进字段，派生规则按「认不出」交律师。
+    """
+    fields = state.get("extracted_fields", {})
+    clause = _str_value(fields, "breach_clause_text")
+    if not penalty_mode.enabled() or not clause:
+        return {}
+    try:
+        node = penalty_mode.result_field(await chat(penalty_mode.messages(clause), json_mode=True))
+    except Exception as exc:  # noqa: BLE001 — 识别失败按「认不出」处理，不影响主流程
+        node = penalty_mode.failed_field(str(exc) or type(exc).__name__)
+    fields = copy.deepcopy(fields)
+    fields[penalty_mode.PENALTY_MODE_KEY] = node
+    return {"extracted_fields": fields}
 
 
 async def qty_check_node(state: GraphState) -> dict:
