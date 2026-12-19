@@ -1,11 +1,14 @@
-// 顶栏里的紧凑步骤条：一行显示 4 步流程的当前进度（已完成打勾、当前步高亮）
+// 顶栏里的紧凑步骤条：一行显示 4 步流程的当前进度（已完成打勾、当前步高亮）。
+// 顶栏（@container）不足 60rem 时只有当前步显示文字，其余步只留序号（文字留给读屏、悬停可见），
+// 否则窄窗口下步骤条会盖住左侧页面标题
+
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { FlowStep } from '@/lib/types';
 
 const STEPS: { key: FlowStep; label: string }[] = [
   { key: 'upload',     label: '上传材料' },
-  { key: 'processing', label: 'AI 处理' },
+  { key: 'processing', label: '智能分析' },
   { key: 'review',     label: '审核确认' },
   { key: 'preview',    label: '预览下载' },
 ];
@@ -31,11 +34,13 @@ export function Stepper({ currentStep }: StepperProps) {
             <li key={step.key} className="flex items-center gap-2">
               <span
                 aria-current={isActive ? 'step' : undefined}
+                title={isActive ? undefined : step.label}
                 className={cn(
                   'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium whitespace-nowrap',
                   isActive && 'bg-primary text-primary-foreground',
                   isDone && 'text-primary',
                   !isDone && !isActive && 'text-muted-foreground',
+                  !isActive && '@max-[60rem]:pr-1',
                 )}
               >
                 <span
@@ -48,12 +53,12 @@ export function Stepper({ currentStep }: StepperProps) {
                 >
                   {isDone ? <Check className="h-3 w-3" strokeWidth={3} /> : idx + 1}
                 </span>
-                {step.label}
+                <span className={cn(!isActive && '@max-[60rem]:sr-only')}>{step.label}</span>
               </span>
               {idx < STEPS.length - 1 && (
                 <span
                   aria-hidden
-                  className={cn('h-px w-6', idx < currentIdx ? 'bg-primary' : 'bg-border')}
+                  className={cn('h-px w-6 @max-[60rem]:w-3', idx < currentIdx ? 'bg-primary' : 'bg-border')}
                 />
               )}
             </li>

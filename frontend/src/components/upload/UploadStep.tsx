@@ -12,7 +12,9 @@ import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
 import { uploadFiles, fetchUploadProgress } from '@/lib/api';
 import { newRequestKey } from '@/lib/request-key';
 import { materialStatus, withDetectedTypes } from '@/lib/materials';
-import { formatMB, mergeSelectedFiles, totalSizeError } from '@/lib/upload-limits';
+import {
+  ACCEPTED_FORMATS_LABEL, formatMB, mergeSelectedFiles, totalSizeError,
+} from '@/lib/upload-limits';
 import type { DocType, UploadResponse, UploadProgress } from '@/lib/types';
 import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
 
@@ -114,7 +116,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及
           <strong className="font-medium text-foreground/80">验收报告</strong>，
-          支持 PDF 和 Word 格式
+          支持 {ACCEPTED_FORMATS_LABEL}
         </CardDescription>
       </CardHeader>
 
@@ -143,7 +145,7 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
           <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
             <TriangleAlert className="h-4 w-4 text-red-600" />
             <AlertDescription>
-              <span className="font-semibold">以下文件处理失败，内容可能没有读到：</span>
+              <span className="font-semibold">以下文件处理失败，内容可能未读取：</span>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {uploadResult.warnings.map((w, i) => (
                   <li key={i}>{w}</li>

@@ -126,12 +126,12 @@ def test_digest_has_subject_and_five_parts_without_field_comments(monkeypatch):
 
     general = _section(body, "三、意见反馈")
     assert "共 1 条" in general
-    assert "10:15 [出错了] 步骤：审核；账号：lawyer01；会话：" + RUNS[0] in general
+    assert "10:15 [功能异常] 步骤：审核确认；账号：lawyer01；会话：" + RUNS[0] in general
     assert "    审核页找不到下载按钮\n    - 第二行也要保留" in general  # 原文逐行缩进保留
 
     field = _section(body, "四、字段反馈")
     assert "共 5 条" in field
-    assert "11:01 defendant_name [值不对] 会话 11111111" in field
+    assert "11:01 defendant_name [取值错误] 会话 11111111" in field
     assert "13:00 （整体） [其他] 会话 33333333" in field
     assert RUNS[0] not in field  # 只给会话号前 8 位
 
@@ -139,7 +139,7 @@ def test_digest_has_subject_and_five_parts_without_field_comments(monkeypatch):
     assert "2026-10-18 至 2026-10-24" in stats
     assert stats.splitlines()[1:] == [
         "字段 | 分类 | 会话数",
-        "defendant_name | 值不对 | 3",  # 会话 1（三次只算一次）、2、3（6 天前）；7 天前的不算
+        "defendant_name | 取值错误 | 3",  # 会话 1（三次只算一次）、2、3（6 天前）；7 天前的不算
         "（整体） | 其他 | 1",
     ]
     assert "contract_no" not in body

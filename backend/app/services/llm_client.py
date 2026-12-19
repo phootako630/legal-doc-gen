@@ -138,10 +138,10 @@ def _translate_error(exc: Exception) -> RuntimeError:
     if isinstance(exc, openai.RateLimitError):
         return RuntimeError("请求过于频繁，请稍后重试")
     if isinstance(exc, (openai.APITimeoutError, TimeoutError)):
-        return RuntimeError("AI 处理超时，请稍后重试或缩短输入长度")
+        return RuntimeError("分析超时，请稍后重试或缩短输入长度")
     if isinstance(exc, openai.APIConnectionError):
-        return RuntimeError("无法连接到 AI 服务，请检查网络连接")
-    return RuntimeError(f"AI 调用失败：{exc}")
+        return RuntimeError("无法连接到模型服务，请检查网络连接")
+    return RuntimeError(f"模型调用失败：{exc}")
 
 
 class _Unavailable(Exception):
@@ -241,7 +241,7 @@ async def _complete(
             if not content.strip():
                 if attempt == 1:
                     raise LLMEmptyResponse(
-                        f"AI 返回内容为空（finish_reason={choice.finish_reason}），"
+                        f"模型返回内容为空（finish_reason={choice.finish_reason}），"
                         "已重试一次仍为空，请稍后重试"
                     )
                 continue
@@ -263,7 +263,7 @@ async def _complete(
             last_exc = e
             if attempt == 1:
                 raise RuntimeError(
-                    f"AI 返回格式异常，已重试一次仍无法解析。原始内容片段：{last_content[:200]}"
+                    f"模型返回格式异常，已重试一次仍无法解析。原始内容片段：{last_content[:200]}"
                 ) from e
         except RuntimeError:
             raise
@@ -321,7 +321,7 @@ async def _chat_fallback(messages: list[Message], json_mode: bool) -> Any:
             continue
         except _Unavailable as u:
             raise RuntimeError(
-                f"AI 服务暂不可用：DeepSeek 与备用模型 {LLM_FALLBACK_MODEL} 都调用失败"
+                f"模型服务暂不可用：DeepSeek 与备用模型 {LLM_FALLBACK_MODEL} 都调用失败"
                 f"（{_translate_error(u.exc)}），请稍后重试"
             ) from u.exc
     raise RuntimeError(

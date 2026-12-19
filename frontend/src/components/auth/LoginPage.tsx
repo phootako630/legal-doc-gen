@@ -1,9 +1,10 @@
 // 登录页：账号 + 密码；账号由管理员在服务器上开通，没有注册入口
 import { useState } from 'react';
+import { Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AppLogo } from '@/components/layout/AppLogo';
-import { Loader2, TriangleAlert } from 'lucide-react';
+import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
 
 interface LoginPageProps {
   notice: string | null;
@@ -39,8 +40,8 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <AppLogo className="h-10 w-10" />
           <div>
-            <h1 className="text-lg font-semibold text-foreground">起诉状助手</h1>
-            <p className="text-xs text-muted-foreground">安装合同纠纷 · 自动化生成系统</p>
+            <h1 className="text-lg font-semibold text-foreground">{PRODUCT_NAME}</h1>
+            <p className="text-xs text-muted-foreground">{PRODUCT_SUBTITLE}</p>
           </div>
         </div>
 

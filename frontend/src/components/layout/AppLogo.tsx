@@ -9,9 +9,14 @@ export function AppLogo({ className }: { className?: string }) {
         className,
       )}
     >
-      <svg viewBox="0 0 24 24" className="h-[56%] w-[56%] fill-current" aria-hidden>
-        <path d="M12 3a1 1 0 0 1 .894.553l3.5 7A1 1 0 0 1 15.5 12H13v5h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-5H8.5a1 1 0 0 1-.894-1.447l3.5-7A1 1 0 0 1 12 3Z" opacity=".3"/>
-        <path d="M3 7a1 1 0 0 1 1-1h4a1 1 0 0 1 0 2H5.414l2.293 2.293a1 1 0 0 1-1.414 1.414l-3-3A1 1 0 0 1 3 8V7Zm14-1h4a1 1 0 0 1 .707 1.707l-3 3a1 1 0 0 1-1.414-1.414L19.586 8H18a1 1 0 1 1 0-2Zm-5-3a1 1 0 0 1 1 1v16a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1Z"/>
+      {/* 天平图形与 public/favicon.svg 相同，改一处须同步另一处 */}
+      <svg viewBox="0 0 24 24" className="h-[62%] w-[62%] fill-current" aria-hidden>
+        <circle cx="12" cy="3.6" r="1.6" />
+        <path d="M11.1 5h1.8v13.2h-1.8z" />
+        <path d="M3.2 6.6h17.6v1.8H3.2z" />
+        <path d="M7 19.2c0-.66.54-1.2 1.2-1.2h7.6c.66 0 1.2.54 1.2 1.2V21H7z" />
+        <path d="M4.1 7.3 1.3 13.6h1.5L4.1 10.6l1.3 3h1.5L4.1 7.3Zm15.8 0-2.8 6.3h1.5l1.3-3 1.3 3h1.5l-2.8-6.3Z" />
+        <path d="M.8 14h6.6a3.3 3.3 0 0 1-6.6 0Zm15.8 0h6.6a3.3 3.3 0 0 1-6.6 0Z" />
       </svg>
     </div>
   );

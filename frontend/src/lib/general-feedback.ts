@@ -6,9 +6,9 @@ import type { FlowStep } from './types';
 export type GeneralFeedbackCategory = 'bug' | 'hard_to_use' | 'suggestion';
 
 export const GENERAL_FEEDBACK_CATEGORIES: { value: GeneralFeedbackCategory; label: string }[] = [
-  { value: 'bug', label: '出错了' },
-  { value: 'hard_to_use', label: '不好用' },
-  { value: 'suggestion', label: '建议' },
+  { value: 'bug', label: '功能异常' },
+  { value: 'hard_to_use', label: '使用不便' },
+  { value: 'suggestion', label: '改进建议' },
 ];
 
 /** 与字段反馈的说明上限相同（后端 services/feedback_records.COMMENT_MAX_LENGTH） */

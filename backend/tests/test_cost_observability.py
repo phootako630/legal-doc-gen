@@ -54,7 +54,7 @@ def _wrapped(inner, outer):
         (TimeoutError("第 3 页 OCR 超时（超过 120 秒）"), ec.OCR_TIMEOUT),
         (_wrapped(_http_429(), RuntimeError("第 3 页 OCR 处理失败：429")), ec.OCR_RATE_LIMIT),
         (RuntimeError("第 3 页 OCR 处理失败：连接被重置"), ec.OCR_FAILED),
-        (_wrapped(TimeoutError("总时限已用完"), RuntimeError("AI 处理超时")), ec.LLM_TIMEOUT),
+        (_wrapped(TimeoutError("总时限已用完"), RuntimeError("分析超时")), ec.LLM_TIMEOUT),
         (
             _wrapped(
                 openai.RateLimitError(
@@ -64,8 +64,8 @@ def _wrapped(inner, outer):
             ),
             ec.LLM_RATE_LIMIT,
         ),
-        (ec.LLMEmptyResponse("AI 返回内容为空"), ec.LLM_EMPTY),
-        (_wrapped(json.JSONDecodeError("x", "{", 0), RuntimeError("AI 返回格式异常")), ec.LLM_BAD_JSON),
+        (ec.LLMEmptyResponse("模型返回内容为空"), ec.LLM_EMPTY),
+        (_wrapped(json.JSONDecodeError("x", "{", 0), RuntimeError("模型返回格式异常")), ec.LLM_BAD_JSON),
         (ec.UnsupportedFileError("不支持的文件格式"), ec.PARSE_UNSUPPORTED),
         (KeyError("extracted_fields"), ec.INTERNAL),
     ],
@@ -78,7 +78,7 @@ def test_node_error_records_category(monkeypatch, tmp_path):
     path = _use_log(monkeypatch, tmp_path)
 
     async def broken(_state):
-        raise ec.LLMEmptyResponse("AI 返回内容为空")
+        raise ec.LLMEmptyResponse("模型返回内容为空")
 
     with pytest.raises(ec.LLMEmptyResponse):
         asyncio.run(run_log.traced_node("extract", broken)({}))
