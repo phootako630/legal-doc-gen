@@ -1715,3 +1715,388 @@ def test_issue_293_settlement_before_breach_still_lump_sum(clause):
     fields = _period_case(clause, rate="合同总价5%")
     assert is_lump_sum_penalty(fields)
     assert apply_derived_fields(fields)["penalty_amount"]["value"] == 5000
+
+
+# ── 不带「每」的按期写法（#317）、比率后写「/ 单位」（#318）、礼拜 / 季度 / 旬与「一月一计」「%/d」（#319）──────────
+# 原来都认不出周期、按一次性违约金处理（#317、#319 算出 45000 × 1% = 450 元）。抽出的费率带着周期时照写合同费率；
+# 没带周期时按确认单（九）第 4 题先写 LPR、待核实（同 #293）。虚构条款
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        # #317 表格
+        ("甲方逾期付款的，按欠款的1%逐日计付违约金。", "按欠款的1%逐日计付"),
+        ("甲方逾期付款的，按欠款的1%逐月计付违约金。", "按欠款的1%逐月计付"),
+        ("甲方逾期付款的，违约金按逾期天数乘以欠款的1%计算。", "按逾期天数乘以欠款的1%"),
+        ("甲方逾期付款的，违约金按欠款的1%乘以逾期周数计算。", "按欠款的1%乘以逾期周数"),
+        ("甲方逾期付款的，违约金为欠款的1%，以日为单位计算。", "欠款的1%，以日为单位计算"),
+        # #317 期望 1 列出的其余写法
+        ("甲方逾期付款的，按欠款的1%逐周计付违约金。", "按欠款的1%逐周计付"),
+        ("甲方逾期付款的，按欠款的1%逐年计付违约金。", "按欠款的1%逐年计付"),
+        ("甲方逾期付款的，违约金按逾期月数乘以欠款的1%计算。", "按逾期月数乘以欠款的1%"),
+        ("甲方逾期付款的，违约金按实际逾期天数乘以欠款的1%计算。", "按实际逾期天数乘以欠款的1%"),
+        ("甲方逾期付款的，违约金＝欠款×1%×逾期天数。", "欠款×1%×逾期天数"),
+        ("甲方逾期付款的，违约金＝逾期天数×欠款×1%。", "逾期天数×欠款×1%"),
+        # #318
+        ("甲方逾期付款的，按欠款的万分之五/日支付违约金。", "欠款的万分之五/日"),
+        ("甲方逾期付款的，按欠款的千分之一/天支付违约金。", "欠款的千分之一/天"),
+        ("甲方逾期付款的，按欠款的百分之一/日支付违约金。", "欠款的百分之一/日"),
+        ("甲方逾期付款的，按欠款的万分之五／周支付违约金。", "欠款的万分之五／周"),  # 全角斜杠
+        ("甲方逾期付款的，按欠款的0.05% / 日支付违约金。", "欠款的0.05% / 日"),
+        ("甲方逾期付款的，按欠款的0.5‰/天支付违约金。", "欠款的0.5‰/天"),
+        # #319 表格
+        ("甲方逾期付款的，每逾期一礼拜，按欠款的1%支付违约金。", "每逾期一礼拜，按欠款的1%"),
+        ("甲方逾期付款的，每逾期一个季度，按欠款的1%支付违约金。", "每逾期一个季度，按欠款的1%"),
+        ("甲方逾期付款的，每逾期一旬，按欠款的1%支付违约金。", "每逾期一旬，按欠款的1%"),
+        ("甲方逾期付款的，违约金按欠款的1%一月一计。", "按欠款的1%一月一计"),
+        ("甲方逾期付款的，违约金以月为周期按欠款的1%计收。", "以月为周期按欠款的1%计收"),
+        ("甲方逾期付款的，违约金为欠款的0.1%/d。", "欠款的0.1%/d"),
+        ("甲方逾期付款的，违约金为欠款的0.1％/D。", "欠款的0.1％/D"),
+        ("甲方逾期付款的，每逾期一季，按欠款的1%支付违约金。", "每逾期一季，按欠款的1%"),
+    ],
+)
+def test_issues_317_318_319_period_wordings_keep_contract_rate(clause, rate):
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(clause, rate=rate)
+    assert _penalty_period(fields) == "按期"
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    assert "penalty_amount" not in derived  # 不算一次性金额
+    basis = derived["interest_rate_basis"]
+    assert basis["value"] == rate and "待核实" in basis["src"]  # 照写合同费率
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，按欠款的万分之五/日支付违约金。",
+        "甲方逾期付款的，每逾期一个季度，按欠款的1%支付违约金。",
+        "甲方逾期付款的，违约金为欠款的0.1%/d。",
+    ],
+)
+def test_issues_317_318_319_rate_without_period_writes_lpr(clause):
+    # 条款按期计、抽出的费率没带周期：不当一次性违约金，按确认单（九）第 4 题先写 LPR、待核实
+    fields = _period_case(clause, rate="欠款的1%")
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(fields)
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+    assert "待核实" in derived["interest_rate_basis"]["src"]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，按欠款的1%逐日计付违约金。",
+        "甲方逾期付款的，违约金按逾期天数乘以欠款的1%计算。",
+        "甲方逾期付款的，违约金为欠款的1%，以日为单位计算。",  # 周期在费率后一分句，「计算」领起
+        "甲方逾期付款的，违约金按欠款的1%一月一计。",
+        "甲方逾期付款的，违约金按欠款的1%一个季度一计。",
+    ],
+)
+def test_issues_317_319_accrual_wording_rate_without_period_left_to_lawyer(clause):
+    # 条款里只有不带「每」的新写法、抽出的费率不带周期：认不出，计付标准留【待补充】，不套 LPR（PR #321 评审）
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(clause, rate="欠款的1%")
+    assert _penalty_period(fields) == "认不出"
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate="欠款的1%"))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "按照【待补充】计至实际付清之日止" in render_complaint(_period_case(clause, rate="欠款的1%"))
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，应逐日对账后一次性支付合同总价5%的违约金。",
+        "甲方逾期付款的，应一次性支付合同总价5%的违约金，以日为单位计算付款期限。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，按逾期天数确定是否解除合同。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，付款期限以日为单位计算。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，于2024年3月1日一计。",
+    ],
+)
+def test_issues_317_319_accrual_wording_beside_lump_rate_left_to_lawyer(clause):
+    # Codex 评审 P1：不带「每」的新写法未必管着费率；抽出的费率「合同总价5%」不带周期时，既不按一次性违约金算 5000 元，
+    # 也不当按期计付先套 LPR，计付标准留【待补充】交律师
+    from app.services.complaint_renderer import render_complaint
+
+    fields = _period_case(clause, rate="合同总价5%")
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate="合同总价5%"))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "【待补充】" in render_complaint(_period_case(clause, rate="合同总价5%"))
+
+
+@pytest.mark.parametrize(
+    ("text", "periodic"),
+    [
+        ("逐日计付", True),
+        ("逐天", True),
+        ("逐星期", True),
+        ("逐季度", True),
+        ("按逾期天数", True),
+        ("按逾期周数", True),
+        ("按逾期付款的天数", True),
+        ("按天数", True),
+        ("乘以逾期天数", True),
+        ("乘逾期天数", True),
+        ("×逾期天数", True),
+        ("逾期天数×", True),
+        ("以日为单位", True),
+        ("以天为计算单位", True),
+        ("以一个月为周期", True),
+        ("一月一计", True),
+        ("一日一计", True),
+        ("一个季度一计", True),
+        ("万分之五/日", True),
+        ("千分之一 / 天", True),
+        ("百分之零点五/月", True),
+        ("1%/年", True),
+        ("0.1%/d", True),
+        ("100元/d", True),
+        ("每逾期一礼拜", True),
+        ("每逾期两个礼拜", True),
+        ("每逾期一个季度", True),
+        ("每季度", True),
+        ("按季", True),
+        ("每逾期一旬", True),
+        # 反例
+        ("逐一核对", False),
+        ("逐步", False),
+        ("逐年度", False),  # 「年度」不是周期（交律师见下）
+        ("逾期天数超过30天", False),  # 触发期限
+        ("按逾期款项数额", False),
+        ("每礼拜五对账", False),  # 星期几
+        ("礼拜天", False),
+        ("季节性停工", False),
+        ("每月上旬付款", True),  # 「每月」本身是周期字样；「上旬」不是
+        ("上旬", False),
+        ("中旬", False),
+        ("0.1%/day", False),  # 认不出的单位，交律师（见下）
+        ("万分之五/期", False),
+        ("以元为单位", False),
+        ("以30日为周期", False),  # 数量不是一，交律师
+    ],
+)
+def test_issues_317_318_319_period_regex(text, periodic):
+    from app.services.derived_fields import _PERIOD_RE
+
+    assert bool(_PERIOD_RE.search(text)) is periodic
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，按欠款的1%逐期计付违约金。",
+        "甲方逾期付款的，违约金按欠款的1%逐年度计付。",
+        "甲方逾期付款的，违约金按逾期时间乘以欠款的1%计算。",
+        "甲方逾期付款的，违约金按迟付期间乘以欠款的1%计算。",
+        "甲方逾期付款的，违约金以30日为周期按欠款的1%计收。",
+        "甲方逾期付款的，违约金以工作日为单位按欠款的1%计收。",
+        "甲方逾期付款的，违约金按欠款的1%一期一计。",
+        "甲方逾期付款的，违约金为欠款的0.1%/day。",
+        "甲方逾期付款的，违约金为欠款的万分之五/期。",
+        "甲方逾期付款的，每拖后一礼拜，按欠款的1%支付违约金。",  # 动词认不出
+        "甲方逾期付款的，每晚付一个季度，按欠款的1%支付违约金。",
+        "甲方逾期付款的，每晚付一旬，按欠款的1%支付违约金。",
+        "甲方逾期付款的，违约金为欠款的1%，逐日。",  # 周期分句没写违约怎么算，领起不了
+    ],
+)
+def test_issues_317_319_unrecognized_wordings_left_to_lawyer(clause):
+    # 看得出按期计、拿不准的写法：不按一次性违约金算金额，计付标准留【待补充】（#293 口径）
+    from app.services.complaint_renderer import render_complaint
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(clause, rate="欠款的1%")
+    assert _penalty_period(fields) == "认不出"
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause, rate="欠款的1%"))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "按照【待补充】计至实际付清之日止" in render_complaint(_period_case(clause, rate="欠款的1%"))
+
+
+def test_issues_319_daily_amount_slash_d():
+    # 「100元/d」：按每日 N 元累计（补充答复 Q6），不当一次性「¥100元」
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = _period_case("甲方逾期付款的，违约金为100元/d。")
+    assert is_daily_amount_penalty(fields)
+    assert not is_lump_sum_penalty(fields)
+    assert apply_derived_fields(_period_case("甲方逾期付款的，违约金为100元/d。"))["penalty_daily_text"]["value"] == "每日100元"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，逐日支付违约金100元。",
+        "甲方逾期付款的，违约金按逾期天数乘以100元计算。",
+        "甲方逾期付款的，违约金以日为单位计算，每次100元。",
+        "甲方逾期付款的，违约金100元一日一计。",
+    ],
+)
+def test_issues_317_319_amount_with_accrual_wording_left_to_lawyer(clause):
+    # 不带「每」的按期写法 + 固定金额：单位未必管着金额，不按日累计，也不当一次性，留【待补充】（PR #321 评审）
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = _period_case(clause)
+    assert not is_daily_amount_penalty(fields)
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，应一次性支付违约金5000元，以日为单位计算付款期限。",
+        "甲方逾期付款的，违约金5000元，以天为单位计算逾期期间。",
+        "甲方逾期付款的，逐日对账后支付违约金5000元。",
+        "甲方逾期付款的，违约金5000元，按逾期天数确定是否解除合同。",
+        "甲方逾期付款的，支付违约金5000元，逾期天数×2超过60日的，乙方有权解除合同。",
+        "甲方逾期付款的，违约金5000元一次性支付，一日一计的利息另计。",
+    ],
+)
+def test_issues_317_319_accrual_wording_never_daily_amount(clause):
+    # 原来按每日 5000 元累计、算出 3425000 元（PR #321 评审）：不出每日金额，也不算金额
+    derived = apply_derived_fields(_period_case(clause))
+    assert "penalty_daily_text" not in derived
+    assert derived.get("penalty_amount", {}).get("value") is None
+
+
+@pytest.mark.parametrize("clause", ["违约金按欠款的1%两日一计。", "按欠款的1%半个月一计支付违约金。"])
+def test_issues_317_319_n_unit_per_count_left_to_lawyer(clause):
+    # 「两日一计」「半个月一计」看得出按期、认不准：交律师，不算一次性 450 元（PR #321 评审）
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case(f"甲方逾期付款的，{clause}", rate="欠款的1%")
+    assert _penalty_period(fields) == "认不出"
+    assert "penalty_amount" not in apply_derived_fields(fields)
+
+
+def test_issues_319_one_quarter_per_count_is_periodic():
+    # 抽出的费率带着「一个季度一计」：按期，照写费率（费率不带周期的见 accrual_wording_rate_without_period）
+    from app.services.derived_fields import _penalty_period
+
+    fields = _period_case("甲方逾期付款的，违约金按欠款的1%一个季度一计。", rate="按欠款的1%一个季度一计")
+    assert _penalty_period(fields) == "按期"
+    assert "penalty_amount" not in apply_derived_fields(fields)
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，每逾期一礼拜，应向乙方支付违约金1000元。",
+        "甲方逾期付款的，每逾期一个季度，应向乙方支付违约金1000元。",
+        "甲方逾期付款的，每逾期一旬，应向乙方支付违约金1000元。",
+        "甲方逾期付款的，违约金1000元一月一计。",
+        "甲方逾期付款的，逐月支付违约金1000元。",
+    ],
+)
+def test_issues_317_319_non_daily_amount_left_to_lawyer(clause):
+    # 按礼拜 / 季度 / 旬 / 月计的固定金额：同按周 / 月 / 年计的固定金额，留【待补充】，不按日、不当一次性
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = _period_case(clause)
+    assert not is_daily_amount_penalty(fields)
+    assert not is_lump_sum_penalty(fields)
+    derived = apply_derived_fields(_period_case(clause))
+    assert "penalty_amount" not in derived
+    assert derived["interest_rate_basis"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "双方按季度结算，甲方逾期付款的，应支付合同总价5%的违约金。",  # 同「按月结算」
+        "双方按旬对账，甲方逾期付款的，应支付合同总价5%的违约金。",
+        "甲方应于每礼拜五对账，逾期付款的，应支付合同总价5%的违约金。",  # 星期几
+        "甲方逾期付款的，应在季节性停工结束后支付合同总价5%的违约金。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，逾期天数超过30天的，乙方有权解除合同。",  # 触发期限
+        "甲方逾期付款的，按逾期款项数额的5%一次性支付违约金。",
+        "甲方逾期付款的，应逐一核对后支付合同总价5%的违约金。",
+        "甲方逾期付款的，应按合同总价5%/次支付违约金。",  # 按次，同「每逾期付款一次」
+        "甲方应于每季节交替时检修设备，逾期付款的，应支付合同总价5%的违约金。",  # 「季节」不是季度
+        "甲方逾期付款的，应支付合同总价5%的违约金，违约金与其他款项一并统一计算。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，一律统一计入结算款。",
+        "甲方逾期付款的，应支付合同总价5%的违约金，一次一计。",
+    ],
+)
+def test_issues_317_318_319_lump_sum_unchanged(clause):
+    fields = _period_case(clause, rate="合同总价5%")
+    assert is_lump_sum_penalty(fields)
+    assert apply_derived_fields(fields)["penalty_amount"]["value"] == 5000
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，逐日按100元向乙方支付逾期付款利息。",
+        "甲方逾期付款的，每季度按1000元向乙方支付逾期付款利息。",
+        "甲方逾期付款的，每礼拜按1000元向乙方支付逾期付款利息。",
+    ],
+)
+def test_issues_317_319_clause_standard_with_new_units(clause):
+    # 利率字段没抽到、条款写了按期计付的金额：是具体计付标准，先按 LPR 写、待核实（确认单（九）第 4 题），不当「未写具体标准」
+    basis = apply_derived_fields(_period_case(clause))["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "具体计付标准" in basis["src"] and "常规话术" not in basis["src"]
+
+
+# ── PR #321 第 3 轮评审：费率分句只带不带「每」的新写法时，仍收相邻的领起周期（「每逾期一日，……逐日支付」）──────────
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金。", "欠款的万分之五"),
+        ("甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金。", None),  # 费率未抽出
+        ("甲方逾期付款的，每逾期一日，按欠款的万分之五乘以逾期天数支付违约金。", "欠款的万分之五"),
+        ("甲方逾期付款的，每逾期一日，违约金按欠款的万分之五以日为单位计算。", "欠款的万分之五"),
+        ("甲方逾期付款的，违约金按日计算，按欠款的1%逐日计付。", "欠款的1%"),
+        ("甲方逾期付款的，每逾期一周，按欠款的1%逐周计付违约金。", "欠款的1%"),
+        ("甲方逾期付款的，每逾期一周，按欠款的1%逐周计付违约金。", "万分之五"),
+    ],
+)
+def test_pr321_lead_period_kept_beside_accrual_wording(clause, rate):
+    # 领起周期确认是按期计付、抽出的费率不带周期：按确认单（九）第 4 题先写 LPR、待核实，不算一次性金额
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    basis = derived["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS and "待核实" in basis["src"]
+    assert derived.get("penalty_amount", {}).get("value") is None
+
+
+def test_pr321_lead_period_beside_accrual_wording_keeps_cap():
+    clause = "甲方逾期付款的，每逾期一日，甲方应按欠款的万分之五逐日向乙方支付违约金，最高不超过合同总价的10%。"
+    derived = apply_derived_fields(_period_case(clause, rate="欠款的万分之五"))
+    assert "最高不超过合同总价的10%" in derived["penalty_cap"]["value"]
+
+
+def test_pr321_lead_daily_amount_beside_accrual_wording():
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    assert is_daily_amount_penalty(_period_case("甲方逾期付款的，每逾期一日，逐日支付违约金100元。"))
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，应逐日对账后一次性支付合同总价5%的违约金。", "合同总价5%"),  # Codex 评审
+        ("甲方逾期付款的，应一次性支付合同总价5%的违约金，以日为单位计算付款期限。", "合同总价5%"),  # Codex 评审
+        ("甲方逾期付款的，应一次性支付违约金5000元，以日为单位计算付款期限。", "5000元"),  # 第 1 轮评审
+        ("甲方逾期付款的，逐日对账后支付违约金5000元。", "5000元"),  # 第 1 轮评审
+        ("甲方逾期付款的，逐日对账后支付违约金5000元。", None),
+    ],
+)
+def test_pr321_accrual_wording_without_lead_stays_pending(clause, rate):
+    # 回归守护：没有领起周期、只有新写法的，仍留【待补充】，不算金额、不按日
+    from app.services.derived_fields import is_daily_amount_penalty
+
+    fields = _period_case(clause, rate=rate)
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    assert derived["interest_rate_basis"]["value"] is None
+    assert derived.get("penalty_amount", {}).get("value") is None
+    assert not is_daily_amount_penalty(fields)
