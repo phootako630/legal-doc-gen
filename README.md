@@ -344,7 +344,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173, /api/* proxied to :8000
 ```
 
-Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker; without it only scans can be viewed).
+Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
 
 Checks and tests:
 

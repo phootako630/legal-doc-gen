@@ -327,7 +327,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173，/api/* 代理转发到 :8000
 ```
 
-本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭；不设则只能查看扫描件）。
+本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭）。不设时审核工作区仍可查看扫描件和 Word 材料，Word 不受该开关影响。
 
 检查与测试：
 
