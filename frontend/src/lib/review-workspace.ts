@@ -1,6 +1,7 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import { fieldNameMap, optionalSentenceKeys } from './field-map';
+import { isMissingValue } from './build-review-fields';
+import { fieldNameMap } from './field-map';
 import type {
   CaseState,
   ConflictSource,
@@ -377,18 +378,11 @@ export function missingFieldPageView(
   return word ? { ...pageView, word: wordTextView() } : pageView;
 }
 
-const OPTIONAL_SENTENCE = new Set(optionalSentenceKeys);
-
-/**
- * 系统给的字段值是空的：null 或空白串，口径同 build-review-fields 的缺失（可选句字段为空串是规则判定「不写这句」，
- * 不算空）；案件状态没带字段时不算空，照常提示
- */
+/** 系统给的字段值是空的（`isMissingValue`）；案件状态没带字段时不算空，照常提示 */
 function isBlankValue(caseState: WorkspaceCase, key: string): boolean {
   const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
   if (!node || typeof node !== 'object' || !('value' in node)) return false;
-  const value = (node as { value: unknown }).value;
-  const blank = typeof value === 'string' && value.trim() === '';
-  return value === null || (blank && !OPTIONAL_SENTENCE.has(key));
+  return isMissingValue(key, (node as { value: unknown }).value);
 }
 
 /** 字段出处文字（冲突来源定不到页时显示） */
