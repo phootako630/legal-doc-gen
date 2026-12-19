@@ -386,8 +386,8 @@ def test_review_log_from_live_flow(snap, monkeypatch):
     raw = [json.loads(line) for line in open(run_log.RUN_LOG_PATH, encoding="utf-8")]
     states = [datetime.fromisoformat(r["ts"]).timestamp() for r in raw
               if r["event"] == "run_state" and r["run_id"] == run_id]
-    # 交付、刷新、续审各一条；选中字段时 material-view 取案件核对归属，也记一条（统计取最早一条，不受影响）
-    assert len(states) == 4
+    # 交付、刷新、续审各一条；选中字段时 material-view 只核对会话归属、不取案件状态，不记 run_state（#331）
+    assert len(states) == 3
     assert sum(1 for r in raw if r["event"] == "run_start" and r["run_id"] == run_id) == 1  # 日志完整的锚点
     cases = sq.load_cases(str(snap))
     logs = sq.load_review_logs({run_id})

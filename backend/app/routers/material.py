@@ -24,7 +24,8 @@ from starlette.datastructures import Headers
 from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 from starlette.types import Receive, Scope, Send
 
-from app.agent.runner import case_material, case_word_text, get_case
+from app.agent import checkpoint
+from app.agent.runner import case_material, case_word_text
 from app.services import file_store, run_log
 
 router = APIRouter()
@@ -193,11 +194,16 @@ class MaterialViewRequest(BaseModel):
 
 @router.post("/case/{run_id}/material-view", status_code=204)
 async def material_view(run_id: str, req: MaterialViewRequest) -> Response:
-    """记一次「查看字段材料」（field_material_view）：每次选中字段一次，不随 PDF.js 分段请求重复计数。"""
-    case = None
-    if _RUN_ID_RE.fullmatch(run_id):
-        case = await get_case(run_id, run_log.current_user())
-    if case is None:
+    """
+    记一次「查看字段材料」（field_material_view）：每次选中字段一次，不随 PDF.js 分段请求重复计数。
+
+    只核对会话登记过、未过期、属于当前账号（checkpoint.accessible），不取案件状态：get_case 会重算整案
+    材料定位并记 run_state、material_highlight，律师逐项选中时成倍重复（#331）。
+    """
+    ok = _RUN_ID_RE.fullmatch(run_id) is not None and await checkpoint.accessible(
+        run_id, run_log.current_user()
+    )
+    if not ok:
         raise HTTPException(
             status_code=404, detail="上次的案件已过期或不存在，请重新上传材料"
         )
