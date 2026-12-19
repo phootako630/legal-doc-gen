@@ -15,12 +15,18 @@ type AnyFields = Record<string, unknown>;
 
 const OPTIONAL_SENTENCE = new Set(optionalSentenceKeys);
 
-function inferStatus(key: string, value: string | number | null, src: string): FieldStatus {
-  // 空白串同缺失：起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）。可选句字段为空串是规则判定
-  // 「不写这句」（律师清空也是），起诉状整句不写、不标【待补充】，按出处判断；为 null 仍算缺失（如违约金上限
-  // 约定了但没识别出，提醒律师补）
+/**
+ * 字段值算缺失：null，或空白串——起诉状渲染时同样写【待补充】（complaint_renderer._is_blank）。可选句字段为空串
+ * 是规则判定「不写这句」（律师清空也是），起诉状整句不写、不标【待补充】，不算缺失；为 null 仍算缺失（如违约金
+ * 上限约定了但没识别出，提醒律师补）。审核表格的状态与材料面板的「值为空」提示共用这一口径
+ */
+export function isMissingValue(key: string, value: unknown): boolean {
   const blank = typeof value === 'string' && value.trim() === '';
-  if (value === null || (blank && !OPTIONAL_SENTENCE.has(key))) return 'missing';
+  return value === null || (blank && !OPTIONAL_SENTENCE.has(key));
+}
+
+function inferStatus(key: string, value: string | number | null, src: string): FieldStatus {
+  if (isMissingValue(key, value)) return 'missing';
   const s = src.toLowerCase();
   if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
   // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」

@@ -5,7 +5,9 @@ import {
   CANDIDATE_TEXT_ONLY,
   CHOSEN_TAG,
   CONFLICT_SOURCES,
+  DERIVED_BLANK_PAGE_NOTICE,
   DERIVED_NOTES,
+  DERIVED_PAGE_NOTICES,
   FIELD_NOT_FOUND,
   MATERIAL_CANNOT_OPEN,
   NO_BOX_NOTES,
@@ -747,6 +749,94 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
       caseState: caseWith({ jurisdiction_text: { reason: 'derived' } }),
       edits: {},
       selectedKey: 'jurisdiction_text',
+    });
+    expect(view).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
+  });
+
+  it('派生字段带出处页（被告名称等「以合同为准」）→ 跳到这一页、不画框，醒目提示值是推出来的，按来源分文案', () => {
+    const view = (source?: 'rule' | 'plaintiff_table' | 'lawyer_fixed') =>
+      materialPanelView({
+        caseState: caseWith({
+          defendant_name: { reason: 'derived', source, material: MATERIAL, page: 3 },
+        }),
+        edits: {},
+        selectedKey: 'defendant_name',
+      });
+    const page = (notice: string) => ({
+      kind: 'page',
+      fieldKey: 'defendant_name',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+      notice,
+    });
+    expect(view('rule')).toEqual(page(DERIVED_PAGE_NOTICES.rule));
+    expect(view('plaintiff_table')).toEqual(page(DERIVED_PAGE_NOTICES.plaintiff_table));
+    expect(view('lawyer_fixed')).toEqual(page(DERIVED_PAGE_NOTICES.lawyer_fixed));
+    // 旧后端没有 source：按规则推出
+    expect(view()).toEqual(page(DERIVED_PAGE_NOTICES.rule));
+    expect(DERIVED_PAGE_NOTICES).toEqual({
+      rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的材料页，写法可能不同，请对照核对',
+      plaintiff_table:
+        '这一项取自原告信息表，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+      lawyer_fixed:
+        '这一项是律师给定的固定号码，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+    });
+  });
+
+  it('派生字段带出处页、值却是空的（违约金计付标准认不出周期，出处带违约条款页）→ 照样跳页，提示没能推出、请对照原文填写', () => {
+    const view = (value: string | null, key = 'interest_rate_basis') =>
+      materialPanelView({
+        caseState: {
+          ...caseWith({ [key]: { reason: 'derived', source: 'rule', material: MATERIAL, page: 4 } }),
+          extracted_fields: {
+            [key]: { value, src: '《虚构安装合同.pdf》第4页；合同违约条款写有按期计算的字样' },
+          } as unknown as ExtractedFields,
+        },
+        edits: {},
+        selectedKey: key,
+      });
+    const page = (notice: string, key = 'interest_rate_basis') => ({
+      kind: 'page',
+      fieldKey: key,
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 4,
+      notice,
+    });
+    expect(view(null)).toEqual(page(DERIVED_BLANK_PAGE_NOTICE));
+    expect(view('  ')).toEqual(page(DERIVED_BLANK_PAGE_NOTICE)); // 空白串同空
+    expect(view('一年期 LPR')).toEqual(page(DERIVED_PAGE_NOTICES.rule));
+    // 可选句字段为空串是规则判定「不写这句」，不是没能推出（口径同审核页的缺失）
+    expect(view('', 'breach_clause_sentence')).toEqual(
+      page(DERIVED_PAGE_NOTICES.rule, 'breach_clause_sentence'),
+    );
+    expect(DERIVED_BLANK_PAGE_NOTICE).toBe(
+      '这一项按律师确认的规则没能推出；下方是相关的材料页，请对照原文填写',
+    );
+  });
+
+  it('派生字段带出处页且律师改过 → 「已修改为 ××」叠在说明里，派生提示照旧', () => {
+    const view = materialPanelView({
+      caseState: caseWith({
+        defendant_name: { reason: 'derived', source: 'rule', material: MATERIAL, page: 3 },
+      }),
+      edits: { defendant_name: '虚构梧桐安装工程有限公司' },
+      selectedKey: 'defendant_name',
+    });
+    expect(view).toEqual({
+      kind: 'page',
+      fieldKey: 'defendant_name',
+      materialUrl: `/api/case/${RUN_ID}/material/${MATERIAL}`,
+      page: 3,
+      notice: DERIVED_PAGE_NOTICES.rule,
+      notes: [editedNote('虚构梧桐安装工程有限公司')],
+    });
+  });
+
+  it('派生字段只有 material 没有 page → 不跳页，照旧提示在预览页核对', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ defendant_name: { reason: 'derived', material: MATERIAL } }),
+      edits: {},
+      selectedKey: 'defendant_name',
     });
     expect(view).toEqual({ kind: 'empty', message: DERIVED_NOTES.rule });
   });
