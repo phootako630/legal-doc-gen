@@ -5,8 +5,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
 import { MessageSquareWarning, Pencil } from 'lucide-react';
-import { sourcePageTarget } from '@/lib/source-page';
-import { SourcePageButton } from './SourcePageButton';
 import type { FieldRowHandle } from '@/hooks/useFieldKeyboard';
 
 const STATUS_CONFIG: Record<FieldStatus, { label: string; className: string }> = {
@@ -30,28 +28,20 @@ interface FieldRowProps {
   isEven: boolean;
   /** 律师觉得该字段有问题时点「反馈」；不传则不显示按钮 */
   onFeedback?: (field: ReviewField) => void;
-  /** 会话编号：有时出处是扫描件的字段可「查看原件」 */
-  runId?: string;
-  /** 能「查看原件」的文件名：出处点名这些文件的字段才可「查看原件」 */
-  sourcePageFiles?: ReadonlySet<string>;
   /** 审核工作区（#246）：该行是否选中 */
-  selected?: boolean;
-  /** 审核工作区（#246）：点这一行选中字段，右侧「材料」显示所在页；传了就不显示「原件」弹窗按钮 */
-  onSelect?: (key: string) => void;
+  selected: boolean;
+  /** 审核工作区（#246）：点这一行选中字段，右侧「材料」显示所在页 */
+  onSelect: (key: string) => void;
   /** 审核工作区键盘逐项核对（#258）：字段表据此把焦点移到这一行、回车开始编辑 */
   ref?: Ref<FieldRowHandle>;
 }
-
-const NO_FILES: ReadonlySet<string> = new Set();
 
 export function FieldRow({
   field,
   onSave,
   isEven,
   onFeedback,
-  runId,
-  sourcePageFiles = NO_FILES,
-  selected = false,
+  selected,
   onSelect,
   ref,
 }: FieldRowProps) {
@@ -60,7 +50,7 @@ export function FieldRow({
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const rowRef = useRef<HTMLTableRowElement>(null);
-  // 审核工作区里用键盘提交 / 放弃编辑后，焦点回到这一行，律师可接着按 ↓ 核对下一个字段（#258）
+  // 用键盘提交 / 放弃编辑后，焦点回到这一行，律师可接着按 ↓ 核对下一个字段（#258）
   const refocusRow = useRef(false);
 
   const startEdit = () => { setDraft(displayValue ?? ''); setEditing(true); };
@@ -72,11 +62,11 @@ export function FieldRow({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
-      refocusRow.current = !!onSelect;
+      refocusRow.current = true;
       setEditing(false);
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      refocusRow.current = !!onSelect;
+      refocusRow.current = true;
       commit();
     }
   };
@@ -98,23 +88,21 @@ export function FieldRow({
   const cfg = STATUS_CONFIG[field.status];
   const bg  = ROW_BG[field.status];
   const isEdited = field.editedValue !== undefined;
-  // 审核工作区打开时材料在右侧面板看，不再弹「原件」窗口
-  const pageTarget = runId && !onSelect ? sourcePageTarget(field, sourcePageFiles) : null;
 
   return (
     <tr
       ref={rowRef}
       // 可被键盘选中后获得焦点（不进 Tab 顺序）；滚到可见时让出吸顶的表头与分组标题
-      tabIndex={onSelect ? -1 : undefined}
+      tabIndex={-1}
       className={cn(
         'group border-b border-border/60 transition-colors last:border-0',
         isEven ? bg.even : bg.odd,
-        onSelect && 'cursor-pointer scroll-mt-[4.5rem] scroll-mb-2',
+        'cursor-pointer scroll-mt-[4.5rem] scroll-mb-2',
         selected &&
           'shadow-[inset_3px_0_0_var(--color-primary)] outline outline-1 -outline-offset-1 outline-primary/40',
       )}
-      onClick={onSelect ? () => onSelect(field.key) : undefined}
-      aria-selected={onSelect ? selected : undefined}
+      onClick={() => onSelect(field.key)}
+      aria-selected={selected}
     >
       {/* 字段名 */}
       <td className="py-2 pl-4 pr-3 align-top">
@@ -175,19 +163,12 @@ export function FieldRow({
                 {field.src}
               </TooltipContent>
             </Tooltip>
-            {pageTarget && runId ? (
-              <SourcePageButton
-                runId={runId}
-                fieldKey={field.key}
-                fieldLabel={field.label}
-                target={pageTarget}
-              />
-            ) : field.page != null && (
+            {field.page != null && (
               <Badge
                 variant="outline"
                 className="w-fit shrink-0 border-sky-200 bg-sky-50 px-1.5 py-0 text-xs font-normal text-sky-700"
               >
-                {onSelect ? `材料第 ${field.page} 页` : `第 ${field.page} 页`}
+                材料第 {field.page} 页
               </Badge>
             )}
           </div>

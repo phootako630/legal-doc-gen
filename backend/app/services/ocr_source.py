@@ -2,8 +2,8 @@
 #
 # 只认系统或模型在出处里写的标记（如「（OCR识别，请核实）」「扫描验收报告」），不认《文件名》：
 # 文件名本身常含「扫描件」「(OCR)」，文字版材料也会被误标待核实。判断前先去掉书名号括起的文件名。
-# 前端 frontend/src/lib/ocr-source.ts 的 isOcrSource 只对应 is_ocr_src（审核页标待核实；「查看原件」不看出处文字，
-# 按 CaseState.source_page_filenames 判断，#217）；前端没有 has_ocr_mark 的对应函数，通道和补标都在后端做。
+# 前端 frontend/src/lib/ocr-source.ts 的 isOcrSource 只对应 is_ocr_src（审核页标待核实；材料面板能不能看材料不看出处文字，
+# 按 material_location.is_viewable 判断）；前端没有 has_ocr_mark 的对应函数，通道和补标都在后端做。
 # 结构化的 channel == "ocr" 由调用方另行判断。
 #
 # 两个函数分工不同，不能互换（#211 评审）：

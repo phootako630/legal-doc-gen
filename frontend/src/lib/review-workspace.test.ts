@@ -124,7 +124,7 @@ describe('materialPanelView', () => {
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: 'total_amount' }),
     ).toEqual(empty);
-    // 功能开关关闭时后端定位为空；旧后端不返回该字段
+    // 没有定位时后端给空对象；旧后端不返回该字段
     expect(
       materialPanelView({ caseState: caseWith({}), edits: {}, selectedKey: 'contract_no' }),
     ).toEqual(empty);

@@ -84,7 +84,6 @@ def _case(monkeypatch, staged: bool, staging_now: bool, **fields: dict) -> tuple
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     monkeypatch.setattr(config, "TEXT_PDF_STAGING_ENABLED", staging_now)
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    monkeypatch.setattr(config, "REVIEW_WORKSPACE_ENABLED", True, raising=False)
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
     from app.main import app
 

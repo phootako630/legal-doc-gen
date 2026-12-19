@@ -12,6 +12,24 @@ After the lawyer reviews and confirms, the app generates a civil complaint as a 
 > **v1 → v2**: v1 was a fixed pipeline (`upload → checklist → extract → validate → generate`) with hard-wired control flow. v2 makes the core **agentic**. A tool-equipped LangGraph agent drives the control flow, OCRs only the scanned pages it needs, self-checks with deterministic code, and pauses at key disagreements to ask the lawyer (human-in-the-loop).
 >
 > **Current status**: deployed for lawyer trials (UAT), to validate AI extraction accuracy and the lawyer experience. The site has a Chinese login page, admin-created accounts and HTTPS. Case state is stored in a local SQLite database, so review can resume after a restart, and it is purged automatically after 7 days. Separately, **production case snapshots** (the uploaded originals, recorded model responses and the lawyer's final fields) are kept for 180 days, with the law firm's consent, and are used only for evaluation and extraction-quality statistics.
+>
+> **Recently shipped**: the **review workspace** ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)) puts the field table and the uploaded materials side by side. It passed production acceptance ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)) and is now the only review view; the feature flag and the old source-page pop-up were removed ([#260](https://github.com/phootako630/legal-doc-gen/issues/260)).
+
+## Demo
+
+All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval form, a scanned installation contract and three inspection reports).
+
+**1. Upload, confirm material types, AI processing, and a lawyer breakpoint.** The agent pauses on the retention money and asks how much of the contract price is payable.
+
+![Upload and processing](docs/media/demo-upload.gif)
+
+**2. Review workspace.** Selecting a field opens its source page in the material panel, with a box around the matched text on text pages; ↑ / ↓ move between fields.
+
+![Review workspace](docs/media/demo-review.gif)
+
+**3. Preview and Word export.** Filled-in text is highlighted in yellow for the final check.
+
+![Preview and export](docs/media/demo-preview.gif)
 
 ## At a glance
 
@@ -22,7 +40,7 @@ After the lawyer reviews and confirms, the app generates a civil complaint as a 
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
   3. `extract`: the LLM extracts fields as structured output.
-  4. `ocr_augment`, `report_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found.
+  4. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
   5. `qty_check`, `retention`, `validate`: lawyer breakpoints.
 
   Each breakpoint is a LangGraph `interrupt`. The case state is checkpointed to SQLite, so the lawyer can answer, refresh or come back later, and the agent resumes from the same point.
@@ -32,7 +50,7 @@ After the lawyer reviews and confirms, the app generates a civil complaint as a 
   - applying the lawyer-confirmed drafting rules;
   - filling the complaint template.
 
-  The frontend turns the filled template into a Word file.
+  The frontend turns the filled template into a Word file. Edits on the review page re-run the same checks immediately (`POST /api/validate`, no model calls).
 - **External services.** DeepSeek is the LLM, with Qwen as the fallback. Qwen multimodal via DashScope does the OCR. API keys stay on the server.
 
 Details: [System architecture](#system-architecture) and [Data flow](#data-flow-agent-session--human-in-the-loop).
@@ -40,7 +58,7 @@ Details: [System architecture](#system-architecture) and [Data flow](#data-flow-
 ### Evaluation
 
 - **Real cases.** `backend/scripts/eval_cases.py` runs the full pipeline, without the browser, on real cases whose complaints a lawyer has already written. It scores the result field by field. The latest run covered 14 real cases and got 311 of 312 scored fields right (over 99%), with no silent errors. Real cases stay on the server and are never committed.
-- **Synthetic cases in CI.** Every pull request replays twelve fully synthetic cases in [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md), using recorded OCR and LLM responses, so it needs no network and costs nothing. The job fails if any field gets worse against the committed baseline, or if a change sends a request that was never recorded.
+- **Synthetic cases in CI.** Every pull request replays 46 fully synthetic cases in [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md), using recorded OCR and LLM responses, so it needs no network and costs nothing. The job fails if any field gets worse against the committed baseline, a field expected to show as normal gets a needless warning, or a change sends a request that was never recorded.
 - **Beyond accuracy.** Reports also count:
   - fields taken from the wrong source file;
   - *silent errors*: wrong values that the review page shows as normal.
@@ -79,13 +97,14 @@ Details: [Evaluation](#evaluation).
 
 | Feature | Details |
 |---|---|
-| Material parsing | Text PDFs, Word files and scanned PDFs (≤ 20 MB each, ≤ 95 MB per upload). Scans are never OCR'd whole: the agent reads only the pages it needs (payment / breach / dispute clauses, signature page, equipment list, acceptance reports) and stops once it finds them, capped at 80 pages of scanned contracts and 30 pages of scanned acceptance reports per case. A scan whose file name gives no type has only its first page OCR'd to read the title. |
+| Material parsing | Text PDFs, Word files and scanned PDFs (≤ 20 MB each, ≤ 95 MB per upload). A scanned PDF that carries a scanner's hidden text layer is treated as a scan and re-OCR'd. Scans are never OCR'd whole: the agent reads only the pages it needs (payment / breach / dispute clauses, signature page, equipment list, acceptance reports) and stops once it finds them, capped at 80 pages of scanned contracts and 30 pages of scanned acceptance reports per case. A scan whose file name gives no type has only its first page OCR'd to read the title. |
 | Material confirmation | After upload, each file shows its detected type (approval form / contract / supplementary agreement / acceptance report / strategic or framework contract). The lawyer can correct it from a dropdown, and the missing-materials check is recomputed. |
-| Extraction & anchoring | Structured fields are read straight from the approval form, and contract clauses are kept verbatim. Each value is matched back to the source page by page; values with no match are flagged "to verify". |
+| Extraction & anchoring | Structured fields are read straight from the approval form, and contract clauses are kept verbatim. Each value is matched back to the source page by page; values with no match are flagged "to verify". Matching depends on the kind of value: amounts and dates also match equivalent spellings (`90,000.00` ↔ `90000`); addresses and elevator counts are never matched as if they were amounts. Literal matches respect digit boundaries, decimals included, so `90000` does not match inside `90000.50` or an account number. The defendant's address and legal representative are taken only from business-registry materials. |
 | Cross-validation | Amount reconciliation (total = paid + unpaid), elevator counts across signing / contract / acceptance, credit-code check digit, dates. |
 | Lawyer drafting rules | Several rounds of lawyer-confirmed rule sheets, implemented as code in `services/derived_fields.py` and `services/payment_nodes.py`. They cover:<br>• plaintiff naming (HQ + branch, or an independent subsidiary)<br>• sales vs. installation wording<br>• elevator-count basis (including VGE home elevators)<br>• citing the payment milestones the debt falls under (matched by the cumulative ratio of paid + unpaid)<br>• supplementary agreements and strategic / framework contracts (clauses only)<br>• penalty vs. late-payment interest (rate-based, lump-sum, fixed daily amount, caps)<br>• paid / unpaid ratios<br>• competent court and jurisdiction sentence<br>• switching to an arbitration application |
 | Lawyer breakpoints | Pauses on field conflicts, count mismatches, and contracts with retention money (the lawyer picks "paid up to X% of the contract price"). It resumes once the lawyer decides. |
-| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
+| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
+| Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
 | Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin token. |
 | Login | Accounts are created by an admin on the server (there is no sign-up). Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. |
@@ -98,7 +117,7 @@ Details: [Evaluation](#evaluation).
 
 | | |
 |---|---|
-| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod + docx-js |
+| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod; PDF.js (`pdfjs-dist`) for the review workspace; Word export as Word-compatible HTML (`.doc`, no docx library) |
 | Backend | FastAPI (Python 3.10+) + PyMuPDF (PDF) + python-docx (Word) |
 | Agent orchestration | LangGraph (state graph + `interrupt` breakpoints + SQLite checkpoint; graph and checkpoints only, no full LangChain) |
 | OCR | Qwen multimodal via Alibaba Cloud DashScope (international), default `qwen3.8-flash`, with an optional paid backup key |
@@ -127,7 +146,8 @@ flowchart TB
     subgraph Browser["Browser · React SPA (login page + single-page stepper)"]
         LG["Login / change password"]
         S1["Step 1 Upload"] --> S2["Step 2 AI processing"] --> S3["Step 3 Review"] --> S4["Step 4 Preview & download"]
-        S4 --> DOCX["html-doc-generator (docx-js)<br/>Word generated in the browser, highlights kept"]
+        S4 --> DOCX["html-doc-generator<br/>Word (.doc) generated in the browser, highlights kept"]
+        S3 --> MP["Review workspace material panel (PDF.js)"]
         BR["Plaintiff info table page"]
     end
 
@@ -142,10 +162,12 @@ flowchart TB
             RG["POST /api/generate (template render)"]
             RB["/api/branches/* (plaintiff info table)"]
             RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
+            RV["POST /api/validate (re-check after edits)"]
+            RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph state graph"]
                 N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
-                N3 --> N4["report_ocr: scanned reports"] --> N5["contract_scan: equipment list / VGE"]
+                N3 --> N4["report_ocr: scanned reports"] --> N4b["signature_ocr: signature block"] --> N5["contract_scan: equipment list / VGE"]
                 N5 --> N6["qty_check: count breakpoint"] --> N7["retention: retention breakpoint"] --> N8["validate (conflict breakpoint)"]
             end
 
@@ -156,10 +178,12 @@ flowchart TB
                 VAL["validators / confidence"]
                 DER["derived_fields: lawyer rules"]
                 REND["complaint_renderer: template fill"]
+                RC["review_checks: re-check after edits"]
+                MH["material_highlight / word_material: highlight positions"]
                 BT["branch_table / branch_registry"]
             end
 
-            DB[("data/ volume: checkpoints.sqlite · uploads/ · snapshots/<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
+            DB[("data/ volume: checkpoints.sqlite · uploads/ (scans + text PDFs, 7 days) · snapshots/ (180 days)<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
         end
     end
 
@@ -173,8 +197,10 @@ flowchart TB
     RU --> FP
     RG --> REND
     RB --> BT
+    RV --> RC --> VAL
+    MP --> RM --> MH
     N2 & N8 --> ANC & VAL & DER
-    N3 & N4 --> OCR
+    N3 & N4 & N4b --> OCR
     Agent -.checkpoint.-> DB
     N1 & N2 -.-> DS
     OCR -.-> QW
@@ -214,7 +240,11 @@ sequenceDiagram
         BE-->>FE: CaseState (fields + checks + readiness, pending=null)
     end
 
-    Lawyer->>FE: Review, edit, send feedback, click generate
+    Lawyer->>FE: Review, edit, send feedback
+    FE->>BE: POST /api/validate (on each edit)
+    BE->>CODE: re-run checks (no LLM)
+    BE-->>FE: validations (panel and conflict marks match the complaint)
+    Lawyer->>FE: Click generate
     FE->>BE: POST /api/generate (final fields)
     BE->>CODE: complaint_renderer template fill (no LLM)
     BE-->>FE: complaint_text (filled slots marked for highlight)
@@ -244,7 +274,11 @@ legal-doc-gen/
 ├── AGENTS.md                        # Instructions for AI coding assistants
 ├── CLAUDE.md                        # Imports AGENTS.md for Claude Code
 ├── CODING_STANDARDS.md              # Coding standards (read before writing or reviewing code)
+├── REVIEW.md                        # Severity, skip and evidence rules for /code-review
+├── GLOSSARY.md                      # Domain glossary (Chinese legal terms)
 ├── docs/agents/                     # Lawyer-confirmed complaint rules, plus issue-tracker, triage and domain-docs notes
+├── docs/media/                      # README demo GIFs (synthetic data)
+├── .claude/skills/                  # Project skills (run-app, case-review, lawyer-questionnaire, …)
 ├── README.md / README.zh-CN.md      # This file (English / Chinese)
 ├── prompts/                         # LLM prompts and the complaint template
 │   ├── prompt-a-extract.md          # Field extraction (structured)
@@ -255,27 +289,34 @@ legal-doc-gen/
 ├── frontend/                        # React frontend
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
-│       ├── hooks/{useAuth,useComplaintFlow,useAdminToken,useLeaveWarning}.ts
-│       └── lib/{api,auth-api,branch-api,build-review-fields,case-session,field-groups,field-map,
-│               html-doc-generator,materials,request-key,types,upload-limits}.ts
+│       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
+│       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
+│       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
+│                                    # live validation, error reporting, html-doc-generator (Word export)
 │
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,files,analyze,resume,generate,branches,feedback,general_feedback,extract}.py
+│   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
+│   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
-│   │       ├── derived_fields  payment_nodes  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup (placeholder)
-│   │       ├── auth_store  login_guard  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness (readiness & conflict fields, shared by agent / eval / snapshot stats)  readiness (/readyz)
 │   │       └── case_snapshot  call_recorder  call_keys  snapshot_store              # Production case snapshots and call recording
 │   ├── scripts/{manage_users,list_feedback,usage_report,cost_report,daily_summary}.py  # Accounts / feedback / usage / cost & errors / daily summary
 │   ├── scripts/eval_cases.py + case_eval/                    # Case eval: per-field scoring on real cases (kept out of the repo)
 │   ├── scripts/judge_calibrate.py                            # LLM-judge calibration against human labels
+│   ├── scripts/{prompt_length_report,payment_phrasing_stats,text_layer_diagnose}.py  # Diagnostics
 │   ├── scripts/{export_snapshots,snapshot_quality}.py        # Production snapshots → eval cases / extraction-quality signals
+│   ├── eval_fixtures/                                        # 46 synthetic cases + recorded responses + baseline (CI)
 │   └── tests/                                                # pytest (synthetic data)
 │
 ├── deploy/                          # nginx config, cert.sh, deploy.sh, backup.sh, deployment guide (Chinese)
@@ -303,7 +344,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173, /api/* proxied to :8000
 ```
 
-Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`.
+Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
 
 Checks and tests:
 
@@ -323,16 +364,26 @@ Unit tests check each rule in isolation. To see how the whole system does on rea
 - **Latest result** (real-case set, October 2026): 14 cases (installation, sales and one integrated supply-and-install contract; litigation and arbitration). 311 of 312 scored fields correct (over 99%) and no silent errors; another 24 fields wait for the lawyers to confirm a rule and are not scored. The latest round of lawyer answers (questionnaire 6) is now in the rules: claim only the amount already due while the warranty runs ([#138](https://github.com/phootako630/legal-doc-gen/issues/138)); sue the company that owns a project department ([#139](https://github.com/phootako630/legal-doc-gen/issues/139)); state an integrated contract's full price with the equipment and installation split ([#140](https://github.com/phootako630/legal-doc-gen/issues/140)); prefer the original strategic agreement over its supplements ([#141](https://github.com/phootako630/legal-doc-gen/issues/141)); and fix clause numbers by checking the contract text, so they no longer depend on how the model wrote them ([#142](https://github.com/phootako630/legal-doc-gen/issues/142)). Earlier in October the score was 293 with three silent errors. Since then these have been fixed: contract numbers with the project name appended ([#125](https://github.com/phootako630/legal-doc-gen/issues/125)); a late-payment clause read as a penalty because the seller's late-delivery penalty sat in the same clause ([#124](https://github.com/phootako630/legal-doc-gen/issues/124)); a payment milestone cited only to the article, not the sub-clause ([#127](https://github.com/phootako630/legal-doc-gen/issues/127)); and a dispute clause that only refers to an un-uploaded strategic agreement ([#126](https://github.com/phootako630/legal-doc-gen/issues/126)), which now leaves the forum blank and asks for the agreement instead of guessing a court.
   - The one remaining miss is a clause number misread by OCR. By design the system does not silently correct OCR text, and it marks scanned values for the lawyer to verify.
 - **Case identity**: each case folder is named by contract number and contract type (e.g. `AH1234567_安装`), never by a sequence number. A local copy once paired one case's answers with another case's materials under a numbered folder name.
-- **Synthetic case set in CI**: [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) holds twelve fully synthetic cases (scanned contract read on demand, retention-money breakpoint, a strategic agreement with an arbitration clause, a reference to a strategic agreement that was not uploaded, VGE home elevators, a lump-sum penalty, a breach clause mixing the seller's late-delivery penalty with the buyer's late-payment interest, payment stages written as 「第一期 / 第二期」, retention money not yet due, an integrated contract priced as equipment plus installation, on-demand OCR stopping after the first batch, several jurisdiction rules, plus two cases with deliberate errors that pin down error attribution) with their recorded responses. Every pull request replays them strictly in CI and compares each field with a committed baseline. The job fails, naming the case and field, if any field gets worse or if a change makes the system send a request that was never recorded (for example after a prompt edit); the message gives the command to re-record. It needs no API keys and runs in seconds.
+- **Synthetic case set in CI**: [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) holds 46 fully synthetic cases with their recorded responses. Each pins down one business path or one past bug, for example:
+  - on-demand OCR: reading by the table of contents, stopping after the first batch, a scanner's wrong hidden text layer, a signing date covered by a stamp;
+  - retention-money breakpoint, retention not yet due, the lawyer fixing the elevator count;
+  - strategic / framework agreements, with or without the original, and dispute clauses that offer litigation and arbitration with ticks, blanks or a later choice;
+  - penalties vs. late-payment interest: lump sums, weekly or two-weekly periods, caps, rates the model missed;
+  - anchoring: digit boundaries, decimals, account numbers, house numbers, the defendant's registry materials;
+  - cases with deliberate errors that pin down error attribution.
+
+  Several cases have hand-edited recordings that simulate a model mistake, to prove the system flags it instead of showing it as normal. Every pull request replays them strictly in CI and compares each field with a committed baseline. The job fails, naming the case and field, if any field gets worse, a field expected to show as normal gets a needless warning, an expected reminder is missing, or a change makes the system send a request that was never recorded (for example after a prompt edit); the message gives the command to re-record. It needs no API keys.
 - **LLM judge** ([#90](https://github.com/phootako630/legal-doc-gen/issues/90)): rule-built sentences (the jurisdiction sentence, the breach-clause citation and so on) are worded differently by different lawyers, so exact matching misjudges them. Such fields can go to a judge model that only answers whether the system's sentence means the same in law as the lawyer's (consistent / inconsistent / can't tell, with a reason). Only allow-listed fields may use the judge; parties, amounts, dates and clause text are always matched exactly. The judge is a domestic model (Qwen via DashScope), different from the extraction model, and its calls are recorded and replayed too. In CI a changed judge verdict only raises a warning. It is being calibrated against the lawyers' own judgement and does not count towards accuracy until then.
 - **Tracing**: `--langfuse` records each case as one trace, with every LLM / OCR / judge call's prompt and response and each field's verdict as a score, so you can tell whether an error came from OCR, extraction or a rule. Traces contain case content and may only go to a self-hosted instance (Langfuse Cloud is refused by default); setup is in [deploy/langfuse/README.md](./deploy/langfuse/README.md).
 - **Production cases → eval** ([#157](https://github.com/phootako630/legal-doc-gen/issues/157)): cases where the lawyer exported a complaint can be exported with `scripts/export_snapshots.py` into the same layout as the real-case set (originals, the case's own recorded responses, the lawyer's final fields as the expected answer). A strict replay reproduces what the lawyer saw at no cost; every field the lawyer changed scores as wrong, which is exactly where the system erred.
-- **Extraction-quality signals** ([#74](https://github.com/phootako630/legal-doc-gen/issues/74)): `scripts/snapshot_quality.py` reads the snapshots directly and reports how often each field was filled in, cleared or changed; silent errors (shown as normal on the review page but changed by the lawyer); edit rates by review-page status, source channel and confidence band; which candidate the lawyer picked at each breakpoint; and readiness at hand-off and at export. Joined by run ID with the run log ([#244](https://github.com/phootako630/legal-doc-gen/issues/244)), it also reports review time (median and P90, from first hand-off to the review page to the first complaint export) and, per field, how often the lawyer opened the source page and then changed the field. The report holds only field keys and counts, never values.
+- **Extraction-quality signals** ([#74](https://github.com/phootako630/legal-doc-gen/issues/74)): `scripts/snapshot_quality.py` reads the snapshots directly and reports how often each field was filled in, cleared or changed; silent errors (shown as normal on the review page but changed by the lawyer); edit rates by review-page status, source channel and confidence band; which candidate the lawyer picked at each breakpoint; and readiness at hand-off and at export. Joined by run ID with the run log ([#244](https://github.com/phootako630/legal-doc-gen/issues/244)), it also reports review time (median and P90, from first hand-off to the review page to the first complaint export) and, per field, how often the lawyer looked at the field's material and then changed the field (selecting the field in the review workspace; logs from before the workspace launch count the old source-page pop-up). The report holds only field keys and counts, never values.
 
 ## Deployment (UAT / production)
 
 - **How**: `docker compose up -d --build` starts everything in one go: nginx, HTTPS, login and the case-data volume.
 - **Auto-deploy**: after a merge to master passes CI and an admin approves it on GitHub, the server is updated automatically. A failed deploy rolls back.
+- **Feature flags**: text-PDF staging (`TEXT_PDF_STAGING_ENABLED`) is on in `docker-compose.yml`, approved by the firm; set it to 0 in the root `.env` to roll back. The review workspace is live and has no flag; a leftover `REVIEW_WORKSPACE_ENABLED` line in an older server's `backend/.env` no longer does anything and can be deleted.
+- **Feedback digest email**: set `SMTP_*` and `FEEDBACK_MAIL_TO` in `backend/.env` to have the daily summary and lawyer feedback mailed to the maintainer; without them only the summary file is written.
 - **Full steps**: accounts, certificates, backups, and how to read feedback and usage reports are in [deploy/README.md](./deploy/README.md), which is in Chinese.
 
 > Security conventions: API keys live only in the server's `backend/.env`, never in git. Real case files are never committed; all tests use synthetic data.
@@ -351,6 +402,7 @@ Unit tests check each rule in isolation. To see how the whole system does on rea
 | 6b | On-demand OCR (scanned contracts and reports read page by page, stopping once found) | ✅ |
 | 7 | Online company lookup: interface in place, lookup API not yet connected. Lawyers currently enter registry details on the review page. | 🚧 |
 | — | Go-live: login, SQLite persistence with expiry, Docker + HTTPS, auto-deploy | ✅ |
+| 8 | Review workspace: fields and uploaded materials side by side ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)). Live after production acceptance ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)); flag and old pop-up removed ([#260](https://github.com/phootako630/legal-doc-gen/issues/260)) | ✅ |
 
 ---
 
