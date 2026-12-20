@@ -287,6 +287,8 @@ legal-doc-gen/
 │   └── complaint-template.md        # Complaint template (placeholders)
 │
 ├── frontend/                        # React frontend
+│   ├── scripts/                     # pnpm icons: regenerate favicon.svg / .ico / apple-touch-icon.png
+│   │                                # from src/lib/scales-glyph.ts (the logo's single source) + consistency test
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)

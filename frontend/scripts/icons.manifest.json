@@ -1,0 +1,9 @@
+{
+  "note": "由 pnpm icons（scripts/generate-icons.ts）生成，勿手改；scripts/icons.test.ts 据此检查产物",
+  "source": "1355ea9e462660ecda54d902be66db640bff88d17591f59f39737e0265ec9775",
+  "files": {
+    "favicon.svg": "e71b550594508f88365e71e6c99d50b0b9f638cc9b17b52700c4c224cdf58fc7",
+    "favicon.ico": "8ea52591cfc52dfd3fd297a05ae487dc47e80168169c5f31d4e3ae0588ffeb94",
+    "apple-touch-icon.png": "b1d7701dd692b036eb5cfebc1509f5ba0bdef14d9e1ca8ee61b3f8047c7a2a46"
+  }
+}
