@@ -86,6 +86,8 @@ export interface MaterialMissingView {
 /** 材料面板不显示材料页，只显示提示文字 */
 export interface MaterialEmptyView {
   kind: 'empty';
+  /** 选中的字段（面板顶部据此注明当前字段）；还没选中字段、断点还没点候选值时不给 */
+  fieldKey?: string;
   message: string;
   /** 律师修改后「已修改为 ××」（#256）；没有时不给 */
   notes?: string[];
@@ -193,15 +195,17 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
 };
 
 /**
- * 派生字段的出处只写「签章页」「封面」等、没写页码（后端 page_from_anchor）：跳到的是上游值在材料中出现的页（名称
- * 第一次出现的那页，常是封面），不一定是出处说的盖章页，不能说成「它依据的材料页」，请律师对照核对。按值从哪来分开写
+ * 派生字段的出处没写页码（只写「签章页」「第十二条」等，后端 page_from_anchor）：跳到的是上游字段回原文锚定命中的页
+ * ——名称类（以合同甲 / 乙方为准）是名称第一次出现的页，常是封面而不是出处说的盖章页；逾期利息计算标准等沿用
+ * 违约条款出处的，是条款原文所在页，不是这个值出现的页。两种都不能说成「它依据的材料页」或「该值出现的页」，
+ * 只说是系统找到的相关原文所在页，请律师对照核对。前半句按值从哪来分开写，后半句共用
  */
+const ANCHORED_PAGE_TAIL = '出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对';
+
 export const DERIVED_ANCHORED_PAGE_NOTICES: Record<DerivedSource, string> = {
-  rule: '这一项按律师确认的规则推出；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
-  plaintiff_table:
-    '这一项取自原告信息表；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
-  lawyer_fixed:
-    '这一项是律师给定的固定号码；下方是该值在材料中出现的页，不一定是出处所说的位置（如盖章页），请对照核对',
+  rule: `这一项按律师确认的规则推出；${ANCHORED_PAGE_TAIL}`,
+  plaintiff_table: `这一项取自原告信息表；${ANCHORED_PAGE_TAIL}`,
+  lawyer_fixed: `这一项是律师给定的固定号码；${ANCHORED_PAGE_TAIL}`,
 };
 
 /**
@@ -294,10 +298,11 @@ function sameHitTab(
 
 /**
  * 材料面板顶部注明正在看哪个字段：律师点开材料页后看 PDF，容易忘了这是哪个字段的出处。名称与左侧字段表同一个
- * （fieldNameMap，没有中文名的退回 key）；还没选中字段（empty）时不注明
+ * （fieldNameMap，没有中文名的退回 key）。选中了字段、面板只显示提示（派生字段没有出处页等）时同样注明；
+ * 还没选中字段、断点还没点候选值（empty 不带 fieldKey）时不注明
  */
 export function panelFieldLabel(view: MaterialPanelView): string | null {
-  if (view.kind === 'empty') return null;
+  if (!view.fieldKey) return null;
   return fieldNameMap[view.fieldKey] ?? view.fieldKey;
 }
 
@@ -313,25 +318,34 @@ export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
 function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView {
   if (!selectedKey) return { kind: 'empty', message: PICK_A_FIELD };
   const loc = caseState.material_locations?.[selectedKey];
-  if (!loc) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+  // 下面的 empty 都是选中了字段、只显示提示：带上 fieldKey，面板顶部照样注明当前字段
+  const hint = (message: string): MaterialEmptyView => ({
+    kind: 'empty',
+    fieldKey: selectedKey,
+    message,
+  });
+  if (!loc) return hint(NO_MATERIAL_PAGE);
   if (loc.reason === 'derived') {
     const source = loc.source ?? 'rule';
-    if (!loc.material || !loc.page) return { kind: 'empty', message: DERIVED_NOTES[source] };
+    if (!loc.material || !loc.page) return hint(DERIVED_NOTES[source]);
     // 出处沿用了上游材料与页码：跳到这一页，不画框（后端也不给）——派生值不一定与原文逐字相同，
     // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找；值是空的，请律师对照这一页填写。
-    // 出处没写页码（page_from_anchor）时这一页只是值出现的页，不一定是出处说的盖章页，换一句提示
+    // 出处没写页码（page_from_anchor）时这一页是系统找到的上游原文所在页（名称、违约条款等），
+    // 不一定是出处说的位置，换一句提示
     const pageNotices = loc.page_from_anchor ? DERIVED_ANCHORED_PAGE_NOTICES : DERIVED_PAGE_NOTICES;
     return {
       kind: 'page',
       fieldKey: selectedKey,
       materialUrl: materialUrl(caseState.run_id, loc.material),
       page: loc.page,
-      notice: isBlankValue(caseState, selectedKey) ? DERIVED_BLANK_PAGE_NOTICE : pageNotices[source],
+      notice: isBlankValue(caseState, selectedKey)
+        ? DERIVED_BLANK_PAGE_NOTICE
+        : pageNotices[source],
     };
   }
   if (loc.reason === 'same_hit') {
     const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
-    if (tabs.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    if (tabs.length === 0) return hint(NO_MATERIAL_PAGE);
     return {
       kind: 'same_hit',
       fieldKey: selectedKey,
@@ -354,11 +368,10 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
     };
   }
   if (loc.reason === 'not_found_unviewable') {
-    const message = loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE;
-    return { kind: 'empty', message };
+    return hint(loc.cause === 'cannot_open' ? MATERIAL_CANNOT_OPEN : CITED_PAGE_UNAVAILABLE);
   }
   if (loc.reason === 'conflict') {
-    if (loc.sources.length === 0) return { kind: 'empty', message: NO_MATERIAL_PAGE };
+    if (loc.sources.length === 0) return hint(NO_MATERIAL_PAGE);
     return {
       kind: 'conflict',
       fieldKey: selectedKey,
