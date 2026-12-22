@@ -1,7 +1,7 @@
 // 补传：只传新增的文件，已上传的材料与拆分结果保留。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import type { ParsedFile, UploadResponse } from './types';
-import { addUpload, dropFile, keepSelected, pendingFiles } from './upload-session';
+import { addUpload, dropFile, keepSelected, pendingFiles, takenNames } from './upload-session';
 
 const file = (name: string) => new File(['x'], name, { type: 'application/pdf' });
 const response = (
@@ -62,5 +62,34 @@ describe('补传', () => {
     const left = dropFile(s, a)!;
     expect(left.result.warnings).toEqual(['001.pdf：解析失败 — 内容为空', '001.pdf：解析失败 — 格式不支持']);
     expect(dropFile(left, c)!.result.warnings).toEqual(['001.pdf：解析失败 — 内容为空']);
+  });
+
+  it('移除改过名的那份，改名说明一起去掉；移除保留原名的那份，说明还在', () => {
+    const [a, b] = [file('安装合同.pdf'), file('安装合同.pdf')];
+    const note = '「安装合同.pdf」有多份，这一份改称「安装合同(2).pdf」';
+    let s = addUpload(null, [big], response(['案件材料.pdf']));
+    s = addUpload(s, [a, b], {
+      ...response(['安装合同.pdf', '安装合同(2).pdf']),
+      renamed: [note],
+      renamed_indexes: [1],
+    });
+    expect(dropFile(s, a)!.result.renamed).toEqual([note]);
+    expect(dropFile(s, b)!.result.renamed).toEqual([]);
+    expect(dropFile(dropFile(s, a)!, b)!.result.renamed).toEqual([]);
+  });
+
+  it('补传时不能重用的名字：含合并文件的原名（撤销拆分后会回来），不重复', () => {
+    const origin = { filename: '案件材料.pdf', pages: [1] };
+    const files = [
+      { filename: '案件材料(原1页).pdf', origin },
+      { filename: '案件材料(原2页).pdf', origin },
+      { filename: '验收报告.pdf' },
+    ] as ParsedFile[];
+    expect(takenNames(files)).toEqual([
+      '案件材料(原1页).pdf',
+      '案件材料.pdf',
+      '案件材料(原2页).pdf',
+      '验收报告.pdf',
+    ]);
   });
 });

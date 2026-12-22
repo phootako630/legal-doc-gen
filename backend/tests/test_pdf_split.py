@@ -3,7 +3,10 @@
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import threading
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -36,7 +39,7 @@ def _scan_page(doc: fitz.Document) -> None:
 
 
 def _merged(*kinds: str) -> bytes:
-    """依次加页：审 = 审批表文字页，合 = 合同文字页，扫 = 扫描页，空 = 空白页。"""
+    """依次加页：审 = 审批表文字页，合 = 合同文字页，扫 = 扫描页，空 = 空白页，短 = 只有几个字的文字页。"""
     doc = fitz.open()
     for k in kinds:
         if k == "扫":
@@ -44,7 +47,7 @@ def _merged(*kinds: str) -> bytes:
         elif k == "空":
             doc.new_page()
         else:
-            _text_page(doc, {"审": APPROVAL, "合": CONTRACT, "报": REPORT}[k])
+            _text_page(doc, {"审": APPROVAL, "合": CONTRACT, "报": REPORT, "短": "虚构花园项目"}[k])
     return doc.tobytes()
 
 
@@ -153,21 +156,21 @@ def test_suggest_from_bookmarks_and_leading_pages():
     ]
 
 
-def _suggest(texts: list[str], outline=(), no_text=()) -> list[tuple[int, int, str]]:
-    segs = suggest_segments(texts, outline, file_parser._identify_type, no_text)
+def _suggest(texts: list[str], outline=(), images=()) -> list[tuple[int, int, str]]:
+    segs = suggest_segments(texts, outline, file_parser._identify_type, images)
     return [(s.start, s.end, s.type) for s in segs]
 
 
 def test_single_title_after_scans_or_file_bookmark_is_a_boundary():
     # 开头两页是没有标题的扫描材料，后面只有一份文字版合同
-    assert _suggest(["", "", CONTRACT, "正文"], no_text={1, 2}) == [(1, 2, "未知"), (3, 4, "合同")]
+    assert _suggest(["", "", CONTRACT, "正文"], images={1, 2}) == [(1, 2, "未知"), (3, 4, "合同")]
     assert _suggest([""] * 4, [(1, "安装合同.pdf", 3)]) == [(1, 2, "未知"), (3, 4, "合同")]
 
 
 def test_cover_without_title_is_not_a_merged_file():
     assert _suggest(["虚构花园项目\n合同编号：AH9000001", CONTRACT, "正文"]) == []  # 文字版封面
     assert _suggest(["", CONTRACT, "正文"]) == []  # 空串但不是扫描页：乱码页
-    assert _suggest([""] * 3, [(1, "安装合同", 2)], no_text={1, 2, 3}) == []  # 整份扫描，只有自己的标题书签
+    assert _suggest([""] * 3, [(1, "安装合同", 2)], images={1, 2, 3}) == []  # 整份扫描，只有自己的标题书签
 
 
 def test_unrecognised_file_bookmark_is_still_a_boundary():
@@ -194,19 +197,19 @@ FLOW = [
 def test_scans_after_text_approval_become_their_own_segment():
     # 文字版审批表 + 扫描合同 + 文字版验收报告（夹着一页扫描的）
     texts = [*FLOW, "", "", "", REPORT, "", REPORT]
-    assert _suggest(texts, no_text={4, 5, 6, 8}) == [(1, 3, "审批表"), (4, 6, "未知"), (7, 9, "验收报告")]
+    assert _suggest(texts, images={4, 5, 6, 8}) == [(1, 3, "审批表"), (4, 6, "未知"), (7, 9, "验收报告")]
     # 后面全是扫描页，也要分开
-    assert _suggest([*FLOW, "", ""], no_text={4, 5}) == [(1, 3, "审批表"), (4, 5, "未知")]
+    assert _suggest([*FLOW, "", ""], images={4, 5}) == [(1, 3, "审批表"), (4, 5, "未知")]
     # 单独一份审批表不提示拆分
     assert _suggest(FLOW) == []
 
 
 def test_scans_elsewhere_do_not_split():
     # 文字版合同里夹扫描的签字页很常见
-    assert _suggest([APPROVAL, CONTRACT, "", "正文", ""], no_text={3, 5}) == [(1, 1, "审批表"), (2, 5, "合同")]
+    assert _suggest([APPROVAL, CONTRACT, "", "正文", ""], images={3, 5}) == [(1, 1, "审批表"), (2, 5, "合同")]
     # 审批表本身就是扫描件（靠书签认出）：后面的扫描页说明不了什么
     outline = [(1, "审批表.pdf", 1), (1, "安装合同.pdf", 4)]
-    assert _suggest([""] * 6, outline, no_text=set(range(1, 7))) == [(1, 3, "审批表"), (4, 6, "合同")]
+    assert _suggest([""] * 6, outline, images=set(range(1, 7))) == [(1, 3, "审批表"), (4, 6, "合同")]
 
 
 # ── 上传：建议与没识别的扫描页 ──────────────────────────────────────────────────
@@ -237,6 +240,23 @@ def test_upload_separates_scans_after_text_approval():
     assert [(s["start"], s["end"], s["type"]) for s in body["suggested_segments"]] == [
         (1, 2, "审批表"), (3, 5, "未知"), (6, 6, "验收报告"),
     ]
+
+
+@pytest.mark.parametrize("pages", ["空合合合", "短合合合", "审审审空", "审审短"])
+def test_blank_or_nearly_blank_page_is_not_another_material(pages):
+    # 单独一份材料的空白首页、只有几个字的封面，审批表末尾的空白页、字很少的末页
+    assert _upload(_merged(*pages))["suggested_segments"] == []
+
+
+@pytest.mark.parametrize(("pages", "starts"), [
+    ("扫扫合合", [(1, "未知"), (3, "合同")]),  # 扫描页占一半：整份算扫描件
+    ("扫扫合合合合", [(1, "未知"), (3, "合同")]),
+    ("审审扫扫扫", [(1, "审批表"), (3, "未知")]),
+])
+def test_scans_beside_text_material_are_still_suggested(monkeypatch, pages, starts):
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=""))
+    segs = _upload(_merged(*pages))["suggested_segments"]
+    assert [(s["start"], s["type"]) for s in segs] == starts
 
 
 @pytest.mark.parametrize(("rect", "noted"), [
@@ -355,6 +375,33 @@ def test_cut_keeps_annotations():
         assert out.page_count == 1
 
 
+def _looping_bookmarks_pdf() -> bytes:
+    """书签的「下一个」指向自己的损坏文件：打得开、读得出文字。"""
+    doc = fitz.open(stream=_merged("合", "合", "合"), filetype="pdf")
+    doc.set_toc([[1, "甲", 1], [1, "乙", 3]])
+    doc = fitz.open(stream=doc.tobytes(), filetype="pdf")
+    outlines = int(doc.xref_get_key(doc.pdf_catalog(), "Outlines")[1].split()[0])
+    first = int(doc.xref_get_key(outlines, "First")[1].split()[0])
+    doc.xref_set_key(first, "Next", f"{first} 0 R")
+    return doc.tobytes()
+
+
+def test_looping_bookmarks_do_not_hang_the_split(tmp_path):
+    # 卡住的切页停不下来，还会占住唯一的拆分线程：放子进程里跑，超时就算失败
+    path = tmp_path / "loop.pdf"
+    path.write_bytes(_looping_bookmarks_pdf())
+    code = (
+        "import sys, fitz; from app.services.pdf_split import _cut; "
+        "out = _cut(open(sys.argv[1], 'rb').read(), [1, 2], False); "
+        "print(fitz.open(stream=out, filetype='pdf').page_count)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(path)],
+        capture_output=True, text=True, timeout=30, check=True, cwd=Path(__file__).parents[1],
+    )
+    assert done.stdout.split()[-1] == "2"
+
+
 def _shared_resources_pdf(pages: int) -> bytes:
     """有些扫描 / 合并工具的写法：所有页共用一个资源字典。第 2 页盖签章批注，第 3 页有表单域，每页有隐形文字层。"""
     doc = fitz.open()
@@ -466,4 +513,18 @@ def test_supplementary_upload_does_not_reuse_existing_names():
         data={"taken_names": ["验收报告.pdf", "其他.pdf"]},
         files=[("files", ("验收报告.pdf", io.BytesIO(_merged("报")), "application/pdf"))],
     )
-    assert [f["filename"] for f in res.json()["files"]] == ["验收报告(2).pdf"]
+    body = res.json()
+    assert [f["filename"] for f in body["files"]] == ["验收报告(2).pdf"]
+    assert len(body["renamed"]) == 1 and body["renamed_indexes"] == [0]
+
+
+def test_renamed_notes_only_cover_files_of_this_upload():
+    # 序号按本次上传的文件算（解析失败的也占一个）；已有材料之间重名不是本次的事
+    report = ("files", ("验收报告.pdf", io.BytesIO(_merged("报")), "application/pdf"))
+    broken = ("files", ("坏.pdf", io.BytesIO(b"not a pdf"), "application/pdf"))
+    res = TestClient(app).post(
+        "/api/upload", data={"taken_names": ["案件材料.pdf", "案件材料.pdf"]}, files=[broken, report, report]
+    )
+    body = res.json()
+    assert body["warning_indexes"] == [0] and body["renamed_indexes"] == [2]
+    assert len(body["renamed"]) == 1 and "验收报告(2).pdf" in body["renamed"][0]

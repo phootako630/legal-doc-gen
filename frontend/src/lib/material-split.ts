@@ -39,6 +39,11 @@ export function pageRange(start: number, end: number): string {
   return start === end ? `第 ${start} 页` : `第 ${start}–${end} 页`;
 }
 
+/** 弹窗打开时预先填的是不是系统建议的分界：拆分过的填律师上次的划分 */
+export function startsFromSuggestion(material: ParsedFile, parts: ParsedFile[]): boolean {
+  return parts.length <= 1 && (material.suggested_segments?.length ?? 0) > 1;
+}
+
 /** 弹窗打开时的分段：上次拆出的各份（含律师之后改过的类型）> 系统建议的 > 整份一段 */
 export function initialSections(material: ParsedFile, parts: ParsedFile[]): Section[] {
   if (parts.length > 1) {

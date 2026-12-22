@@ -14,7 +14,7 @@
 #
 # - 开关 SNAPSHOT_ENABLED；保留 SNAPSHOT_RETENTION_DAYS（默认 180 天，律所同意），超期由定时清理循环删除。
 #   导出起诉状时会刷新这个案件引用的原件与原告信息表的修改时间，不会先于案件快照被清掉。
-#   没有任何案件引用的原件（拆开后的合并文件、重新拆分换下的旧各份、上传后没分析的）过 1 天就删，不等保留期。
+#   没有任何案件引用的上传材料（拆开后的合并文件、重新拆分换下的旧各份、上传后没分析的）过 1 天就删，不等保留期。
 # - 内容是案卷原文：各级目录 0700、文件 0600。运行日志「不记原文」的规则不变，快照是另一份存储。
 # - 写快照失败只记一条不含内容的警告，绝不影响律师在用的流程。
 from __future__ import annotations
@@ -40,7 +40,7 @@ _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _FILE_KEYS = (
     "filename", "identified_type", "detected_type", "is_scanned", "page_count", "source_id", "origin",
 )
-# 没有案件引用的原件留多久：律师上传后可能隔一阵才点开始分析，案件快照到那时才写
+# 没有案件引用的上传材料留多久：律师上传后可能隔一阵才点开始分析，案件快照到那时才写
 _UNUSED_MATERIAL_DAYS = 1
 _PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
 
@@ -113,7 +113,7 @@ def material_path(source_id: str) -> str | None:
 
 
 def _touch_materials(files: list[dict]) -> None:
-    """案件引用的原件跟着案件快照续期；分析开始时也刷新，免得正好赶上清理、被当成没人用的删掉。"""
+    """案件引用的上传材料跟着案件快照续期；分析开始时也刷新，免得正好赶上清理、被当成没人用的删掉。"""
     for f in files:
         path = material_path(f.get("source_id") or "")
         if path and os.path.exists(path):
@@ -217,20 +217,20 @@ def _snapshot_branch_table() -> str | None:
 
 
 def _used_materials() -> set[str] | None:
-    """所有案件快照引用着的原件编号；有读不了的 case.json 时返回 None（不知道它引用了哪些，不能当作没人用）。"""
+    """所有案件快照引用着的上传材料编号；有读不了的 case.json 时返回 None（不知道它引用了哪些，不能当作没人用）。"""
     used: set[str] = set()
     try:
         for path in Path(_root("cases")).glob("*/case.json"):
             files = json.loads(path.read_text(encoding="utf-8")).get("files") or []
             used |= {f["source_id"] for f in files if f.get("source_id")}
     except (OSError, ValueError, TypeError, AttributeError) as exc:
-        _warn("查引用的原件", exc)
+        _warn("查引用的上传材料", exc)
         return None
     return used
 
 
 def _purge_unused_materials() -> int:
-    """删除没有任何案件引用、存了超过 _UNUSED_MATERIAL_DAYS 的原件，返回删除的个数。"""
+    """删除没有任何案件引用、存了超过 _UNUSED_MATERIAL_DAYS 的上传材料，返回删除的个数。"""
     folder = _root("materials")
     used = _used_materials()
     if used is None or not os.path.isdir(folder):
@@ -249,7 +249,7 @@ def _purge_unused_materials() -> int:
 
 
 def purge_old(retention_days: float | None = None) -> int:
-    """删除超过保留期的案件快照、原件与原告信息表，以及没有案件引用的原件，返回删除的个数。"""
+    """删除超过保留期的案件快照、上传材料与原告信息表，以及没有案件引用的上传材料，返回删除的个数。"""
     days = config.SNAPSHOT_RETENTION_DAYS if retention_days is None else retention_days
     cutoff = time.time() - days * 86400
     removed = 0

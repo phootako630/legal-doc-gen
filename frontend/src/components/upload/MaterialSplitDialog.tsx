@@ -78,8 +78,7 @@ export default function MaterialSplitDialog({
         <DialogHeader>
           <DialogTitle className="truncate leading-normal">拆分《{target.material.filename}》</DialogTitle>
           <DialogDescription>
-            {(target.material.suggested_segments?.length ?? 0) > 1 &&
-              '系统已按标题预先分好，请核对。'}
+            {target.suggested && '系统已按标题预先分好，请核对。'}
             找到每份材料的首页，点「从此页分开」，再选好类型。放错位置的页先单独分开，再在类型里选「归入材料
             N」。拆分不会改动您电脑上的文件。
           </DialogDescription>

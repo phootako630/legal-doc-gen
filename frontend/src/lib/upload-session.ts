@@ -2,7 +2,7 @@
 import type { ParsedFile, UploadResponse } from './types';
 
 export interface UploadSession {
-  /** 传过的文件，只增不减：材料的 upload_index、失败提示的 warning_indexes 是在这里的下标 */
+  /** 传过的文件，只增不减：材料的 upload_index、失败提示与改名说明的 *_indexes 是在这里的下标 */
   sources: File[];
   result: UploadResponse;
 }
@@ -35,21 +35,40 @@ export function addUpload(
         ...response.warning_indexes.map((i) => i + offset),
       ],
       renamed: [...(prev?.renamed ?? []), ...(response.renamed ?? [])],
+      renamed_indexes: [
+        ...(prev?.renamed_indexes ?? []),
+        ...(response.renamed_indexes ?? []).map((i) => i + offset),
+      ],
     },
   };
 }
 
-/** 律师从列表里移除一个文件：连同它解析出、拆出的材料和处理失败的提示一起去掉；全移除后返回 null */
+/**
+ * 补传时不能重用的文件名：已有材料的，以及拆出的各份所属合并文件的原名（撤销拆分后会回到列表里）。
+ * 各份的原名相同，须去重，否则后端会把重复的当成同名材料
+ */
+export function takenNames(files: ParsedFile[]): string[] {
+  return [...new Set(files.flatMap((f) => [f.filename, ...(f.origin ? [f.origin.filename] : [])]))];
+}
+
+/** 去掉说第 index 个文件的提示；indexes 是每条提示说的文件 */
+function dropNotes(notes: string[], indexes: number[], index: number): [string[], number[]] {
+  return [notes.filter((_, at) => indexes[at] !== index), indexes.filter((i) => i !== index)];
+}
+
+/** 律师从列表里移除一个文件：连同它解析出、拆出的材料，处理失败的提示和改名说明一起去掉；全移除后返回 null */
 export function dropFile(session: UploadSession, file: File): UploadSession | null {
   const index = session.sources.indexOf(file);
   if (index < 0) return session;
   const { result } = session;
   const files = result.files.filter((f) => f.upload_index !== index);
-  const others = result.warning_indexes.map((i) => i !== index);
-  const warnings = result.warnings.filter((_, at) => others[at]);
-  const warning_indexes = result.warning_indexes.filter((_, at) => others[at]);
+  const [warnings, warning_indexes] = dropNotes(result.warnings, result.warning_indexes, index);
+  const [renamed, renamed_indexes] = dropNotes(result.renamed ?? [], result.renamed_indexes ?? [], index);
   if (files.length === 0 && warnings.length === 0) return null;
-  return { ...session, result: { ...result, files, warnings, warning_indexes } };
+  return {
+    ...session,
+    result: { ...result, files, warnings, warning_indexes, renamed, renamed_indexes },
+  };
 }
 
 /**

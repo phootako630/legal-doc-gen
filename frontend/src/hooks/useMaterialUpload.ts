@@ -10,6 +10,7 @@ import {
   dropFile,
   keepSelected,
   pendingFiles,
+  takenNames,
   withFiles,
   type UploadSession,
 } from '@/lib/upload-session';
@@ -71,7 +72,7 @@ export function useMaterialUpload() {
     try {
       const progressId = newRequestKey();
       progressIdRef.current = progressId;
-      const taken = session?.result.files.map((f) => f.filename) ?? [];
+      const taken = takenNames(session?.result.files ?? []);
       const result = await uploadFiles(pending, progressId, taken);
       // 上传后先停在材料确认：律师核对每份文件的类型（认错可改）、看到解析失败的文件，再开始分析
       const detected = { ...result, files: withDetectedTypes(result.files) };

@@ -300,8 +300,8 @@ async def _parse_pdf(
     title_text = "".join(t for t, _ in traced)
 
     layout = pdf_layout(per_page)
-    # 没有文字层的页里，扫描图才提醒，真正的空白页不提；扫描件会按需 OCR，不用提醒
-    blank = [i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"] if layout == "text" else []
+    # 没有文字层的页里分出扫描图页：真正的空白页、只有几个字的文字页不是另一份材料，也不用提醒律师「没有识别」
+    blank = [i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"]
     outline, image_pages = await loop.run_in_executor(
         _PARSE_POOL, _outline_and_image_pages, content, blank
     )
@@ -310,7 +310,7 @@ async def _parse_pdf(
         ["" if kind == "garbled" else _without_watermark_lines(t) for t, kind in traced],
         outline,
         _identify_type,
-        no_text_pages={i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"},
+        image_pages,
     )
     # 扫描件暂存原始字节，供 agent 按需 OCR；文字版只供审核时查看（#245），由开关决定。写盘放线程池（同上传快照）
     file_id = None

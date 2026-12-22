@@ -5,6 +5,7 @@ import {
   initialSections,
   partsOf,
   replaceMaterial,
+  startsFromSuggestion,
   toPieces,
   type Section,
 } from '@/lib/material-split';
@@ -17,6 +18,8 @@ export interface SplitTarget {
   file: File;
   material: ParsedFile;
   sections: Section[];
+  /** sections 是系统建议的分界（不是律师上次的划分） */
+  suggested: boolean;
 }
 
 export function useMaterialSplit(
@@ -36,11 +39,13 @@ export function useMaterialSplit(
   const open = (m: ParsedFile) => {
     const material = originalOf(m);
     if (!session || !material || material.upload_index == null) return;
+    const parts = partsOf(session.result.files, material.upload_index);
     setError(null);
     setTarget({
       file: session.sources[material.upload_index],
       material,
-      sections: initialSections(material, partsOf(session.result.files, material.upload_index)),
+      sections: initialSections(material, parts),
+      suggested: startsFromSuggestion(material, parts),
     });
   };
 

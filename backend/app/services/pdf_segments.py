@@ -108,19 +108,19 @@ def suggest_segments(
     page_texts: Sequence[str],
     outline: Sequence[tuple[int, str, int]],
     file_type: Callable[[str], DocType],
-    no_text_pages: Collection[int] = (),
+    image_pages: Collection[int] = (),
 ) -> list[Segment]:
     """
     猜各份材料的分界。类型变了才另起一段：合同每页页眉都印着合同名、一份份检验报告连着放，都不切碎；
     认不出类型的文件名书签说不清与前一份是否同类，各自成段。不到两段时返回空列表（看不出是合并文件）。
-    第一个标题之前的页单列一段「未知」，交律师归类。只认出一个标题时，前面都是没有文字的扫描页、标题页是文字版，
-    或分界是文件名书签，才算合并文件：前面是有文字的页多半是同一份材料的封面，不提示。
+    第一个标题之前的页单列一段「未知」，交律师归类。只认出一个标题时，前面都是扫描图页、标题页是文字版，
+    或分界是文件名书签，才算合并文件：前面是空白页或有文字的页（哪怕只有几个字），多半是同一份材料的封面，不提示。
 
-    审批表是审批系统导出的文字版：它后面第一张没有文字的页多半是另一份扫描材料，另起一段「未知」，免得把几十页
-    扫描合同算进审批表。别的类型不这样切——文字版合同里夹着扫描的签字页很常见。
+    审批表是审批系统导出的文字版：它后面第一张扫描图页多半是另一份扫描材料，另起一段「未知」，免得把几十页
+    扫描合同算进审批表。别的类型不这样切——文字版合同里夹着扫描的签字页很常见。空白页、字很少的末页也不切。
 
     page_texts：逐页文字（乱码页给空串）；outline：PDF 书签（层级, 标题, 页码）；
-    file_type：按文件名关键词认类型的函数；no_text_pages：没有文字层的页。
+    file_type：按文件名关键词认类型的函数；image_pages：没有文字层的扫描图页（空白页不算）。
     """
     total = len(page_texts)
     titles = {
@@ -133,8 +133,8 @@ def suggest_segments(
     for page in range(1, total + 1):
         found = starts.get(page)
         if found is None:
-            in_text_approval = bounds and bounds[-1][1] == "审批表" and bounds[-1][0] not in no_text_pages
-            if in_text_approval and page in no_text_pages:
+            in_text_approval = bounds and bounds[-1][1] == "审批表" and bounds[-1][0] not in image_pages
+            if in_text_approval and page in image_pages:
                 bounds.append((page, "未知"))
         elif not bounds or bounds[-1][1] != found or (found == "未知" and page in whole_files):
             bounds.append((page, found))
@@ -142,7 +142,7 @@ def suggest_segments(
         return []
     first = bounds[0][0]
     if len(bounds) == 1:
-        scans_first = first in titles and all(p in no_text_pages for p in range(1, first))
+        scans_first = first in titles and all(p in image_pages for p in range(1, first))
         if first == 1 or not (scans_first or first in whole_files):
             return []
     if first > 1:

@@ -56,6 +56,8 @@ export interface UploadResponse {
   warning_indexes: number[];
   /** 同名材料自动编号的说明（#121），旧后端不返回 */
   renamed?: string[];
+  /** 每条 renamed 说的是第几个上传的文件，用法同 warning_indexes */
+  renamed_indexes?: number[];
 }
 
 /** GET /api/analyze/progress 的响应：三步 LLM 处理的实时阶段（前端轮询用） */

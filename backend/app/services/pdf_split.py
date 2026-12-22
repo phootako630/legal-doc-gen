@@ -104,6 +104,8 @@ def _cut(content: bytes, pages: Sequence[int], drop_unused: bool) -> bytes:
     import fitz  # PyMuPDF
 
     with fitz.open(stream=content, filetype="pdf") as doc:
+        # select 会顺着书签改页码：书签循环引用的损坏文件会一直转下去，占住唯一的拆分线程。各份用不到书签，先去掉
+        doc.xref_set_key(doc.pdf_catalog(), "Outlines", "null")
         doc.select([n - 1 for n in pages])
         return doc.tobytes(garbage=2, clean=drop_unused)
 

@@ -70,6 +70,8 @@ class UploadResponse(BaseModel):
     warning_indexes: list[int] = []
     # 同名材料自动编号的说明（#121）；旧客户端忽略
     renamed: list[str] = []
+    # 每条 renamed 说的是本次上传的第几个文件（0 起），用法同 warning_indexes
+    renamed_indexes: list[int] = []
 
 
 class UploadProgress(BaseModel):
@@ -158,9 +160,14 @@ async def upload(
                 warning_indexes.append(idx - 1)
 
     # 同名材料自动编号：出处、材料面板按文件名认文件，一次会话内须唯一（#121）
-    names, renamed = unique_filenames([*taken_names, *(f.filename for f in parsed)])
+    names, _ = unique_filenames([*taken_names, *(f.filename for f in parsed)])
+    renamed: list[tuple[str, str]] = []
+    renamed_indexes: list[int] = []
     for f, name in zip(parsed, names[len(taken_names):]):
-        f.filename = name
+        if name != f.filename:
+            renamed.append((f.filename, name))
+            renamed_indexes.append(f.upload_index)
+            f.filename = name
 
     # 缺哪些材料、能否直接开始分析（与前端 lib/materials.ts、agent 清点节点同一口径）
     status = material_status(f.identified_type for f in parsed)
@@ -172,6 +179,7 @@ async def upload(
         warnings=warnings,
         warning_indexes=warning_indexes,
         renamed=renamed_notes(renamed),
+        renamed_indexes=renamed_indexes,
     )
 
 

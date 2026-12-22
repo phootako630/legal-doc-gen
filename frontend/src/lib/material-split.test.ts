@@ -11,6 +11,7 @@ import {
   setSectionType,
   splitAt,
   splitHint,
+  startsFromSuggestion,
   toPieces,
   type Section,
 } from './material-split';
@@ -108,10 +109,12 @@ describe('分段', () => {
       { ...root(6, 6), joinTo: 1 },
     ]);
     const suggested = [{ start: 1, end: 3, type: '审批表' as const }, { start: 4, end: 10, type: '合同' as const }];
-    expect(initialSections(material({ suggested_segments: suggested }), [])).toEqual([
-      root(1, 3, '审批表'),
-      root(4, 10),
-    ]);
+    const merged = material({ suggested_segments: suggested });
+    expect(initialSections(merged, [])).toEqual([root(1, 3, '审批表'), root(4, 10)]);
+    // 弹窗里「系统已按标题预先分好」只在确实填了系统建议时显示
+    expect(startsFromSuggestion(merged, [merged])).toBe(true);
+    expect(startsFromSuggestion(merged, parts)).toBe(false);
+    expect(startsFromSuggestion(material(), [])).toBe(false);
   });
 });
 
