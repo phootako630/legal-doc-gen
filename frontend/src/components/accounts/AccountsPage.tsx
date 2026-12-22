@@ -43,6 +43,9 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
   const [issued, setIssued] = useState<IssuedLink[]>([]);
   const [editing, setEditing] = useState<Account | null>(null);
 
+  // 首次读取还没返回时也算在读取：这时再点刷新，先发后到的旧结果会盖掉新的
+  const loading = busy || (!data && !error);
+
   const refreshSelf = async (account: Account) => {
     if (account.username === selfUsername) await onSelfChanged();
   };
@@ -131,8 +134,8 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
           </CardDescription>
           {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
           <CardAction>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
-              <RefreshCw className={busy ? 'animate-spin' : undefined} />
+            <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+              <RefreshCw className={loading ? 'animate-spin' : undefined} />
               刷新
             </Button>
           </CardAction>
