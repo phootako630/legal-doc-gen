@@ -93,10 +93,21 @@ def _answers(pending: Any, expected: dict[str, Any], decisions: dict[str, Any], 
     return {k: decisions[k] for k in pending.field_keys if k in decisions}
 
 
-def _apply_material_types(files: list[dict[str, Any]], expected: dict[str, Any]) -> list[dict[str, Any]]:
-    """expected.json 的 material_types（{文件名: 类型}）：律师在上传页改过、或拆分时定的类型，按律师的来（线上案件快照导出）。"""
+def _apply_material_overrides(files: list[dict[str, Any]], expected: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    expected.json 里线上案件快照导出的材料信息：material_types（{文件名: 类型}）是律师在上传页改过、或拆分时定的类型，
+    按律师的来；material_origins（{文件名: 合并文件名与页码}）是拆出的材料，同线上一样带 origin。
+    """
     types = expected.get("material_types") or {}
-    return [{**f, "identified_type": types[f["filename"]]} if f["filename"] in types else f for f in files]
+    origins = expected.get("material_origins") or {}
+    return [
+        {
+            **f,
+            "identified_type": types.get(f["filename"], f["identified_type"]),
+            **({"origin": origins[f["filename"]]} if f["filename"] in origins else {}),
+        }
+        for f in files
+    ]
 
 
 def _branch_table(case_dir: str):
@@ -146,7 +157,7 @@ async def _run(case_dir: str, cache: ReplayCache, result: dict[str, Any]) -> Non
         with patched(cache), _as_of(expected), _branch_table(case_dir):
             paths = list_materials(case_dir, expected.get("material_order"))
             types = expected.get("material_types") or {}
-            files = _apply_material_types([await _parse(p, types) for p in paths], expected)
+            files = _apply_material_overrides([await _parse(p, types) for p in paths], expected)
             result["materials"] = [
                 {"filename": f["filename"], "type": f["identified_type"], "scanned": f["is_scanned"]}
                 for f in files

@@ -57,6 +57,7 @@ from app.services.extraction import (
     is_strategic_supplement,
     mark_strategic_supplement,
     prefer_strategic_original,
+    src_with_piece_types,
     build_combined_text,
     enrich_provenance,
     format_checks_for_llm,
@@ -328,7 +329,7 @@ async def extract_node(state: GraphState) -> dict:
     # 争议条款没抽到、主合同里写着「争议……按战略合同执行」：代码补上这句及条款位置（#126）
     apply_strategic_dispute_ref(fields, state.get("files", []))
     # 律师规则把关：合同当事人只取合同、AI 归纳的付款条款标待核实等
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, state.get("files", []))
     # 战略 / 框架合同只提供条款；主合同争议条款只转引战略合同时，留给按需读取去战略合同找
     apply_strategic_guards(fields, state.get("files", []))
     # 值回原文逐页锚定：补充已验证页码 + 命中片段 + 通道 + confidence（出处可追溯）
@@ -489,7 +490,7 @@ def _needs_signature_page(fields: dict, files: list[dict]) -> bool:
         sign_from_approval = not candidates or all(types.get(c) == "审批表" for c in candidates)
     else:
         # 旧数据 / 刚抽出还没锚定：看 src 文字
-        sign_from_approval = "审批表" in str(sign.get("src") or "")
+        sign_from_approval = "审批表" in src_with_piece_types(sign.get("src"), files)
     return sign_from_approval or _is_missing(fields, "contract_party_b")
 
 
@@ -713,7 +714,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
             _mark_strategic_dispute_location(fields, extracted, filename)
         else:
             apply_strategic_dispute_ref(fields, [f])  # 模型漏了「争议……按战略合同执行」时补上（#126）
-        apply_rule_guards(fields)
+        apply_rule_guards(fields, files)
         apply_strategic_guards(fields, files)
         missing = {c for c in missing if _is_missing(fields, _CLAUSE_INDICATOR[c])}
         need_signature = need_signature and _needs_signature_page(fields, files)
@@ -913,7 +914,9 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
     source = sign.get("source_file")
     types = {f.get("filename"): f.get("identified_type") for f in files}
     # 暂取审批表日期（含扫描审批表 OCR 出来、也带页码与 OCR 通道的）：去合同签章页复核（#172 复审）
-    from_approval = types.get(source) == "审批表" if source else "审批表" in src
+    from_approval = (
+        types.get(source) == "审批表" if source else "审批表" in src_with_piece_types(src, files)
+    )
     if not _is_missing(fields, "contract_sign_date") and not from_approval:
         if isinstance(sign.get("page"), int) and (sign.get("channel") == "ocr" or has_ocr_mark(src)):
             for f in scanned:

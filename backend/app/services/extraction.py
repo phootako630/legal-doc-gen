@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from app.services.acceptance_report import latest_approved_date
@@ -179,6 +180,27 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     return None
 
 
+def own_filename(f: dict) -> str:
+    """能说明这份材料是什么的文件名。从合并文件拆出的（带 origin）沿用整案的名字，说明不了，返回空串。"""
+    return "" if f.get("origin") else str(f.get("filename") or "")
+
+
+def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
+    """
+    按出处文字判断字段取自哪类材料时用：把拆出材料的文件名换成律师确认的类型（「《审批表》第1页」），单独上传的
+    文件名不动。合并文件名常写着「审批表、合同、检验报告」或只写「案件材料」，照原文匹配两头都会判错。
+    """
+    text = str(src or "")
+    pieces = [f for f in files if f.get("origin")]
+    # 长的先换：「材料(原1页).pdf」是「案件材料(原1页).pdf」的后半截
+    for f in sorted(pieces, key=lambda f: len(f["filename"]), reverse=True):
+        text = text.replace(f["filename"], f.get("identified_type") or "未知")
+    # 模型漏写「(原2-3页)」的说不清是哪一份：去掉。连书名号一起匹配，不碰名字相近的单独材料
+    for merged in {f["origin"]["filename"] for f in pieces}:
+        text = text.replace(f"《{merged}》", "")
+    return text
+
+
 def mark_supplement_agreements(fields: dict, files: list[dict]) -> None:
     """
     上传材料里有补充协议时记下文件名（确认单（五）第 8 题）：起诉状据此加一句
@@ -211,7 +233,7 @@ def _case_contract_kind(files: list[dict]) -> str | None:
     if len(contracts) != 1:
         return None
     f = contracts[0]
-    title = f"{f.get('filename', '')}{(f.get('text') or '')[:60]}"
+    title = f"{own_filename(f)}{(f.get('text') or '')[:60]}"
     sale, install = bool(_SALE_TITLE_RE.search(title)), "安装" in title
     if sale == install:
         return None
@@ -402,8 +424,8 @@ def _is_integrated(fields: dict, files: list[dict]) -> bool:
     if "一体化" in str((fields.get("contract_type") or {}).get("value") or ""):
         return True
     return any(
-        ("一体化" in f"{f.get('filename', '')}{f.get('text') or ''}" if f.get("identified_type") == "审批表"
-         else "一体化" in f"{f.get('filename', '')}{(f.get('text') or '')[:200]}")
+        ("一体化" in f"{own_filename(f)}{f.get('text') or ''}" if f.get("identified_type") == "审批表"
+         else "一体化" in f"{own_filename(f)}{(f.get('text') or '')[:200]}")
         for f in files
         if f.get("identified_type") in ("审批表", "合同")
     )
@@ -600,9 +622,9 @@ STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，�
 
 
 def is_strategic_supplement(f: dict) -> bool:
-    """战略类材料里的补充协议：文件名或开头标题写着「补充协议 / 补充合同」。"""
+    """战略类材料里的补充协议：文件名（拆出的材料不看）或开头标题写着「补充协议 / 补充合同」。"""
     return f.get("identified_type") == "战略合同" and bool(
-        _STRATEGIC_SUPPLEMENT_RE.search(f"{f.get('filename', '')}{(f.get('text') or '')[:100]}")
+        _STRATEGIC_SUPPLEMENT_RE.search(f"{own_filename(f)}{(f.get('text') or '')[:100]}")
     )
 
 
@@ -987,10 +1009,11 @@ def strip_filename_from_locations(fields: dict) -> None:
             node["src"] = f"{names[0]}{src}"
 
 
-def apply_rule_guards(fields: dict) -> None:
+def apply_rule_guards(fields: dict, files: Sequence[dict] = ()) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
+      出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`，要用 files）；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
     被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
     `apply_registry_source_guard` 做。
@@ -1008,7 +1031,9 @@ def apply_rule_guards(fields: dict) -> None:
     # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
     for key in ("contract_party_a", "contract_party_b"):
         node = fields.get(key)
-        if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):
+        if isinstance(node, dict) and re.search(
+            r"报告|检验|审批|诉讼流程", src_with_piece_types(node.get("src"), files)
+        ):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
     # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
@@ -1030,10 +1055,13 @@ def _is_registry_file(file: dict) -> bool:
     这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
     战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
     整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
+    从合并文件拆出的不看文件名，看它自己的标题（正文前 3 个非空行，去掉字间空格），认不出就不算。
     """
-    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(
-        _REGISTRY_FILE_RE.search(str(file.get("filename") or ""))
-    )
+    title = own_filename(file)
+    if file.get("origin"):
+        lines = [re.sub(r"\s+", "", ln) for ln in (file.get("text") or "").splitlines() if ln.strip()]
+        title = "\n".join(lines[:3])
+    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(_REGISTRY_FILE_RE.search(title))
 
 
 # 工商材料里命中处前面这几个字内出现这些词：是变更记录（「住所变更 变更前：旧址 变更后：新址」）或历史 / 曾用信息，
