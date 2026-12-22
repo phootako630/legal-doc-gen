@@ -14,12 +14,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _FONT = "china-s"
 
 
-def _text_pdf(path: str, pages: list[str]) -> None:
-    """文字版 PDF：每页一个文本框，自动换行。"""
+def _text_pdf(path: str, pages: list[str], watermark: list[str] | None = None) -> None:
+    """文字版 PDF：每页一个文本框，自动换行。watermark：每页正文前的水印行（模拟电子签章平台水印，虚构签章水印案AW）。"""
     doc = fitz.open()
     for text in pages:
         page = doc.new_page()
-        page.insert_textbox(fitz.Rect(50, 50, 545, 800), text.strip(), fontname=_FONT, fontsize=10.5)
+        body = "\n".join([*(watermark or []), text.strip()])
+        page.insert_textbox(fitz.Rect(50, 50, 545, 800), body, fontname=_FONT, fontsize=10.5)
     doc.save(path, garbage=4, deflate=True)
 
 
@@ -1522,10 +1523,12 @@ def case_dispute_pick_after_list() -> None:
 def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
     breach: str, dispute: str, extra_pages: list[str] | None = None,
+    contract_name: str | None = None, watermark: list[str] | None = None,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
+    contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -1538,7 +1541,8 @@ def _sales_case(
         "total": money["total"], "paid": money["paid"], "unpaid": money["unpaid"],
         "gov_accept": dates["accept_iso"], "last_pay_date": dates["last_pay"], "reason": "电梯已验收，买方未付验收款。",
     })
-    _text_pdf(os.path.join(ROOT, case, "materials", f"{city[:2]}{proj}项目电梯采购合同.pdf"), [
+    contract_name = contract_name or f"{city[:2]}{proj}项目电梯采购合同.pdf"
+    _text_pdf(os.path.join(ROOT, case, "materials", contract_name), [
         f"""电梯采购合同
 
 合同编号：AH90000{n}
@@ -1563,7 +1567,7 @@ def _sales_case(
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
 签订日期：{dates["sign_cn"]}""",
         *(extra_pages or []),
-    ])
+    ], watermark)
     for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
             "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
@@ -2552,6 +2556,23 @@ def case_scanned_no_dispute_clause() -> None:
         })
 
 
+def case_signature_watermark() -> None:
+    """文字版合同每页文字层开头是电子签章平台水印行（#343）：17 行「万象签」各重复 6 次，去空白后 306 字排在标题
+    「电梯采购合同」前，合同文件名是「XX9000050-A_20240301093000.pdf」这类编号加时间戳、没有类型关键词 →
+    认类型时先去掉标题前的水印行（`file_parser._without_watermark_lines`），按标题认出「合同」，合同条款照常抽取。改动前标题区和正文开头
+    300 字全是水印，认成「未知」，合同不进抽取（严格回放缓存未命中，门槛失败）。"""
+    _sales_case(
+        "虚构签章水印案AW", "50", "南京虚构实业有限公司", "建邺区", "南京市", "虚构汇", "虚构卯",
+        {"buyer_address": "南京市秦淮区虚构路50号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        contract_name="XX9000050-A_20240301093000.pdf",
+        watermark=["   ".join(["万象签"] * 6)] * 17,
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2600,4 +2621,5 @@ if __name__ == "__main__":
     case_biweekly_penalty_rate()
     case_daily_accrual_penalty_rate()
     case_scanned_no_dispute_clause()
+    case_signature_watermark()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
