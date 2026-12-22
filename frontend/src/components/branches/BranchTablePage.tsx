@@ -13,7 +13,13 @@ import { ArrowLeft, CircleCheck, Download, Loader2, TriangleAlert } from 'lucide
 /** 「（上传人：xxx）」；没有记录上传人（本地开发或旧版本）时为空 */
 const uploader = (user?: string | null) => (user ? `（上传人：${user}）` : '');
 
-export function BranchTablePage({ onBack }: { onBack: () => void }) {
+interface BranchTablePageProps {
+  /** 管理员才显示上传新版本、恢复历史版本 */
+  isAdmin: boolean;
+  onBack: () => void;
+}
+
+export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
   const [table, setTable] = useState<BranchTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -76,15 +82,17 @@ export function BranchTablePage({ onBack }: { onBack: () => void }) {
             </p>
           )}
 
-          <div className="border-t border-border pt-4">
-            <BranchAdminPanel
-              currentVersion={table?.updated_at ?? null}
-              onUpdated={(t, msg) => {
-                setTable(t);
-                setNotice(msg);
-              }}
-            />
-          </div>
+          {isAdmin && (
+            <div className="border-t border-border pt-4">
+              <BranchAdminPanel
+                currentVersion={table?.updated_at ?? null}
+                onUpdated={(t, msg) => {
+                  setTable(t);
+                  setNotice(msg);
+                }}
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -5,12 +5,13 @@ import { KeyRound, LogOut, UserRound } from 'lucide-react';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
 interface UserMenuProps {
-  username: string;
+  /** 显示的名字：真实姓名，没补姓名的老账号是原账号名 */
+  displayName: string;
   onLogout: () => Promise<void>;
   compact?: boolean;
 }
 
-export function UserMenu({ username, onLogout, compact }: UserMenuProps) {
+export function UserMenu({ displayName, onLogout, compact }: UserMenuProps) {
   const [pwOpen, setPwOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
@@ -33,8 +34,8 @@ export function UserMenu({ username, onLogout, compact }: UserMenuProps) {
       <div className="flex flex-col items-center gap-1">
         <span
           role="img"
-          aria-label={`当前账号：${username}`}
-          title={`当前账号：${username}`}
+          aria-label={`当前账号：${displayName}`}
+          title={`当前账号：${displayName}`}
           className="flex h-9 w-9 items-center justify-center text-sidebar-accent-foreground"
         >
           <UserRound className="h-4 w-4" />
@@ -67,7 +68,7 @@ export function UserMenu({ username, onLogout, compact }: UserMenuProps) {
     <div className="flex flex-col gap-0.5">
       <span className="flex items-center gap-2 px-2 pb-1 text-sm font-medium text-sidebar-accent-foreground">
         <UserRound className="h-4 w-4" />
-        {username}
+        {displayName}
       </span>
       <button type="button" onClick={() => setPwOpen(true)} className={itemClass}>
         <KeyRound className="h-4 w-4" />

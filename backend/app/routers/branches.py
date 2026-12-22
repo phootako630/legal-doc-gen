@@ -6,46 +6,24 @@
 # 回退：GET /branches/history 列出历史版本，POST /branches/restore 把某一版恢复为当前表（恢复也先存档）。
 # 校验：完全相同的重复行合并并提醒；缺名称、同名但内容不同阻止保存；信用代码校验位不符、
 # 缺负责人或住址只提醒（branch_table.dedupe_entries / check_entries）。
-# 管理员身份凭请求头 X-Admin-Token（前端 encodeURIComponent 编码）与服务器 ADMIN_TOKEN 比对；
-# 未配置 ADMIN_TOKEN 时任何人都不能更新。登录账号权限相同，想只让某位律师更新就只把口令告诉他。
-# 上传人：取当前登录账号（routers/auth.py 的中间件校验会话后放进 request.state.user），
-# 保存 / 回退时记入该版本，历史列表里能看到每一版是谁传的。未开启登录时（本地开发）记为空。
-import hmac
-from urllib.parse import quote, unquote
+# 更新、回退凭登录账号的管理员角色（routers/auth.py 的 require_admin）。
+# 上传人：保存 / 回退时把当前登录账号（内部账号名）记入该版本，返回给页面时换成姓名
+# （没补姓名的老账号显示原账号名）。未开启登录时（本地开发）记为空。
+import asyncio
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app import config
+from app.routers.auth import current_user, require_admin
+from app.services import auth_store
 from app.services import branch_table as bt
 
 router = APIRouter()
 
 _MAX_TABLE_BYTES = 5 * 1024 * 1024
-
-
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    """校验管理员口令；未配置口令时一律拒绝更新。
-
-    请求头只能是 latin-1，前端把口令 encodeURIComponent 后发送，这里先解码再比对。
-    """
-    expected = config.ADMIN_TOKEN
-    if not expected:
-        raise HTTPException(
-            status_code=403,
-            detail="服务器未设置管理员口令（ADMIN_TOKEN），暂不能更新原告信息表",
-        )
-    given = unquote(x_admin_token or "")
-    if not given or not hmac.compare_digest(
-        given.encode("utf-8"), expected.encode("utf-8")
-    ):
-        raise HTTPException(status_code=401, detail="管理员口令不正确")
-
-
-def current_user(request: Request) -> str | None:
-    """当前登录账号；未开启登录时为 None。"""
-    return getattr(request.state, "user", None)
 
 
 class BranchEntry(BaseModel):
@@ -105,7 +83,15 @@ class HistoryItem(BaseModel):
     count: int
 
 
-def _table_response(table: bt.BranchTable | None) -> BranchTableResponse:
+async def _uploader_names(usernames: set[str | None]) -> dict[str | None, str]:
+    """内部账号名 → 显示的名字；没有记录上传人时不必查账号库。"""
+    if not usernames - {None}:
+        return {}
+    users = await asyncio.to_thread(auth_store.list_users)
+    return {u.username: u.shown_name for u in users}
+
+
+async def _table_response(table: bt.BranchTable | None) -> BranchTableResponse:
     if table is None:
         return BranchTableResponse(
             entries=[],
@@ -117,11 +103,12 @@ def _table_response(table: bt.BranchTable | None) -> BranchTableResponse:
             warnings=[],
         )
     age = bt.age_days(table)
+    names = await _uploader_names({table.uploaded_by})
     return BranchTableResponse(
         entries=[BranchEntry(**e) for e in table.entries],
         updated_at=table.updated_at,
         source_file=table.source_file,
-        uploaded_by=table.uploaded_by,
+        uploaded_by=names.get(table.uploaded_by, table.uploaded_by),
         age_days=age,
         stale=age is None or age > config.BRANCH_TABLE_STALE_DAYS,
         stale_days=config.BRANCH_TABLE_STALE_DAYS,
@@ -132,7 +119,7 @@ def _table_response(table: bt.BranchTable | None) -> BranchTableResponse:
 @router.get("/branches", response_model=BranchTableResponse)
 async def get_branches() -> BranchTableResponse:
     """当前生效的原告信息表及更新时间（所有人可看）。"""
-    return _table_response(bt.load_table(config.BRANCH_INFO_PATH))
+    return await _table_response(bt.load_table(config.BRANCH_INFO_PATH))
 
 
 @router.get("/branches/export")
@@ -155,13 +142,11 @@ async def export_branches() -> Response:
 @router.get("/branches/history", response_model=list[HistoryItem])
 async def get_history() -> list[HistoryItem]:
     """历史版本列表（新 → 旧）。"""
-    return [HistoryItem(**h) for h in bt.list_history(config.BRANCH_HISTORY_DIR)]
-
-
-@router.post("/branches/admin-check", dependencies=[Depends(require_admin)])
-async def admin_check() -> dict[str, bool]:
-    """前端登录时核对管理员口令。"""
-    return {"ok": True}
+    items = [HistoryItem(**h) for h in bt.list_history(config.BRANCH_HISTORY_DIR)]
+    names = await _uploader_names({h.uploaded_by for h in items})
+    for item in items:
+        item.uploaded_by = names.get(item.uploaded_by, item.uploaded_by)
+    return items
 
 
 @router.post(
@@ -214,7 +199,7 @@ async def save_branches(
         config.BRANCH_HISTORY_DIR,
         uploaded_by=user,
     )
-    return _table_response(table)
+    return await _table_response(table)
 
 
 @router.post(
@@ -235,4 +220,4 @@ async def restore_branches(
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
-    return _table_response(table)
+    return await _table_response(table)

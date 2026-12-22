@@ -33,6 +33,7 @@ from app import config  # noqa: E402
 from app.config import CORS_ORIGINS  # noqa: E402
 from app.services import auth_store, daily_summary, file_store, readiness, run_log  # noqa: E402
 from app.routers import (  # noqa: E402
+    accounts,
     analyze,
     auth,
     branches,
@@ -58,6 +59,10 @@ async def lifespan(_app: FastAPI):
         users = await asyncio.to_thread(auth_store.list_users)  # 顺带建好账号库
         if not users:
             logger.warning("已开启登录，但还没有任何账号：用 scripts/manage_users.py add 创建")
+        elif not any(u.active and u.is_admin for u in users):
+            logger.warning(
+                "还没有管理员，没人能邀请律师或更新原告信息表：用 scripts/manage_users.py admin 账号 指定"
+            )
     else:
         logger.warning("未开启登录（AUTH_ENABLED!=1）：所有接口无需登录，仅限本地开发")
     await get_graph()
@@ -85,6 +90,7 @@ app.add_middleware(
 app.middleware("http")(auth.auth_middleware)
 
 app.include_router(auth.router, prefix="/api")
+app.include_router(accounts.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
 app.include_router(extract.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")

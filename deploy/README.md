@@ -55,11 +55,7 @@ chmod 600 backend/.env
 vi backend/.env
 ```
 
-必填 `DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`；可选 `DASHSCOPE_API_KEY_BACKUP`（付费备用 key：主 key 免费额度用完、被拒 401 / 403 时自动改用，日志会打印「主 key 被拒，改用付费备用 key」）；建议设置 `ADMIN_TOKEN`（长随机串，只有管理员知道，用于在「原告信息表」页面上传/回退表格；只想让对接律师上传，就只把口令告诉这位律师。每次上传 / 恢复会记下操作人的登录账号，在历史版本里可见）：
-
-```bash
-openssl rand -base64 24    # 生成一个口令
-```
+必填 `DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY`；可选 `DASHSCOPE_API_KEY_BACKUP`（付费备用 key：主 key 免费额度用完、被拒 401 / 403 时自动改用，日志会打印「主 key 被拒，改用付费备用 key」）。
 
 密钥只写在服务器这个文件里，不要发在聊天、邮件或提交到 Git。
 
@@ -73,7 +69,7 @@ cp deploy/compose.env.example .env
 - 国内服务器把 `PIP_INDEX_URL`、`NPM_REGISTRY` 两行取消注释
 - `TEXT_PDF_STAGING_ENABLED`：文字版 PDF 暂存（#245），默认打开；出问题要回退时设为 `0`，再 `docker compose up -d` 重建 backend 容器
 
-访问账号在系统启动后创建，见第 5 步。
+第一位管理员在系统启动后指定，见 5.1。
 
 ---
 
@@ -131,25 +127,53 @@ docker compose up -d --build
 
 停止：`docker compose down`（**不要加 `-v`**，否则会删除案件数据卷）。
 
-### 5.1 登录账号
+### 5.1 账号与管理员
 
-打开网站先显示中文登录页，账号密码正确才能进入；登录后 7 天内免登录，页头有「修改密码」和「退出登录」。
-系统没有注册入口，账号由管理员在服务器上建（每人一个，便于停用）：
+打开网站先显示中文登录页；登录后 7 天内免登录，左侧导航底部有「修改密码」和「退出登录」。
+不开放注册：管理员在网页「账号管理」里生成邀请链接，用微信发给律师，律师点开后自己设密码，之后用手机号登录（为什么见 [ADR 0001](../docs/adr/0001-invite-only-accounts.md)）。日常邀请、重设密码、停用都不用登录服务器。
+
+**第一位管理员在服务器上指定**。没有管理员时，没人能邀请律师，也没人能更新原告信息表（后端启动日志会提醒）：
 
 ```bash
-docker compose exec backend python scripts/manage_users.py add lawyer01   # 交互输入密码（≥10 位，不回显）
-docker compose exec backend python scripts/manage_users.py add dev01
-docker compose exec backend python scripts/manage_users.py list            # 列出账号
-docker compose exec backend python scripts/manage_users.py passwd lawyer01 # 律师忘记密码时重设
-docker compose exec backend python scripts/manage_users.py disable lawyer01  # 停用（立即退出所有电脑）
+docker compose exec backend python scripts/manage_users.py add dev01     # 还没有账号时先建一个，交互输入密码（≥10 位，不回显）
+docker compose exec backend python scripts/manage_users.py admin dev01   # 设为管理员；刷新网页后左侧出现「账号管理」
 ```
 
-- 律师登录后可在页头「修改密码」自己改；改完其他电脑上的登录会失效。
-- 同一 IP 对同一账号连续输错 5 次（或同一 IP 累计输错 20 次）锁定 15 分钟；后端重启后计数清零。
-- 账号库在数据卷里（`auth.sqlite`），只存加盐哈希，不存明文密码；不随案件过期清除。
+**从没有角色的旧版升级时，按这个顺序**：
+
+1. 部署新版本后，**马上**用上面的 `admin` 命令把维护者的账号设为第一位管理员。账号库自动补列，老账号的账号名、密码、登录状态和案件都不变，默认是律师。
+2. 维护者在「账号管理」页把律师代表设为管理员。
+3. 给老账号补姓名、手机号（可选；补了以后原账号名和手机号都能登录），再邀请新律师。已有老账号的律师只补手机号，不要再发邀请。
+4. 确认原告信息表能凭管理员角色更新后，从 `backend/.env` 删掉 `ADMIN_TOKEN` 一行（新版本已不读它）。
+
+律师的姓名和手机号只在网页里填，不要写进 issue 或仓库。开通页的数据存放说明在 `frontend/src/lib/data-notice.ts`，邀请第一批律师前由律师代表确认措辞。
+
+**日常操作**（都在「账号管理」页）：
+
+| 要做的事 | 怎么做 |
+|---|---|
+| 新律师开通 | 填姓名和手机号生成邀请链接（可一次粘贴多人），复制后发给本人。7 天有效，设好密码才算用掉；没用掉的可以作废或重新生成 |
+| 律师忘记密码 | 点「重设密码」生成链接发给本人，24 小时有效，只能用一次；用后该账号其他登录全部失效 |
+| 律师离职 | 点「停用」，立即退出所有登录，没用过的重设链接作废；可以重新启用。停用的是管理员时，其发出的重设链接也作废，其发出的邀请变成已过期、仍在「待开通的邀请」里，由其他管理员点「重新生成」接手。只取消管理员的，重设链接作废，邀请照常可用 |
+| 换手机号 | 点「改资料」改成新号码，密码和案件不变 |
+
+- 链接只在生成时显示一次，库里只存摘要，找不到了就重新生成。
+- 系统至少保留一位启用中的管理员：最后一位不能停用，也不能取消管理员（命令行同样）。
+- 同一 IP 对同一账号连续输错 5 次（或同一 IP 累计输错 20 次）锁定 15 分钟，用账号名还是手机号登录都算同一个账号；后端重启后计数清零。
+- 账号库在数据卷里（`auth.sqlite`），密码只存加盐哈希，链接与会话只存令牌摘要；不随案件过期清除。手机号只存在这个库里，运行日志、案件快照、反馈和每日反馈汇总里只有内部账号名。
+- 内部账号名对应哪位律师，用下面的 `list` 查；邀请开通的账号名是自动生成的 `user-` 加 8 位字符。
+
+**应急**：管理员都登录不了网页时，在服务器上用命令处理：
+
+```bash
+docker compose exec backend python scripts/manage_users.py list              # 列出账号名、姓名、角色、状态（不显示手机号）
+docker compose exec backend python scripts/manage_users.py admin lawyer01    # 另外指定一位管理员
+docker compose exec backend python scripts/manage_users.py passwd lawyer01   # 重设密码（交互输入）
+docker compose exec backend python scripts/manage_users.py disable lawyer01  # 停用；enable 重新启用
+```
 
 > **从旧版（nginx 弹窗账号）升级**：`git pull && docker compose up -d --build` 后旧的 `deploy/htpasswd` 不再使用，
-> 用上面的命令把账号重建一遍即可；`deploy/htpasswd` 文件可删除。
+> 用上面的命令建好第一位管理员，再在网页里邀请其他人即可；`deploy/htpasswd` 文件可删除。
 
 > 后端必须单进程（Dockerfile 里 `--workers 1`）：上传/分析进度和进行中的分析任务在进程内存里。
 > 更新重启时正在跑的分析会中断，律师重新点「开始分析」即可；已完成的会话保存在数据卷里不受影响。
@@ -166,7 +190,7 @@ docker compose exec backend python scripts/manage_users.py disable lawyer01  # �
 | `uploads/` | 上传的扫描件（按需 OCR、审核时查看）与暂存的文字版 PDF（审核时查看） |
 | `branch_info.json`、`branch_history/` | 原告信息表（管理员维护，**需要备份**） |
 | `run_log.jsonl`、`run_log-YYYY-MM-DD.jsonl` | 运行日志：只记字段名、耗时、token 数、登录账号名，不含案件内容；按天切分 |
-| `auth.sqlite` | 登录账号与会话（密码只存哈希），不随案件过期清除 |
+| `auth.sqlite` | 登录账号（姓名、手机号、角色，密码只存哈希）、邀请 / 重设链接与会话（只存摘要），不随案件过期清除，**需要备份** |
 
 - 案件会话与暂存的材料（扫描件、文字版 PDF）超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，反馈随会话一并清除；没有会话号的意见反馈提交满 `CASE_RETENTION_DAYS` 天清除。
 - 运行日志按天切分（UTC 日期），切分出的旧日志保留 `RUN_LOG_RETENTION_DAYS`（默认 90 天）后自动删除。它不含案件内容，用于统计使用量与律师改动率，所以比案件数据保留得久；案件清除后日志里的会话 ID 就对不上任何案件。
@@ -286,7 +310,7 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 
 ### 6.2 备份与恢复
 
-**备份什么**：`deploy/backup.sh` 备份原告信息表（当前版 + 全部历史版本）和账号库（只带账号与密码哈希，不带登录会话，恢复后要重新登录）。
+**备份什么**：`deploy/backup.sh` 备份原告信息表（当前版 + 全部历史版本）和账号库（账号的姓名、手机号、角色、密码哈希，以及还没使用的邀请；不带登录会话和重设链接，恢复后要重新登录）。备份里有律师的姓名和手机号，拷到别处时同样要限制访问。
 
 **不备份什么**：
 - 案件会话和暂存的上传材料（扫描件、文字版 PDF；`checkpoints.sqlite`、`uploads/`）。按约定 7 天后清除，备份会让它们留得更久；丢了只是律师重新分析一次。
@@ -309,7 +333,7 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 deploy/backup.sh verify /srv/legal-doc-backups/legal-doc-<日期>.tar.gz
 ```
 
-解压到临时目录逐项检查后删除，只打印数量，例如「原告信息表：可读，N 行」「历史版本：N 份」「账号库：完整性 ok，N 个账号」「恢复演练通过」。
+解压到临时目录逐项检查后删除，只打印数量，例如「原告信息表：可读，N 行」「历史版本：N 份」「账号库：完整性 ok，N 个账号」「有姓名 N 个，有手机号 N 个，启用中的管理员 N 位，未使用的邀请 N 条」「恢复演练通过」。
 
 **真的需要恢复时**（会覆盖线上的原告信息表 / 账号，先确认要恢复哪一份）：
 
@@ -324,7 +348,7 @@ docker compose exec -u root backend chown -R app:app /srv/backend/data         #
 rm -rf /tmp/restore
 ```
 
-原告信息表也可以不动服务器：在「原告信息表」页面用管理员口令「恢复历史版本」，或者上传 Excel。
+原告信息表也可以不动服务器：管理员在「原告信息表」页面「恢复此版本」，或者上传 Excel。
 
 **云盘快照（需要在云控制台核对）**：
 - 服务器的云盘快照会连案件数据一起拍下。如果开了快照，保留期请设成不超过 7 天，和案件保留期一致；否则快照里的案件会留得比承诺的久。
@@ -343,7 +367,7 @@ curl -s -o /dev/null -w "%{http_code}\n" https://<域名>/api/branches  # 未登
 curl -s https://<域名>/api/auth/me     # {"auth_enabled":true,...} 即已开启登录
 ```
 
-浏览器打开站点 → 登录页输入账号密码 → 上传一套**脱敏或自造**的测试材料走通全流程，确认无误再交给律师使用真实案卷。
+浏览器打开站点 → 登录页输入账号密码 → 管理员在「账号管理」页给自己的手机发一条邀请链接试开通（试完停用，并在「改资料」里清空手机号，免得占着号码） → 上传一套**脱敏或自造**的测试材料走通全流程，确认无误再交给律师使用真实案卷。
 
 ---
 

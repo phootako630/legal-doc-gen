@@ -1,6 +1,7 @@
 # 按账号隔离案件：只有发起分析的账号能取回、继续、接回、反馈、统计改动；别人的会话按「不存在」处理。
 # LLM 一律打桩，账号与材料均为虚构。
 import asyncio
+import hashlib
 import sqlite3
 from unittest.mock import AsyncMock
 
@@ -114,6 +115,56 @@ def test_http_other_account_gets_404(monkeypatch):
     client.cookies.update(owner_cookie)
     assert client.get(f"/api/case/{run_id}").status_code == 200
     assert client.post("/api/feedback", json=fb).status_code == 200
+
+
+def test_admin_cannot_open_other_accounts_cases(monkeypatch):
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    for name in ("lawyer01", "boss"):
+        auth_store.create_user(name, "虚构的足够长密码123")
+    auth_store.set_role("boss", "admin")
+    _patch_chat(monkeypatch)
+    run_id = asyncio.run(runner.run_analyze(_FILES, True, owner="lawyer01")).run_id
+
+    from app.main import app
+
+    client = TestClient(app, cookies={"session": auth_store.create_session("boss")})
+    assert client.get("/api/auth/accounts").status_code == 200  # 确实是管理员
+    assert client.get(f"/api/case/{run_id}").status_code == 404
+    assert client.post("/api/resume", json={"run_id": run_id}).status_code == 404
+
+
+def test_old_account_opens_its_case_after_upgrade(tmp_path, monkeypatch):
+    # 升级前的账号库（没有姓名、手机号、角色列）和升级前登录的会话：升级后原案件照常能打开，
+    # 补了手机号、改用手机号登录后仍是同一个账号
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    path, password = tmp_path / "old-auth.sqlite", "虚构的足够长密码123"
+    con = sqlite3.connect(path)
+    con.executescript(
+        "CREATE TABLE users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, "
+        "active INTEGER NOT NULL DEFAULT 1, created_at REAL NOT NULL, password_changed_at REAL NOT NULL);"
+        "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, "
+        "created_at REAL NOT NULL, expires_at REAL NOT NULL);"
+    )
+    con.execute(
+        "INSERT INTO users VALUES ('lawyer01', ?, 1, 1.0, 1.0)", (auth_store.hash_password(password),)
+    )
+    digest = hashlib.sha256(b"old-session").hexdigest()
+    con.execute("INSERT INTO sessions VALUES (?, 'lawyer01', 1.0, 1e12)", (digest,))
+    con.commit()
+    con.close()
+    _patch_chat(monkeypatch)
+    run_id = asyncio.run(runner.run_analyze(_FILES, True, owner="lawyer01")).run_id
+    monkeypatch.setattr(config, "AUTH_DB_PATH", str(path))
+
+    from app.main import app
+
+    client = TestClient(app, cookies={"session": "old-session"})
+    assert client.get(f"/api/case/{run_id}").status_code == 200
+    auth_store.set_profile("lawyer01", "虚构甲", "13800001234")
+    fresh = TestClient(app)
+    login = {"username": "138 0000 1234", "password": password}
+    assert fresh.post("/api/auth/login", json=login).status_code == 200
+    assert fresh.get(f"/api/case/{run_id}").status_code == 200
 
 
 def test_old_database_gets_owner_column(tmp_path, monkeypatch):
