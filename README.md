@@ -103,7 +103,8 @@ Details: [Evaluation](#evaluation).
 | Cross-validation | Amount reconciliation (total = paid + unpaid), elevator counts across signing / contract / acceptance, credit-code check digit, dates. |
 | Lawyer drafting rules | Several rounds of lawyer-confirmed rule sheets, implemented as code in `services/derived_fields.py` and `services/payment_nodes.py`. They cover:<br>• plaintiff naming (HQ + branch, or an independent subsidiary)<br>• sales vs. installation wording<br>• elevator-count basis (including VGE home elevators)<br>• citing the payment milestones the debt falls under (matched by the cumulative ratio of paid + unpaid)<br>• supplementary agreements and strategic / framework contracts (clauses only)<br>• penalty vs. late-payment interest (rate-based, lump-sum, fixed daily amount, caps)<br>• paid / unpaid ratios<br>• competent court and jurisdiction sentence<br>• switching to an arbitration application |
 | Lawyer breakpoints | Pauses on field conflicts, count mismatches, and contracts with retention money (the lawyer picks "paid up to X% of the contract price"). It resumes once the lawyer decides. |
-| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
+| Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits are saved to the server automatically, and a refresh goes straight back to the case. When a case is open in two places, the older page cannot overwrite newer content. |
+| My cases | Lists the cases the lawyer started that have not been purged yet: defendant, project, start time, status (analysing / waiting for your choice / to review / complaint generated / analysis failed) and days until purge. After switching computers or closing the browser, the lawyer signs in and carries on from the list. Only the account that started a case can see it; it is purged after 7 days together with the edits. |
 | Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
 | Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin role. |
@@ -158,7 +159,7 @@ flowchart TB
             RAU["/api/auth/*"]
             RU["POST /api/upload"]
             RA["POST /api/analyze (idempotent, may pause)"]
-            RR["POST /api/resume (resume breakpoint)<br/>GET /api/case/{run_id} (resume after refresh)"]
+            RR["POST /api/resume (resume breakpoint)<br/>GET /api/cases · GET /api/case/{run_id} (my cases)<br/>PUT /api/case/{run_id}/edits (autosave)"]
             RG["POST /api/generate (template render)"]
             RB["/api/branches/* (plaintiff info table)"]
             RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
@@ -290,7 +291,7 @@ legal-doc-gen/
 │   ├── scripts/                     # pnpm icons: regenerate favicon.svg / .ico / apple-touch-icon.png
 │   │                                # from src/lib/scales-glyph.ts (the logo's single source) + consistency test
 │   └── src/
-│       ├── components/{auth,accounts,upload,processing,review,preview,branches,layout,ui}/
+│       ├── components/{auth,accounts,cases,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
 │       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
 │       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
@@ -299,9 +300,9 @@ legal-doc-gen/
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,accounts,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
+│   │   ├── routers/{auth,accounts,files,analyze,resume,cases,validate,generate,branches,feedback,general_feedback,
 │   │   │            material,client_errors,extract}.py
-│   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph graph + SQLite checkpoint
+│   │   ├── agent/{graph,state,nodes,runner,cases,checkpoint}.py  # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
