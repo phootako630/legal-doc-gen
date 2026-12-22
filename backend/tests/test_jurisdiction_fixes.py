@@ -353,7 +353,7 @@ def test_dispute_absent_marked_only_when_every_main_contract_fully_read():
 
 def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
     # 扫描合同第 3 页 OCR 只回来页码「- 3 -」，其余页都有正常文字：这一页等于没读到，
-    # 不能写「合同已全文读完，未见争议解决条款」，管辖不按「未约定」处理（complaint-rules「派生字段」：每份主合同都确认全文读到）
+    # 不能写「合同已全文读完，未见争议解决条款」，管辖不按「未约定」处理（complaint-rules「管辖句」：每份主合同都确认全文读到）
     import asyncio
     from unittest.mock import AsyncMock
 
