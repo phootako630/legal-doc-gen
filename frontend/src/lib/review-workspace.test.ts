@@ -25,6 +25,7 @@ import {
   missingFieldPageView,
   multipleHitsNote,
   panelFieldLabel,
+  panelFieldValue,
   pendingInputs,
   plainOptions,
   sameHitMessage,
@@ -1133,5 +1134,41 @@ describe('panelFieldLabel：材料面板顶部注明正在看哪个字段', () =
     expect(panelFieldLabel(view)).toBeNull();
     const noCandidate = candidateSourceView({ caseState: conflictCase(), focus: null });
     expect(panelFieldLabel(noCandidate)).toBeNull();
+  });
+});
+
+describe('panelFieldValue：材料面板标题条上的字段值与左侧字段表这一行相同', () => {
+  const fields = {
+    defendant_name: { value: '虚构梧桐电梯安装有限公司', src: '《合同.pdf》第1页' },
+    elevator_qty: { value: 12, src: '《合同.pdf》第3页' },
+    defendant_address: { value: null, src: '' },
+    contacts: [
+      { name: { value: '张三', src: '' }, phone: { value: null, src: '' } },
+      { name: { value: null, src: '' }, phone: { value: null, src: '' } },
+    ],
+  } as unknown as ExtractedFields;
+  const valueOf = (selectedKey: string | null, edits: Record<string, string> = {}) =>
+    panelFieldValue({ caseState: { ...caseWith({}), extracted_fields: fields }, edits, selectedKey });
+
+  it('抽取值原样显示，数字转成文字；联系人按字段表的拼法', () => {
+    expect(valueOf('defendant_name')).toBe('虚构梧桐电梯安装有限公司');
+    expect(valueOf('elevator_qty')).toBe('12');
+    expect(valueOf('contacts')).toBe('张三（？）');
+  });
+
+  it('律师改过的显示改后的值；改成空的算没有值', () => {
+    expect(valueOf('defendant_name', { defendant_name: '虚构梧桐电梯有限公司' })).toBe(
+      '虚构梧桐电梯有限公司',
+    );
+    expect(valueOf('defendant_name', { defendant_name: '  ' })).toBeNull();
+  });
+
+  it('没选中字段、值是空的、字段表里没有这一行、没有抽取结果 → null', () => {
+    expect(valueOf(null)).toBeNull();
+    expect(valueOf('defendant_address')).toBeNull();
+    expect(valueOf('not_a_field')).toBeNull();
+    expect(
+      panelFieldValue({ caseState: caseWith({}), edits: {}, selectedKey: 'defendant_name' }),
+    ).toBeNull();
   });
 });

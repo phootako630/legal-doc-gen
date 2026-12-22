@@ -1,6 +1,6 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import { isMissingValue } from './build-review-fields';
+import { buildReviewFields, isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
 import type {
   CaseState,
@@ -305,6 +305,19 @@ function sameHitTab(
 export function panelFieldLabel(view: MaterialPanelView): string | null {
   if (!view.fieldKey) return null;
   return fieldNameMap[view.fieldKey] ?? view.fieldKey;
+}
+
+/**
+ * 材料面板标题条上写的字段值：与左侧字段表这一行显示的相同——律师改过的显示改后的值（改成空的算没有值），
+ * 联系人等按字段表的拼法。没有选中字段、字段表里没有这一行、值是空的时为 null（标题条写「待补充」）
+ */
+export function panelFieldValue({ caseState, edits, selectedKey }: WorkspaceInput): string | null {
+  if (selectedKey === null) return null;
+  const edited = edits[selectedKey];
+  if (edited !== undefined) return edited.trim() === '' ? null : edited;
+  if (!caseState.extracted_fields) return null;
+  const row = buildReviewFields(caseState.extracted_fields).find((r) => r.key === selectedKey);
+  return row?.value ?? null;
 }
 
 export function materialPanelView(input: WorkspaceInput): MaterialPanelView {

@@ -74,6 +74,7 @@ export function PendingStep({
             tab: workspace.tab,
             onTabChange,
             material: candidateSourceView({ caseState, focus }),
+            fieldValue: focus?.option.value ?? null,
           }}
           className="flex-1"
         />
