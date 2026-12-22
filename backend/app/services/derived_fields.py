@@ -71,27 +71,47 @@ _CITY_DISTRICT_RE = re.compile(
 # 只认「两字城市 + 两字区名 + 区」（「苏州吴江区」）：三四字城市（乌鲁木齐、呼和浩特、石家庄）
 # 和三字区名分不清边界，宁可不推、交律师填（#43 复审：不能凭长度拆分拼造辖区）
 _CITY_NO_SHI_RE = re.compile(f"^([{_CJK}]{{2}})([{_CJK}]{{2}}区)")
-_FUNCTION_ZONE_RE = re.compile(r"(?:开发|园|高新|新|保税|工业)区$")
+# 功能区不是行政区，未必设法院：写没写「市」字都不推，交律师确定。各类国家级 / 省级园区的通称都收：
+# 「经开」是经济技术开发区的简称；「度假」「示范」取自「旅游度假区」「自主创新示范区」「城乡一体化示范区」；
+# 「管理」取自湖南等地由派出机构管理的「XX管理区」，都不在民政部门的行政区划里
+_FUNCTION_ZONE_RE = re.compile(r"(?:开发|经开|园|高新|新|保税|工业|度假|示范|管理)区$")
+# 名称恰好以上面这些字结尾的正式市辖区，照常推。2026-12-22 用全国区县名单（公开整理的 2023 年版）逐个比对只有前七个，
+# 两江新区是 2025-11 新设的重庆市辖区；区划调整后按民政部门最新公布更新
+_FORMAL_ZONE_LIKE_DISTRICTS = (
+    "上海市浦东新区", "天津市滨海新区", "沈阳市沈北新区", "清远市清新区", "长春市绿园区", "商丘市梁园区",
+    "张家口市下花园区", "重庆市两江新区",
+)
+# 「XX市」后面的名字本身含「市」字、按「市 + 区 / 市」拆会拆错的，按地址开头直接对应：
+# 区名以「市」开头的（市南区、市北区、市中区，全国只有这六个），地址省一个「市」字时补回；「津市市」不能只取到「津市」
+_SHI_IN_NAME_DISTRICTS = {
+    "青岛市南区": "青岛市市南区",
+    "青岛市北区": "青岛市市北区",
+    "济南市中区": "济南市市中区",
+    "枣庄市中区": "枣庄市市中区",
+    "内江市中区": "内江市市中区",
+    "乐山市中区": "乐山市市中区",
+    "常德市津市": "津市市",
+}
 # 以「区」结尾却不是行政区的地名：「XX市某某小区工地」不能推成「XX市某某小区」法院
 # （律师校准时 LLM 裁判发现：管辖句写成「XX市某某小区人民法院」）
 # 只收确知不是行政区的后缀；「矿区」「林区」有真实的市辖区 / 县级区（石家庄市井陉矿区、邯郸市峰峰矿区，#167 评审），不收
 _NON_ADMIN_AREA_RE = re.compile(r"(?:小|社|校|厂|景|片|街|营)区$")
 # 县级市法院不分区，地点只写「昆山」「常熟……项目」也能直接推定「昆山市」（确认单（六）B）。
-# 名单只收江苏、湖南、山东（本所案件所在省份）的县级市，别省的仍需写全「XX市」；新增省份时补进来
+# 名单只收江苏、湖南、山东（本所案件所在省份）的县级市，别省的仍需连地级市写全（「金华市义乌市」）；新增省份时补进来。
+# 2026-12-22 按搜索到的官网内容逐省核对（官网原表没能直接打开）：江苏 21 个（省政府网站，截至 2025-12-31）、湖南 19 个（省民政厅行政区划统计表，截至 2026-06-30）、
+# 山东 26 个（省政府网站，截至 2026-07）；章丘、即墨、蓬莱已撤市设区，不在其列。区划调整后按民政部门最新公布更新
 _COUNTY_LEVEL_CITIES = (
     "江阴 宜兴 新沂 邳州 溧阳 常熟 张家港 昆山 太仓 启东 如皋 海安 东台 仪征 高邮 丹阳 扬中 句容 "
     "兴化 靖江 泰兴 "
-    "浏阳 宁乡 醴陵 湘乡 韶山 耒阳 常宁 武冈 邵东 汨罗 临湘 沅江 资兴 洪江 冷水江 涟源 吉首 "
-    # 山东（律师新案例有山东案件）。依据山东省民政厅公布的行政区划统计：截至 2024-12-31 全省县级市 26 个，
-    # 2026-11-14 核对本名单数目一致；章丘、即墨、蓬莱已撤市设区，不在其列。区划调整后按民政部门最新公布更新
+    "浏阳 宁乡 醴陵 湘乡 韶山 耒阳 常宁 武冈 邵东 汨罗 临湘 津市 沅江 资兴 祁阳 洪江 冷水江 涟源 吉首 "
     "胶州 平度 莱西 滕州 龙口 莱阳 莱州 招远 栖霞 海阳 青州 诸城 寿光 安丘 高密 昌邑 曲阜 邹城 新泰 肥城 "
     "荣成 乳山 乐陵 禹城 临清 邹平"
 ).split()
 # 可带地级市前缀（「苏州昆山」「苏州市昆山」）。名字后紧跟「区 / 县」是同名的区县（「怀化市洪江区」），
-# 不当县级市（#65 评审）
+# 不当县级市（#65 评审）；「怀化市洪江管理区」也不是洪江市
 _COUNTY_CITY_RE = re.compile(
     f"^(?:[{_CJK}]{{2}}市?)??({'|'.join(sorted(_COUNTY_LEVEL_CITIES, key=len, reverse=True))})"
-    r"(市)?(?![区县])"
+    r"(市)?(?![区县]|管理区)"
 )
 # 县级市名后面到第一个路名字之前，须出现区 / 镇 / 项目等地名单位，才算地址以县级市开头；否则多半是路名
 # （上海「常熟路」、长沙「浏阳河大道」，#65 评审）。名字后写了「市」的不受此限
@@ -183,6 +203,11 @@ def _county_city(s: str) -> str | None:
     return f"{m.group(1)}市"
 
 
+def _is_function_zone(district: str) -> bool:
+    """「苏州市工业园区」这类功能区 → True；名称相近的正式市辖区（「上海市浦东新区」）→ False。"""
+    return bool(_FUNCTION_ZONE_RE.search(district)) and not district.endswith(_FORMAL_ZONE_LIKE_DISTRICTS)
+
+
 def derive_court_district(address: str | None) -> str | None:
     """
     由地址推定法院辖区，如「江苏省南京市雨花台区某某二期项目」→「南京市雨花台区」。
@@ -191,30 +216,29 @@ def derive_court_district(address: str | None) -> str | None:
     地址省了「市」字的「苏州吴江区……」按「苏州市吴江区」推定；只写县级市名的「昆山某某项目」
     按「昆山市」推定（县级市法院不分区，确认单（六）B）。
     推不出返回 None。省「市」字只认两字城市 + 两字区名（#43 复审）；同名区县与路名不当县级市（#65 评审）；
-    小区、校区等不是行政区（律师校准时 LLM 裁判发现）、「矿区」照常推（#167 评审）——见上方各常量注释。
+    小区、校区等不是行政区（律师校准时 LLM 裁判发现）、「矿区」照常推（#167 评审）；开发区、园区等功能区
+    写没写「市」字都不推，挂在县级市名下的按县级市（「苏州市昆山开发区」→ 昆山市）（#364）——见上方各常量注释。
     """
     if not address:
         return None
     s = re.sub(r"\s+", "", address)
     s = _LEADING_WORDS_RE.sub("", s, count=1)
     s = _PROVINCE_RE.sub("", s, count=1)
+    for written, district in _SHI_IN_NAME_DISTRICTS.items():
+        if s.startswith(written):
+            return district
     m = _CITY_DISTRICT_RE.match(s)
-    if m and _NON_ADMIN_AREA_RE.search(m.group(2)):
-        m = None  # 「XX市某某小区」：小区不是区，按县级市或推不出处理
-    # 「市 + 开发区」这类功能区先看是不是县级市：「苏州市昆山开发区」→ 昆山市，
-    # 不拆成「苏州市」+「昆山开发区」；写明的市辖区（「怀化市洪江区」）照常采纳
-    if not m or _FUNCTION_ZONE_RE.search(m.group(2)):
-        county = _county_city(s)
-        if county:
-            return county
+    if m and not _NON_ADMIN_AREA_RE.search(m.group(2)) and not _is_function_zone(m.group(0)):
+        return m.group(2) if m.group(2).endswith(("市", "县")) else m.group(0)
+    # 没写到区县，或写的是小区、开发区等：看是不是以县级市名开头（「苏州市昆山开发区」→ 昆山市）
+    county = _county_city(s)
+    if county or m:
+        return county
+    m = _CITY_NO_SHI_RE.match(s)
     if not m:
-        m2 = _CITY_NO_SHI_RE.match(s)
-        if m2 and not _FUNCTION_ZONE_RE.search(m2.group(2)):
-            return f"{m2.group(1)}市{m2.group(2)}"
         return None
-    if m.group(2).endswith(("市", "县")):
-        return m.group(2)
-    return m.group(1) + m.group(2)
+    district = f"{m.group(1)}市{m.group(2)}"
+    return None if _is_function_zone(district) else district
 
 
 # ── 合同类型与原告 ────────────────────────────────────────────────────────────
@@ -2666,11 +2690,11 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         return "named", None, "争议条款约定了具体法院，请律师填写"
     if _PLAINTIFF_SEAT_RE.search(dispute):
         addr = _str_value(fields, "plaintiff_address")
-        return (
-            "plaintiff",
-            derive_court_district(addr),
-            "约定原告所在地法院，按原告住址推定，待核实",
-        )
+        district = derive_court_district(addr)
+        if district:
+            return "plaintiff", district, "约定原告所在地法院，按原告住址推定，待核实"
+        reason = f"原告住址「{addr}」未写明区县" if addr else "原告住址未识别"
+        return "plaintiff", None, f"约定原告所在地法院，{reason}，请律师确定管辖法院"
     if _DEFENDANT_SEAT_RE.search(dispute):
         return ("defendant", *_defendant_seat_court(fields, "约定被告所在地法院"))
     if _SIGN_PLACE_RE.search(dispute) and not _SITE_RE.search(dispute):
