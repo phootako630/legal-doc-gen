@@ -1,7 +1,6 @@
 // 修改密码弹窗：输入当前密码与两遍新密码；成功后本机保持登录，其他电脑上的登录失效
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -12,8 +11,8 @@ import {
 } from '@/components/ui/dialog';
 import { CheckCircle2, Loader2, TriangleAlert } from 'lucide-react';
 import { changePassword } from '@/lib/auth-api';
-
-const MIN_LENGTH = 10;
+import { PASSWORD_MIN_LENGTH as MIN_LENGTH } from '@/lib/account-links';
+import { PasswordField } from './PasswordField';
 
 interface ChangePasswordDialogProps {
   open: boolean;
@@ -131,30 +130,5 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function PasswordField({
-  label,
-  value,
-  onChange,
-  autoComplete,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  autoComplete: string;
-}) {
-  return (
-    <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-foreground">{label}</span>
-      <Input
-        type="password"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        autoComplete={autoComplete}
-        className="h-9"
-      />
-    </label>
   );
 }

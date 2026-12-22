@@ -1,15 +1,19 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
-// 左侧导航「原告信息表」切换到表格维护页（不打断正在进行的案件，返回后流程状态仍在）。
+// 左侧导航「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
+// 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
+import { useAccountLink } from '@/hooks/useAccountLink';
 import { useAuth } from '@/hooks/useAuth';
 import { useLayoutTier } from '@/hooks/useReviewLayout';
+import { AccountsPage } from '@/components/accounts/AccountsPage';
+import { AccountLinkPage } from '@/components/auth/AccountLinkPage';
 import { LoginPage } from '@/components/auth/LoginPage';
-import { AppSidebar } from '@/components/layout/AppSidebar';
+import { AppSidebar, type AppView } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { UploadStep } from '@/components/upload/UploadStep';
@@ -23,15 +27,40 @@ export default function App() {
   const flow = useComplaintFlow();
   const auth = useAuth();
   const tier = useLayoutTier();
-  const [view, setView] = useState<'flow' | 'branches'>('flow');
+  const link = useAccountLink();
+  const [chosenView, setView] = useState<AppView>('flow');
+  // 被取消管理员、或换成律师账号登录后，不停留在账号管理页
+  const view = chosenView === 'accounts' && !auth.isAdmin ? 'flow' : chosenView;
   // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
   const [savedCase, setSavedCase] = useState(loadCaseSession);
   useLeaveWarning(flow.step !== 'upload');
 
   if (auth.phase === 'loading') return <div className="min-h-screen bg-background" />;
+  if (link.token) {
+    return (
+      <AccountLinkPage
+        key={link.token}
+        token={link.token}
+        signedInAs={auth.displayName}
+        hasOpenCase={flow.step !== 'upload' || savedCase !== null}
+        onSignOut={async () => {
+          await auth.logout();
+          // 换人使用：不把上一个人的案件留在页面和本标签页的记录里
+          flow.reset();
+          setSavedCase(null);
+        }}
+        onDone={(status) => {
+          link.clear();
+          setView('flow');
+          auth.enter(status);
+        }}
+        onLeave={link.clear}
+      />
+    );
+  }
   if (auth.phase === 'login') return <LoginPage notice={auth.notice} onLogin={auth.login} />;
 
-  const pageTitle = view === 'branches' ? '原告信息表' : '起诉状生成';
+  const pageTitle = { flow: '起诉状生成', branches: '原告信息表', accounts: '账号管理' }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
   const workspaceReview = view === 'flow' && flow.step === 'review';
@@ -49,7 +78,8 @@ export default function App() {
       <AppSidebar
         view={view}
         onNavigate={setView}
-        username={auth.authEnabled ? auth.username : null}
+        isAdmin={auth.isAdmin}
+        displayName={auth.authEnabled ? auth.displayName : null}
         onLogout={auth.logout}
         collapsed={workspaceReview && tier !== 'wide'}
       />
@@ -64,7 +94,11 @@ export default function App() {
 
       {view === 'branches' ? (
         <main className="w-full max-w-6xl px-6 py-6">
-          <BranchTablePage onBack={() => setView('flow')} />
+          <BranchTablePage isAdmin={auth.isAdmin} onBack={() => setView('flow')} />
+        </main>
+      ) : view === 'accounts' ? (
+        <main className="w-full max-w-6xl px-6 py-6">
+          <AccountsPage selfUsername={auth.username} onSelfChanged={auth.refresh} />
         </main>
       ) : (
       <main className={`w-full ${contentWidth} px-6 py-6`}>

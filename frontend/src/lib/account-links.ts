@@ -1,0 +1,64 @@
+// 邀请 / 重设链接与批量邀请的纯函数：从网址读令牌、拼链接、解析粘贴的名单、检查新密码
+//
+// 令牌放在网址 # 之后：浏览器不会把这一段发给服务器，不进访问日志。
+
+/** 与后端 config.PASSWORD_MIN_LENGTH 一致；后端仍会再校验 */
+export const PASSWORD_MIN_LENGTH = 10;
+
+export type AccountLinkKind = 'invite' | 'reset';
+
+export function buildAccountLink(kind: AccountLinkKind, token: string, origin: string): string {
+  return `${origin}/#${kind}=${token}`;
+}
+
+/** 网址里的令牌；末尾误粘的标点、汉字忽略 */
+export function readAccountLinkToken(hash: string): string | null {
+  return hash.match(/^#(?:invite|reset)=([A-Za-z0-9_-]+)/)?.[1] ?? null;
+}
+
+export interface Person {
+  display_name: string;
+  phone: string;
+}
+
+// 号码里允许夹空格和短横线，前面可带 +86；两侧不能再接数字，免得从更长的一串里截出一个手机号。
+// 不用后行断言 (?<!)：旧版 iOS（微信内置浏览器）不认识，会让整个页面打不开
+const PHONE = /(?:^|\D)((?:(?:\+|00)?86[\s-]*)?1[3-9](?:[\s-]*\d){9})(?!\d)/;
+// 写错位数的号码也要从姓名里分出来，交给后端指出「第几位的手机号不对」
+const DIGITS = /\+?\d[\d\s-]*/;
+
+/** 粘贴的名单 → 逐人的姓名和手机号：每行一位，姓名、手机号谁在前都行；空行忽略。格式对不对由后端判断 */
+export function parsePeople(text: string): Person[] {
+  return text
+    .normalize('NFKC')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const phone = line.match(PHONE)?.[1] ?? line.match(DIGITS)?.[0] ?? '';
+      const name = line.replace(phone, ' ').replace(/[,，、;；:：|\t]+/g, ' ');
+      return { display_name: name.trim(), phone: phone.trim() };
+    });
+}
+
+/** 新密码的问题；没有问题返回 null */
+export function newPasswordProblem(password: string, confirm: string): string | null {
+  if (password.length < PASSWORD_MIN_LENGTH) return `密码至少 ${PASSWORD_MIN_LENGTH} 位`;
+  if (password !== confirm) return '两次输入的密码不一致';
+  return null;
+}
+
+/** 秒级时间戳 → 「2026年12月22日 15:30」（北京时间） */
+export function formatTime(seconds: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(seconds * 1000));
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}年${Number(get('month'))}月${Number(get('day'))}日 ${get('hour')}:${get('minute')}`;
+}
