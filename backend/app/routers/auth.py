@@ -90,7 +90,7 @@ def require_admin(request: Request) -> None:
     username = current_user(request)
     user = auth_store.get_user(username) if username else None
     if user is None or not user.is_admin:
-        raise HTTPException(status_code=403, detail="只有管理员可以进行此操作")
+        raise HTTPException(status_code=403, detail=str(auth_store.NotAdmin()))
 
 
 class LoginRequest(BaseModel):
@@ -204,20 +204,20 @@ def open_link(req: LinkRequest) -> LinkResponse:
 def redeem_link(req: RedeemRequest, request: Request, response: Response) -> MeResponse:
     """设密码并用掉链接，成功后直接登录。410 = 链接不能用了；400 = 改一下可以再提交。"""
     try:
-        username = account_links.redeem(
+        done = account_links.redeem(
             req.token, req.password, notice_accepted=req.notice_accepted
         )
-        session = auth_store.create_session(username)
-    except auth_store.StaleCredentials as exc:  # 链接刚用掉，账号就被停用了
-        raise HTTPException(status_code=410, detail="这个账号已停用，请联系管理员") from exc
+        session = auth_store.create_session(done.username, done.password_hash)
+    except auth_store.StaleCredentials as exc:  # 链接刚用掉，账号就被停用、或密码又被换掉了
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
     except account_links.LinkUnusable as exc:
         raise HTTPException(status_code=410, detail=str(exc)) from exc
     except auth_store.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # 之前连续输错被锁的律师，重设后本人已换好密码，在哪台设备上都不必再等
-    guard.clear_account(username)
+    guard.clear_account(done.username)
     _set_cookie(response, request, session)
-    return _me(username)
+    return _me(done.username)
 
 
 @router.post("/auth/change-password", status_code=204)

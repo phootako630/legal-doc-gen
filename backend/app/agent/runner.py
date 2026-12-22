@@ -136,7 +136,7 @@ _PURGE_INTERVAL_S = 3600
 
 
 async def purge_expired_cases() -> None:
-    """清除过期的 checkpoint 与上传文件，以及过期已久的邀请 / 重设链接。清理失败只记日志，不影响服务。"""
+    """清除过期的 checkpoint 与上传文件。清理失败只记日志，不影响服务。"""
     try:
         await _log_abandoned()
     except Exception as exc:  # noqa: BLE001 — 统计失败不能挡住保留期清理
@@ -151,12 +151,17 @@ async def purge_expired_cases() -> None:
         run_log.log_event("purge", runs=runs, files=files, logs=logs, calls=calls, snapshots=snapshots)
     except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
         run_log.log_event("purge_error", error=type(exc).__name__)
-    if config.AUTH_ENABLED:  # 未开启登录时没有账号库，不为清理凭空建一个
-        try:
-            links = await asyncio.to_thread(account_links.purge_old)
-            run_log.log_event("purge_links", links=links)
-        except Exception as exc:  # noqa: BLE001 — 与案件清理互不影响
-            run_log.log_event("purge_links_error", error=type(exc).__name__)
+
+
+async def purge_account_links() -> None:
+    """删除过期已久的邀请 / 重设链接。未开启登录时没有账号库，不为清理凭空建一个。"""
+    if not config.AUTH_ENABLED:
+        return
+    try:
+        links = await asyncio.to_thread(account_links.purge_old)
+        run_log.log_event("purge_links", links=links)
+    except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
+        run_log.log_event("purge_links_error", error=type(exc).__name__)
 
 
 async def _log_abandoned() -> None:
@@ -179,6 +184,7 @@ async def retention_loop(interval_s: float = _PURGE_INTERVAL_S) -> None:
     """启动时立即清理一次，之后每隔 interval_s 清理一次；随服务关闭被取消。"""
     while True:
         await purge_expired_cases()
+        await purge_account_links()
         await asyncio.sleep(interval_s)
 
 

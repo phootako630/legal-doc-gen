@@ -136,6 +136,8 @@ def test_phone_number_stays_in_the_account_database(monkeypatch, tmp_path, caplo
     monkeypatch.setattr(
         nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"])
     )
+    auth_store.create_user("boss", "correct-horse-1")
+    auth_store.set_role("boss", "admin")
     (link,) = account_links.issue_invites([("虚构甲", typed)], "boss")
     mails: list[str] = []
 

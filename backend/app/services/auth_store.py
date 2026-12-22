@@ -26,6 +26,10 @@ DISPLAY_NAME_MAX = 30
 ROLE_LAWYER = "lawyer"
 ROLE_ADMIN = "admin"
 
+# account_links.kind 的取值
+KIND_INVITE = "invite"
+KIND_RESET = "reset"
+
 # scrypt 参数：单次校验约几十毫秒，足以拖慢离线暴力破解，又不影响登录体验
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P, _DKLEN = 2**14, 8, 1, 32
 
@@ -72,7 +76,17 @@ class AuthError(ValueError):
 
 
 class StaleCredentials(AuthError):
-    """密码校验通过之后、写入之前，账号被停用或密码被换掉了：这次操作作废。"""
+    """密码校验通过（或刚用链接设好）之后、写入之前，账号被停用或密码又被换掉了：这次操作作废。
+
+    文字给刚用过链接的律师看；登录、改密码时不要直接显示，会透露账号状态。
+    """
+
+
+class NotAdmin(AuthError):
+    """操作人不是启用中的管理员。"""
+
+    def __init__(self) -> None:
+        super().__init__("只有管理员可以进行此操作")
 
 
 @dataclass
@@ -190,6 +204,24 @@ def write_transaction() -> Iterator[sqlite3.Connection]:
         yield conn
 
 
+@contextmanager
+def admin_transaction(actor: str | None) -> Iterator[sqlite3.Connection]:
+    """管理员操作的写事务：拿到写锁后再核对一次操作人 actor 仍是启用中的管理员，不是就抛 NotAdmin、什么都不写。
+
+    接口入口的角色校验在事务之外，之后、写入之前操作人可能刚被停用或取消管理员。
+    actor 为 None 时不核对：命令行操作，或本地未开启登录。
+    """
+    with write_transaction() as conn:
+        if actor is not None:
+            user = conn.execute(
+                "SELECT 1 FROM users WHERE username = ? AND active = 1 AND role = ?",
+                (actor, ROLE_ADMIN),
+            ).fetchone()
+            if user is None:
+                raise NotAdmin
+        yield conn
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -265,53 +297,55 @@ def replace_password(
     revoke_links(conn, "username = ?", username)
 
 
-def set_active(username: str, active: bool) -> None:
+def set_active(username: str, active: bool, actor: str | None = None) -> None:
     """停用 / 启用账号。最后一位管理员不能停用。
 
     停用时立即踢掉该账号所有会话，发给该账号的、以及该账号（曾是管理员）发出的重设链接都作废，
     否则还能凭自己发出的链接换一个账号进来。该账号发出的邀请改成已过期而不是作废：
     旧链接失效，姓名和手机号仍在「待开通的邀请」里，其他管理员点「重新生成」即可接手。
     """
-    with write_transaction() as conn:
+    with admin_transaction(actor) as conn:
         user = require_user(conn, username)
         conn.execute("UPDATE users SET active = ? WHERE username = ?", (int(active), username))
         if not active:
             _require_remaining_admin(conn, user, "停用")
             _delete_sessions(conn, username, None)
             revoke_links(conn, "username = ?", username)
-            revoke_links(conn, "created_by = ? AND kind = 'reset'", username)
+            revoke_links(conn, "created_by = ? AND kind = ?", username, KIND_RESET)
             now = time.time()
             conn.execute(
-                "UPDATE account_links SET expires_at = ? WHERE created_by = ? AND kind = 'invite' "
+                "UPDATE account_links SET expires_at = ? WHERE created_by = ? AND kind = ? "
                 "AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
-                (now, username, now),
+                (now, username, KIND_INVITE, now),
             )
 
 
-def set_role(username: str, role: str) -> None:
+def set_role(username: str, role: str, actor: str | None = None) -> None:
     """指定 / 取消管理员。最后一位启用中的管理员不能取消。
 
     取消时作废其发出的重设链接（能接管别人的账号）；其发出的邀请保留，律师照常开通。
     """
     if role not in (ROLE_LAWYER, ROLE_ADMIN):
         raise AuthError("角色只能是律师或管理员")
-    with write_transaction() as conn:
+    with admin_transaction(actor) as conn:
         user = require_user(conn, username)
         if role == ROLE_ADMIN and not user.active:
             raise AuthError(f"「{user.shown_name}」已停用，请先启用再设为管理员")
         conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         if role != ROLE_ADMIN:
             _require_remaining_admin(conn, user, "取消")
-            revoke_links(conn, "created_by = ? AND kind = 'reset'", username)
+            revoke_links(conn, "created_by = ? AND kind = ?", username, KIND_RESET)
 
 
-def set_profile(username: str, display_name: str, phone: str) -> None:
+def set_profile(
+    username: str, display_name: str, phone: str, actor: str | None = None
+) -> None:
     """改姓名和手机号（老账号就是在这里补登手机号）；这个手机号没用过的邀请随之作废，免得再开出第二个账号。"""
     name = clean_display_name(display_name)
     number = normalize_phone(phone) if phone.strip() else None
     if phone.strip() and number is None:
         raise AuthError("手机号格式不正确，应为 11 位大陆手机号")
-    with write_transaction() as conn:
+    with admin_transaction(actor) as conn:
         user = require_user(conn, username)
         if number is None and user.phone and user.active:
             # 邀请开通的律师只知道手机号，清空后无法登录；停用的账号可以清空，把号码让给另一个账号
@@ -348,12 +382,12 @@ def _require_remaining_admin(conn: sqlite3.Connection, before: UserInfo, action:
         raise AuthError(f"「{before.shown_name}」是最后一位启用中的管理员，不能{action}；请先指定另一位管理员")
 
 
-def revoke_links(conn: sqlite3.Connection, where: str, value: str) -> None:
+def revoke_links(conn: sqlite3.Connection, where: str, *values: str) -> None:
     """作废符合条件的、没用过的链接，并清掉上面的姓名和手机号。作废只走这一处；where 只能是写死的条件。"""
     conn.execute(
         "UPDATE account_links SET revoked_at = ?, display_name = NULL, phone = NULL "
         f"WHERE {where} AND used_at IS NULL AND revoked_at IS NULL",
-        (time.time(), value),
+        (time.time(), *values),
     )
 
 
@@ -408,8 +442,10 @@ def _require_current(conn: sqlite3.Connection, username: str, verified_hash: str
     row = conn.execute(
         "SELECT password_hash FROM users WHERE username = ? AND active = 1", (username,)
     ).fetchone()
-    if row is None or (verified_hash is not None and row[0] != verified_hash):
-        raise StaleCredentials("账号已停用或密码已更改")
+    if row is None:
+        raise StaleCredentials("这个账号已停用，请联系管理员")
+    if verified_hash is not None and row[0] != verified_hash:
+        raise StaleCredentials("密码刚刚又被重设，请用最新的密码登录")
 
 
 def create_session(username: str, verified_hash: str | None = None) -> str:

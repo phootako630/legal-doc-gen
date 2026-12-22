@@ -13,7 +13,7 @@ from app.services import account_links, auth_store
 
 router = APIRouter(prefix="/auth/accounts", dependencies=[Depends(require_admin)])
 
-MAX_INVITES_PER_REQUEST = 50
+MAX_INVITES_PER_REQUEST = 50  # 前端 lib/account-links.ts 的同名常量与此一致
 
 
 class AccountItem(BaseModel):
@@ -77,8 +77,10 @@ class RoleRequest(AccountRequest):
     role: Literal["lawyer", "admin"]
 
 
-def _bad_request(exc: auth_store.AuthError) -> HTTPException:
-    return HTTPException(status_code=400, detail=str(exc))
+def _refused(exc: auth_store.AuthError) -> HTTPException:
+    """NotAdmin：请求通过角色校验后、写入前操作人刚被停用或取消管理员，与 require_admin 的结果一致。"""
+    status = 403 if isinstance(exc, auth_store.NotAdmin) else 400
+    return HTTPException(status_code=status, detail=str(exc))
 
 
 def _issued(link: account_links.IssuedLink) -> IssuedLinkResponse:
@@ -122,7 +124,7 @@ def create_invites(
     try:
         links = account_links.issue_invites([(p.display_name, p.phone) for p in req.people], user)
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
     return [_issued(link) for link in links]
 
 
@@ -133,15 +135,15 @@ def renew_invite(
     try:
         return _issued(account_links.renew_invite(req.id, user))
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
 
 
 @router.post("/invites/revoke", status_code=204)
-def revoke_invite(req: InviteIdRequest) -> None:
+def revoke_invite(req: InviteIdRequest, user: str | None = Depends(current_user)) -> None:
     try:
-        account_links.revoke_invite(req.id)
+        account_links.revoke_invite(req.id, user)
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
 
 
 @router.post("/reset-link", response_model=IssuedLinkResponse)
@@ -151,28 +153,28 @@ def create_reset_link(
     try:
         return _issued(account_links.issue_reset(req.username, user))
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
 
 
 @router.post("/profile", status_code=204)
-def set_profile(req: ProfileRequest) -> None:
+def set_profile(req: ProfileRequest, user: str | None = Depends(current_user)) -> None:
     try:
-        auth_store.set_profile(req.username, req.display_name, req.phone)
+        auth_store.set_profile(req.username, req.display_name, req.phone, user)
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
 
 
 @router.post("/active", status_code=204)
-def set_active(req: ActiveRequest) -> None:
+def set_active(req: ActiveRequest, user: str | None = Depends(current_user)) -> None:
     try:
-        auth_store.set_active(req.username, req.active)
+        auth_store.set_active(req.username, req.active, user)
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc
 
 
 @router.post("/role", status_code=204)
-def set_role(req: RoleRequest) -> None:
+def set_role(req: RoleRequest, user: str | None = Depends(current_user)) -> None:
     try:
-        auth_store.set_role(req.username, req.role)
+        auth_store.set_role(req.username, req.role, user)
     except auth_store.AuthError as exc:
-        raise _bad_request(exc) from exc
+        raise _refused(exc) from exc

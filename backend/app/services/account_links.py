@@ -10,11 +10,8 @@ from dataclasses import dataclass
 
 from app import config
 from app.services import auth_store
-from app.services.auth_store import AuthError
+from app.services.auth_store import KIND_INVITE, KIND_RESET, AuthError
 from app.services.phone_number import normalize_phone
-
-KIND_INVITE = "invite"
-KIND_RESET = "reset"
 
 _COLUMNS = (
     "id, kind, username, display_name, phone, created_at, expires_at, used_at, revoked_at"
@@ -62,7 +59,16 @@ class LinkTarget:
     login_name: str
 
 
+@dataclass
+class Redeemed:
+    """用掉链接的结果：password_hash 是刚写入的密码哈希，建会话时凭它确认密码没有紧接着又被换掉。"""
+
+    username: str
+    password_hash: str
+
+
 # ── 签发与作废（管理员）──────────────────────────────────────────────────────────
+# created_by / actor：操作人的内部账号名，写入时再核对一次仍是管理员（见 auth_store.admin_transaction）
 
 
 def issue_invites(people: list[tuple[str, str]], created_by: str | None) -> list[IssuedLink]:
@@ -72,7 +78,7 @@ def issue_invites(people: list[tuple[str, str]], created_by: str | None) -> list
     issued: list[IssuedLink] = []
     errors: list[str] = []
     seen: set[str] = set()
-    with auth_store.write_transaction() as conn:
+    with auth_store.admin_transaction(created_by) as conn:
         _drop_old_links(conn)
         for n, (raw_name, raw_phone) in enumerate(people, start=1):
             try:
@@ -140,14 +146,14 @@ def _insert(
 
 def renew_invite(link_id: str, created_by: str | None) -> IssuedLink:
     """重新生成邀请链接（没用过或已过期的）；旧链接立即失效。"""
-    with auth_store.write_transaction() as conn:
+    with auth_store.admin_transaction(created_by) as conn:
         link = _open_invite(conn, link_id)
         auth_store.revoke_links(conn, "id = ?", link_id)
         return _insert_invite(conn, link.display_name or "", link.phone or "", created_by)
 
 
-def revoke_invite(link_id: str) -> None:
-    with auth_store.write_transaction() as conn:
+def revoke_invite(link_id: str, actor: str | None) -> None:
+    with auth_store.admin_transaction(actor) as conn:
         _open_invite(conn, link_id)
         auth_store.revoke_links(conn, "id = ?", link_id)
 
@@ -190,7 +196,7 @@ def open_invites() -> list[Link]:
 
 def issue_reset(username: str, created_by: str | None) -> IssuedLink:
     """签发重设密码链接；该账号之前没用过的重设链接作废。"""
-    with auth_store.write_transaction() as conn:
+    with auth_store.admin_transaction(created_by) as conn:
         _drop_old_links(conn)
         user = auth_store.require_user(conn, username)
         if not user.active:
@@ -213,8 +219,8 @@ def describe(token: str) -> LinkTarget:
     return LinkTarget(link.kind, user.shown_name, user.phone or user.username)
 
 
-def redeem(token: str, password: str, *, notice_accepted: bool) -> str:
-    """设好密码、用掉链接：邀请链接开通新账号，重设链接换掉旧密码并让原有登录失效。返回内部账号名。
+def redeem(token: str, password: str, *, notice_accepted: bool) -> Redeemed:
+    """设好密码、用掉链接：邀请链接开通新账号，重设链接换掉旧密码并让原有登录失效。
 
     开通须先勾选「已知晓」数据存放说明（notice_accepted），没勾选时报错、链接不算用掉；重设密码不要求。
     """
@@ -224,8 +230,9 @@ def redeem(token: str, password: str, *, notice_accepted: bool) -> str:
         raise AuthError("请先阅读数据存放说明并勾选「已知晓」")
     auth_store.validate_new_password(password)
     password_hash = auth_store.hash_password(password)
-    now = time.time()
     with auth_store.write_transaction() as conn:
+        # 拿到写锁之后再取时间：等锁期间邀请可能刚被改成已过期（发出它的管理员被停用）
+        now = time.time()
         used = conn.execute(
             "UPDATE account_links SET used_at = ?, display_name = NULL, phone = NULL "
             "WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
@@ -235,9 +242,11 @@ def redeem(token: str, password: str, *, notice_accepted: bool) -> str:
             _usable(conn, token)  # 哈希期间被别的提交用掉或被作废：按最新状态给出原因
             raise LinkUnusable("链接已失效，请联系管理员重新发送")
         if link.kind == KIND_RESET:
-            auth_store.replace_password(conn, link.username or "", password_hash)
-            return link.username or ""
-        return _open_account(conn, link, password_hash, now)
+            username = link.username or ""
+            auth_store.replace_password(conn, username, password_hash)
+        else:
+            username = _open_account(conn, link, password_hash, now)
+    return Redeemed(username, password_hash)
 
 
 def _open_account(conn: sqlite3.Connection, link: Link, password_hash: str, now: float) -> str:
