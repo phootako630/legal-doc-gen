@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildAccountLink,
   formatTime,
+  invitablePeople,
   newPasswordProblem,
   parsePeople,
   readAccountLinkToken,
+  tooManyPeople,
 } from './account-links';
 import { LinkUnusableError, openAccountLink, redeemAccountLink } from './auth-api';
 
@@ -100,15 +102,32 @@ describe('粘贴多人名单', () => {
     '13800001234 13800005678 虚构甲',
     '虚构甲 13800001234 虚构乙 1380000567', // 第二个号码少一位也认得出
   ])('一行两个号码要提示换行：%s', (line) => {
-    const [person, ...others] = parsePeople(`${line}\n虚构丙 13800001111`);
-    expect(person).toMatchObject({ phone: '', problem: expect.stringContaining('换行') });
-    expect(person.display_name).toContain('虚构甲'); // 显示原文，便于找到是哪一行
-    expect(others).toEqual([{ display_name: '虚构丙', phone: '13800001111' }]);
+    const parsed = parsePeople(`${line}\n虚构丙 13800001111`);
+    expect(parsed).toEqual([
+      // 显示原文，便于找到是哪一行
+      { line: line.normalize('NFKC'), problem: expect.stringContaining('换行') },
+      { display_name: '虚构丙', phone: '13800001111' },
+    ]);
+    expect(invitablePeople(parsed)).toBeNull(); // 不能只提交认得出的那几位
   });
 
   it('每行一位，忽略空行', () => {
     const people = parsePeople('虚构甲 13800001234\r\n\n  虚构乙 13800005678 \n');
-    expect(people.map((p) => p.display_name)).toEqual(['虚构甲', '虚构乙']);
+    expect(people).toEqual([
+      { display_name: '虚构甲', phone: '13800001234' },
+      { display_name: '虚构乙', phone: '13800005678' },
+    ]);
+    expect(invitablePeople(people)).toEqual(people);
+    expect(invitablePeople(parsePeople(' \n'))).toBeNull();
+  });
+
+  it('一次最多 50 位，超过要提示分批', () => {
+    const roster = (n: number) =>
+      parsePeople(Array.from({ length: n }, (_, i) => `虚构${i} 138000${10000 + i}`).join('\n'));
+    expect(tooManyPeople(roster(50))).toBeNull();
+    expect(invitablePeople(roster(50))).toHaveLength(50);
+    expect(tooManyPeople(roster(51))).toContain('一次最多 50 位，请分批粘贴');
+    expect(invitablePeople(roster(51))).toBeNull();
   });
 });
 

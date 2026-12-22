@@ -9,9 +9,9 @@ export function InvitePreview({ people }: { people: ParsedPerson[] }) {
         {people.map((p, i) => (
           <li key={i} className="flex gap-3 px-3 py-2">
             <span className="w-6 shrink-0 text-muted-foreground">{i + 1}</span>
-            {p.problem ? (
+            {'problem' in p ? (
               <span className="min-w-0 flex-1 break-words">
-                {p.display_name}
+                {p.line}
                 <span className="block text-destructive">{p.problem}</span>
               </span>
             ) : (

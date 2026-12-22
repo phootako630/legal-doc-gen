@@ -1,4 +1,6 @@
 // 登录状态：启动时向后端查询是否已登录；任一接口报「需要登录」时切回登录页。
+// 启动时查不到（后端正在重启等）先自动重试，仍不行停在「连不上服务器」：不知道是谁登录就不进系统，
+// 否则「继续上次的案件」认不出是谁的，新做的案件也没有归属账号。
 //
 // 后端未开启登录（本地开发）时直接进入系统，不显示登录页和账号菜单。
 import { useCallback, useEffect, useState } from 'react';
@@ -10,8 +12,10 @@ import {
   type AuthStatus,
 } from '@/lib/auth-api';
 import { nextCaseOwner } from '@/lib/case-session';
+import { AUTH_STATUS_RETRY_DELAYS, withRetries } from '@/lib/retry';
 
-export type AuthPhase = 'loading' | 'login' | 'ready';
+/** offline：启动时重试后仍查不到登录状态；查到之后不会再回到 loading / offline */
+export type AuthPhase = 'loading' | 'offline' | 'login' | 'ready';
 
 export interface AuthState {
   phase: AuthPhase;
@@ -26,6 +30,8 @@ export interface AuthState {
   isAdmin: boolean;
   /** 登录页顶部的提示（如「登录已过期」） */
   notice: string | null;
+  /** 「连不上服务器」时点重试：重新查询登录状态 */
+  reconnect: () => void;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** 用后端刚返回的登录状态进入系统（邀请 / 重设链接设好密码后） */
@@ -43,6 +49,7 @@ const SIGNED_OUT: AuthStatus = {
 
 export function useAuth(): AuthState {
   const [phase, setPhase] = useState<AuthPhase>('loading');
+  const [startup, setStartup] = useState(0); // 第几次启动查询：点重试加一
   const [status, setStatus] = useState<AuthStatus>({ ...SIGNED_OUT, auth_enabled: false });
   const [caseOwner, setCaseOwner] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -55,19 +62,21 @@ export function useAuth(): AuthState {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchAuthStatus()
+    const ctrl = new AbortController();
+    withRetries(fetchAuthStatus, AUTH_STATUS_RETRY_DELAYS, ctrl.signal)
       .then((s) => {
-        if (!cancelled) accept(s);
+        if (!ctrl.signal.aborted) accept(s);
       })
       .catch(() => {
-        // 查不到状态（后端暂时连不上）：先进入系统，真正调接口时若需要登录会再切回登录页
-        if (!cancelled) setPhase('ready');
+        if (!ctrl.signal.aborted) setPhase('offline');
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [accept]);
+    return () => ctrl.abort();
+  }, [accept, startup]);
+
+  const reconnect = useCallback(() => {
+    setPhase('loading');
+    setStartup((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     const onRequired = () => {
@@ -109,6 +118,7 @@ export function useAuth(): AuthState {
     displayName: status.display_name,
     isAdmin: status.role === 'admin',
     notice,
+    reconnect,
     login,
     logout,
     enter,

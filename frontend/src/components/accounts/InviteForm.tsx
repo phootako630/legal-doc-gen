@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { parsePeople, type Person } from '@/lib/account-links';
+import { invitablePeople, parsePeople, tooManyPeople, type Person } from '@/lib/account-links';
 import { InvitePreview } from './InvitePreview';
 
 interface InviteFormProps {
@@ -18,7 +18,9 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [pasted, setPasted] = useState('');
-  const people = parsePeople(pasted);
+  const parsed = parsePeople(pasted);
+  const people = invitablePeople(parsed);
+  const tooMany = tooManyPeople(parsed);
 
   const submitOne = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,7 +31,7 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
   };
   const submitMany = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await onSubmit(people)) setPasted('');
+    if (people && (await onSubmit(people))) setPasted('');
   };
 
   const icon = busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />;
@@ -78,16 +80,18 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
                 placeholder={'张三 13800000000\n李四 13800000001'}
-                className="min-h-28 max-w-lg"
+                className="max-h-72 min-h-28 max-w-lg"
               />
             </label>
-            {people.length > 0 && <InvitePreview people={people} />}
-            <Button
-              type="submit"
-              disabled={busy || people.length === 0 || people.some((p) => p.problem)}
-            >
+            {parsed.length > 0 && <InvitePreview people={parsed} />}
+            {tooMany && (
+              <p role="alert" className="text-sm text-destructive">
+                {tooMany}
+              </p>
+            )}
+            <Button type="submit" disabled={busy || !people}>
               {icon}
-              {people.length > 0 ? `生成 ${people.length} 条邀请链接` : '生成邀请链接'}
+              {parsed.length > 0 ? `生成 ${parsed.length} 条邀请链接` : '生成邀请链接'}
             </Button>
           </form>
         </TabsContent>

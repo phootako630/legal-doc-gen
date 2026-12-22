@@ -21,6 +21,9 @@ export interface Person {
   phone: string;
 }
 
+/** 一次最多邀请的人数，与后端 routers/accounts.py 的 MAX_INVITES_PER_REQUEST 一致；超过时后端整批拒绝 */
+export const MAX_INVITES_PER_REQUEST = 50;
+
 // 号码里允许夹空格和短横线，前面可带 +86；两侧不能再接数字，免得从更长的一串里截出一个手机号。
 // 不用后行断言 (?<!)：旧版 iOS（微信内置浏览器）不认识，会让整个页面打不开
 const PHONE = /(?:^|\D)((?:(?:\+|00)?86[\s-]*)?1[3-9](?:[\s-]*\d){9})(?!\d)/;
@@ -29,10 +32,13 @@ const DIGITS = /\+?\d(?:[\s-]*\d){4,}/;
 // 行首的项目符号和序号：- 、1. 、1、 、1) 、(1)
 const ORDINAL = /^[\s•*-]*(?:\(?\d{1,2}(?!\d)[\s.)-]*)?/;
 
-export interface ParsedPerson extends Person {
-  /** 这一行不能直接生成的原因；此时 display_name 是整行原文 */
-  problem?: string;
+/** 认不出是谁的一行：原文和原因。没有姓名、手机号两项，类型上就不能当 Person 提交 */
+export interface UnclearLine {
+  line: string;
+  problem: string;
 }
+
+export type ParsedPerson = Person | UnclearLine;
 
 /**
  * 粘贴的名单 → 逐人的姓名和手机号，生成前给管理员核对。每行一位，姓名、手机号谁在前都行；空行忽略。
@@ -48,7 +54,7 @@ export function parsePeople(text: string): ParsedPerson[] {
       const phone = line.match(PHONE)?.[1] ?? line.match(DIGITS)?.[0] ?? '';
       const rest = line.replace(phone, ' ');
       if (phone && DIGITS.test(rest))
-        return { display_name: line, phone: '', problem: '这一行有两个号码，请换行，一人一行' };
+        return { line, problem: '这一行有两个号码，请换行，一人一行' };
       const name = rest
         .replace(/[([【]\s*[)\]】]/g, ' ')
         .replace(/[,，、;；:：|]+/g, ' ')
@@ -58,6 +64,19 @@ export function parsePeople(text: string): ParsedPerson[] {
         .replace(/\s+/g, ' ');
       return { display_name: name, phone };
     });
+}
+
+/** 名单可以整批提交时返回其中的人；空名单、有认不出的行、人数超过上限时返回 null */
+export function invitablePeople(parsed: ParsedPerson[]): Person[] | null {
+  const people = parsed.filter((p): p is Person => !('problem' in p));
+  const ok = people.length > 0 && people.length === parsed.length && !tooManyPeople(parsed);
+  return ok ? people : null;
+}
+
+/** 人数超过上限时的提示；没超过返回 null */
+export function tooManyPeople(parsed: ParsedPerson[]): string | null {
+  if (parsed.length <= MAX_INVITES_PER_REQUEST) return null;
+  return `一次最多 ${MAX_INVITES_PER_REQUEST} 位，请分批粘贴（现在有 ${parsed.length} 位）`;
 }
 
 /** 新密码的问题；没有问题返回 null */

@@ -1,9 +1,10 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
 // 左侧导航「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
-// 后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
+// 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
@@ -14,6 +15,7 @@ import { useLayoutTier } from '@/hooks/useReviewLayout';
 import { AccountsPage } from '@/components/accounts/AccountsPage';
 import { AccountLinkPage } from '@/components/auth/AccountLinkPage';
 import { LoginPage } from '@/components/auth/LoginPage';
+import { OfflinePage } from '@/components/auth/OfflinePage';
 import { AppSidebar, type AppView } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -26,6 +28,15 @@ import { UploadGuide } from '@/components/upload/UploadGuide';
 
 export default function App() {
   const auth = useAuth();
+  if (auth.phase === 'loading') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 aria-label="正在连接服务器" className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  // 邀请 / 重设链接的令牌还在地址栏里，连上后照常打开
+  if (auth.phase === 'offline') return <OfflinePage onRetry={auth.reconnect} />;
   // 换人时按 key 重新挂载：案件、字段修改、停在哪一页都清空，上一个人还没返回的请求结果也落不到新页面上；
   // 同一人过期后重新登录 key 不变，案件还在
   return <Workspace key={auth.caseOwner ?? ''} auth={auth} />;
@@ -42,7 +53,6 @@ function Workspace({ auth }: { auth: AuthState }) {
   const [savedCase, setSavedCase] = useState(() => loadCaseSession(auth.caseOwner));
   useLeaveWarning(flow.step !== 'upload');
 
-  if (auth.phase === 'loading') return <div className="min-h-screen bg-background" />;
   if (link.token) {
     return (
       <AccountLinkPage
