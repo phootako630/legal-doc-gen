@@ -1,6 +1,6 @@
 # 提示词模板
 
-`<…>` 处按实际填写。三份模板都要求用简体中文，并先读 `AGENTS.md`、`CODING_STANDARDS.md`。只有 `gh api` REST 可用，评审会话和子 agent 读 issue、PR 都用它。
+`<…>` 处按实际填写。四份模板都要求用简体中文，并先读 `AGENTS.md`、`CODING_STANDARDS.md`。只有 `gh api` REST 可用，评审会话和子 agent 读 issue、PR 都用它。
 
 ## 实现
 
@@ -39,7 +39,7 @@
 ```text
 请用 code-review skill 评审 PR #<PR号>（phootako630/legal-doc-gen，分支 <分支>）。这是第 <N> 轮。
 - fixed point：origin/master 与 HEAD 的 merge-base（先 git fetch origin master）。从第 2 轮起，上一轮之后新加的 commit 要重点看。
-- spec：issue #<编号> 的正文和评论，以及 PR 描述。前几轮的评审和处理结果在 PR 评论里。
+- spec：issue #<编号> 的正文和评论，以及 PR 描述<没有关联 issue 时写：没有关联 issue，以 PR 描述为 spec，不用再问>。前几轮的评审和处理结果在 PR 评论里。
 
 <从第 2 轮起：以下几点前几轮已经处理或驳回，理由见 PR 评论，不要重复提；如果认为某条驳回理由不对，必须给出新证据（复现结果或代码位置）：
 1. <意见>：<一句理由>>
@@ -61,7 +61,7 @@
 
 ```text
 你是独立核查者，要判断一份代码评审的每条意见是否成立。不要改仓库代码，不要提交、push，也不要在 GitHub 上发言。
-仓库 <路径>，分支 <分支>，HEAD <sha>，是 PR #<PR号>，修复 issue #<编号>。<issue 背景与维护者决定，两三句>
+仓库 <路径>，分支 <分支>，HEAD <sha>，是 PR #<PR号><有关联 issue 时写：，修复 issue #<编号>>。<背景与维护者决定，两三句>
 改动范围看 git diff origin/master...HEAD。评审原文在 <scratchpad 文件>。
 
 逐条核查。要动手复现：写最小脚本或临时 pytest，放在 scratchpad，不放进仓库。每条给出：
@@ -73,4 +73,20 @@
 
 还要查同一原因有没有导致评审没提到的其他问题，例如漏列的同类位置、方向说反的判断。
 最后用中文报告，末尾附「修复清单」：只列成立且该在本 PR 修的项，每项写清怎么改、补什么测试。另列不该在本 PR 修的项，并写明理由。
+```
+
+## 修复
+
+只在 PR 入口第一次修复时用。末尾把「实现」模板里「测试与验证」「提交」「报告」三节原样贴上。
+
+```text
+你在仓库 <路径> 里修复 PR #<PR号>（phootako630/legal-doc-gen，分支 <分支>，HEAD <sha>）的评审意见。代码不是你写的，先读懂再改。
+先读 AGENTS.md 和 CODING_STANDARDS.md 并遵守。用 gh api 读 PR 描述<有关联 issue 时写：和 issue #<编号> 的正文、评论>，改动范围看 git diff origin/master...HEAD。
+
+## 要做的事
+修复清单在 <scratchpad 文件>，每项都已独立核查过。只改清单上的项，并 grep 同一原因的其他位置。
+认为某项不成立或修法不对的，不要硬改，在报告里写明理由和证据。
+往 docs/agents/complaint-rules.md「律师确认的填写规则」只写律师看到的结论与依据；例句、关键词、判断方法、函数名、issue 号、评审轮次写进对应函数的 docstring 与测试。
+
+<「实现」模板的「测试与验证」「提交」「报告」三节>
 ```
