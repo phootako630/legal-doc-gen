@@ -19,6 +19,8 @@ export interface SidebarWorkspace {
   tab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   material: MaterialPanelView;
+  /** 材料面板标题条上写的当前字段值（与左侧字段表这一行相同；断点页是律师点的候选值）；没有值时为 null */
+  fieldValue: string | null;
 }
 
 interface ReviewSidebarProps {
@@ -56,7 +58,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
               </div>
             }
           >
-            <MaterialPanel view={workspace.material} />
+            <MaterialPanel view={workspace.material} fieldValue={workspace.fieldValue} />
           </Suspense>
         </TabsContent>
         <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">

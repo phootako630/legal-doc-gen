@@ -6,7 +6,7 @@
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
 // 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
-// 顶部注明当前字段（panelFieldLabel），律师看 PDF 时不会跟丢是哪个字段的出处。
+// 顶部标题条注明当前字段和它的值（panelFieldLabel / panelFieldValue），律师看 PDF 时不会跟丢是哪个字段的出处。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
@@ -29,6 +29,7 @@ import {
 } from '@/lib/review-workspace';
 import type { HighlightBox } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
+import FieldHeading from './FieldHeading';
 import MaterialNotice from './MaterialNotice';
 import PanelContent from './PanelContent';
 import WordText from './WordText';
@@ -40,7 +41,9 @@ type DocLoad =
   | { kind: 'ok'; doc: PdfDocument }
   | { kind: 'error'; message: string };
 
-export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
+type MaterialPanelProps = { view: MaterialPanelView; fieldValue: string | null };
+
+export default function MaterialPanel({ view, fieldValue }: MaterialPanelProps) {
   const content =
     view.kind === 'page' ? (
       <MaterialViewer view={view} />
@@ -49,14 +52,10 @@ export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
     );
   const label = panelFieldLabel(view);
   if (!label) return content;
-  // 顶部注明正在看哪个字段：律师盯着 PDF 看时，不用回左侧找是哪一行
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <p className="truncate text-sm text-muted-foreground" title={label}>
-        当前字段：<span className="font-medium text-foreground">{label}</span>
-      </p>
-      <div className="min-h-0 flex-1">{content}</div>
-    </div>
+    <FieldHeading label={label} value={fieldValue}>
+      {content}
+    </FieldHeading>
   );
 }
 
