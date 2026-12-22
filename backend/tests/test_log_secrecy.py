@@ -113,3 +113,76 @@ def test_title_ocr_failure_logs_no_filename_or_error_text(monkeypatch, caplog):
         _SECRETS["plaintiff_name_final"] not in caplog.text
         and secret_err not in caplog.text
     )
+
+
+def test_phone_number_stays_in_the_account_database(monkeypatch, tmp_path, caplog):
+    """手机号开通、登录、办一个案件、提反馈、出每日汇总：运行日志、快照、案件库、反馈邮件、后端日志里都没有手机号。"""
+    from datetime import datetime
+
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.main import app
+    from app.services import account_links, auth_store
+    from app.services import daily_summary as ds
+
+    phone, typed = "13800001234", "+86 138-0000-1234"
+    _use_log(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path / "snapshots"))
+    monkeypatch.setattr(ds, "check_keys", lambda: [])
+    fields = {k: {"value": v, "src": "《审批表.pdf》"} for k, v in _AMOUNTS.items()}
+    monkeypatch.setattr(
+        nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"])
+    )
+    (link,) = account_links.issue_invites([("虚构甲", typed)], "boss")
+    mails: list[str] = []
+
+    class Mailer:
+        def send(self, subject: str, body: str) -> None:
+            mails.append(subject + body)
+
+    with caplog.at_level(logging.DEBUG), TestClient(app) as c:
+        def post(path: str, body: dict, status: int = 200) -> dict:
+            res = c.post(f"/api{path}", json=body)
+            assert res.status_code == status, (path, res.text)
+            return res.json()
+
+        assert post("/auth/link", {"token": link.token})["login_name"] == phone
+        me = post(
+            "/auth/link/redeem",
+            {"token": link.token, "password": "correct-horse-1", "notice_accepted": True},
+        )
+        post("/auth/login", {"username": phone, "password": "wrong-password"}, 401)
+        post("/auth/login", {"username": typed, "password": "correct-horse-1"})
+        text = "审批表\n" + "\n".join(str(v) for v in _AMOUNTS.values())
+        case = post(
+            "/analyze",
+            {"files": [{"filename": "审批表.pdf", "text": text, "identified_type": "审批表"}]},
+        )
+        run_id = case["run_id"]
+        done = post("/resume", {"run_id": run_id, "decisions": {"total_amount": _RESUMED_TOTAL}})
+        post("/generate", {"run_id": run_id, "validated_json": done["extracted_fields"]})
+        post("/feedback", {"run_id": run_id, "category": "other", "comment": "虚构说明"})
+        post(
+            "/general-feedback",
+            {"category": "bug", "step": "review", "run_id": run_id, "comment": "虚构意见"},
+        )
+        now = datetime.now(ds.BEIJING)
+        ds.run_for(now.date(), with_key_check=False, mailer=Mailer(), now=now)
+
+    owner = me["username"]
+    written = {
+        p.relative_to(tmp_path).as_posix(): p.read_bytes()
+        for p in tmp_path.rglob("*")
+        if p.is_file() and not p.name.startswith("auth.sqlite")
+    }
+    # 这些文件确实写了，且按内部账号名归属
+    assert owner.encode() in written["run.jsonl"] and owner.encode() in written["ckpt.sqlite"]
+    assert any(n.startswith("snapshots/") and owner.encode() in b for n, b in written.items())
+    assert len(mails) == 1 and owner in mails[0]
+    for secret in (phone, typed, "138-0000-1234", link.token):
+        assert not [n for n, b in written.items() if secret.encode() in b]
+        assert secret not in caplog.text and secret not in mails[0]
+    assert auth_store.get_user(owner).phone == phone

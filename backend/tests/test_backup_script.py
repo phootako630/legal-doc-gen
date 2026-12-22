@@ -9,7 +9,7 @@ import tarfile
 from pathlib import Path
 
 from app import config
-from app.services import auth_store, branch_table
+from app.services import account_links, auth_store, branch_table
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "deploy" / "backup.sh"
@@ -50,7 +50,11 @@ def _make_data(tmp_path: Path, monkeypatch) -> Path:
         )
     monkeypatch.setattr(config, "AUTH_DB_PATH", str(data / "auth.sqlite"))
     auth_store.create_user("lawyer01", "虚构的足够长密码123")
+    auth_store.set_profile("lawyer01", "虚构甲", "13800001234")
+    auth_store.set_role("lawyer01", "admin")
     auth_store.create_session("lawyer01")
+    account_links.issue_invites([("虚构乙", "13800005678")], "lawyer01")
+    account_links.issue_reset("lawyer01", "lawyer01")
     (data / "checkpoints.sqlite").write_bytes(b"case data must not be backed up")
     return data
 
@@ -101,6 +105,12 @@ def test_backup_and_restore_drill(tmp_path, monkeypatch):
     assert (
         con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
     )  # 登录会话不带走
+    # 姓名、手机号、角色、最近登录时间都在；邀请带走，重设链接不带走（恢复旧备份不能让用过的重设链接复活）
+    row = con.execute("SELECT display_name, phone, role, last_login_at FROM users").fetchone()
+    assert row[:3] == ("虚构甲", "13800001234", "admin") and row[3]
+    assert con.execute("SELECT kind, phone FROM account_links").fetchall() == [
+        ("invite", "13800005678")
+    ]
     con.close()
 
     drill = _run(["verify", str(archive)], tmp_path, {})
@@ -108,9 +118,39 @@ def test_backup_and_restore_drill(tmp_path, monkeypatch):
     assert "原告信息表：可读，1 行" in drill.stdout
     assert "历史版本：1 份" in drill.stdout
     assert "1 个账号" in drill.stdout and "恢复演练通过" in drill.stdout
+    assert "有姓名 1 个，有手机号 1 个，启用中的管理员 1 位，未使用的邀请 1 条" in drill.stdout
+    assert "13800001234" not in drill.stdout and "虚构甲" not in drill.stdout
     assert (
         "虚构电梯" not in drill.stdout and "lawyer01" not in drill.stdout
     )  # 只打印数量
+
+
+def _archive_with_auth_db(tmp_path: Path, schema: str) -> Path:
+    db, info = tmp_path / "auth.sqlite", tmp_path / "branch_info.json"
+    con = sqlite3.connect(db)
+    con.executescript(schema)
+    con.close()
+    info.write_text(json.dumps({"entries": [{"name": "虚构公司"}]}), encoding="utf-8")
+    archive = tmp_path / "legal-doc-x.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(db, arcname="auth.sqlite")
+        tar.add(info, arcname="branch_info.json")
+    return archive
+
+
+def test_verify_accepts_backup_from_before_upgrade(tmp_path):
+    archive = _archive_with_auth_db(tmp_path, "CREATE TABLE users (username TEXT, active INTEGER);")
+    res = _run(["verify", str(archive)], tmp_path, {})
+    assert res.returncode == 0, res.stderr
+    assert "旧版账号库" in res.stdout
+
+
+def test_verify_rejects_half_upgraded_account_db(tmp_path):
+    archive = _archive_with_auth_db(
+        tmp_path, "CREATE TABLE users (username TEXT, active INTEGER, phone TEXT);"
+    )
+    res = _run(["verify", str(archive)], tmp_path, {})
+    assert res.returncode != 0 and "缺少列" in res.stderr and "role" in res.stderr
 
 
 def test_verify_rejects_broken_backup(tmp_path):

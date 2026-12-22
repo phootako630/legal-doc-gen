@@ -1,6 +1,9 @@
 # 账号与登录会话存储（SQLite）：密码只存加盐 scrypt 哈希，会话令牌只存 SHA-256 摘要。
 #
-# 框架无关的纯同步函数，供 routers/auth.py 与 scripts/manage_users.py 共用。
+# 框架无关的纯同步函数，供 routers/auth.py、routers/accounts.py 与 scripts/manage_users.py 共用；
+# 邀请 / 重设链接的签发与使用在 account_links.py（同一个库的 account_links 表）。
+# users.username 是内部账号名：案件归属、运行日志、反馈都认它，建好后不改。手机号（phone）只是登录名，
+# 可以换、可以没有（老账号），只存在这个库里。
 # 库文件与案件库分开（config.AUTH_DB_PATH），不随案件过期清除；目录 0700、文件 0600。
 import base64
 import hashlib
@@ -10,12 +13,18 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 from app import config
+from app.services.phone_number import normalize_phone
 
 USERNAME_RE = re.compile(r"[A-Za-z0-9_.-]{2,32}")
+DISPLAY_NAME_MAX = 30
+
+ROLE_LAWYER = "lawyer"
+ROLE_ADMIN = "admin"
 
 # scrypt 参数：单次校验约几十毫秒，足以拖慢离线暴力破解，又不影响登录体验
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P, _DKLEN = 2**14, 8, 1, 32
@@ -35,7 +44,27 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(username);
+CREATE TABLE IF NOT EXISTS account_links (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    username TEXT,
+    display_name TEXT,
+    phone TEXT,
+    created_by TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    used_at REAL,
+    revoked_at REAL
+);
 """
+# users 表后加的列（#358）：旧库打开时自动补上，新库建表后走同一条路；老账号默认是律师
+_ADDED_USER_COLUMNS = {
+    "display_name": "TEXT",
+    "phone": "TEXT",
+    "role": f"TEXT NOT NULL DEFAULT '{ROLE_LAWYER}'",
+    "last_login_at": "REAL",
+}
 
 
 class AuthError(ValueError):
@@ -48,6 +77,29 @@ class UserInfo:
     active: bool
     created_at: float
     password_changed_at: float
+    display_name: str | None
+    phone: str | None
+    role: str
+    last_login_at: float | None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == ROLE_ADMIN
+
+    @property
+    def shown_name(self) -> str:
+        """界面上显示的名字：真实姓名；还没补姓名的老账号用原账号名。"""
+        return self.display_name or self.username
+
+
+_USER_SQL = (
+    "SELECT username, active, created_at, password_changed_at, display_name, phone, role, "
+    "last_login_at FROM users"
+)
+
+
+def _user_info(row: tuple) -> UserInfo:
+    return UserInfo(row[0], bool(row[1]), *row[2:])
 
 
 def hash_password(password: str) -> str:
@@ -97,70 +149,222 @@ def _connect() -> sqlite3.Connection:
     os.chmod(path, 0o600)
     conn = sqlite3.connect(path, timeout=10)
     conn.executescript(_SCHEMA)
+    _add_missing_columns(conn)
     return conn
 
 
-def _token_hash(token: str) -> str:
+def _missing_columns(conn: sqlite3.Connection) -> list[str]:
+    have = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    return [name for name in _ADDED_USER_COLUMNS if name not in have]
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    """旧库就地补列。列与手机号唯一索引在同一个事务里建：列齐了索引就一定在。"""
+    if not _missing_columns(conn):
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # 拿到写锁后重查：另一个连接可能刚补完
+        for name in _missing_columns(conn):
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} {_ADDED_USER_COLUMNS[name]}")
+        # 没有手机号的老账号存 NULL，唯一索引不限制 NULL
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users(phone)")
+
+
+@contextmanager
+def read_connection() -> Iterator[sqlite3.Connection]:
+    with closing(_connect()) as conn:
+        yield conn
+
+
+@contextmanager
+def write_transaction() -> Iterator[sqlite3.Connection]:
+    """一开始就拿写锁的事务：「先查再改」的判断（最后一位管理员、链接只用一次）不会被并发请求穿插；
+    中途抛异常整体回滚。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+
+
+def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-# ── 账号管理（服务器上用 scripts/manage_users.py 调用）──────────────────────────
+def clean_display_name(raw: str) -> str:
+    # 从微信 / 通讯录复制时可能夹带看不见的控制符，直接去掉，不报一个律师看不懂的错
+    name = "".join(c for c in " ".join(raw.split()) if c.isprintable()).strip()
+    if not name:
+        raise AuthError("请填写姓名")
+    if len(name) > DISPLAY_NAME_MAX:
+        raise AuthError(f"姓名不能超过 {DISPLAY_NAME_MAX} 个字")
+    return name
+
+
+def account_using_phone(conn: sqlite3.Connection, phone: str) -> UserInfo | None:
+    """占用这个手机号的账号。老账号的原账号名若恰好是手机号也算占用，否则同一个登录名会对上两个账号。"""
+    for row in conn.execute(_USER_SQL):
+        user = _user_info(row)
+        if phone in (user.phone, normalize_phone(user.username)):
+            return user
+    return None
+
+
+# ── 账号管理（「账号管理」页与 scripts/manage_users.py 共用）─────────────────────
 
 
 def create_user(username: str, password: str) -> None:
     if not USERNAME_RE.fullmatch(username):
         raise AuthError("账号只能用 2–32 位字母、数字、_ . -")
+    if normalize_phone(username):
+        # 登录时先按原账号名、再按手机号找：账号名长得像手机号会与别人的手机号混淆
+        raise AuthError("账号名不能是手机号；用手机号登录请在「账号管理」页发邀请链接")
     validate_new_password(password)
     now = time.time()
-    with closing(_connect()) as conn, conn:
+    password_hash = hash_password(password)
+    with write_transaction() as conn:
         try:
             conn.execute(
-                "INSERT INTO users VALUES (?, ?, 1, ?, ?)",
-                (username, hash_password(password), now, now),
+                "INSERT INTO users (username, password_hash, created_at, password_changed_at) "
+                "VALUES (?, ?, ?, ?)",
+                (username, password_hash, now, now),
             )
         except sqlite3.IntegrityError as exc:
             raise AuthError(f"账号「{username}」已存在") from exc
 
 
 def set_password(username: str, password: str, keep_token: str | None = None) -> None:
-    """改密码并让该账号其他已登录的会话失效（keep_token 对应的当前会话保留）。"""
+    """改密码并让该账号其他已登录的会话失效（keep_token 对应的当前会话保留）；没用过的重设链接一并作废。"""
     validate_new_password(password)
-    with closing(_connect()) as conn, conn:
-        cur = conn.execute(
-            "UPDATE users SET password_hash = ?, password_changed_at = ? WHERE username = ?",
-            (hash_password(password), time.time(), username),
-        )
-        if cur.rowcount == 0:
-            raise AuthError(f"账号「{username}」不存在")
-        _delete_sessions(conn, username, keep_token)
+    password_hash = hash_password(password)
+    with write_transaction() as conn:
+        replace_password(conn, username, password_hash, keep_token)
+
+
+def replace_password(
+    conn: sqlite3.Connection, username: str, password_hash: str, keep_token: str | None = None
+) -> None:
+    cur = conn.execute(
+        "UPDATE users SET password_hash = ?, password_changed_at = ? WHERE username = ?",
+        (password_hash, time.time(), username),
+    )
+    if cur.rowcount == 0:
+        raise AuthError(f"账号「{username}」不存在")
+    _delete_sessions(conn, username, keep_token)
+    revoke_reset_links(conn, username)
 
 
 def set_active(username: str, active: bool) -> None:
-    """停用 / 启用账号；停用时立即踢掉该账号所有会话。"""
-    with closing(_connect()) as conn, conn:
-        cur = conn.execute(
-            "UPDATE users SET active = ? WHERE username = ?", (int(active), username)
-        )
-        if cur.rowcount == 0:
-            raise AuthError(f"账号「{username}」不存在")
+    """停用 / 启用账号；停用时立即踢掉该账号所有会话，没用过的重设链接作废。最后一位管理员不能停用。"""
+    with write_transaction() as conn:
+        user = require_user(conn, username)
+        conn.execute("UPDATE users SET active = ? WHERE username = ?", (int(active), username))
         if not active:
+            _require_remaining_admin(conn, user, "停用")
             _delete_sessions(conn, username, None)
+            revoke_reset_links(conn, username)
+
+
+def set_role(username: str, role: str) -> None:
+    """指定 / 取消管理员。最后一位启用中的管理员不能取消。"""
+    if role not in (ROLE_LAWYER, ROLE_ADMIN):
+        raise AuthError("角色只能是律师或管理员")
+    with write_transaction() as conn:
+        user = require_user(conn, username)
+        if role == ROLE_ADMIN and not user.active:
+            raise AuthError(f"「{user.shown_name}」已停用，请先启用再设为管理员")
+        conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
+        if role != ROLE_ADMIN:
+            _require_remaining_admin(conn, user, "取消")
+
+
+def set_profile(username: str, display_name: str, phone: str) -> None:
+    """改姓名和手机号（老账号就是在这里补登手机号）；这个手机号没用过的邀请随之作废，免得再开出第二个账号。"""
+    name = clean_display_name(display_name)
+    number = normalize_phone(phone) if phone.strip() else None
+    if phone.strip() and number is None:
+        raise AuthError("手机号格式不正确，应为 11 位大陆手机号")
+    with write_transaction() as conn:
+        user = require_user(conn, username)
+        if number is None and user.phone and user.active:
+            # 邀请开通的律师只知道手机号，清空后无法登录；停用的账号可以清空，把号码让给另一个账号
+            raise AuthError("启用中的账号不能清空手机号")
+        if number is not None:
+            holder = account_using_phone(conn, number)
+            if holder is not None and holder.username != username:
+                raise AuthError(f"这个手机号已经用在「{holder.shown_name}」的账号上")
+            conn.execute(
+                "UPDATE account_links SET revoked_at = ?, display_name = NULL, phone = NULL "
+                "WHERE phone = ? AND used_at IS NULL AND revoked_at IS NULL",
+                (time.time(), number),
+            )
+        conn.execute(
+            "UPDATE users SET display_name = ?, phone = ? WHERE username = ?",
+            (name, number, username),
+        )
+
+
+def require_user(conn: sqlite3.Connection, username: str) -> UserInfo:
+    row = conn.execute(f"{_USER_SQL} WHERE username = ?", (username,)).fetchone()
+    if row is None:
+        raise AuthError(f"账号「{username}」不存在")
+    return _user_info(row)
+
+
+def _require_remaining_admin(conn: sqlite3.Connection, before: UserInfo, action: str) -> None:
+    """改完后、提交前检查：改动前是启用中的管理员，而现在一位都不剩，就报错回滚。
+
+    还没指定过管理员时停用律师账号不受限制。
+    """
+    if not (before.active and before.is_admin):
+        return
+    left = conn.execute(
+        "SELECT COUNT(*) FROM users WHERE active = 1 AND role = ?", (ROLE_ADMIN,)
+    ).fetchone()[0]
+    if left == 0:
+        raise AuthError(f"「{before.shown_name}」是最后一位启用中的管理员，不能{action}；请先指定另一位管理员")
+
+
+def revoke_reset_links(conn: sqlite3.Connection, username: str) -> None:
+    conn.execute(
+        "UPDATE account_links SET revoked_at = ? "
+        "WHERE username = ? AND used_at IS NULL AND revoked_at IS NULL",
+        (time.time(), username),
+    )
 
 
 def list_users() -> list[UserInfo]:
-    with closing(_connect()) as conn:
-        rows = conn.execute(
-            "SELECT username, active, created_at, password_changed_at FROM users ORDER BY username"
-        ).fetchall()
-    return [UserInfo(r[0], bool(r[1]), r[2], r[3]) for r in rows]
+    with read_connection() as conn:
+        return [_user_info(r) for r in conn.execute(f"{_USER_SQL} ORDER BY created_at, username")]
+
+
+def get_user(username: str) -> UserInfo | None:
+    with read_connection() as conn:
+        row = conn.execute(f"{_USER_SQL} WHERE username = ?", (username,)).fetchone()
+    return _user_info(row) if row else None
 
 
 # ── 登录与会话 ──────────────────────────────────────────────────────────────────
 
 
+def resolve_login(name: str) -> tuple[str | None, str]:
+    """登录名 → (内部账号名, 失败计数用的键)：先按原账号名、再按手机号找。
+
+    计数键取找到的账号，换一种登录名不能多试几次；找不到账号的也照样计数，手机号先归一化，
+    换写法（加空格、+86）不算新的登录名。
+    """
+    phone = normalize_phone(name)
+    with read_connection() as conn:
+        row = conn.execute(
+            "SELECT username FROM users WHERE username = ? OR phone = ? "
+            "ORDER BY username = ? DESC LIMIT 1",
+            (name, phone, name),
+        ).fetchone()
+    return (row[0], row[0]) if row else (None, phone or name)
+
+
 def check_password(username: str, password: str) -> bool:
     """账号存在、已启用且密码正确才返回 True；任何失败的耗时都相同。"""
-    with closing(_connect()) as conn:
+    with read_connection() as conn:
         row = conn.execute(
             "SELECT password_hash, active FROM users WHERE username = ?", (username,)
         ).fetchone()
@@ -172,15 +376,16 @@ def check_password(username: str, password: str) -> bool:
 
 
 def create_session(username: str) -> str:
-    """新建会话，返回给浏览器的明文令牌（库里只存摘要）；顺手清掉已过期的会话。"""
+    """新建会话并记下登录时间，返回给浏览器的明文令牌（库里只存摘要）；顺手清掉已过期的会话。"""
     token = secrets.token_urlsafe(32)
     now = time.time()
     expires = now + config.SESSION_DAYS * 86400
-    with closing(_connect()) as conn, conn:
+    with write_transaction() as conn:
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        conn.execute("UPDATE users SET last_login_at = ? WHERE username = ?", (now, username))
         conn.execute(
             "INSERT INTO sessions VALUES (?, ?, ?, ?)",
-            (_token_hash(token), username, now, expires),
+            (token_hash(token), username, now, expires),
         )
     return token
 
@@ -189,11 +394,11 @@ def session_user(token: str | None) -> str | None:
     """令牌对应的账号；令牌无效、过期或账号已停用都返回 None。"""
     if not token:
         return None
-    with closing(_connect()) as conn:
+    with read_connection() as conn:
         row = conn.execute(
             "SELECT s.username FROM sessions s JOIN users u ON u.username = s.username "
             "WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1",
-            (_token_hash(token), time.time()),
+            (token_hash(token), time.time()),
         ).fetchone()
     return row[0] if row else None
 
@@ -201,15 +406,15 @@ def session_user(token: str | None) -> str | None:
 def delete_session(token: str | None) -> None:
     if not token:
         return
-    with closing(_connect()) as conn, conn:
-        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
+    with write_transaction() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
 
 def _delete_sessions(conn: sqlite3.Connection, username: str, keep_token: str | None) -> None:
     if keep_token:
         conn.execute(
             "DELETE FROM sessions WHERE username = ? AND token_hash != ?",
-            (username, _token_hash(keep_token)),
+            (username, token_hash(keep_token)),
         )
     else:
         conn.execute("DELETE FROM sessions WHERE username = ?", (username,))

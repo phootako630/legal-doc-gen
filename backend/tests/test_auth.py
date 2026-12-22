@@ -30,7 +30,10 @@ def _login(c: TestClient, username: str = "lawyer01", password: str = PW, ip: st
 
 def test_disabled_auth_lets_everything_through():
     c = TestClient(app)
-    assert c.get("/api/auth/me").json() == {"auth_enabled": False, "username": None}
+    # 本地开发没有账号，按管理员处理
+    assert c.get("/api/auth/me").json() == {
+        "auth_enabled": False, "username": None, "display_name": None, "role": "admin",
+    }
     assert c.get("/api/branches").status_code == 200
 
 
@@ -41,7 +44,9 @@ def test_protected_api_requires_login(auth_on):
     assert res.headers["X-Login-Required"] == "1"  # 前端据此跳登录页
     assert res.json()["detail"] == "请先登录"
     # 登录状态查询与健康检查不拦
-    assert c.get("/api/auth/me").json() == {"auth_enabled": True, "username": None}
+    assert c.get("/api/auth/me").json() == {
+        "auth_enabled": True, "username": None, "display_name": None, "role": None,
+    }
     assert c.get("/").status_code == 200
 
 
@@ -179,7 +184,7 @@ def test_store_never_keeps_plaintext(auth_on):
     assert oct(Path(config.AUTH_DB_PATH).stat().st_mode & 0o777) == "0o600"
 
 
-@pytest.mark.parametrize("name", ["a", "has space", "x" * 33, "中文"])
+@pytest.mark.parametrize("name", ["a", "has space", "x" * 33, "中文", "13800001234", "138-0000-1234"])
 def test_create_user_rejects_bad_names(name):
     with pytest.raises(auth_store.AuthError):
         auth_store.create_user(name, PW)
@@ -189,6 +194,18 @@ def test_create_duplicate_user():
     auth_store.create_user("dev01", PW)
     with pytest.raises(auth_store.AuthError, match="已存在"):
         auth_store.create_user("dev01", PW)
+
+
+def test_startup_warns_until_an_admin_exists(auth_on, caplog):
+    def warned() -> bool:
+        caplog.clear()
+        with TestClient(app):
+            pass
+        return "还没有管理员" in caplog.text
+
+    assert warned()
+    auth_store.set_role("lawyer01", "admin")
+    assert not warned()
 
 
 def test_manage_users_script(tmp_path):
@@ -215,3 +232,11 @@ def test_manage_users_script(tmp_path):
     assert "lawyer02" in listing.stdout and "已停用" in listing.stdout
     assert run("enable", "lawyer02").returncode == 0
     assert "已停用" not in run("list").stdout
+
+    # 指定第一位管理员；最后一位管理员在命令行里同样不能停用
+    assert "管理员" not in run("list").stdout
+    assert run("admin", "lawyer02").returncode == 0
+    assert "[管理员]" in run("list").stdout
+    refused = run("disable", "lawyer02")
+    assert refused.returncode != 0 and "最后一位" in refused.stderr
+    assert run("admin", "nobody").returncode != 0

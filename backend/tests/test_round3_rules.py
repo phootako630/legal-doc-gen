@@ -312,7 +312,6 @@ def test_preview_merges_identical_rows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "BRANCH_INFO_PATH", str(tmp_path / "t.json"))
     monkeypatch.setattr(config, "BRANCH_HISTORY_DIR", str(tmp_path / "hist"))
-    monkeypatch.setattr(config, "ADMIN_TOKEN", "admin-token")
     book = Workbook()
     book.active.append(["原告名称", "统一社会信用代码", "住所地", "负责人"])
     for _ in range(2):
@@ -322,7 +321,6 @@ def test_preview_merges_identical_rows(tmp_path, monkeypatch):
     res = TestClient(app).post(
         "/api/branches/preview",
         files={"file": ("t.xlsx", buf.getvalue())},
-        headers={"X-Admin-Token": "admin-token"},
     )
     body = res.json()
     assert res.status_code == 200 and body["errors"] == []
