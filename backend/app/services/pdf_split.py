@@ -162,7 +162,7 @@ async def split_pdf(
     loop = asyncio.get_running_loop()
     cuts = await loop.run_in_executor(_SPLIT_POOL, _cut_and_snapshot, content, file_id, pieces)
     wanted = [piece_filename(merged_name, pages) for _, pages, _ in cuts]
-    names = unique_filenames([*taken_names, *wanted])[0][len(taken_names):]
+    names = unique_filenames([*taken_names, *wanted])[len(taken_names):]
     # 没选类型的扫描件要 OCR 首页认标题，并行着做；识别并发由 ocr_engine 统一限制
     parsed = await asyncio.gather(*(
         parse_pdf_piece(name, cut, piece.type) for piece, name, (cut, _, _) in zip(pieces, names, cuts)

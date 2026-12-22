@@ -6,12 +6,11 @@ from __future__ import annotations
 import os
 
 
-def unique_filenames(names: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """返回 (改名后的文件名列表, [(原名, 新名)…])；新名与已有文件名也不冲突。"""
+def unique_filenames(names: list[str]) -> list[str]:
+    """返回编号后的文件名列表，顺序不变；新名与已有文件名也不冲突。"""
     taken = set(names)
     seen: set[str] = set()
     result: list[str] = []
-    renamed: list[tuple[str, str]] = []
     for name in names:
         if name not in seen:
             seen.add(name)
@@ -25,8 +24,7 @@ def unique_filenames(names: list[str]) -> tuple[list[str], list[tuple[str, str]]
         taken.add(new)
         seen.add(new)
         result.append(new)
-        renamed.append((name, new))
-    return result, renamed
+    return result
 
 
 def renamed_notes(renamed: list[tuple[str, str]]) -> list[str]:

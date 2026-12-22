@@ -3,6 +3,7 @@
 # 供 v1 的 routers/extract.py 与 v2 的 agent/nodes.py 共用，避免重复实现。
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -199,6 +200,23 @@ def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
     for merged in {f["origin"]["filename"] for f in pieces}:
         text = text.replace(f"《{merged}》", "")
     return text
+
+
+# 拆出的材料里认不出出处写的是哪一份：没法判断是不是取自合同，值保留、交律师核对
+UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
+
+
+def _cites_unclear_piece(src: str, files: Sequence[dict]) -> bool:
+    """
+    有拆出的材料，而出处里没有任何一份材料的完整文件名（漏了 .pdf、括号成了全角、只写合并文件名等）。
+    后面带「｜类型」的算写清；单独上传的漏写扩展名也算，它的文件名就是自己的名字，照旧按文件名判断。
+    从「《」起比：单独的「合同.pdf」不能命中「《审批表、合同.pdf》」。
+    """
+    if not any(f.get("origin") for f in files):
+        return False
+    singles = [os.path.splitext(f["filename"])[0] for f in files if not f.get("origin")]
+    cited = [f"《{f['filename']}" for f in files] + [f"《{stem}》" for stem in singles]
+    return not any(name in src for name in cited)
 
 
 def mark_supplement_agreements(fields: dict, files: list[dict]) -> None:
@@ -1009,11 +1027,12 @@ def strip_filename_from_locations(fields: dict) -> None:
             node["src"] = f"{names[0]}{src}"
 
 
-def apply_rule_guards(fields: dict, files: Sequence[dict] = ()) -> None:
+def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
-      出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`，要用 files）；
+      出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`），
+      认不出是哪一份的保留并标待核实（`UNCLEAR_PIECE_NOTE`）；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
     被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
     `apply_registry_source_guard` 做。
@@ -1031,9 +1050,14 @@ def apply_rule_guards(fields: dict, files: Sequence[dict] = ()) -> None:
     # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
     for key in ("contract_party_a", "contract_party_b"):
         node = fields.get(key)
-        if isinstance(node, dict) and re.search(
-            r"报告|检验|审批|诉讼流程", src_with_piece_types(node.get("src"), files)
-        ):
+        if not isinstance(node, dict):
+            continue
+        src = str(node.get("src") or "")
+        if UNCLEAR_PIECE_NOTE in src:
+            continue  # 按需识别后会再把关一次，那时锚定已把出处改成先命中的那份（常是审批表），不能据此清空
+        if node.get("value") and _cites_unclear_piece(src, files):
+            node["src"] = f"{src}；{UNCLEAR_PIECE_NOTE}"
+        elif re.search(r"报告|检验|审批|诉讼流程", src_with_piece_types(src, files)):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
     # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
@@ -1294,9 +1318,9 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 # 只有这两个字段的出处是代码写的计数说明（count_acceptance_units、nodes 的 VGE 计数）；别的字段出处里出现同样字样
 # （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
-# 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
-# 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
+# 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
+# 抽取台数常在审批表命中（多是签约台数），合同甲方也常先在审批表命中，去掉提醒就成了看似正常的值
+_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:

@@ -160,7 +160,7 @@ async def upload(
                 warning_indexes.append(idx - 1)
 
     # 同名材料自动编号：出处、材料面板按文件名认文件，一次会话内须唯一（#121）
-    names, _ = unique_filenames([*taken_names, *(f.filename for f in parsed)])
+    names = unique_filenames([*taken_names, *(f.filename for f in parsed)])
     renamed: list[tuple[str, str]] = []
     renamed_indexes: list[int] = []
     for f, name in zip(parsed, names[len(taken_names):]):

@@ -228,7 +228,7 @@ async def _run_analyze(
     config = _config(run_id)
     run_log.set_run_id(run_id)
     # 上传接口已给同名材料编号；直接调用分析接口的旧客户端、eval 也在这里兜底（#121）
-    names, _ = unique_filenames([f.get("filename", "") for f in files])
+    names = unique_filenames([f.get("filename", "") for f in files])
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     # 线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上
     case_snapshot.start(run_id, files, internet_allowed, owner)

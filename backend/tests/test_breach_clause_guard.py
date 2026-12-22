@@ -10,7 +10,7 @@ def _guard(text, rate=None):
     fields = {"breach_clause_text": {"value": text, "src": _SRC}}
     if rate is not None:
         fields["breach_interest_rate_text"] = {"value": rate, "src": _SRC}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     return fields
 
 
@@ -51,7 +51,7 @@ def test_guard_is_idempotent():
     text = "乙方延迟交货的，按日万分之五支付违约金；甲方延期付款的，按同期贷款利率支付利息。"
     fields = _guard(text)
     once = dict(fields["breach_clause_text"])
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["breach_clause_text"] == once
 
 
@@ -79,7 +79,7 @@ def test_rate_from_dropped_seller_sentence_cleared():
     assert interest_basis_field(fields)["value"] == LPR_INTEREST_BASIS
     # 再跑一次不变
     once = {k: dict(v) for k, v in fields.items()}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields == once
 
 

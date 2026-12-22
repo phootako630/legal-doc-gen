@@ -339,7 +339,7 @@ def test_filename_stripped_from_clause_locations():
         "dispute_clause_location": {"value": "《虚构合同.PDF》第十七条第2款及第一条第1.3款", "src": "x"},
         "breach_interest_clause_location": {"value": "第十四条第4款", "src": "x"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["payment_clause_location"] == {
         "value": "第五条5.2",
         "src": "《AH9000099 设备 虚构项目（2020-8-27）(OCR).pdf》第3页",
