@@ -714,7 +714,7 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
-# 合同全文读完、仍没有争议解决条款时，agent 节点写入争议条款出处的标记（`nodes._mark_dispute_absent`）。
+# 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
 DISPUTE_ABSENT_NOTE = "合同已全文读完，未见争议解决条款"
 
@@ -2685,7 +2685,7 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return "sign_place", None, f"合同签订地「{place}」未写明区县，请律师确定管辖法院"
         return "sign_place", None, "约定合同签订地法院，合同签订地未识别，请律师确定管辖法院"
     if not dispute:
-        # 合同全文读完了也没有争议解决条款（agent 节点核对每份主合同的阅读覆盖后写入 DISPUTE_ABSENT_NOTE）= 未约定：
+        # 合同全文读完了也没有争议解决条款（clause_absence.mark_dispute_absent 核对每份主合同的阅读覆盖后写入 DISPUTE_ABSENT_NOTE）= 未约定：
         # 依民诉法第二十四条向被告住所地法院起诉（律师规则；新案件核对：系统原来按工程所在地推成了别的法院）
         if DISPUTE_ABSENT_NOTE in str(node.get("src") or ""):
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
