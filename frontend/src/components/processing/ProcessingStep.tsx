@@ -4,14 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StepProgress, type SubStep, type SubStepStatus } from './StepProgress';
-import {
-  analyzeCase,
-  fetchAnalyzeProgress,
-  fetchAnalyzeResult,
-  fetchCase,
-  fetchCaseProgress,
-} from '@/lib/api';
-import type { AnalysisSource } from '@/hooks/useComplaintFlow';
+import { POLL_MS, waitForCase, type AnalysisSource } from '@/lib/analysis-source';
+import { fetchAnalyzeProgress } from '@/lib/api';
 import type { CaseState, LlmProgress } from '@/lib/types';
 
 interface ProcessingStepProps {
@@ -84,29 +78,6 @@ function buildSteps(
     { label: '解析文件', status: 'done', summary: '上传时已完成' },
     ...llmSteps,
   ];
-}
-
-const POLL_MS = 1000;
-
-const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
-
-/** 等到分析结束，取回案件；从「我的案件」打开的靠轮询得知跑完没有，顺带报告进度 */
-async function waitForCase(
-  source: AnalysisSource,
-  signal: AbortSignal,
-  onProgress: (p: LlmProgress | null) => void,
-): Promise<CaseState> {
-  if (source.kind === 'upload') {
-    return analyzeCase(source.uploadResult.files, source.internetAllowed, source.analyzeKey);
-  }
-  if (source.kind === 'key') return fetchAnalyzeResult(source.analyzeKey, signal);
-  while (!signal.aborted) {
-    const p = await fetchCaseProgress(source.runId);
-    if (p?.active === false) break;
-    if (!signal.aborted) onProgress(p);
-    await pause();
-  }
-  return fetchCase(source.runId, signal);
 }
 
 export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepProps) {

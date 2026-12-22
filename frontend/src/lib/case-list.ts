@@ -1,21 +1,28 @@
 // 「我的案件」的显示口径：状态文字、案件名称、几天后清除、还没生成起诉状的案件数。时间一律按北京时间
-import type { CaseStatus, CaseSummary } from './types';
+import type { CaseSummary } from './types';
 
-export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
+export const CASE_STATUS_LABEL: Record<CaseSummary['status'], string> = {
   analyzing: '分析中',
   pending: '等您选择',
   review: '待审核',
   generated: '已生成起诉状',
   failed: '分析失败',
+  unreadable: '暂时读不出',
 };
 
-/** 还没生成过起诉状的案件数（含分析失败的）；生成后又改过的不算 */
+const UNFINISHED: CaseSummary['status'][] = ['analyzing', 'pending', 'review'];
+
+/**
+ * 还没生成过起诉状、可以接着做的案件数。分析失败的不算：只能重新上传，成了另一个案件，算进来会一直提醒到清除；
+ * 暂时读不出的不知道生成过没有，也不算。
+ */
 export function unfinishedCount(cases: CaseSummary[]): number {
-  return cases.filter((c) => c.status !== 'generated').length;
+  return cases.filter((c) => UNFINISHED.includes(c.status)).length;
 }
 
 /** 认不出被告时用第一份材料的文件名帮律师认案件 */
 export function caseName(c: CaseSummary): { name: string; hint: string | null } {
+  if (c.status === 'unreadable') return { name: '名称暂时读不出', hint: null };
   if (c.defendant_name) return { name: c.defendant_name, hint: null };
   return { name: '未识别被告', hint: c.first_file ?? null };
 }

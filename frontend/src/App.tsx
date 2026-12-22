@@ -21,6 +21,7 @@ import { LeaveDialog } from '@/components/layout/LeaveDialog';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { CaseNotices } from '@/components/cases/CaseNotices';
+import { ConflictNotices } from '@/components/cases/ConflictNotices';
 import { FailedCase } from '@/components/cases/FailedCase';
 import { MyCasesPage } from '@/components/cases/MyCasesPage';
 import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
@@ -66,6 +67,7 @@ function Workspace({ auth }: { auth: AuthState }) {
   // 切换页面不关案件，只有选好未分析的材料会丢
   const navigate = async (next: AppView) => {
     if (next !== view && uploadBusy && !(await guard.ask('upload'))) return;
+    if (next !== 'cases') flow.cancelOpen();
     setView(next);
   };
   const leaveCase = async () => {
@@ -162,11 +164,9 @@ function Workspace({ auth }: { auth: AuthState }) {
         <main className="w-full max-w-6xl px-6 py-6">
           <MyCasesPage
             onOpen={async (runId) => {
-              if (!(await canLeave())) return;
-              await flow.openCase(runId);
-              setView('flow');
+              if (await flow.openCase(runId, () => guard.ask('edits'))) setView('flow');
             }}
-            onBack={() => setView('flow')}
+            onBack={() => void navigate('flow')}
           />
         </main>
       ) : view === 'branches' ? (
@@ -217,6 +217,7 @@ function Workspace({ auth }: { auth: AuthState }) {
           </>
         )}
 
+        <ConflictNotices notices={flow.conflicts} onDismiss={flow.dismissConflict} />
         {flow.step === 'processing' && flow.source && (
           <ProcessingStep
             source={flow.source}
@@ -228,14 +229,7 @@ function Workspace({ auth }: { auth: AuthState }) {
           <FailedCase onReupload={flow.reset} />
         )}
 
-        {inCase && flow.caseState && (
-          <CaseNotices
-            caseState={flow.caseState}
-            save={flow.save}
-            conflict={flow.conflict}
-            onDismissConflict={flow.dismissConflict}
-          />
-        )}
+        {inCase && flow.caseState && <CaseNotices caseState={flow.caseState} save={flow.save} />}
         {flow.step === 'review' && flow.caseState && (
           <ReviewStep
             key={flow.caseSeq}

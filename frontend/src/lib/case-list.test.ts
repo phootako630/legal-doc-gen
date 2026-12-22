@@ -1,7 +1,7 @@
 // 「我的案件」的显示口径：未完成案件数、案件名称、清除时间按北京时间且最后一天标红（数据均为虚构）
 import { expect, it } from 'vitest';
 import { caseName, formatCaseTime, purgeInfo, unfinishedCount } from './case-list';
-import type { CaseStatus, CaseSummary } from './types';
+import type { CaseSummary } from './types';
 
 const summary = (over: Partial<CaseSummary> = {}): CaseSummary => ({
   run_id: 'r',
@@ -15,11 +15,15 @@ const summary = (over: Partial<CaseSummary> = {}): CaseSummary => ({
   ...over,
 });
 
-it('未完成：生成过起诉状的不算，生成后又改过的也不算', () => {
-  const all: CaseStatus[] = ['analyzing', 'pending', 'review', 'failed', 'generated'];
-  const cases = all.map((status) => summary({ status }));
-  cases.push(summary({ status: 'generated', changed_since_generated: true }));
-  expect(unfinishedCount(cases)).toBe(4);
+it.each<[CaseSummary['status'], number]>([
+  ['analyzing', 1],
+  ['pending', 1],
+  ['review', 1],
+  ['generated', 0],
+  ['failed', 0], // 只能重新上传，成了另一个案件
+  ['unreadable', 0], // 不知道生成过没有
+])('还没生成起诉状的案件数：%s 算 %i 个', (status, count) => {
+  expect(unfinishedCount([summary({ status, changed_since_generated: true })])).toBe(count);
 });
 
 it('没有被告名称时显示「未识别被告」和第一份材料', () => {
@@ -28,6 +32,11 @@ it('没有被告名称时显示「未识别被告」和第一份材料', () => {
     name: '未识别被告',
     hint: '虚构审批表.pdf',
   });
+});
+
+it('暂时读不出的案件不说成「未识别被告」', () => {
+  const unreadable = summary({ status: 'unreadable', defendant_name: null, first_file: null });
+  expect(caseName(unreadable)).toEqual({ name: '名称暂时读不出', hint: null });
 });
 
 const at = (iso: string) => Date.parse(`${iso}+08:00`);

@@ -200,7 +200,8 @@ export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'fai
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
 export interface CaseSummary {
   run_id: string;
-  status: CaseStatus;
+  /** unreadable：这次没读出来，不是案件本身的状态，稍后刷新再看 */
+  status: CaseStatus | 'unreadable';
   defendant_name: string | null;
   /** 工程地点：没有单独的项目名称字段，项目名写在工程地点里 */
   project_site: string | null;

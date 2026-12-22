@@ -10,20 +10,22 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { CASE_STATUS_LABEL, caseName, formatCaseTime, purgeInfo } from '@/lib/case-list';
-import type { CaseStatus, CaseSummary } from '@/lib/types';
+import type { CaseSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
 
-const STATUS_CLASS: Record<CaseStatus, string> = {
+const STATUS_CLASS: Record<CaseSummary['status'], string> = {
   analyzing: 'border-sky-200 bg-sky-50 text-sky-700',
   pending: 'border-status-conflict-border bg-status-conflict-bg text-status-conflict',
   review: 'border-status-review-border bg-status-review-bg text-status-review',
   generated: 'border-status-ok-border bg-status-ok-bg text-status-ok',
   failed: 'border-status-missing-border bg-status-missing-bg text-status-missing',
+  unreadable: 'border-border bg-muted text-muted-foreground',
 };
 
 function statusHint(c: CaseSummary): string | null {
   if (c.status === 'failed') return '请重新上传材料';
+  if (c.status === 'unreadable') return '请稍后刷新';
   return c.changed_since_generated ? '之后又改过，请重新生成' : null;
 }
 
@@ -57,7 +59,7 @@ export function CaseTable({ cases, opening, onOpen }: CaseTableProps) {
             return (
               <TableRow key={c.run_id}>
                 <TableCell className="whitespace-normal break-words pl-4">
-                  <p className={cn('font-medium', hint !== null && 'text-muted-foreground')}>{name}</p>
+                  <p className={cn('font-medium', !c.defendant_name && 'text-muted-foreground')}>{name}</p>
                   {hint && <p className="mt-0.5 text-xs text-muted-foreground">材料：{hint}</p>}
                 </TableCell>
                 <TableCell className="whitespace-normal break-words">
