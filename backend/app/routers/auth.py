@@ -31,6 +31,10 @@ _PUBLIC_PATHS = {
 }
 # 前端凭这个响应头区分「需要登录」与其他 401（如登录时密码错误）
 LOGIN_REQUIRED_HEADER = "X-Login-Required"
+# 前端每个请求带上页面所属的内部账号名。登录状态全浏览器共用：在另一个标签页换人登录后，这个标签页的请求会以
+# 新账号的身份发出，凭它认出来并拒绝，新上传的材料才不会归到别人名下（#365）。旧页面不带，不核对
+PAGE_ACCOUNT_HEADER = "X-Page-Account"
+ACCOUNT_CHANGED_HEADER = "X-Account-Changed"
 
 link_limiter = SlidingWindowLimiter(limit=config.ACCOUNT_LINK_RATE_PER_MIN, window_s=60)
 
@@ -71,6 +75,17 @@ async def auth_middleware(request: Request, call_next):
     if path.startswith("/api/") and path not in _PUBLIC_PATHS and request.state.user is None:
         return JSONResponse(
             {"detail": "请先登录"}, status_code=401, headers={LOGIN_REQUIRED_HEADER: "1"}
+        )
+    page_account = request.headers.get(PAGE_ACCOUNT_HEADER)
+    if (
+        page_account is not None
+        and path not in _PUBLIC_PATHS
+        and page_account != request.state.user
+    ):
+        return JSONResponse(
+            {"detail": "这个浏览器已换成别的账号登录，本次操作没有执行"},
+            status_code=401,
+            headers={ACCOUNT_CHANGED_HEADER: "1"},
         )
     return await call_next(request)
 

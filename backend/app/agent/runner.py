@@ -2,6 +2,7 @@
 #
 # run_id 即 LangGraph 的 thread_id；SQLite checkpointer 按此隔离每次会话。
 # run_analyze_once 在其上加幂等：同一请求编号（前端每次上传生成一个）只真正分析一次。
+# read_case 推出案件状态（分析中 / 等您选择 / 失败……）；「我的案件」的列表与保存修改见 agent/cases.py。
 from __future__ import annotations
 
 import asyncio
@@ -9,14 +10,17 @@ import hashlib
 import json
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 
 from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
-from app.agent.state import CaseState, PendingDecision
+from app.agent.state import CaseState, CaseStatus, PendingDecision
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
@@ -73,52 +77,99 @@ async def _material_locations(
     return await add_same_hit_boxes(run_id, boxed, files)
 
 
-def _case_from_values(
-    run_id: str, values: dict, validations: list[dict], material_locations: dict
-) -> CaseState:
-    pending = values.get("pending")
-    return CaseState(
-        run_id=run_id,
-        extracted_fields=values.get("extracted_fields") or {},
-        validations=validations,
-        validation_report=values.get("validation_report") or "",
-        highlight_list=values.get("highlight_list") or "",
-        readiness=values.get("readiness") or 0,
-        pending=PendingDecision(**pending) if pending else None,
-        material_locations=material_locations,
-    )
+class CaseExpired(KeyError):
+    """案件已过保留期。是 KeyError 的一种：不区分到期的调用方按「不存在」处理。"""
 
 
-def _case_from_interrupt(
-    run_id: str,
-    values: dict,
-    payload: dict,
-    validations: list[dict],
-    material_locations: dict,
-) -> CaseState:
-    # interrupt 发生在校验节点内部，节点未返回，故 validations（_collect 已取好）/ readiness 取自 payload
-    return CaseState(
-        run_id=run_id,
-        extracted_fields=values.get("extracted_fields") or {},
-        validations=validations,
-        readiness=payload.get("readiness") or 0,
-        pending=PendingDecision(**payload["pending"]),
-        material_locations=material_locations,
-    )
+class CaseChanged(Exception):
+    """案件在别处改过或断点已回答过：所见版本不是最新，或当前没有等待回答的断点。"""
 
 
-async def _collect(run_id: str, config: dict) -> CaseState:
+@dataclass
+class _Running:
+    """一次正在进行的分析或断点作答。progress_id 是 llm_progress 里的任务编号（旧客户端没有）。"""
+
+    progress_id: str | None
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+# 会话编号 → 正在进行的分析 / 断点作答。单进程部署，进程内字典即可；重启后自然为空，被打断的案件据此显示失败。
+# 不能用 _inflight 代替：它按请求编号登记，不知道会话编号，也不含断点作答
+_running: dict[str, _Running] = {}
+
+
+@contextmanager
+def _mark_running(run_id: str, progress_id: str | None) -> Iterator[None]:
+    """登记为进行中；同一案件同时只能有一处在跑，已有则抛 CaseChanged。查与登记之间没有 await，不会被插队。"""
+    if run_id in _running:
+        raise CaseChanged(run_id)
+    entry = _running[run_id] = _Running(progress_id)
+    try:
+        yield
+    finally:
+        del _running[run_id]
+        entry.done.set()
+
+
+def is_running(run_id: str) -> bool:
+    return run_id in _running
+
+
+def _status(run_id: str, snapshot: StateSnapshot, record: checkpoint.RunRecord) -> CaseStatus:
+    """
+    状态判定，顺序不能换：断点作答后处理失败时，图里同时有断点和错误，仍要让律师重新作答，所以断点先于失败。
+    登记过但连第一份 checkpoint 都没写下的（进程很早就被杀），values 为空，算失败。
+    """
+    if is_running(run_id):
+        return "analyzing"
+    if _interrupt_payload(snapshot):
+        return "pending"
+    if snapshot.next or not snapshot.values:
+        return "failed"
+    return "review" if record.generated_version is None else "generated"
+
+
+async def read_case(record: checkpoint.RunRecord) -> tuple[StateSnapshot, CaseStatus]:
+    """案件当前的图状态与案件状态。"""
+    # 读图之前先看一次：读的途中恰好跑完的，读到的是半路的状态，不能当成失败
+    running = is_running(record.run_id)
     graph = await get_graph()
-    snapshot = await graph.aget_state(config)
+    snapshot = await graph.aget_state(_config(record.run_id))
+    return snapshot, "analyzing" if running else _status(record.run_id, snapshot, record)
+
+
+async def _collect(run_id: str) -> CaseState:
+    # 登记先于图读出：中途别处改过时，交出去的是旧版本号配新内容，下次提交会被拒绝；反过来则会放过旧内容
+    record = await checkpoint.load_run(run_id)
+    if record is None:
+        raise KeyError(run_id)
+    snapshot, status = await read_case(record)
+    base = {
+        "run_id": run_id,
+        "status": status,
+        "edits": record.edits,
+        "version": record.version,
+        "generated_version": record.generated_version,
+        "expires_at": record.expires_at,
+    }
+    if status in ("analyzing", "failed"):
+        return CaseState(**base)
+    values = snapshot.values
+    # interrupt 发生在校验节点内部，节点未返回，校验结果、就绪度与断点取自 payload；材料定位与案件结果共用
     payload = _interrupt_payload(snapshot)
-    # interrupt 发生在校验节点内部，节点未返回，校验结果取自 payload；只在这里取一次，材料定位与案件结果共用
-    validations = (payload or snapshot.values).get("validations") or []
-    pending = (payload or {}).get("pending") or snapshot.values.get("pending")
-    locations = await _material_locations(run_id, snapshot.values, validations, pending)
-    if payload:
-        case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
-    else:
-        case = _case_from_values(run_id, snapshot.values, validations, locations)
+    source = payload or values
+    pending = source.get("pending")
+    validations = source.get("validations") or []
+    case = CaseState(
+        **base,
+        extracted_fields=values.get("extracted_fields") or {},
+        validations=validations,
+        validation_report="" if payload else values.get("validation_report") or "",
+        highlight_list="" if payload else values.get("highlight_list") or "",
+        readiness=source.get("readiness") or 0,
+        pending=PendingDecision(**pending) if pending else None,
+        material_locations=await _material_locations(run_id, values, validations, pending),
+    )
     run_log.log_event(
         "run_state",
         run_id=run_id,
@@ -238,7 +289,10 @@ async def run_analyze(
 
 
 async def _run_analyze(
-    files: list[dict], internet_allowed: bool, owner: str | None = None
+    files: list[dict],
+    internet_allowed: bool,
+    owner: str | None = None,
+    progress_id: str | None = None,
 ) -> CaseState:
     run_id = uuid.uuid4().hex
     config = _config(run_id)
@@ -262,47 +316,70 @@ async def _run_analyze(
         "pending": None,
     }
     t0 = time.monotonic()
-    await checkpoint.record_run(run_id, owner)
-    graph = await get_graph()
-    await graph.ainvoke(initial, config)
+    with _mark_running(run_id, progress_id):
+        await checkpoint.record_run(run_id, owner)
+        graph = await get_graph()
+        await graph.ainvoke(initial, config)
     run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
-    return await _collect(run_id, config)
+    return await _collect(run_id)
 
 
-async def run_resume(run_id: str, decisions: dict, user: str | None = None) -> CaseState:
+async def run_resume(
+    run_id: str,
+    decisions: dict,
+    user: str | None = None,
+    version: int | None = None,
+    progress_id: str | None = None,
+) -> CaseState:
     """
     在断点处提交律师决定并恢复 agent。run_id 未知，或不是该账号发起的会话，抛 KeyError
     （按「不存在」处理，不透露别人的会话是否存在）。
+
+    version 是律师看到的版本；已不是最新、断点已回答过或别处正在处理，抛 CaseChanged。处理要跑很久，
+    「核对版本」与「版本加一」不能放进一个数据库事务，改由 _mark_running 独占这个案件：两处同时作答，后到的
+    直接被拒。处理成功才加一，失败时版本不变，本人可以用同一版本重试。
+
+    version 为空是升级前就开着的旧页面：不核对版本；断点已回答过的，不重复提交，直接返回最新结果。
     """
     if not await checkpoint.can_access(run_id, user):
         raise KeyError(run_id)
     _begin_run()
     try:
-        return await _run_resume(run_id, decisions)
+        while version is None and is_running(run_id):  # 旧页面认不出冲突，等别处处理完再给它最新结果
+            await _running[run_id].done.wait()
+        progress_id = progress_id or f"resume-{run_id}"  # 从列表打开这个案件的页面据此显示进度
+        with _mark_running(run_id, progress_id), llm_progress.track(progress_id, total_stages=3):
+            await _answer(run_id, decisions, version)
+        return await _collect(run_id)
     finally:
         _end_run()
 
 
-async def _run_resume(run_id: str, decisions: dict) -> CaseState:
+async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     config = _config(run_id)
-    graph = await get_graph()
     if await checkpoint.is_expired(run_id):
         await purge_expired_cases()  # 过期会话当场清除，再按"会话不存在"处理
+        raise CaseExpired(run_id)
+    record = await checkpoint.load_run(run_id)
+    if record is None:
         raise KeyError(run_id)
+    graph = await get_graph()
     snapshot = await graph.aget_state(config)
-    if not snapshot.tasks and not snapshot.values:
-        raise KeyError(run_id)  # 无此会话（进程重启或 run_id 失效）
+    payload = _interrupt_payload(snapshot)
+    if version is None and payload is None:
+        return
+    if payload is None or version not in (None, record.version):
+        raise CaseChanged(run_id)
     run_log.set_run_id(run_id)
     # 只记律师本次决定了哪些字段，不记取值；wait_s = 停在断点到律师作答的秒数（#75）
     run_log.log_event("resume", decided_keys=sorted(decisions), wait_s=_waited_s(snapshot))
     t0 = time.monotonic()
-    pending = (_interrupt_payload(snapshot) or {}).get("pending")
     await graph.ainvoke(Command(resume=decisions), config)
+    await checkpoint.bump_version(run_id)
     # 恢复成功才记入快照：失败重试不留下没被 agent 接受的回答（#159 评审）；
     # 连同这一轮断点当时问的问题与候选项，统计律师选了哪个候选（#74）
-    case_snapshot.add_decisions(run_id, decisions, pending)
+    case_snapshot.add_decisions(run_id, decisions, payload.get("pending"))
     run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
-    return await _collect(run_id, config)
 
 
 # ── 幂等：同一请求编号只分析一次 ──────────────────────────────────────────────
@@ -361,17 +438,18 @@ def _running_task(key: str, fingerprint: str) -> asyncio.Task[CaseState] | None:
 
 async def get_case(run_id: str, user: str | None = None) -> CaseState | None:
     """
-    已有会话的当前状态（含律师之后在断点处的决定）；会话已过期、不存在或不是该账号发起的则 None。
-    幂等重放与前端刷新后「继续上次的案件」共用。
+    已有会话的当前状态（含律师之后在断点处的决定与审核页的修改）；会话已过期、不存在或不是该账号发起的则 None。
+    分析中、失败的案件也返回，只有状态、没有字段。幂等重放、刷新页面与从「我的案件」打开共用。
     """
-    if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
+    return await _collect(run_id) if await checkpoint.accessible(run_id, user) else None
+
+
+async def case_progress(run_id: str, user: str | None = None) -> dict | None:
+    """从「我的案件」打开分析中的案件时轮询：active 表示还在跑，另带当前阶段。打不开的案件返回 None。"""
+    if not await checkpoint.accessible(run_id, user):
         return None
-    graph = await get_graph()
-    config = _config(run_id)
-    snapshot = await graph.aget_state(config)
-    if not snapshot.tasks and not snapshot.values:
-        return None
-    return await _collect(run_id, config)
+    entry = _running.get(run_id)
+    return llm_progress.snapshot(entry.progress_id if entry else None) | {"active": entry is not None}
 
 
 async def delivered_state(run_id: str, user: str | None = None) -> dict | None:
@@ -458,7 +536,7 @@ async def _analyze_and_remember(
     重复请求接上同一个任务时共用这条进度，不会把进度条重置，也不会串到别人的分析。
     """
     with llm_progress.track(key, total_stages=3):
-        case = await _run_analyze(files, internet_allowed, owner)
+        case = await _run_analyze(files, internet_allowed, owner, progress_id=key)
     # 运行计数要覆盖到这里：编号落盘前重启，刷新后的页面就找不回这次分析（#86 评审）
     await checkpoint.save_analyze_key(key, fingerprint, case.run_id)
     return case

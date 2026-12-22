@@ -249,10 +249,38 @@ class ConflictLocation(BaseModel):
     sources: list[ConflictSource] = []
 
 
-class CaseState(BaseModel):
-    """agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。"""
+# 案件状态（#359）：不落盘，每次由 runner.read_case 按真实进度推出。analyzing 分析中（含处理断点作答），
+# pending 停在断点等律师选择，review 待审核，generated 已生成过起诉状，failed 流程没跑完（出错或被重启打断）
+CaseStatus = Literal["analyzing", "pending", "review", "generated", "failed"]
+
+
+class CaseSummary(BaseModel):
+    """「我的案件」列表的一项。名称以律师改过的为准；还没识别出来的为 None。"""
 
     run_id: str
+    status: CaseStatus
+    defendant_name: str | None = None
+    # 工程地点：抽取字段里没有单独的项目名称，项目名写在工程地点里
+    project_site: str | None = None
+    first_file: str | None = None  # 第一份材料的文件名，识别不出被告时靠它认案件
+    created_at: float
+    expires_at: float
+    changed_since_generated: bool = False
+
+
+class CaseState(BaseModel):
+    """
+    agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。
+    status 为 analyzing、failed 时没有可审核的内容，字段等一律为空，前端按状态转到进度页或失败说明。
+    """
+
+    run_id: str
+    status: CaseStatus = "review"
+    # 律师的修改（字段 key → 改后的值）与版本号：保存、生成、断点作答都提交所见的版本
+    edits: dict[str, str] = {}
+    version: int = 0
+    generated_version: int | None = None  # 上次生成起诉状时的版本号；没生成过为 None
+    expires_at: float | None = None  # 到期清除时间（秒级时间戳）
     extracted_fields: dict[str, Any] = {}
     validations: list[dict[str, Any]] = []
     validation_report: str = ""

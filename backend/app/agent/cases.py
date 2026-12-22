@@ -1,0 +1,65 @@
+# 我的案件（#359）：列出本人的案件、保存律师的修改、记下生成过起诉状。
+#
+# 案件就是一次分析会话，登记与修改存在 checkpoint 库的 run_meta（见 checkpoint.py），状态由 runner.read_case 推出。
+# 提交时都带所见版本，不是最新的抛 CaseChanged，由路由返回冲突和最新内容；内容含当事人名称，一律不进运行日志。
+from __future__ import annotations
+
+from app.agent import checkpoint, runner
+from app.agent.state import CaseSummary
+from app.services import run_log
+
+
+def _name(record: checkpoint.RunRecord, fields: dict, key: str) -> str | None:
+    """列表上显示的名称：律师改过的优先，空白算没有。"""
+    node = fields.get(key)
+    value = record.edits.get(key, node.get("value") if isinstance(node, dict) else None)
+    return str(value or "").strip() or None
+
+
+async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
+    summary = CaseSummary(
+        run_id=record.run_id,
+        status="failed",
+        created_at=record.created_at,
+        expires_at=record.expires_at,
+        changed_since_generated=record.changed_since_generated,
+    )
+    try:
+        snapshot, summary.status = await runner.read_case(record)
+    except Exception as exc:  # noqa: BLE001 — 一个案件读不出来，不能让其余案件都打不开
+        run_log.log_event("case_unreadable", run_id=record.run_id, error=type(exc).__name__)
+        return summary
+    fields = snapshot.values.get("extracted_fields") or {}
+    files = snapshot.values.get("files") or []
+    summary.defendant_name = _name(record, fields, "defendant_name")
+    summary.project_site = _name(record, fields, "project_site")
+    summary.first_file = files[0].get("filename") if files else None
+    return summary
+
+
+async def list_cases(user: str | None) -> list[CaseSummary]:
+    """该账号发起、还没到期的案件，最新的在前。"""
+    return [await _summary(record) for record in await checkpoint.list_runs(user)]
+
+
+async def _reject(run_id: str, user: str | None) -> None:
+    """没写进去：查明原因并抛出。别人的案件与不存在的同样处理。"""
+    record = await checkpoint.load_run(run_id)
+    if record is None or not await checkpoint.can_access(run_id, user):
+        raise KeyError(run_id)
+    if await checkpoint.is_expired(run_id):
+        raise runner.CaseExpired(run_id)
+    raise runner.CaseChanged(run_id)
+
+
+async def save_edits(run_id: str, user: str | None, version: int, edits: dict[str, str]) -> int:
+    """存下律师在审核页的全部修改，返回新版本号。"""
+    if runner.is_running(run_id) or not await checkpoint.save_edits(run_id, user, version, edits):
+        await _reject(run_id, user)
+    return version + 1
+
+
+async def mark_generated(run_id: str, user: str | None, version: int | None) -> None:
+    """记下用这个版本生成了起诉状。version 为空是升级前就开着的旧页面：记不上也照常生成，不报错。"""
+    if not await checkpoint.mark_generated(run_id, user, version) and version is not None:
+        await _reject(run_id, user)

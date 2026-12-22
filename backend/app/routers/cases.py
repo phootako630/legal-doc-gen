@@ -1,0 +1,81 @@
+# 我的案件（#359）：
+# GET /api/cases：本人发起、还没到期的案件列表
+# GET /api/case/{run_id}：案件当前状态（含律师的修改与版本号），刷新页面或从列表打开时取
+# GET /api/case/{run_id}/progress：分析中的案件跑到哪一步，供前端轮询
+# PUT /api/case/{run_id}/edits：保存律师在审核页的全部修改，附所见版本
+#
+# 不是本人的案件一律按不存在处理（404）。版本不是最新：409，附最新的案件；已到期：410。
+# 生成起诉状、断点作答的拒绝也用这里的 rejected()，前端按同一口径处理。
+import re
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StringConstraints
+
+from app.agent import cases
+from app.agent.runner import CaseChanged, CaseExpired, case_progress, get_case
+from app.agent.state import CaseState, CaseSummary
+from app.routers.analyze import LlmProgress
+from app.services import run_log
+
+router = APIRouter()
+
+# run_id 是 uuid4().hex；其他格式直接按不存在处理，不拿去查库
+_RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+# 已到期的案件每小时清除一次，清除后与不存在的分不开，所以 404 的说明里也提到到期
+NOT_FOUND = "案件不存在或已到期清除，请重新上传材料"
+EXPIRED = "案件已到期清除，请重新上传材料"
+CHANGED = "这个案件在别处改过，请载入最新内容"
+
+FieldKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+FieldText = Annotated[str, StringConstraints(max_length=50_000)]
+
+
+async def rejected(run_id: str, exc: KeyError | CaseChanged) -> JSONResponse:
+    """提交被拒绝时的响应：不存在 404、已到期 410、别处改过 409（附最新的案件）。"""
+    if isinstance(exc, CaseExpired):
+        return JSONResponse({"detail": EXPIRED}, status_code=410)
+    case = await get_case(run_id, run_log.current_user()) if isinstance(exc, CaseChanged) else None
+    if case is None:
+        return JSONResponse({"detail": NOT_FOUND}, status_code=404)
+    return JSONResponse({"detail": CHANGED, "case": case.model_dump(mode="json")}, status_code=409)
+
+
+@router.get("/cases", response_model=list[CaseSummary])
+async def my_cases() -> list[CaseSummary]:
+    return await cases.list_cases(run_log.current_user())
+
+
+@router.get("/case/{run_id}", response_model=CaseState)
+async def get_case_state(run_id: str) -> CaseState:
+    case = await get_case(run_id, run_log.current_user()) if _RUN_ID_RE.fullmatch(run_id) else None
+    if case is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return case
+
+
+@router.get("/case/{run_id}/progress", response_model=LlmProgress)
+async def get_case_progress(run_id: str) -> LlmProgress:
+    progress = await case_progress(run_id, run_log.current_user())
+    if progress is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return LlmProgress(**progress)
+
+
+class SaveEditsRequest(BaseModel):
+    version: int  # 律师看到的版本
+    edits: dict[FieldKey, FieldText] = Field(max_length=200)  # 全部修改，不是增量
+
+
+class SaveEditsResponse(BaseModel):
+    version: int
+
+
+@router.put("/case/{run_id}/edits", response_model=SaveEditsResponse)
+async def save_case_edits(run_id: str, req: SaveEditsRequest) -> SaveEditsResponse | JSONResponse:
+    try:
+        version = await cases.save_edits(run_id, run_log.current_user(), req.version, req.edits)
+    except (KeyError, CaseChanged) as exc:
+        return await rejected(run_id, exc)
+    return SaveEditsResponse(version=version)

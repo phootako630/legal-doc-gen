@@ -37,6 +37,7 @@ from app.routers import (  # noqa: E402
     analyze,
     auth,
     branches,
+    cases,
     client_errors,
     extract,
     feedback,
@@ -94,6 +95,7 @@ app.include_router(accounts.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
 app.include_router(extract.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")
+app.include_router(cases.router, prefix="/api")
 app.include_router(resume.router, prefix="/api")
 app.include_router(generate.router, prefix="/api")
 app.include_router(validate.router, prefix="/api")
