@@ -18,7 +18,7 @@ import { generateComplaint, resumeCase } from '@/lib/api';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { mergedPageOfField } from '@/lib/merged-page';
 import type { SelectVia } from '@/lib/material-view-report';
-import { materialPanelView, selectField } from '@/lib/review-workspace';
+import { materialPanelView, panelFieldValue, selectField } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
 
 /** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
@@ -165,6 +165,7 @@ export function ReviewStep({
     tab: sidebarTab,
     onTabChange: setSidebarTab,
     material: materialPanelView({ caseState: current, edits, selectedKey }),
+    fieldValue: panelFieldValue({ caseState: current, edits, selectedKey }),
   };
 
   return (
