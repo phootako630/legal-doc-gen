@@ -35,7 +35,7 @@ describe('上报内容', () => {
   it('接口 5xx：报接口名、状态码、步骤与 run_id', async () => {
     const calls = stubFetch(502);
     setErrorContext('review', 'a'.repeat(32));
-    await expect(resumeCase('a'.repeat(32), { total_amount: 894934 })).rejects.toThrow();
+    await expect(resumeCase('a'.repeat(32), { total_amount: 894934 }, 0)).rejects.toThrow();
     expect(calls).toEqual([
       {
         url: '/api/client-error',
@@ -54,10 +54,12 @@ describe('上报内容', () => {
 
   it('lib 里每个直接发起的 fetch 都经过 5xx 检查（防止新加的请求漏报）', () => {
     const dir = fileURLToPath(new URL('.', import.meta.url));
+    // page-account.ts 只是给 fetch 加请求头的包装，由调用它的地方检查
+    const skipped = ['error-report.ts', 'page-account.ts'];
     for (const name of readdirSync(dir)) {
-      if (!name.endsWith('.ts') || name.endsWith('.test.ts') || name === 'error-report.ts') continue;
+      if (!name.endsWith('.ts') || name.endsWith('.test.ts') || skipped.includes(name)) continue;
       const src = readFileSync(`${dir}${name}`, 'utf-8');
-      const fetches = src.match(/\bfetch\(/g)?.length ?? 0;
+      const fetches = src.match(/\b(fetch|apiFetch)\(/g)?.length ?? 0;
       const checks = src.match(/noteServerError\(/g)?.length ?? 0;
       expect(checks, `${name}：${fetches} 处 fetch，${checks} 处 noteServerError`).toBeGreaterThanOrEqual(fetches);
     }
@@ -65,7 +67,7 @@ describe('上报内容', () => {
 
   it('4xx 不上报', async () => {
     const calls = stubFetch(422);
-    await expect(resumeCase('r1', {})).rejects.toThrow();
+    await expect(resumeCase('r1', {}, 0)).rejects.toThrow();
     expect(calls).toEqual([]);
   });
 
@@ -97,6 +99,7 @@ describe('上报内容', () => {
   it('接口路径映射为固定枚举，不带查询参数', () => {
     expect(apiName('/api/analyze/result?key=abc')).toBe('analyze_result');
     expect(apiName('/api/case/abc123')).toBe('case');
+    expect(apiName('/api/cases')).toBe('case');
     expect(apiName('/api/upload')).toBe('upload');
     expect(apiName('/api/upload/progress?progress_id=x')).toBe('progress');
     expect(apiName('/api/branches/preview')).toBe('branches');

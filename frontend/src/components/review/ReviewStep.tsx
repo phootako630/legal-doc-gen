@@ -14,11 +14,10 @@ import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
 import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { useMaterialViewReporter } from '@/hooks/useMaterialViewReporter';
-import { generateComplaint, resumeCase } from '@/lib/api';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import type { SelectVia } from '@/lib/material-view-report';
 import { materialPanelView, panelFieldValue, selectField } from '@/lib/review-workspace';
-import type { CaseState } from '@/lib/types';
+import type { CaseState, ExtractedFields } from '@/lib/types';
 
 /** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
 const TABLE_CARD =
@@ -29,19 +28,20 @@ interface ReviewStepProps {
   /** 律师已做的字段修改（存在流程状态里，从预览页返回时恢复） */
   edits: Record<string, string>;
   onEditsChange: (edits: Record<string, string>) => void;
-  /** resume 后的新状态写回流程状态：返回审核页时不再弹已回答过的断点 */
-  onCaseStateChange: (next: CaseState) => void;
+  /** 提交断点决定；失败抛中文错误。新状态由流程状态换进来，可能仍带 pending */
+  onAnswer: (decisions: Record<string, string | null>) => Promise<void>;
+  /** 存完修改后生成起诉状并进入预览；失败抛中文错误 */
+  onGenerate: (fields: () => ExtractedFields) => Promise<void>;
   onBack: () => void;
-  onDone: (complaintText: string) => void;
 }
 
 export function ReviewStep({
   caseState: current,
   edits,
   onEditsChange,
-  onCaseStateChange,
+  onAnswer,
+  onGenerate,
   onBack,
-  onDone,
 }: ReviewStepProps) {
   // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 校验报告均从这里渲染
   const tableRef = useRef<FieldTableHandle>(null);
@@ -82,8 +82,7 @@ export function ReviewStep({
       // decisions 里空串按 null 提交（表示该字段仍缺失，交由后端校验重判）
       const normalized: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(decisions)) normalized[k] = v === '' ? null : v;
-      const next = await resumeCase(current.run_id, normalized);
-      onCaseStateChange(next); // 可能仍带 pending，则 PendingResolver 继续下一轮
+      await onAnswer(normalized);
     } catch (e) {
       setResumeError(e instanceof Error ? e.message : '提交失败，请重试');
     } finally {
@@ -92,12 +91,10 @@ export function ReviewStep({
   };
 
   const handleGenerate = async () => {
-    const editedFields = tableRef.current?.getEditedFields() ?? current.extracted_fields;
     setGenLoading(true);
     setGenError(null);
     try {
-      const result = await generateComplaint(editedFields, current.run_id);
-      onDone(result.complaint_text);
+      await onGenerate(() => tableRef.current?.getEditedFields() ?? current.extracted_fields);
     } catch (e) {
       setGenError(e instanceof Error ? e.message : '生成失败，请重试');
     } finally {

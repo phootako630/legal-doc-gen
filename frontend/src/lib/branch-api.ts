@@ -1,7 +1,7 @@
 // 原告信息表 API 客户端：查看 / 下载（所有人）与预览、保存、回退（须管理员角色，后端校验）
 import type { BranchEntry, BranchHistoryItem, BranchPreview, BranchTable } from './types';
-import { noteLoginRequired } from './auth-api';
 import { noteServerError } from './error-report';
+import { apiFetch, noteLoginRequired } from './page-account';
 
 const BASE = '/api/branches';
 
@@ -11,7 +11,7 @@ export const BRANCH_EXPORT_URL = `${BASE}/export`;
 async function request<T>(url: string, opts: RequestInit, fallback: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, opts);
+    res = await apiFetch(url, opts);
   } catch {
     throw new Error('网络连接失败，请检查网络设置后重试');
   }

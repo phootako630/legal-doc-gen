@@ -1,15 +1,24 @@
-// 第二步：智能分析——启动 agent（/api/analyze），轮询后端真实阶段驱动进度展示
-import { useEffect, useRef, useCallback, useState } from 'react';
+// 第二步：智能分析——启动或接回一次分析，轮询后端真实阶段驱动进度展示。
+// 离开本页后回来（切换页面、重新登录、刷新）都会重新挂载：同一请求编号后端只分析一次，接着等即可
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { StepProgress, type SubStep, type SubStepStatus } from './StepProgress';
-import { analyzeCase, fetchAnalyzeProgress } from '@/lib/api';
-import type { UploadResponse, CaseState } from '@/lib/types';
+import {
+  analyzeCase,
+  fetchAnalyzeProgress,
+  fetchAnalyzeResult,
+  fetchCase,
+  fetchCaseProgress,
+} from '@/lib/api';
+import type { AnalysisSource } from '@/hooks/useComplaintFlow';
+import type { CaseState, LlmProgress } from '@/lib/types';
 
 interface ProcessingStepProps {
-  uploadResult: UploadResponse;
-  internetAllowed: boolean;
-  analyzeKey: string; // 请求编号：点「重试」时沿用，后端接上正在跑或已跑完的分析，不重复计费
+  source: AnalysisSource;
   onDone: (result: CaseState) => void;
+  /** 分析失败、重试也不行时，回上传页重新开始 */
+  onReupload: () => void;
 }
 
 /** 后端三个 LLM 阶段（与 /api/analyze/progress 返回的 stage 名一一对应） */
@@ -77,61 +86,79 @@ function buildSteps(
   ];
 }
 
-export function ProcessingStep({
-  uploadResult,
-  internetAllowed,
-  analyzeKey,
-  onDone,
-}: ProcessingStepProps) {
+const POLL_MS = 1000;
+
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
+
+/** 等到分析结束，取回案件；从「我的案件」打开的靠轮询得知跑完没有，顺带报告进度 */
+async function waitForCase(
+  source: AnalysisSource,
+  signal: AbortSignal,
+  onProgress: (p: LlmProgress | null) => void,
+): Promise<CaseState> {
+  if (source.kind === 'upload') {
+    return analyzeCase(source.uploadResult.files, source.internetAllowed, source.analyzeKey);
+  }
+  if (source.kind === 'key') return fetchAnalyzeResult(source.analyzeKey, signal);
+  while (!signal.aborted) {
+    const p = await fetchCaseProgress(source.runId);
+    if (p?.active === false) break;
+    if (!signal.aborted) onProgress(p);
+    await pause();
+  }
+  return fetchCase(source.runId, signal);
+}
+
+export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepProps) {
   const [phase, setPhase] = useState<Phase>('running');
   const [activeStage, setActiveStage] = useState<StageKey>('checklist');
   const [elapsed, setElapsed] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
+  const [attempt, setAttempt] = useState(0); // 第几次尝试：点重试加一
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
-  const runAnalyze = useCallback(async () => {
+  // elapsed 由后端计算，避免前后端时钟不一致
+  const showProgress = useCallback((p: LlmProgress | null) => {
+    if (!p?.active || !(p.stage in STAGE_BY_NAME)) return;
+    setActiveStage(STAGE_BY_NAME[p.stage]);
+    setElapsed(p.stage_elapsed_s);
+  }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
     setPhase('running');
     setActiveStage('checklist');
     setElapsed(0);
-    setErrorMsg('');
+    waitForCase(source, ctrl.signal, showProgress).then(
+      (result) => {
+        // 已离开本页（可能正在看另一个案件）：迟到的结果不能替换页面上的内容
+        if (ctrl.signal.aborted) return;
+        setPhase('done');
+        // 稍停片刻让律师看到全部完成的绿勾，再推进到审核页（命中断点则由审核页处理 pending）
+        setTimeout(() => {
+          if (!ctrl.signal.aborted) onDoneRef.current(result);
+        }, 600);
+      },
+      (err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        setErrorMsg(err instanceof Error ? err.message : '分析失败，请重试');
+        setPhase('error');
+      },
+    );
+    return () => ctrl.abort();
+  }, [source, attempt, showProgress]);
 
-    let result: CaseState;
-    try {
-      result = await analyzeCase(uploadResult.files, internetAllowed, analyzeKey);
-    } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : '分析失败，请重试');
-      setPhase('error');
-      return;
-    }
-
-    setPhase('done');
-    // 稍停片刻让律师看到全部完成的绿勾，再推进到审核页（命中断点则由审核页处理 pending）
-    setTimeout(() => onDoneRef.current(result), 600);
-  }, [uploadResult, internetAllowed, analyzeKey]);
-
-  // 启动。React StrictMode 开发模式下 effect 会双重执行，若不拦截会同时发出
-  // 两个 /api/analyze 请求（各含多次 LLM 调用）：双倍耗时费用，且两次结果
-  // 可能不一致（曾出现一次 422 一次成功的竞态）——用 ref 保证只启动一次
-  const startedRef = useRef(false);
+  // 等分析请求返回期间，每秒按请求编号查一次后端真实阶段
+  const analyzeKey = source.kind === 'case' ? null : source.analyzeKey;
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    runAnalyze();
-  }, [runAnalyze]);
-
-  // 处理期间每秒轮询后端真实阶段；elapsed 由后端计算，避免前后端时钟不一致
-  useEffect(() => {
-    if (phase !== 'running') return;
-    const timer = setInterval(async () => {
-      const p = await fetchAnalyzeProgress(analyzeKey);
-      if (p?.active && p.stage in STAGE_BY_NAME) {
-        setActiveStage(STAGE_BY_NAME[p.stage]);
-        setElapsed(p.stage_elapsed_s);
-      }
-    }, 1000);
+    if (phase !== 'running' || !analyzeKey) return;
+    const timer = setInterval(
+      async () => showProgress(await fetchAnalyzeProgress(analyzeKey)),
+      POLL_MS,
+    );
     return () => clearInterval(timer);
-  }, [phase, analyzeKey]);
+  }, [phase, analyzeKey, showProgress]);
 
   const steps = buildSteps(phase, activeStage, elapsed, errorMsg);
 
@@ -144,8 +171,13 @@ export function ProcessingStep({
       <CardContent className="px-10 py-10">
         <StepProgress
           steps={steps}
-          onRetry={phase === 'error' ? runAnalyze : undefined}
+          onRetry={phase === 'error' ? () => setAttempt((n) => n + 1) : undefined}
         />
+        {phase === 'error' && (
+          <Button variant="outline" onClick={onReupload} className="mt-6">
+            重新上传材料
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

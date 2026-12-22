@@ -1,23 +1,11 @@
-// 登录 API 客户端：查询登录状态、登录、退出、修改密码、打开与使用邀请 / 重设链接；以及「登录已失效」的全局通知
+// 登录 API 客户端：查询登录状态、登录、退出、修改密码、打开与使用邀请 / 重设链接
 //
 // 会话令牌在 HttpOnly Cookie 里，前端读不到也不需要读；同源请求浏览器会自动带上。
 
 import { noteServerError } from './error-report';
+import { apiFetch, noteLoginRequired } from './page-account';
 
 const BASE = '/api/auth';
-
-/** 任一接口返回「需要登录」时广播此事件，useAuth 收到后切回登录页 */
-export const LOGIN_REQUIRED_EVENT = 'auth:login-required';
-
-/**
- * 检查响应是否表示登录已失效（会话过期、被管理员停用、在别处改了密码）。
- * 只认后端中间件带的 X-Login-Required 头：登录时密码错误同样是 401，但不该当成登录过期。
- */
-export function noteLoginRequired(res: Response): void {
-  if (res.status === 401 && res.headers.get('X-Login-Required')) {
-    window.dispatchEvent(new Event(LOGIN_REQUIRED_EVENT));
-  }
-}
 
 export type Role = 'lawyer' | 'admin';
 
@@ -44,7 +32,7 @@ export interface AccountLinkInfo {
 export async function post(path: string, body?: unknown): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await apiFetch(`${BASE}${path}`, {
       method: 'POST',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),

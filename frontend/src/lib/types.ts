@@ -194,6 +194,22 @@ export interface FieldOption {
   source_fields?: string[] | null;
 }
 
+/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
+export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
+
+/** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
+export interface CaseSummary {
+  run_id: string;
+  status: CaseStatus;
+  defendant_name: string | null;
+  /** 工程地点：没有单独的项目名称字段，项目名写在工程地点里 */
+  project_site: string | null;
+  first_file: string | null;
+  created_at: number;
+  expires_at: number;
+  changed_since_generated: boolean;
+}
+
 /**
  * agent 会话状态：POST /api/analyze、/api/resume 的响应体。
  * 是 ExtractResponse 的超集，额外携带 run_id（供 resume 定位会话）、
@@ -201,6 +217,15 @@ export interface FieldOption {
  */
 export interface CaseState {
   run_id: string;
+  /** analyzing、failed 时没有可审核的内容，下面的字段等都是空的 */
+  status: CaseStatus;
+  /** 律师的修改（字段 key → 改后的值）与版本号：保存、生成、断点作答都提交所见的版本 */
+  edits: Record<string, string>;
+  version: number;
+  /** 上次生成起诉状时的版本号；没生成过为 null */
+  generated_version: number | null;
+  /** 到期清除时间（秒级时间戳） */
+  expires_at: number;
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
   validation_report: string;

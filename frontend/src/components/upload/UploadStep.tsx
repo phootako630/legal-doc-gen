@@ -21,9 +21,11 @@ import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
 interface UploadStepProps {
   onDone: (result: UploadResponse, internetAllowed: boolean) => void;
   onOpenBranches: () => void;
+  /** 有材料选好了、还没开始分析：离开页面会丢 */
+  onBusyChange: (busy: boolean) => void;
 }
 
-export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
+export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepProps) {
   const [files, setFiles] = useState<File[]>([]);
   const [internetAllowed, setInternetAllowed] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -33,6 +35,12 @@ export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   // 本次上传的进度 id：轮询只读自己这次上传的进度，多人同时上传互不干扰
   const progressIdRef = useRef<string | null>(null);
+
+  const busy = files.length > 0;
+  useEffect(() => {
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
 
   // 上传期间每秒轮询后端进度；上传结束（loading 变 false）自动停止并清空
   useEffect(() => {

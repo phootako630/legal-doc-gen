@@ -1,7 +1,8 @@
 // 账号管理 API 客户端（仅管理员，后端逐个接口校验角色）：账号列表、邀请、重设链接、停用、改资料、改角色
 import type { AccountLinkKind, Person } from './account-links';
-import { errorOf, noteLoginRequired, post, type Role } from './auth-api';
+import { errorOf, post, type Role } from './auth-api';
 import { noteServerError } from './error-report';
+import { apiFetch, noteLoginRequired } from './page-account';
 
 export interface Account {
   username: string;
@@ -45,7 +46,7 @@ export async function fetchAccounts(): Promise<AccountList> {
   const url = '/api/auth/accounts';
   let res: Response;
   try {
-    res = await fetch(url);
+    res = await apiFetch(url);
   } catch {
     throw new Error('网络连接失败，请检查网络设置后重试');
   }
