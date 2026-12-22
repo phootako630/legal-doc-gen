@@ -6,7 +6,7 @@
 
 > **v1 → v2**：v1 是固定流水线（`upload → 清点 → 抽取 → 校验 → 生成`，控制流写死）。v2 将核心处理改为 **agentic**：由带工具的 LangGraph agent 驱动控制流，按需 OCR 扫描页，用确定性代码自校验，在关键分歧点暂停问律师（human-in-the-loop）。
 >
-> **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号由管理员创建，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量。
+> **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号凭管理员的邀请链接开通，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量。
 >
 > **新近上线**：**审核工作区**（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）把字段表和上传材料并排放，已通过生产验收（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)），现为唯一的审核界面；功能开关和旧「材料第 N 页」弹窗已删除（[#260](https://github.com/phootako630/legal-doc-gen/issues/260)）。
 
@@ -89,8 +89,8 @@
 | 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。扫描件和文字版 PDF 可在审核工作区查看（文字版 PDF 与扫描件一样暂存 7 天）。从预览页返回修改不丢改动；刷新页面前浏览器先确认，刷新后可「继续上次的案件」 |
 | 审核工作区 | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出已读取 / 未读取的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。这是唯一的审核界面，没有开关可退回旧页面 |
 | 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
-| 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；凭管理员口令上传新版或回退历史版本 |
-| 登录 | 管理员在服务器上建账号（无注册入口），7 天免登录，律师可自行改密码，连续输错密码会锁定 |
+| 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；管理员可上传新版或回退历史版本 |
+| 登录与账号 | 管理员在「账号管理」页生成邀请链接，律师点开后自己设密码，之后用手机号登录（不开放注册，不发短信）；忘记密码由管理员发重设链接。7 天免登录，律师可自行改密码，连续输错密码会锁定。只有「律师」「管理员」两种角色：管理员可邀请、停用账号和更新原告信息表，看不到其他律师的案件 |
 | 运维 | 运行日志只记字段名、耗时、token 和账号名，不记案件内容。在此基础上：<br>• 按账号统计使用量，查看律师反馈（审核页的字段反馈，以及任何一步都能点页头「意见反馈」提交的意见反馈）<br>• 按配置的单价统计每案 / 每节点 / 每模型的成本，错误按固定类别统计，律师在断点停留时长与放弃率<br>• 每天在服务器上写运行小结，超过阈值的项单列「需要关注」（分析中断、OCR 失败率、改用备用模型、启用付费 key、Key 连通性）；配了发信邮箱时另发一封每日反馈汇总邮件给维护者（小结 + 前一天的意见反馈 + 字段反馈与近 7 天统计，字段反馈不带说明原文）<br>• 前端上报浏览器报错与接口 5xx（只报错误类型和所在步骤，不报错误原文）<br>GitHub Actions 审批后自动部署。健康检查分存活（`/healthz`）和就绪（`/readyz`：数据库读写、磁盘余量、Key 已配置）两层，新版本不就绪自动回滚 |
 | 线上案件快照 | 每个案件留一份快照：上传的原件、LLM / OCR 调用的返回、断点处的问题与律师回答、交给律师的字段与校验结论、律师最终确认的字段。保留 180 天，目录 0700、文件 0600，写快照失败不影响律师的流程。用途：<br>• 导出成 eval 案卷，在开发者电脑上零费用严格回放，律师的最终版本就是标准答案<br>• 直接统计抽取质量：哪些字段律师最常改、静默错误、confidence 与改动率是否对得上、断点是否总选同一个候选 |
 
@@ -127,7 +127,7 @@
 ```mermaid
 flowchart TB
     subgraph Browser["浏览器 · React SPA（登录页 + 单页 Stepper）"]
-        LG["登录 / 改密码"]
+        LG["登录 / 改密码 / 开通账号"]
         S1["Step 1 上传"] --> S2["Step 2 智能分析"] --> S3["Step 3 审核确认"] --> S4["Step 4 预览下载"]
         S4 --> DOCX["html-doc-generator<br/>浏览器端生成 Word（.doc），保留黄色高亮"]
         S3 --> MP["审核工作区材料面板（PDF.js）"]
@@ -273,7 +273,7 @@ legal-doc-gen/
 │   ├── scripts/                     # pnpm icons：由 src/lib/scales-glyph.ts（天平标志唯一来源）重新生成
 │   │                                # favicon.svg / .ico / apple-touch-icon.png，及产物一致性测试
 │   └── src/
-│       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
+│       ├── components/{auth,accounts,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）
 │       ├── hooks/                   # useComplaintFlow、useLiveValidations、useFieldKeyboard、useReviewLayout 等
 │       └── lib/                     # 接口调用、审核字段与分组、审核工作区、PDF / Word 材料、
@@ -282,7 +282,7 @@ legal-doc-gen/
 ├── backend/                         # Python FastAPI 后端
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
+│   │   ├── routers/{auth,accounts,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
 │   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph 状态图 + SQLite checkpoint
 │   │   └── services/                                         # 框架无关纯函数工具
@@ -292,7 +292,7 @@ legal-doc-gen/
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup（预留）
-│   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness（就绪度与冲突字段，agent / eval / 快照统计共用）  readiness（/readyz）
 │   │       └── case_snapshot  call_recorder  call_keys  snapshot_store              # 线上案件快照与调用录制
@@ -329,7 +329,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173，/api/* 代理转发到 :8000
 ```
 
-本地开发默认不开登录（`AUTH_ENABLED=0`），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭）。不设时审核工作区仍可查看扫描件和 Word 材料，Word 不受该开关影响。
+本地开发默认不开登录（`AUTH_ENABLED=0`，按管理员处理），案件数据存在 `backend/data/`。想在本地的审核工作区查看文字版 PDF，在 `backend/.env` 里设 `TEXT_PDF_STAGING_ENABLED=1`（不用 Docker 时默认关闭）。不设时审核工作区仍可查看扫描件和 Word 材料，Word 不受该开关影响。
 
 检查与测试：
 
@@ -395,4 +395,4 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 
 ## 不包含（后续迭代预留）
 
-账号权限分级（目前所有账号权限相同，原告信息表更新另凭管理员口令）、批量案件处理、向量检索、LangChain 本体等，详见 [AGENTS.md](./AGENTS.md)。
+比「律师 / 管理员」更细的账号权限分级、批量案件处理、向量检索、LangChain 本体等，详见 [AGENTS.md](./AGENTS.md)。

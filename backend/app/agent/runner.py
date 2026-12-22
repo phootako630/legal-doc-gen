@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from langgraph.types import Command
 
+from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
@@ -24,7 +25,14 @@ from app.services.material_location import (
     locate_noted_fields,
 )
 from app.services.word_material import find_word
-from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
+from app.services import (
+    account_links,
+    call_recorder,
+    case_snapshot,
+    file_store,
+    llm_progress,
+    run_log,
+)
 
 
 def _config(run_id: str) -> dict:
@@ -145,6 +153,17 @@ async def purge_expired_cases() -> None:
         run_log.log_event("purge_error", error=type(exc).__name__)
 
 
+async def purge_account_links() -> None:
+    """删除过期已久的邀请 / 重设链接。未开启登录时没有账号库，不为清理凭空建一个。"""
+    if not config.AUTH_ENABLED:
+        return
+    try:
+        links = await asyncio.to_thread(account_links.purge_old)
+        run_log.log_event("purge_links", links=links)
+    except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
+        run_log.log_event("purge_links_error", error=type(exc).__name__)
+
+
 async def _log_abandoned() -> None:
     """过期时仍停在断点、律师一直没作答的会话记 abandoned（统计放弃率）；只记断点类型。
     单个会话读不出状态时跳过它（记一条 abandoned_scan_error），不影响其余会话和随后的清理。"""
@@ -165,6 +184,7 @@ async def retention_loop(interval_s: float = _PURGE_INTERVAL_S) -> None:
     """启动时立即清理一次，之后每隔 interval_s 清理一次；随服务关闭被取消。"""
     while True:
         await purge_expired_cases()
+        await purge_account_links()
         await asyncio.sleep(interval_s)
 
 

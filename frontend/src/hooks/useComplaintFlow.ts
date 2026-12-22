@@ -45,16 +45,18 @@ const initialState: FlowState = {
   error: null,
 };
 
-export function useComplaintFlow(): UseComplaintFlowReturn {
+/** owner：案件所属账号。换人时由 App 整个重新挂载，这里不处理中途变化 */
+export function useComplaintFlow(owner: string | null): UseComplaintFlowReturn {
   const [state, setState] = useState<FlowState>(initialState);
 
   // 审核 / 预览阶段把会话编号与字段修改存进本标签页，刷新后可继续；
-  // 上传新材料或「重新开始」时清除（页面刚打开时不清：上传页要先问律师是否继续）
+  // 上传新材料或「重新开始」时清除（页面刚打开时不清：上传页要先问律师是否继续）。
+  // 只在 effect 里写：换人后上一个人迟到的分析结果落在已卸载的组件上，写不进来
   const runId = state.caseState?.run_id;
   const inCase = state.step === 'review' || state.step === 'preview';
   useEffect(() => {
-    if (inCase && runId) saveCaseSession(runId, state.reviewEdits);
-  }, [inCase, runId, state.reviewEdits]);
+    if (inCase && runId) saveCaseSession(owner, runId, state.reviewEdits);
+  }, [owner, inCase, runId, state.reviewEdits]);
   // 前端报错上报带上所在步骤与会话编号（不带任何字段取值）
   useEffect(() => {
     setErrorContext(state.step, runId);
@@ -62,8 +64,8 @@ export function useComplaintFlow(): UseComplaintFlowReturn {
   // 处理中记下分析请求编号：刷新后上传页可接回同一次分析（后端还在跑或已跑完）
   const pendingKey = state.step === 'processing' ? state.analyzeKey : null;
   useEffect(() => {
-    if (pendingKey) saveAnalyzeSession(pendingKey);
-  }, [pendingKey]);
+    if (pendingKey) saveAnalyzeSession(owner, pendingKey);
+  }, [owner, pendingKey]);
 
   const goToStep = (step: FlowStep) => setState((s) => ({ ...s, step, error: null }));
 

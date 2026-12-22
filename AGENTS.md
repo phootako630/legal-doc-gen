@@ -49,10 +49,11 @@
 
 ## 不在范围内（后续迭代）
 
-业务数据库（PostgreSQL）、账号权限分级（目前所有登录账号权限相同，各自只能访问自己发起的案件；原告信息表更新另凭管理员口令）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
+业务数据库（PostgreSQL）、比「律师 / 管理员」更细的账号权限分级（管理员只多出账号管理和原告信息表更新，同样只能访问自己发起的案件；账号凭邀请链接开通，见 [ADR 0001](docs/adr/0001-invite-only-accounts.md)）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
 
 ## Agent skills
 
 - **Issue tracker**：需求规格与任务使用 `phootako630/legal-doc-gen` 的 GitHub Issues；读写 tracker 前查看 `docs/agents/issue-tracker.md`。
+- **进度写回**：会话之间不共享对话。确认单定稿 / 发出 / 收到回复、用户做了决定、issue 没做完就要停时，先写回 tracker 再结束（写到哪里见 `docs/agents/issue-tracker.md`「进度写回」）。问用户「做没做过、发没发过」之前，先查 [#32 律师确认单台账](https://github.com/phootako630/legal-doc-gen/issues/32) 和对应 issue。
 - **Triage labels**：使用 Matt 默认五种 triage 标签；分配角色标签前查看 `docs/agents/triage-labels.md`。
 - **Domain docs**：采用 single-context（根目录 [GLOSSARY.md](GLOSSARY.md) + `docs/adr/`）；探索代码前遵循 `docs/agents/domain.md`。

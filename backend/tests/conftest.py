@@ -9,7 +9,7 @@ from app import config
 from app.agent import checkpoint, nodes, runner
 from app.agent.graph import reset_graph
 from app.services import file_store, run_log
-from app.routers import client_errors, general_feedback
+from app.routers import auth, client_errors, general_feedback
 from app.services.login_guard import guard
 
 
@@ -29,6 +29,7 @@ def isolated_case_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SMTP_HOST", None)
     monkeypatch.setattr(config, "FEEDBACK_MAIL_TO", [])
     guard.reset()
+    auth.link_limiter.reset()
     client_errors.limiter.reset()
     general_feedback.limiter.reset()
     # 签署栏专用识别（签约日期被印章遮挡时用）默认不识别：不发外部请求，签约日期保持原值；

@@ -2629,6 +2629,19 @@ def case_clause_quoted_in_approval() -> None:
     })
 
 
+def case_site_in_function_zone() -> None:
+    """工程所在地在开发区、园区等功能区（#364）：约定工程所在地法院，工程地点、安装地点都写「苏州市工业园区……」→
+    功能区不是行政区，管辖法院、管辖句、致送留【待补充】交律师。改动前拼成「苏州市工业园区人民法院」，门槛失败。"""
+    _sales_case(
+        "虚构园区案AY", "52", "苏州虚构实业有限公司", "工业园区", "苏州市", "虚构庭", "虚构辰",
+        {"buyer_address": "苏州市姑苏区虚构路52号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2679,4 +2692,5 @@ if __name__ == "__main__":
     case_scanned_no_dispute_clause()
     case_signature_watermark()
     case_clause_quoted_in_approval()
+    case_site_in_function_zone()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

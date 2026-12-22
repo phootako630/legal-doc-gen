@@ -8,8 +8,8 @@
 #
 # 只备份 branch_info.json、branch_history/、auth.sqlite。案件数据（checkpoints.sqlite、uploads/）
 # 按约定保留 CASE_RETENTION_DAYS（默认 7 天）后清除，备份会让它们留得更久，故不备份；运行日志
-# 不含案件内容、丢了不影响使用，也不备份。账号库只保留账号（密码哈希），登录会话一律不带走
-# （恢复后需要重新登录）。
+# 不含案件内容、丢了不影响使用，也不备份。账号库保留账号（姓名、手机号、角色、密码哈希）和邀请链接
+# （只有令牌摘要）；登录会话和重设链接一律不带走：恢复后需要重新登录，备份之后用过的重设链接也不会复活。
 #
 # 可调：BACKUP_DIR（默认 /srv/legal-doc-backups，目录 0700、文件 0600）、BACKUP_RETENTION_DAYS（默认 30）
 set -euo pipefail
@@ -20,7 +20,7 @@ RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 umask 077
 
 # 在后端容器里打包，输出 tar.gz 到 stdout。路径取后端自己的配置（与运行时一致）；
-# 账号库用 SQLite 在线备份接口复制（不停服务也一致），再删掉会话表
+# 账号库用 SQLite 在线备份接口复制（不停服务也一致），再清掉会话和重设链接
 PACK_PY='
 import os, sqlite3, sys, tarfile, tempfile
 from app import config
@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=sys.stdout.buffe
         src.backup(dst)
         src.close()
         dst.execute("DELETE FROM sessions")
+        if dst.execute("SELECT 1 FROM sqlite_master WHERE name = ?", ("account_links",)).fetchone():
+            dst.execute("DELETE FROM account_links WHERE kind = ?", ("reset",))
         dst.commit()
         dst.execute("VACUUM")
         dst.close()
@@ -73,8 +75,25 @@ with tempfile.TemporaryDirectory() as tmp:
         con = sqlite3.connect(auth)
         ok = con.execute("PRAGMA integrity_check").fetchone()[0]
         users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        con.close()
         print(f"账号库：完整性 {ok}，{users} 个账号")
+        have = {row[1] for row in con.execute("PRAGMA table_info(users)")}
+        need = {"display_name", "phone", "role", "last_login_at"}
+        if not have & need:
+            print("旧版账号库（没有姓名、手机号、角色），恢复后后端会自动补上")
+        elif need - have:
+            problems.append("账号库缺少列：" + "、".join(sorted(need - have)))
+        else:
+            named, phones, admins = con.execute(
+                "SELECT COUNT(display_name), COUNT(phone), "
+                "COALESCE(SUM(role = ? AND active = 1), 0) FROM users", ("admin",)
+            ).fetchone()
+            invites = con.execute(
+                "SELECT COUNT(*) FROM account_links WHERE used_at IS NULL AND revoked_at IS NULL"
+            ).fetchone()[0]
+            print(f"有姓名 {named} 个，有手机号 {phones} 个，启用中的管理员 {admins} 位，未使用的邀请 {invites} 条")
+            if not admins:
+                print("提醒：备份里没有启用中的管理员，恢复后要用 manage_users.py admin 指定")
+        con.close()
         if ok != "ok":
             problems.append("账号库完整性检查未通过")
     else:

@@ -148,10 +148,6 @@ CLIENT_ERROR_RATE_PER_MIN = int(os.getenv("CLIENT_ERROR_RATE_PER_MIN", "20"))
 # 律师正常提几条就够；挡住前端异常或恶意请求刷满案件库与每日反馈汇总邮件
 GENERAL_FEEDBACK_RATE_PER_HOUR = int(os.getenv("GENERAL_FEEDBACK_RATE_PER_HOUR", "20"))
 
-# 管理员口令：只有持口令者能上传 / 回退原告信息表（查看、下载不限）。
-# 系统暂无用户账号体系，先用一个服务器端口令；未配置时任何人都不能更新。
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN")
-
 # ── 运行日志 ─────────────────────────────────────────────────────────────────
 # agent 每次运行的结构化事件（JSONL，仅含字段 key / 耗时 / token，不含案件内容）。
 # RUN_LOG_ENABLED=0 可关闭；日志在 backend/data/ 下，与原告信息表一样不进 git。
@@ -214,6 +210,11 @@ PASSWORD_MIN_LENGTH = 10
 LOGIN_MAX_FAILURES = 5  # 同一 IP 对同一账号连续输错次数上限
 LOGIN_MAX_FAILURES_PER_IP = 20  # 同一 IP 对所有账号累计输错上限（防换账号猜）
 LOGIN_LOCK_MINUTES = 15
+INVITE_LINK_DAYS = 7  # 邀请链接有效天数
+RESET_LINK_HOURS = 24  # 重设链接有效小时数
+ACCOUNT_LINK_KEEP_DAYS = 30  # 链接过期满这么多天后删除记录（一直没开通的邀请里有手机号，不长期留着）
+# 查询 / 使用链接的接口不需要登录：同一 IP 每分钟最多这么多次。律所多人共用一个出口 IP，留足同时开通的余量
+ACCOUNT_LINK_RATE_PER_MIN = 30
 
 # CORS 允许的前端地址
 CORS_ORIGINS = ["http://localhost:5173"]

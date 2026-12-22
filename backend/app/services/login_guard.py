@@ -12,14 +12,14 @@ from app import config
 class LoginGuard:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # key → (连续失败次数, 首次失败时间, 锁定到期时间)
-        self._state: dict[str, tuple[int, float, float]] = {}
+        # ("u", IP, 账号) 或 ("ip", IP) → (连续失败次数, 首次失败时间, 锁定到期时间)
+        self._state: dict[tuple[str, ...], tuple[int, float, float]] = {}
 
     @staticmethod
-    def _keys(ip: str, username: str) -> tuple[tuple[str, int], tuple[str, int]]:
+    def _keys(ip: str, username: str) -> tuple[tuple[tuple[str, ...], int], ...]:
         return (
-            (f"u:{ip}:{username.lower()}", config.LOGIN_MAX_FAILURES),
-            (f"ip:{ip}", config.LOGIN_MAX_FAILURES_PER_IP),
+            (("u", ip, username.lower()), config.LOGIN_MAX_FAILURES),
+            (("ip", ip), config.LOGIN_MAX_FAILURES_PER_IP),
         )
 
     def locked_seconds(self, ip: str, username: str) -> int:
@@ -50,6 +50,13 @@ class LoginGuard:
         """登录成功只清这个账号的连续失败；IP 累计计数照旧，防止拿自己账号洗白。"""
         with self._lock:
             self._state.pop(self._keys(ip, username)[0][0], None)
+
+    def clear_account(self, username: str) -> None:
+        """重设密码后调用：解除这个账号在所有 IP 上的锁定（常在手机上重设、回电脑登录）；IP 累计计数照旧。"""
+        name = username.lower()
+        with self._lock:
+            for key in [k for k in self._state if k[0] == "u" and k[2] == name]:
+                del self._state[key]
 
     def reset(self) -> None:
         with self._lock:

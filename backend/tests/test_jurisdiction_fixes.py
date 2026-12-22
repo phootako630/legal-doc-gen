@@ -4,7 +4,8 @@
 # 3. 合同没有争议条款按未约定、没读到交律师；
 # 4. 仲裁机构只写在合同附录里、争议条款没写法院，也算约定仲裁（含仲裁委员会的分会）；条款指向附录而附录没读到的，
 #    暂按民事起诉状并交律师核实（只认把争议解决本身交给附录的写法）；
-# 5. 从条款截分会名：泛称（任一 / 所属分会）、列了几个分会的不并进机构名，抽取值只有总会名时带上条款里的分会。
+# 5. 从条款截分会名：泛称（任一 / 所属分会）、列了几个分会的不并进机构名，抽取值只有总会名时带上条款里的分会；
+# 6. 开发区、园区等功能区不拼成法院名，名称本身含「市」字的区市不拆错（#364）。
 # 全部虚构数据。
 import pytest
 
@@ -20,6 +21,7 @@ from app.services.derived_fields import apply_derived_fields, derive_court_distr
         ("青岛市黄岛区某某社区", "青岛市黄岛区"),
         ("某某市某某花园小区", None),  # 推不出就不推，交律师填
         ("某某市某某校区", None),
+        ("某某市校区", None),
         ("某某市某某厂区", None),
         ("某某市某某景区", None),
         ("某某市某某片区", None),
@@ -34,17 +36,26 @@ def test_residential_compound_is_not_district(address, court):
     assert derive_court_district(address) == court
 
 
-# 只写县级市名也能推定的名单（确认单（六）B）：收江苏、湖南、山东。山东 26 个，依据山东省民政厅公布的行政区划
-# （截至 2024-12-31）；章丘、即墨、蓬莱已撤市设区，不在其列；别省的县级市须写全「XX市」
+# 只写县级市名也能推定的名单（确认单（六）B）：收江苏、湖南、山东，2026-12-22 逐省核对（来源见 _COUNTY_CITIES_BY_PARENT 注释）；
+# 章丘、即墨、蓬莱已撤市设区，不在其列；别省的县级市须连地级市写全
+_JIANGSU_COUNTY_CITIES = (
+    "江阴 宜兴 新沂 邳州 溧阳 常熟 张家港 昆山 太仓 启东 如皋 海安 东台 仪征 高邮 丹阳 扬中 句容 兴化 靖江 泰兴"
+).split()
+_HUNAN_COUNTY_CITIES = (
+    "浏阳 宁乡 醴陵 湘乡 韶山 耒阳 常宁 武冈 邵东 汨罗 临湘 津市 沅江 资兴 祁阳 洪江 冷水江 涟源 吉首"
+).split()
 _SHANDONG_COUNTY_CITIES = (
     "胶州 平度 莱西 滕州 龙口 莱阳 莱州 招远 栖霞 海阳 青州 诸城 寿光 安丘 高密 昌邑 曲阜 邹城 新泰 肥城 "
     "荣成 乳山 乐陵 禹城 临清 邹平"
 ).split()
 
 
-def test_shandong_county_level_cities_by_bare_name():
-    assert len(set(_SHANDONG_COUNTY_CITIES)) == 26
-    for name in _SHANDONG_COUNTY_CITIES:
+@pytest.mark.parametrize(
+    ("cities", "count"), [(_JIANGSU_COUNTY_CITIES, 21), (_HUNAN_COUNTY_CITIES, 19), (_SHANDONG_COUNTY_CITIES, 26)]
+)
+def test_county_level_cities_by_bare_name(cities, count):
+    assert len(set(cities)) == count
+    for name in cities:
         assert derive_court_district(f"{name}某某项目") == f"{name}市", name
 
 
@@ -57,6 +68,200 @@ def test_shandong_county_level_cities_by_bare_name():
 )
 def test_bare_name_outside_county_city_list_not_inferred(address):
     assert derive_court_district(address) is None
+
+
+# ── 开发区、园区等功能区与名称含「市」字的区市（#364）────────────────────────────────────────────
+@pytest.mark.parametrize(
+    "address",
+    [
+        # 写没写「市」字结果一致
+        "江苏省苏州市工业园区虚构路1号", "苏州工业园区虚构路1号",
+        "哈尔滨市经济技术开发区虚构路1号",
+        "合肥市高新区虚构路1号", "合肥高新区虚构路1号", "合肥市高新技术产业开发区虚构路1号",
+        "南京经开区虚构路1号", "合肥经开区虚构路1号", "合肥市经开区虚构路1号",
+        "南京市江北新区虚构路1号", "无锡市新区虚构路1号",
+        # 度假区、示范区、管理区；「怀化市洪江管理区」不是洪江市
+        "苏州市虚构旅游度假区虚构路1号", "湘潭市虚构示范区虚构路1号", "岳阳市虚构管理区虚构路1号",
+        "湖南省怀化市洪江管理区虚构路1号",
+        # 别的市的「滨海新区」是功能区
+        "温州市滨海新区虚构路1号",
+        # 其他常见的功能区通称
+        "苏州市工业集中区虚构路1号", "周口市产业集聚区虚构路1号", "苏州市自贸试验区虚构路1号",
+        "青岛市出口加工区虚构路1号", "苏州市虚构商务区虚构路1号", "深圳市深汕特别合作区虚构路1号",
+        "苏州市综合保税区虚构路1号", "苏州市虚构工业区虚构路1号",
+    ],
+)
+def test_function_zone_is_not_inferred(address):
+    assert derive_court_district(address) is None
+
+
+@pytest.mark.parametrize(
+    ("address", "court"),
+    [
+        # 名称恰好像功能区的正式市辖区
+        ("上海市浦东新区虚构路1号", "上海市浦东新区"),
+        ("天津市滨海新区虚构路1号", "天津市滨海新区"),
+        ("沈阳市沈北新区虚构路1号", "沈阳市沈北新区"),
+        ("重庆市两江新区虚构路1号", "重庆市两江新区"),
+        ("广东省清远市清新区虚构路1号", "清远市清新区"),
+        ("长春市绿园区虚构路1号", "长春市绿园区"),
+        ("长春绿园区虚构路1号", "长春市绿园区"),
+        ("商丘市梁园区虚构路1号", "商丘市梁园区"),
+        ("张家口市下花园区虚构路1号", "张家口市下花园区"),
+        ("天津市南开区虚构路1号", "天津市南开区"),
+        # 挂在县级市名下的功能区按县级市
+        ("苏州市昆山开发区虚构路1号", "昆山市"),
+        ("昆山市经开区虚构路1号", "昆山市"),
+        ("昆山市花桥国际商务区虚构路1号", "昆山市"),
+        ("常德市津市高新区虚构路1号", "津市市"),
+        # 省「市」字的特例只认地址开头
+        ("苏州市姑苏区青岛市南区虚构办事处", "苏州市姑苏区"),
+        # 区名以「市」开头，省了一个「市」字的补回；写全的不变
+        ("青岛市南区虚构路1号", "青岛市市南区"),
+        ("山东省青岛市北区虚构路1号", "青岛市市北区"),
+        ("青岛市市南区虚构路1号", "青岛市市南区"),
+        ("济南市中区虚构路1号", "济南市市中区"),
+        ("枣庄市中区虚构路1号", "枣庄市市中区"),
+        ("内江市中区虚构路1号", "内江市市中区"),
+        ("乐山市中区虚构路1号", "乐山市市中区"),
+        # 「津市市」不取成「津市」；带不带地级市、省不省「市」字都一样
+        ("湖南省常德市津市市虚构路1号", "津市市"),
+        ("湖南省津市市虚构路1号", "津市市"),
+        ("常德津市市虚构路1号", "津市市"),
+        ("湖南省祁阳市虚构路1号", "祁阳市"),
+        ("湖南省永州市祁阳市虚构路1号", "祁阳市"),
+    ],
+)
+def test_zone_like_and_shi_named_districts(address, court):
+    assert derive_court_district(address) == court
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        # 「津市」不是津市市：「于天津市」「于河津市」拆出来的，或别的城市的小区、路名
+        "于天津市虚构科技园项目部", "现天津市虚构花园项目", "于河津市虚构项目",
+        "长沙津市小区", "长沙市津市小区", "常德市津市东路1号",
+        # 县级市名前写的是别的城市
+        "湖南省长沙市祁阳小区虚构路1号", "长沙祁阳大厦项目", "长沙市韶山小区",
+        "南京市栖霞经济技术开发区虚构路1号", "南京市栖霞虚构花园项目",
+    ],
+)
+def test_county_city_name_under_another_city_is_not_inferred(address):
+    """县级市名前写了别的城市：是同名的小区、街道、开发区等，不当县级市（#370 评审）。"""
+    assert derive_court_district(address) is None
+
+
+@pytest.mark.parametrize(
+    ("address", "court"),
+    [
+        ("江苏昆山虚构项目", "昆山市"),
+        ("湖南津市市虚构路1号", "津市市"),
+        ("湘西吉首虚构项目", "吉首市"),
+        ("永州祁阳虚构项目", "祁阳市"),
+        ("烟台栖霞虚构项目", "栖霞市"),
+        ("南京市栖霞区虚构路1号", "南京市栖霞区"),
+    ],
+)
+def test_county_city_under_its_own_parent_is_inferred(address, court):
+    assert derive_court_district(address) == court
+
+
+_ZONE_SITE = "江苏省苏州市工业园区虚构路1号"
+_ZONE_REASON = f"「{_ZONE_SITE}」在开发区、园区等功能区，未能认出所属区县"
+
+
+@pytest.mark.parametrize(
+    ("clause", "place_key", "label", "sentence"),
+    [
+        ("协商不成的，向工程所在地人民法院起诉。", "project_site", "工程所在地",
+         f"因工程所在地为{_ZONE_SITE}，属【待补充】法院辖区，故原告向【待补充】人民法院提起诉讼。"),
+        ("协商不成的，向合同签订地人民法院起诉。", "contract_sign_place", "合同签订地",
+         f"合同签订地为{_ZONE_SITE}，故原告向【待补充】人民法院提起诉讼。"),
+    ],
+)
+def test_place_in_function_zone_leaves_court_to_lawyer(clause, place_key, label, sentence):
+    """约定的地点在功能区：管辖法院、管辖句、致送都留【待补充】，不改用被告住址等别的地点推出法院。"""
+    f = apply_derived_fields({
+        "dispute_clause_text": {"value": clause, "src": "《合同.pdf》第17条"},
+        "defendant_address": {"value": _DEFENDANT_ADDRESS, "src": "企查查"},
+        place_key: {"value": _ZONE_SITE, "src": "《合同.pdf》第1条"},
+    })
+    note = f"{label}{_ZONE_REASON}，请律师确定管辖法院"
+    assert (f["court_district"]["value"], f["court_district"]["src"]) == (None, note)
+    assert f["jurisdiction_text"]["value"] == sentence
+    assert f["jurisdiction_text"]["src"].startswith(note)
+    assert (f["addressee"]["value"], f["addressee"]["src"]) == ("【待补充】人民法院", note)
+
+
+@pytest.mark.parametrize(
+    ("address", "reason"),
+    [(_ZONE_SITE, f"原告住址{_ZONE_REASON}"), (None, "《原告信息表》里没有查到原告住址")],
+)
+def test_plaintiff_seat_without_district_says_why_blank(address, reason):
+    """约定原告所在地法院而原告住址推不出：出处写明原因、请律师确定，不写成「按原告住址推定」。"""
+    fields = {"dispute_clause_text": {"value": "向原告所在地人民法院起诉。", "src": "《合同.pdf》第17条"}}
+    if address:
+        fields["plaintiff_address"] = {"value": address, "src": "原告信息表"}
+    f = apply_derived_fields(fields)
+    assert f["court_district"]["value"] is None
+    assert f["court_district"]["src"] == f"约定原告所在地法院，{reason}，请律师确定管辖法院"
+    assert f["addressee"]["value"] == "【待补充】人民法院"
+
+
+def _court_note(clause, **places):
+    """按争议条款与给定地点跑一遍，返回管辖法院字段。"""
+    fields = {k: {"value": v, "src": "《合同.pdf》第1条"} for k, v in places.items()}
+    return apply_derived_fields(
+        {"dispute_clause_text": {"value": clause, "src": "《合同.pdf》第17条"}, **fields}
+    )["court_district"]
+
+
+@pytest.mark.parametrize(
+    ("clause", "place_key", "label"),
+    [
+        ("向原告所在地人民法院起诉。", "plaintiff_address", "原告住址"),
+        ("向被告所在地人民法院起诉。", "defendant_address", "被告住址"),
+        ("向合同签订地人民法院起诉。", "contract_sign_place", "合同签订地"),
+        ("向工程所在地人民法院起诉。", "project_site", "工程所在地"),
+        ("向交货地人民法院起诉。", "delivery_place", "交货地点"),
+    ],
+)
+@pytest.mark.parametrize(
+    "address",
+    [
+        # 写了区、系统认不出：不说「未写明区县」，也不说成功能区
+        "江苏省南京雨花台区虚构路1号", "上海浦东新区虚构路1号", "浦东新区虚构路1号",
+        "虚构二期项目",
+    ],
+)
+def test_unrecognized_place_note_is_accurate(clause, place_key, label, address):
+    node = _court_note(clause, **{place_key: address})
+    assert node["value"] is None
+    assert node["src"].endswith(f"{label}「{address}」未能认出所属区县，请律师确定管辖法院")
+    assert "未写明区县" not in node["src"] and "功能区" not in node["src"]
+
+
+def test_site_in_function_zone_inferred_from_install_address_says_so():
+    install = "苏州市虎丘区虚构路1号"
+    node = _court_note("向工程所在地人民法院起诉。", project_site=_ZONE_SITE, install_address=install)
+    assert node["value"] == "苏州市虎丘区"
+    assert node["src"] == f"工程所在地{_ZONE_REASON}，系统按验收报告安装地点「{install}」推断，待核实管辖"
+
+
+def test_two_sign_places_both_unrecognized_are_both_shown():
+    """盖章页与封面写了不同的签订地、都推不出：两处都告诉律师，法院、致送留【待补充】。"""
+    stamp, cover = "苏州市工业园区虚构路1号", "合肥市高新区虚构路2号"
+    f = apply_derived_fields({
+        "dispute_clause_text": {"value": "向合同签订地人民法院起诉。", "src": "《合同.pdf》第17条"},
+        "contract_sign_place": {"value": stamp, "src": "《合同.pdf》盖章页"},
+        "contract_sign_place_cover": {"value": cover, "src": "《合同.pdf》封面"},
+    })
+    assert f["court_district"]["value"] is None
+    assert f["court_district"]["src"] == (
+        f"合同盖章页签订地「{stamp}」、封面订立地点「{cover}」都未能认出所属区县，请律师确定管辖法院"
+    )
+    assert f["addressee"]["value"] == "【待补充】人民法院"
 
 
 def _with_institution(clause, extracted, defendant_address=None):

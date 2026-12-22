@@ -1,0 +1,35 @@
+{
+  "title": "虚构园区案 AY（工程所在地在园区这类功能区 → 不拼成法院名，管辖法院、致送留【待补充】，#364）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "苏州虚构实业有限公司",
+    "contract_sign_date": "2024年3月1日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月10日",
+    "interest_term": "违约金",
+    "payment_cite_location": {
+      "value": "5.2",
+      "match": "contains"
+    },
+    "breach_clause_sentence": {
+      "value": "依据合同第十四条约定，被告逾期付款的，应按应付未付款的每日万分之三向原告支付违约金",
+      "match": "contains",
+      "review": "待核实"
+    },
+    "dispute_clause_location": {
+      "value": "第十五条及第一条",
+      "source": "苏州虚构庭项目电梯采购合同"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": null,
+    "addressee": null,
+    "jurisdiction_text": {
+      "value": "因工程所在地为苏州市工业园区虚构路52号虚构庭，属【待补充】法院辖区，故原告向【待补充】人民法院提起诉讼",
+      "match": "contains",
+      "allow_placeholder": true
+    }
+  }
+}
