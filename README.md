@@ -11,7 +11,7 @@ After the lawyer reviews and confirms, the app generates a civil complaint as a 
 
 > **v1 → v2**: v1 was a fixed pipeline (`upload → checklist → extract → validate → generate`) with hard-wired control flow. v2 makes the core **agentic**. A tool-equipped LangGraph agent drives the control flow, OCRs only the scanned pages it needs, self-checks with deterministic code, and pauses at key disagreements to ask the lawyer (human-in-the-loop).
 >
-> **Current status**: deployed for lawyer trials (UAT), to validate AI extraction accuracy and the lawyer experience. The site has a Chinese login page, admin-created accounts and HTTPS. Case state is stored in a local SQLite database, so review can resume after a restart, and it is purged automatically after 7 days. Separately, **production case snapshots** (the uploaded originals, recorded model responses and the lawyer's final fields) are kept for 180 days, with the law firm's consent, and are used only for evaluation and extraction-quality statistics.
+> **Current status**: deployed for lawyer trials (UAT), to validate AI extraction accuracy and the lawyer experience. The site has a Chinese login page, invite-only accounts and HTTPS. Case state is stored in a local SQLite database, so review can resume after a restart, and it is purged automatically after 7 days. Separately, **production case snapshots** (the uploaded originals, recorded model responses and the lawyer's final fields) are kept for 180 days, with the law firm's consent, and are used only for evaluation and extraction-quality statistics.
 >
 > **Recently shipped**: the **review workspace** ([#243](https://github.com/phootako630/legal-doc-gen/issues/243)) puts the field table and the uploaded materials side by side. It passed production acceptance ([#259](https://github.com/phootako630/legal-doc-gen/issues/259)) and is now the only review view; the feature flag and the old source-page pop-up were removed ([#260](https://github.com/phootako630/legal-doc-gen/issues/260)).
 
@@ -106,8 +106,8 @@ Details: [Evaluation](#evaluation).
 | Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits survive going back from the preview; the browser asks before a refresh, and after one the lawyer can resume the previous case. |
 | Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
 | Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
-| Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin token. |
-| Login | Accounts are created by an admin on the server (there is no sign-up). Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. |
+| Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin role. |
+| Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts and update the plaintiff table, but cannot see other lawyers' cases. |
 | Operations | The run log records field keys, timings, tokens and account names, never case content. On top of it:<br>• usage per account, and a list of lawyer feedback (field feedback from the review page, and general feedback sent from the header button on any step)<br>• cost per case / node / model (from configured unit prices), fixed error categories, how long lawyers wait at breakpoints and how often they abandon<br>• a daily summary written on the server, with alerts when thresholds are crossed (failed analyses, OCR failure rate, model fallbacks, paid-key use, key connectivity); when a sending mailbox is configured, a daily feedback digest email to the maintainer (the summary, the previous day's general feedback, field feedback without the lawyers' comments, and 7-day field feedback counts)<br>• browser errors and API 5xx reported from the frontend (error type and step only, never the message text)<br>GitHub Actions deploys after approval. Health checks are split into liveness (`/healthz`) and readiness (`/readyz`: database read/write, free disk, keys configured), and a deploy that is not ready rolls back automatically. |
 | Production case snapshots | Each case keeps a snapshot: the uploaded originals, the recorded LLM / OCR responses, each breakpoint's question and the lawyer's answer, the fields and validation results handed to the lawyer, and the fields the lawyer finally confirmed. Kept for 180 days, directories 0700 and files 0600; a failed snapshot write never affects the lawyer's flow. Uses:<br>• export as eval cases and replay them strictly on a developer laptop at no cost, with the lawyer's final version as the expected answer<br>• extraction-quality statistics straight from the snapshots: which fields lawyers change most, silent errors, whether confidence tracks the edit rate, and whether a breakpoint always gets the same answer |
 
@@ -144,7 +144,7 @@ A typical case has three material types that differ greatly in form and reliabil
 ```mermaid
 flowchart TB
     subgraph Browser["Browser · React SPA (login page + single-page stepper)"]
-        LG["Login / change password"]
+        LG["Login / change password / activate account"]
         S1["Step 1 Upload"] --> S2["Step 2 AI processing"] --> S3["Step 3 Review"] --> S4["Step 4 Preview & download"]
         S4 --> DOCX["html-doc-generator<br/>Word (.doc) generated in the browser, highlights kept"]
         S3 --> MP["Review workspace material panel (PDF.js)"]
@@ -290,7 +290,7 @@ legal-doc-gen/
 │   ├── scripts/                     # pnpm icons: regenerate favicon.svg / .ico / apple-touch-icon.png
 │   │                                # from src/lib/scales-glyph.ts (the logo's single source) + consistency test
 │   └── src/
-│       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
+│       ├── components/{auth,accounts,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
 │       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
 │       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
@@ -299,7 +299,7 @@ legal-doc-gen/
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
+│   │   ├── routers/{auth,accounts,files,analyze,resume,validate,generate,branches,feedback,general_feedback,
 │   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,checkpoint}.py    # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
@@ -309,7 +309,7 @@ legal-doc-gen/
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup (placeholder)
-│   │       ├── auth_store  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
+│   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness (readiness & conflict fields, shared by agent / eval / snapshot stats)  readiness (/readyz)
 │   │       └── case_snapshot  call_recorder  call_keys  snapshot_store              # Production case snapshots and call recording
@@ -346,7 +346,7 @@ pnpm install
 pnpm dev                   # http://localhost:5173, /api/* proxied to :8000
 ```
 
-Login is off by default in local development (`AUTH_ENABLED=0`). Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
+Login is off by default in local development (`AUTH_ENABLED=0`), and everyone is treated as an admin. Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
 
 Checks and tests:
 
@@ -410,4 +410,4 @@ Unit tests check each rule in isolation. To see how the whole system does on rea
 
 ## Out of scope (future iterations)
 
-Permission levels (all accounts currently have the same rights; updating the plaintiff table separately needs the admin token), batch processing, vector search, full LangChain, etc. See [AGENTS.md](./AGENTS.md).
+Finer-grained permissions than lawyer / admin, batch processing, vector search, full LangChain, etc. See [AGENTS.md](./AGENTS.md).

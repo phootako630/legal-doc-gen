@@ -24,7 +24,13 @@ description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playw
    ```bash
    $SKILL/scripts/start.sh "$SCRATCH/app-data"
    ```
-   管理员口令默认 `test-admin`（可用 `ADMIN_TOKEN=... start.sh ...` 覆盖），用于测试「原告信息表」页面。
+   默认不开登录，按管理员处理，可直接测「原告信息表」更新和「账号管理」页。要测登录、邀请链接或律师角色，开启登录启动，再建账号并指定管理员：
+   ```bash
+   AUTH_ENABLED=1 $SKILL/scripts/start.sh "$SCRATCH/app-data"
+   cd backend && export AUTH_DB_PATH="$SCRATCH/app-data/auth.sqlite"
+   printf 'test-password-1\ntest-password-1\n' | python scripts/manage_users.py add boss
+   python scripts/manage_users.py admin boss
+   ```
 
 2. **驱动页面**。分析一次约 2–3 分钟，Bash 工具单次上限 10 分钟，务必 `run_in_background: true`，完成后会收到通知：
    ```bash
