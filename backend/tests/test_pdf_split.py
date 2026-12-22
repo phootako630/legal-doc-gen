@@ -158,6 +158,18 @@ def _suggest(texts: list[str], outline=(), no_text=()) -> list[tuple[int, int, s
     return [(s.start, s.end, s.type) for s in segs]
 
 
+def test_single_title_after_scans_or_file_bookmark_is_a_boundary():
+    # 开头两页是没有标题的扫描材料，后面只有一份文字版合同
+    assert _suggest(["", "", CONTRACT, "正文"], no_text={1, 2}) == [(1, 2, "未知"), (3, 4, "合同")]
+    assert _suggest([""] * 4, [(1, "安装合同.pdf", 3)]) == [(1, 2, "未知"), (3, 4, "合同")]
+
+
+def test_cover_without_title_is_not_a_merged_file():
+    assert _suggest(["虚构花园项目\n合同编号：AH9000001", CONTRACT, "正文"]) == []  # 文字版封面
+    assert _suggest(["", CONTRACT, "正文"]) == []  # 空串但不是扫描页：乱码页
+    assert _suggest([""] * 3, [(1, "安装合同", 2)], no_text={1, 2, 3}) == []  # 整份扫描，只有自己的标题书签
+
+
 def test_unrecognised_file_bookmark_is_still_a_boundary():
     outline = [(1, "审批表.pdf", 1), (1, "001.pdf", 3), (1, "安装合同.pdf", 6)]
     assert _suggest([""] * 9, outline) == [(1, 2, "审批表"), (3, 5, "未知"), (6, 9, "合同")]
