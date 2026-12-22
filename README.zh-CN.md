@@ -270,6 +270,8 @@ legal-doc-gen/
 │   └── complaint-template.md        # 起诉状模板（占位符）
 │
 ├── frontend/                        # React 前端
+│   ├── scripts/                     # pnpm icons：由 src/lib/scales-glyph.ts（天平标志唯一来源）重新生成
+│   │                                # favicon.svg / .ico / apple-touch-icon.png，及产物一致性测试
 │   └── src/
 │       ├── components/{auth,upload,processing,review,preview,branches,layout,ui}/
 │       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）

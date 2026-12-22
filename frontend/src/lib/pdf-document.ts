@@ -17,7 +17,11 @@ import {
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { HighlightBox } from './types';
 
-GlobalWorkerOptions.workerSrc = workerUrl;
+// 带版本参数：PR #340 之前 nginx 把 .mjs 按 application/octet-stream 返回且缓存 30 天，worker 文件名按内容哈希、
+// 没有变，打开过审核页的浏览器会一直用缓存里那份类型错误的副本（强制刷新也绕不过），材料面板加载失败。换个地址
+// 让浏览器重新下载。缓存过期也不保证恢复（再验证得到 304 时浏览器可能沿用存着的类型），参数一直留着也无害：
+// 只在 pdfjs-dist 升级、worker 文件名哈希变了时才可去掉或改值，其余情况不要改回不带参数的地址
+GlobalWorkerOptions.workerSrc = `${workerUrl}?v=2`;
 
 const ASSETS = `${import.meta.env.BASE_URL}${__PDFJS_ASSETS_DIR__}/`;
 

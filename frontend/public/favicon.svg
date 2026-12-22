@@ -1,6 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- 站点图标：天平图形与 src/components/layout/AppLogo.tsx 相同（24×24 坐标），底色为主题藏蓝 --primary oklch(0.30 0.10 250)。
-       favicon.ico / apple-touch-icon.png 由本文件渲染导出，改图形时三者一起更新 -->
+  <!-- 由 frontend/scripts/generate-icons.ts 从 src/lib/scales-glyph.ts 生成，勿手改；改图形后运行 pnpm icons -->
   <rect width="32" height="32" rx="7" fill="#002e5d"/>
   <g fill="#fff" transform="translate(4 4.2)">
     <circle cx="12" cy="3.6" r="1.6"/>

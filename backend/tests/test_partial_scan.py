@@ -59,7 +59,7 @@ def test_ocr_reuses_text_layer_pages_without_budget():
     orig = nodes_mod.ocr_page
     nodes_mod.ocr_page = nodes_mod_ocr
     try:
-        pages, budget, got = asyncio.run(
+        pages, budget, got, _stopped = asyncio.run(
             nodes_mod._ocr_for_targets(b"%PDF-fake", f, 10, {"dispute"})
         )
     finally:
@@ -77,7 +77,7 @@ def test_text_pages_still_read_after_budget_exhausted():
     orig = nodes_mod.ocr_page
     nodes_mod.ocr_page = ocr
     try:
-        pages, budget, got = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 0, {"dispute"}))
+        pages, budget, got, _stopped = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 0, {"dispute"}))
     finally:
         nodes_mod.ocr_page = orig
     ocr.assert_not_awaited()
@@ -157,7 +157,7 @@ def test_early_stop_keeps_later_text_layer_pages(monkeypatch):
     f = {"page_count": 10, "file_id": fid, "pages": [{"page": 10, "text": _LONG}]}
     clause = "第七条 争议：提交某某仲裁委员会仲裁。"
     monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(return_value=clause))
-    pages, _budget, _got = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 50, {"dispute"}))
+    pages, _budget, _got, _stopped = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 50, {"dispute"}))
     assert pages[-1]["page"] == 10 and "签订日期" in pages[-1]["text"]
     assert max(p["page"] for p in pages if p["page"] < 10) <= 5  # 第 1 批即停
 

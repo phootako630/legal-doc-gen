@@ -6,10 +6,9 @@
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
 // 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
+// 顶部注明当前字段（panelFieldLabel），律师看 PDF 时不会跟丢是哪个字段的出处。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   boxesOnPage,
   openPdf,
@@ -22,6 +21,7 @@ import { usePanelWidth } from '@/hooks/usePanelWidth';
 import { fitScale } from '@/lib/material-fit';
 import {
   materialLoadErrorMessage,
+  panelFieldLabel,
   type MaterialPageView,
   type MaterialPanelView,
 } from '@/lib/review-workspace';
@@ -29,6 +29,7 @@ import { mergedPageOfUrl } from '@/lib/merged-page';
 import type { HighlightBox, MergedMaterial } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import MaterialNotice from './MaterialNotice';
+import MaterialPageToolbar from './MaterialPageToolbar';
 import PanelContent from './PanelContent';
 import WordText from './WordText';
 
@@ -46,9 +47,22 @@ interface MaterialPanelProps {
 }
 
 export default function MaterialPanel({ view, merged }: MaterialPanelProps) {
-  if (view.kind === 'page') return <MaterialViewer view={view} merged={merged} />;
+  const content =
+    view.kind === 'page' ? (
+      <MaterialViewer view={view} merged={merged} />
+    ) : (
+      <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} merged={merged} />} />
+    );
+  const label = panelFieldLabel(view);
+  if (!label) return content;
+  // 顶部注明正在看哪个字段：律师盯着 PDF 看时，不用回左侧找是哪一行
   return (
-    <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} merged={merged} />} />
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <p className="truncate text-sm text-muted-foreground" title={label}>
+        当前字段：<span className="font-medium text-foreground">{label}</span>
+      </p>
+      <div className="min-h-0 flex-1">{content}</div>
+    </div>
   );
 }
 
@@ -118,7 +132,6 @@ function PageCanvas({
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const panelWidth = usePanelWidth(boxRef);
-  const mergedNote = mergedPage(page);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -156,30 +169,15 @@ function PageCanvas({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon-sm" aria-label="上一页" disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}>
-            <ChevronLeft />
-          </Button>
-          <span className="tabular-nums">材料第 {page} 页 / 共 {total} 页{mergedNote && `（${mergedNote}）`}</span>
-          <Button variant="outline" size="icon-sm" aria-label="下一页" disabled={page >= total}
-            onClick={() => setPage((p) => p + 1)}>
-            <ChevronRight />
-          </Button>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon-sm" aria-label="缩小" disabled={zoom <= 0}
-            onClick={() => setZoom((z) => z - 1)}>
-            <Minus />
-          </Button>
-          <span className="w-10 text-center tabular-nums">{Math.round(ZOOMS[zoom] * 100)}%</span>
-          <Button variant="outline" size="icon-sm" aria-label="放大" disabled={zoom >= ZOOMS.length - 1}
-            onClick={() => setZoom((z) => z + 1)}>
-            <Plus />
-          </Button>
-        </div>
-      </div>
+      <MaterialPageToolbar
+        page={page}
+        total={total}
+        mergedNote={mergedPage(page)}
+        onPage={setPage}
+        zoomPercent={Math.round(ZOOMS[zoom] * 100)}
+        onZoomOut={zoom > 0 ? () => setZoom(zoom - 1) : undefined}
+        onZoomIn={zoom < ZOOMS.length - 1 ? () => setZoom(zoom + 1) : undefined}
+      />
       {page !== startPage && (
         <p className="text-xs text-muted-foreground">字段定位在材料第 {startPage} 页</p>
       )}

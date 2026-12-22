@@ -1,13 +1,13 @@
 # 领域文档
 
-本项目采用 single-context 布局：词汇表是根目录 [GLOSSARY.md](../../GLOSSARY.md)，架构决策放 `docs/adr/`（目前还没有建立）。
+本项目采用 single-context 布局：词汇表是根目录 [GLOSSARY.md](../../GLOSSARY.md)，架构决策放 [`docs/adr/`](../adr/)。
 
 ## 探索代码前
 
 - 先读 `GLOSSARY.md`，采用其中的中文领域术语；词汇表没收的词以根目录 `AGENTS.md` 的「中文法律领域约定」和材料原文为准。
 - 已有 ADR 时，阅读与当前工作有关的 ADR。
 
-`domain-modeling` 在实际澄清术语或形成决策时维护词汇表；第一份 ADR 建好后把本文件与 `AGENTS.md`「Agent skills」一节改成指向它。
+`domain-modeling` 在实际澄清术语或形成决策时维护词汇表与 ADR。
 
 ## 使用领域语言
 

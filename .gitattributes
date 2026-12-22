@@ -1,0 +1,5 @@
+# 站点图标由 frontend/scripts/generate-icons.ts 生成，测试按字节比对哈希：
+# favicon.svg 固定 LF（Windows 上 autocrlf 改成 CRLF 会使一致性测试失败），位图按二进制处理
+frontend/public/favicon.svg text eol=lf
+frontend/public/*.ico binary
+frontend/public/*.png binary

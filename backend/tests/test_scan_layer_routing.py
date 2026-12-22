@@ -8,6 +8,7 @@ import fitz
 from app.agent import nodes as nodes_mod
 from app.services import file_parser, file_store
 from app.services.complaint_renderer import OCR_BUDGET_HINT
+from app.services.page_reads import fully_read, known_pages
 
 _CONTRACT = "某某项目电梯安装合同"
 _BODY = "第五条 合同总价：人民币叁拾万元整（¥300000元），甲方应于验收合格后三十日内支付至合同总价的95%。"
@@ -168,7 +169,7 @@ def test_scan_layer_pages_are_reocred_within_budget(monkeypatch):
     assert ocr.await_count == 6  # 扫描文字层不算读过，每页都重新识别
     pages = out["files"][0]["pages"]
     assert all("重新识别" in p["text"] and not p.get("scan_layer") for p in pages)
-    assert nodes_mod._fully_read(out["files"][0])
+    assert fully_read(out["files"][0])
 
 
 def test_unread_scan_layer_pages_fall_back_when_budget_runs_out(monkeypatch):
@@ -186,8 +187,8 @@ def test_unread_scan_layer_pages_fall_back_when_budget_runs_out(monkeypatch):
     seen = clauses.await_args.args[0]["pages"]
     assert len(seen) == 10
     # 兜底页不算读过：不能下「合同全文读完」的结论，缺的条款照样写明页数上限
-    assert not nodes_mod._fully_read(f)
-    assert sorted(nodes_mod._known_pages(f)) == [1, 2, 3, 4]
+    assert not fully_read(f)
+    assert sorted(known_pages(f)) == [1, 2, 3, 4]
     assert OCR_BUDGET_HINT in out["extracted_fields"]["payment_clause_text"]["src"]
 
 
@@ -240,7 +241,7 @@ def test_reading_rest_of_contract_replaces_fallback_pages(monkeypatch):
 
     assert did and spent == 2
     assert [p.get("scan_layer", False) for p in f["pages"]] == [False, False, False]
-    assert nodes_mod._fully_read(f)
+    assert fully_read(f)
 
 
 def _failing_ocr(monkeypatch) -> AsyncMock:
@@ -285,7 +286,7 @@ def test_contract_falls_back_when_ocr_fails(monkeypatch):
     f = out["files"][0]
     assert [p["page"] for p in f["pages"]] == [1, 2, 3, 4]
     assert all(p["scan_layer"] for p in f["pages"])
-    assert not nodes_mod._fully_read(f)
+    assert not fully_read(f)
 
 
 def test_second_contract_falls_back_when_total_budget_is_used_up(monkeypatch):
@@ -370,4 +371,4 @@ def test_rest_of_contract_falls_back_when_truncated(monkeypatch):
     assert did and spent == 1
     assert [p["page"] for p in f["pages"]] == [1, 2, 3]
     assert [bool(p.get("scan_layer")) for p in f["pages"]] == [False, True, True]
-    assert not nodes_mod._fully_read(f)
+    assert not fully_read(f)

@@ -210,6 +210,16 @@ def test_upload_suggests_split_and_reports_unread_scan_pages():
     assert body["unread_note"].startswith("第 7–8 页是扫描页，系统没有识别。")
 
 
+def test_watermark_lines_do_not_hide_the_title():
+    """电子签章平台的水印行排在标题前面（#343）：认分界前先去掉。"""
+    doc = fitz.open()
+    _text_page(doc, APPROVAL)
+    _text_page(doc, "\n".join(["虚构签   虚构签   虚构签   虚构签"] * 5) + "\n" + CONTRACT)
+    assert [(s["start"], s["type"]) for s in _upload(doc.tobytes())["suggested_segments"]] == [
+        (1, "审批表"), (2, "合同"),
+    ]
+
+
 def test_upload_separates_scans_after_text_approval():
     body = _upload(_merged("审", "审", "扫", "扫", "扫", "报"))
     assert [(s["start"], s["end"], s["type"]) for s in body["suggested_segments"]] == [

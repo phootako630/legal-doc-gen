@@ -521,6 +521,13 @@ _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报�
 _SUMMARY_MARK = "AI 归纳，待核实"
 
 
+def is_missing(fields: dict, key: str) -> bool:
+    """字段是否缺失（value 为 None 或空串 / 空白串）：agent 节点与 clause_absence 共用。"""
+    node = fields.get(key)
+    val = node.get("value") if isinstance(node, dict) else node
+    return val is None or (isinstance(val, str) and val.strip() == "")
+
+
 def _has_value(fields: dict, key: str) -> bool:
     node = fields.get(key)
     return isinstance(node, dict) and node.get("value") not in (None, "")
@@ -552,6 +559,9 @@ _SELLER_DELAY_RE = re.compile(
 # 否则「违约金」仍留在 breach_interest_rate_text 里，系统照样认成违约金
 SELLER_RATE_DROPPED_NOTE = "（原抽取的违约利率出自乙方延迟交货等其他违约约定，已去掉，待核实）"
 # 留下的甲方句子里有利率写法：去掉的利率不能换成 LPR 常规话术，交律师按原文填写
+# 违约条款其实是逾期返还保修款 / 质保金的约定时，违约三字段清空并写这句（apply_rule_guards，PR #53）：
+# 按需 OCR 后改写违约字段出处时不能盖掉它（`clause_absence.mark_breach_absent`）
+RETENTION_CLAUSE_DROPPED_NOTE = "按律师规则：该条款是逾期返还保修款 / 质保金的约定，不是逾期支付合同价款的违约条款"
 RATE_MARK_RE = re.compile(r"万分之|千分之|百分之|[%％‰]|利率")
 _CLAUSE_SPLIT_RE = re.compile(r"[^。；;]+[。；;]?")
 _RETENTION_RETURN_RE = re.compile(r"返还[^。；;]{0,6}(保修|质保)|(保修|质保)(款|金)[^。；;]{0,12}返还")
@@ -990,7 +1000,7 @@ def apply_rule_guards(fields: dict) -> None:
     clause = str((fields.get("breach_clause_text") or {}).get("value") or "")
     if _RETENTION_RETURN_RE.search(clause) and not _CONTRACT_PRICE_RE.search(clause):
         for key in ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location"):
-            fields[key] = {"value": None, "src": "按律师规则：该条款是逾期返还保修款 / 质保金的约定，不是逾期支付合同价款的违约条款"}
+            fields[key] = {"value": None, "src": RETENTION_CLAUSE_DROPPED_NOTE}
     strip_filename_from_locations(fields)
     _guard_contract_no(fields)
     _guard_breach_clause(fields)

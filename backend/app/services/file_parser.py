@@ -76,6 +76,79 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 ]
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
+# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify_type`）；水印单元不能含它们（`_is_watermark_line`），
+# 也用来判断标题行，遇到就停止去水印（`_without_watermark_lines`）
+_STRATEGIC_TITLE = re.compile(r"战略合同|战略合作|战略协议|框架合同|框架协议")
+_SUPPLEMENT_TITLE = "补充协议"
+_WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
+_HAS_WORD_CHAR = re.compile(r"[\u4e00-\u9fffA-Za-z]")
+
+
+def _names_a_type(text: str) -> bool:
+    """
+    文字里有认类型用的关键词（文件名、正文开头、标题区三处的关键词）：这种行可能就是标题，不当水印；
+    也用来判断标题行，遇到就停止去水印。
+    """
+    return (
+        any(k in text for k in _TYPE_KEYWORDS)
+        or any(k in text for k, _ in _CONTENT_KEYWORDS)
+        or bool(_STRATEGIC_TITLE.search(text))
+        or _SUPPLEMENT_TITLE in text
+    )
+
+
+def _is_watermark_line(line: str) -> bool:
+    """
+    电子签章平台的水印行（#343）：一行按空白切成若干段，同一个短词（水印单元）重复，如
+    「万象签   万象签   万象签」。文字层按版面换行，首尾两段可能被截断：「签   万象签   万象签   万象签   万象」也算。
+
+    判定从严，以下都满足才算：
+    - 第 2 段作水印单元，单元 2–10 字、含汉字或字母（「———— ———— ————」这类分隔线不算）；
+    - 中间各段都等于单元；首段等于单元或是单元的后缀，末段等于单元或是单元的前缀（行首、行尾截断）；
+    - 完整单元至少出现 `_WATERMARK_MIN_REPEATS` 次（「万象签 万象签」只有 2 次，不算）；
+    - 单元不含任何认类型的关键词（「合同审批表 合同审批表 合同审批表」可能是标题，照留）。
+    不按空白分段的「合同审批表合同审批表」、单独一行的「合同书」「电梯安装合同」都不是水印行；
+    没有空格的水印、水印和正文在同一行的情况不处理。
+    """
+    segs = line.split()
+    if len(segs) < _WATERMARK_MIN_REPEATS:
+        return False
+    unit = segs[1]
+    if not 2 <= len(unit) <= 10 or not _HAS_WORD_CHAR.search(unit) or _names_a_type(unit):
+        return False
+    # 首段可以是单元的后缀、末段可以是单元的前缀（等于单元时 endswith / startswith 也成立）
+    edges_ok = (
+        all(seg == unit for seg in segs[1:-1])
+        and unit.endswith(segs[0])
+        and unit.startswith(segs[-1])
+    )
+    return edges_ok and sum(seg == unit for seg in segs) >= _WATERMARK_MIN_REPEATS
+
+
+def _without_watermark_lines(text: str) -> str:
+    """
+    去掉电子签章平台的水印行（`_is_watermark_line`），只给认类型用（#343）。文字版合同在签章平台盖过章，
+    每页文字层开头是一行行「万象签   万象签   万象签」，几十处水印排在标题前，把标题挤出 `_title_lines` 的
+    标题区和正文开头 `_CONTENT_HEAD_CHARS` 字，文件名又是「XX0000000-A_20240101000000.pdf」这类编号，
+    就认成「未知」。
+
+    只去标题前面的：从上往下看，遇到第一行含认类型关键词的行（`_names_a_type`，一般就是标题）就停，
+    该行及以后的行原样保留；判断前先去空白（标题字间可能有空格，如「合 同 审 批 表」），与 `_identify_type`
+    看正文开头的口径一致。标题后面「同意 同意 同意」「合格 合格 合格」这类整行重复是表格里的正文，
+    删了会让后面的行挤进标题区和正文开头，认成别的类型。也不能只去开头连续的水印行：水印前面可能还有
+    页眉一类的行，第 1 行不是水印、水印从第 2 行开始。
+
+    只影响认类型：`text` / `pages` 原样保留，出处定位照旧按原文。文字版、半扫描、扫描文字层、扫描件首页 OCR、
+    Word 认类型都经 `_identify_type`，在那里去一次即可。
+    """
+    kept: list[str] = []
+    titled = False
+    for line in text.splitlines():
+        titled = titled or _names_a_type(re.sub(r"\s+", "", line))
+        if titled or not _is_watermark_line(line):
+            kept.append(line)
+    return "\n".join(kept)
+
 
 def _title_lines(text: str) -> str:
     """
@@ -96,14 +169,16 @@ def _identify_type(filename: str, text: str = "") -> DocType:
     """
     先按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
     写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
+    看正文前先去掉签章平台的水印行（`_without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return doc_type
+    text = _without_watermark_lines(text)
     title = _title_lines(text)
-    if re.search(r"战略合同|战略合作|战略协议|框架合同|框架协议", title):
+    if _STRATEGIC_TITLE.search(title):
         return "战略合同"
-    if "补充协议" in title:
+    if _SUPPLEMENT_TITLE in title:
         return "补充协议"
     head = re.sub(r"\s+", "", text)[:_CONTENT_HEAD_CHARS]
     for keyword, doc_type in _CONTENT_KEYWORDS:
@@ -230,9 +305,9 @@ async def _parse_pdf(
     outline, image_pages = await loop.run_in_executor(
         _PARSE_POOL, _outline_and_image_pages, content, blank
     )
-    # 合并文件：猜各份材料的分界，律师在材料确认页核对后再拆（扫描文字层认标题够用，乱码不用）
+    # 合并文件：猜各份材料的分界，律师在材料确认页核对后再拆（扫描文字层认标题够用，乱码不用；水印行先去掉）
     suggested = suggest_segments(
-        ["" if kind == "garbled" else t for t, kind in traced],
+        ["" if kind == "garbled" else _without_watermark_lines(t) for t, kind in traced],
         outline,
         _identify_type,
         no_text_pages={i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"},
