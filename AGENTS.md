@@ -54,5 +54,6 @@
 ## Agent skills
 
 - **Issue tracker**：需求规格与任务使用 `phootako630/legal-doc-gen` 的 GitHub Issues；读写 tracker 前查看 `docs/agents/issue-tracker.md`。
+- **进度写回**：会话之间不共享对话。确认单定稿 / 发出 / 收到回复、用户做了决定、issue 没做完就要停时，先写回 tracker 再结束（写到哪里见 `docs/agents/issue-tracker.md`「进度写回」）。问用户「做没做过、发没发过」之前，先查 [#32 律师确认单台账](https://github.com/phootako630/legal-doc-gen/issues/32) 和对应 issue。
 - **Triage labels**：使用 Matt 默认五种 triage 标签；分配角色标签前查看 `docs/agents/triage-labels.md`。
 - **Domain docs**：采用 single-context（根目录 [GLOSSARY.md](GLOSSARY.md) + `docs/adr/`）；探索代码前遵循 `docs/agents/domain.md`。
