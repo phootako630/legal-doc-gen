@@ -230,3 +230,18 @@ def test_unpicked_defaults_to_litigation_jurisdiction():
     assert "仲裁委员会" not in str(f.get("addressee", {}).get("value") or "")
     # 先按诉讼只用于判断：起诉状引用的条款原文照抄全文，不删掉仲裁选项
     assert _ARB in render_complaint(f)
+
+
+@pytest.mark.parametrize(
+    ("clause", "note"),
+    [
+        (_CLAUSE_17.format(pick="3"), PICK_UNLOCATED_NOTE),
+        ("协商不成的，任何一方可向工程所在地法院起诉，也可向工程所在地仲裁委员会申请仲裁。", CHOICE_UNDETERMINED_NOTE),
+    ],
+)
+def test_unsure_choice_note_also_on_jurisdiction(clause, note):
+    # 定位不到选中项 / 判断不了是否已选：按仲裁写时，管辖（法院、管辖句）的出处也提示核对，不只文书类型
+    f = _dispute(clause)
+    assert f["court_district"]["value"] is None
+    for key in ("court_district", "jurisdiction_text"):
+        assert note in f[key]["src"] and "待核实" in f[key]["src"], key
