@@ -172,6 +172,10 @@ class DerivedLocation(BaseModel):
     source: DerivedSource = "rule"
     material: str | None = None  # 同 MaterialLocation.material
     page: int | None = None
+    # 出处只写「签章页」「封面」等、没写页码时为 True：page 是上游值回原文锚定命中的页（名称第一次出现的那页、
+    # 违约条款原文所在页），不一定是出处说的位置，材料面板换一句提示请律师对照。
+    # 出处写了页码、或没有 page 时不输出（老格式不变）
+    page_from_anchor: Literal[True] | None = None
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -179,6 +183,9 @@ class DerivedLocation(BaseModel):
         if data.get("material") is None or data.get("page") is None:
             data.pop("material", None)
             data.pop("page", None)
+            data.pop("page_from_anchor", None)
+        if data.get("page_from_anchor") is None:
+            data.pop("page_from_anchor", None)
         return data
 
 

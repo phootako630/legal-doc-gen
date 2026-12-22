@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
 from app.agent import runner
+from app.agent.state import DerivedLocation
 from app.services import file_store, run_log
 from app.services.derived_fields import _DERIVERS, DERIVED_SOURCES, derived_source
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -19,9 +20,11 @@ from tests.test_material_highlight import (
     _SITE,
     _case,
     _close_to,
+    _fields,
     _highlight_events,
     _line_box,
     _material_pdf,
+    _start_case,
     _strip_literal_flag,
     _text_page_layer,
 )
@@ -123,6 +126,48 @@ def test_derived_field_citing_a_viewable_page_jumps_there(monkeypatch):
     assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
 
 
+def test_derived_field_citing_seal_page_without_page_number_jumps_to_anchored_page(monkeypatch):
+    # 生产案件里合同甲方的出处常写「《合同》签章页」不写页码：经抽取锚定、派生、定位整条链，被告名称的出处只沿用
+    # 文件名（「《合同》；按律师规则……」），页码是甲方回原文锚定命中的页，材料面板照样跳到这一页
+    body = _case(monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"})
+    upstream = body["extracted_fields"]["contract_party_a"]
+    node = body["extracted_fields"]["defendant_name"]
+    assert upstream["page"] == 2  # 「虚构梧桐」只在第 2 页（文字页）出现
+    assert node["derived"] and node["page"] == upstream["page"] and node["src"].startswith(f"《{_SCAN}》；")
+    loc = body["material_locations"]["defendant_name"]
+    assert loc["reason"] == "derived" and loc["source"] == "rule"
+    assert loc["page"] == upstream["page"]
+    assert loc["material"] == body["material_locations"]["contract_no"]["material"]
+    # 出处没写页码：注明这一页是值在材料中出现的页，材料面板据此提示不一定是出处所说的位置（如盖章页）
+    assert loc["page_from_anchor"] is True
+    assert set(loc) == {"reason", "source", "material", "page", "page_from_anchor"}
+    assert "虚构梧桐" not in json.dumps(loc, ensure_ascii=False)
+
+
+def test_derived_field_does_not_jump_after_lawyer_changed_upstream_value(monkeypatch):
+    # 律师在冲突断点改了合同甲方（nodes._apply_decisions 只改 value / src，锚定页码留着）：派生的被告名称沿用的是
+    # 律师给的值，出处不再写材料，即使节点上还带着旧页码，材料面板也不跳到那一页，只按来源提示
+    conflict = {
+        "paid_amount": {"value": 638667.2, "src": "《虚构审批表.pdf》"},
+        "unpaid_amount": {"value": 256266.8, "src": "《虚构审批表.pdf》"},
+    }
+    run_id = _start_case(
+        monkeypatch,
+        _fields(contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"}, **conflict),
+    )
+    asyncio.run(
+        runner.run_resume(
+            run_id, {"total_amount": 894934, "contract_party_a": "虚构律师改过公司"}, "lawyer01"
+        )
+    )
+    body = _case(monkeypatch, run_id=run_id)
+    upstream = body["extracted_fields"]["contract_party_a"]
+    assert upstream["src"] == "律师确认修改" and upstream["page"] == 2
+    node = body["extracted_fields"]["defendant_name"]
+    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == 2
+    assert body["material_locations"]["defendant_name"] == {"reason": "derived", "source": "rule"}
+
+
 def test_derived_page_needs_a_viewable_material_and_a_matching_page():
     # 出处写的页与页码一致、材料能查看、页码在页数之内才给页；其余照旧只提示（不跳到对不上的页）
     files = [
@@ -145,6 +190,51 @@ def test_derived_page_needs_a_viewable_material_and_a_matching_page():
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, unknown)["page"] == 2
     twins = [*files, {"filename": _SCAN, "file_id": "f2", "is_scanned": True, "page_count": 3}]
     assert _derived_page("r1", {"page": 2, "src": f"《{_SCAN}》第2页"}, twins) == {}  # 同名分不清
+
+
+def test_derived_page_uses_anchored_page_when_src_names_no_page():
+    # 上游出处常写「《合同》签章页」不写「第N页」（生产案件的合同甲方 / 乙方），派生出处只沿用文件名（_CITE_RE
+    # 去掉「签章页」），页码来自回原文锚定命中的页：锚定命中时出处的文件名已改成命中的那份
+    # （extraction._with_verified_source），页码与文件对得上，照样跳页
+    files = [{"filename": _SCAN, "file_id": "f1", "is_scanned": True, "page_count": 3}]
+    for src in (
+        f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准",
+        f"《{_SCAN}》；按律师规则：以合同盖章页甲方 / 买方名称为准（合同为扫描件，OCR识别，请核实）",
+    ):
+        assert _derived_page("r1", {"page": 1, "src": src}, files) == {
+            "material": material_ref("r1", "f1"),
+            "page": 1,
+            "page_from_anchor": True,  # 出处没写页码，页是值在材料中出现的页
+        }
+    # 没有锚定页、出处写的页与锚定页对不上、超出页数的仍不给
+    for node in (
+        {"page": None, "src": f"《{_SCAN}》；按律师规则"},
+        {"page": 3, "src": f"《{_SCAN}》第2页；按律师规则"},
+        {"page": 5, "src": f"《{_SCAN}》；按律师规则"},
+    ):
+        assert _derived_page("r1", node, files) == {}, node
+
+
+def test_derived_page_skips_src_naming_no_material_even_with_unnamed_file():
+    # 律师在断点改过上游值：出处是「律师确认修改」、没写材料，节点仍带原来的页码；即使有一份能查看的材料没记下
+    # 文件名（filename 为空或缺），也不能当成出处写的那份去跳页
+    files = [
+        {"filename": "", "file_id": "f1", "is_scanned": True, "page_count": 3},
+        {"file_id": "f2", "is_scanned": True, "page_count": 3},
+    ]
+    for unnamed in files:
+        assert _derived_page("r1", {"page": 2, "src": "律师确认修改"}, [unnamed]) == {}, unnamed
+
+
+def test_derived_location_outputs_page_from_anchor_only_with_a_page():
+    # page_from_anchor 只在出处没写页码、按锚定页跳页时输出；出处写了页码（老格式）、或没有页可跳时都不输出
+    ref = material_ref("r1", "f1")
+    cited = DerivedLocation(material=ref, page=2).model_dump()
+    assert cited == {"reason": "derived", "source": "rule", "material": ref, "page": 2}
+    anchored = DerivedLocation(material=ref, page=2, page_from_anchor=True).model_dump()
+    assert anchored == {**cited, "page_from_anchor": True}
+    for loc in (DerivedLocation(page_from_anchor=True), DerivedLocation(material=ref, page_from_anchor=True)):
+        assert loc.model_dump() == {"reason": "derived", "source": "rule"}
 
 
 def test_page_within_trusts_unknown_page_count_only_for_anchored_pages():
