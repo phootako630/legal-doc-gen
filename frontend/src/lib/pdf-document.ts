@@ -1,12 +1,14 @@
 // 材料面板（#246）的 PDF.js 封装：打开上传材料、把一页画到 canvas 上、把后端给的高亮框（#252）换成页面上的位置。
 // 只用 PDF.js 渲染核心（pdfjs-dist），不用官方完整阅读器；只做翻页、缩放、高亮框，不做搜索、打印、下载。
 //
-// 本模块只由材料面板（MaterialPanel，审核页动态加载）引用，登录页、上传页的构建产物不含 PDF.js。
+// 本模块由材料面板（MaterialPanel）和拆分合并文件的弹窗（MaterialSplitDialog）引用，两处都是动态加载，
+// 登录页、上传页的首屏构建产物不含 PDF.js。
 // 用 legacy 构建：律所电脑上的浏览器内核可能较旧（如国产双核浏览器），legacy 构建兼容面更宽。
 // cMap、标准字体、wasm 解码器、ICC 配置随前端打包、自托管（vite.config.ts 的 pdfjsAssets 插件），
 // 不访问外部 CDN：扫描件里无嵌入字体的中文页要用 cMap 与标准字体才能正常显示。
 import {
   GlobalWorkerOptions,
+  PDFDataRangeTransport,
   getDocument,
   type PDFDocumentProxy,
   type RenderTask,
@@ -26,23 +28,44 @@ export interface PdfLoad {
   destroy: () => void;
 }
 
+const DOC_OPTIONS = {
+  cMapUrl: `${ASSETS}cmaps/`,
+  cMapPacked: true,
+  standardFontDataUrl: `${ASSETS}standard_fonts/`,
+  wasmUrl: `${ASSETS}wasm/`,
+  iccUrl: `${ASSETS}iccs/`,
+  disableAutoFetch: true,
+  disableStream: true,
+  isEvalSupported: false,
+  enableXfa: false,
+};
+
+/** 从浏览器里的 File 按需读一段，几十 MB 的合并文件不整份读进内存 */
+class LocalFileTransport extends PDFDataRangeTransport {
+  constructor(private readonly file: File) {
+    super(file.size, null);
+  }
+
+  override requestDataRange(begin: number, end: number): void {
+    void this.file
+      .slice(begin, end)
+      .arrayBuffer()
+      .then((buf) => this.onDataRange(begin, new Uint8Array(buf)));
+  }
+}
+
+/** 打开律师刚选的本地 PDF（拆分合并文件时看缩略图），不经服务器 */
+export function openLocalPdf(file: File): PdfLoad {
+  const task = getDocument({ range: new LocalFileTransport(file), ...DOC_OPTIONS });
+  return { promise: task.promise, destroy: () => void task.destroy() };
+}
+
 /**
  * 打开材料下载接口给出的 PDF。按需分段读取（HTTP Range）：只取正在看的页，不预取整份；
  * 分段请求不计入「查看字段材料」事件（事件由选中字段时单独上报）。
  */
 export function openPdf(url: string): PdfLoad {
-  const task = getDocument({
-    url,
-    cMapUrl: `${ASSETS}cmaps/`,
-    cMapPacked: true,
-    standardFontDataUrl: `${ASSETS}standard_fonts/`,
-    wasmUrl: `${ASSETS}wasm/`,
-    iccUrl: `${ASSETS}iccs/`,
-    disableAutoFetch: true,
-    disableStream: true,
-    isEvalSupported: false,
-    enableXfa: false,
-  });
+  const task = getDocument({ url, ...DOC_OPTIONS });
   return { promise: task.promise, destroy: () => void task.destroy() };
 }
 

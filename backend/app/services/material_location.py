@@ -72,6 +72,23 @@ def find_material(run_id: str, ref: str, files: list[dict]) -> str | None:
     return None
 
 
+def merged_materials(run_id: str, files: list[dict]) -> list[dict]:
+    """
+    从合并文件拆出的材料（services/pdf_split）与它们在合并文件里的位置。律师手里的是合并文件，核对时要按合并文件
+    的页码翻；出处与材料面板仍按拆出的材料编页码，前端用这里的原页码换算。
+    """
+    return [
+        {
+            "name": f.get("filename") or "",
+            "material": material_ref(run_id, f["file_id"]) if is_viewable(f) else None,
+            "merged_name": origin["filename"],
+            "pages": origin["pages"],
+        }
+        for f in files
+        if (origin := f.get("origin"))
+    ]
+
+
 def _viewable_named(name: str | None, files: list[dict]) -> dict | None:
     """
     出处写的文件名对应的那一份上传材料，且能在材料面板查看（is_viewable）；没有、打不开、或同名的有几份时 None

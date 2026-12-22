@@ -119,6 +119,11 @@ def _opaque_flags(
     return [tuple(round(v, 1) for v in box) not in masked for box in image_boxes]
 
 
+def is_image_page(page: Any) -> bool:
+    """没有文字层的页是扫描图（整页图），还是真正的空白页（或只有页眉徽标）。同步，调用方放专用线程池里跑。"""
+    return page_text_layer(page).full_page_image
+
+
 def page_text_layer(page: Any) -> PageTextLayer:
     """读一页 PyMuPDF Page 的文字层来源特征（同步：调用方放自己的专用线程池里跑）。"""
     import fitz  # PyMuPDF

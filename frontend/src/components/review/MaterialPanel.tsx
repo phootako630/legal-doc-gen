@@ -25,7 +25,8 @@ import {
   type MaterialPageView,
   type MaterialPanelView,
 } from '@/lib/review-workspace';
-import type { HighlightBox } from '@/lib/types';
+import { mergedPageOfUrl } from '@/lib/merged-page';
+import type { HighlightBox, MergedMaterial } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import MaterialNotice from './MaterialNotice';
 import PanelContent from './PanelContent';
@@ -38,13 +39,26 @@ type DocLoad =
   | { kind: 'ok'; doc: PdfDocument }
   | { kind: 'error'; message: string };
 
-export default function MaterialPanel({ view }: { view: MaterialPanelView }) {
-  if (view.kind === 'page') return <MaterialViewer view={view} />;
-  return <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} />} />;
+interface MaterialPanelProps {
+  view: MaterialPanelView;
+  /** 从合并文件拆出的材料：页码旁注明是合并文件的第几页（lib/merged-page） */
+  merged?: MergedMaterial[];
 }
 
-function MaterialViewer({ view }: { view: MaterialPageView }) {
-  if (!view.word) return <PdfViewer view={view} />;
+export default function MaterialPanel({ view, merged }: MaterialPanelProps) {
+  if (view.kind === 'page') return <MaterialViewer view={view} merged={merged} />;
+  return (
+    <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} merged={merged} />} />
+  );
+}
+
+interface MaterialViewerProps {
+  view: MaterialPageView;
+  merged?: MergedMaterial[];
+}
+
+function MaterialViewer({ view, merged }: MaterialViewerProps) {
+  if (!view.word) return <PdfViewer view={view} merged={merged} />;
   return (
     <MaterialNotice notice={view.notice} notes={view.notes}>
       <WordText url={view.materialUrl} word={view.word} />
@@ -52,7 +66,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
   );
 }
 
-function PdfViewer({ view }: { view: MaterialPageView }) {
+function PdfViewer({ view, merged }: MaterialViewerProps) {
   const [load, setLoad] = useState<DocLoad>({ kind: 'loading' });
   useEffect(() => {
     setLoad({ kind: 'loading' });
@@ -78,6 +92,7 @@ function PdfViewer({ view }: { view: MaterialPageView }) {
         doc={load.doc}
         startPage={view.page}
         boxes={view.boxes}
+        mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
       />
     </MaterialNotice>
   );
@@ -87,11 +102,13 @@ function PageCanvas({
   doc,
   startPage,
   boxes,
+  mergedPage,
 }: {
   doc: PdfDocument;
   startPage: number;
   /** 字段所在页（startPage）上的高亮框；翻到别的页不显示 */
   boxes?: readonly HighlightBox[];
+  mergedPage: (page: number) => string | null;
 }) {
   const total = doc.numPages;
   const [page, setPage] = useState(Math.min(Math.max(startPage, 1), total));
@@ -101,6 +118,7 @@ function PageCanvas({
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const panelWidth = usePanelWidth(boxRef);
+  const mergedNote = mergedPage(page);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -144,7 +162,7 @@ function PageCanvas({
             onClick={() => setPage((p) => p - 1)}>
             <ChevronLeft />
           </Button>
-          <span className="tabular-nums">材料第 {page} 页 / 共 {total} 页</span>
+          <span className="tabular-nums">材料第 {page} 页 / 共 {total} 页{mergedNote && `（${mergedNote}）`}</span>
           <Button variant="outline" size="icon-sm" aria-label="下一页" disabled={page >= total}
             onClick={() => setPage((p) => p + 1)}>
             <ChevronRight />

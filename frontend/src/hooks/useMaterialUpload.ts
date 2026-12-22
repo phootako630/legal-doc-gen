@@ -1,0 +1,82 @@
+// 上传页的状态：选了哪些文件、上传进度、已上传的材料。补传时只传新增的文件（lib/upload-session）
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchUploadProgress, uploadFiles } from '@/lib/api';
+import { withDetectedTypes } from '@/lib/materials';
+import { newRequestKey } from '@/lib/request-key';
+import { mergeSelectedFiles, totalSizeError } from '@/lib/upload-limits';
+import type { ParsedFile, UploadProgress } from '@/lib/types';
+import {
+  addUpload,
+  dropFile,
+  pendingFiles,
+  withFiles,
+  type UploadSession,
+} from '@/lib/upload-session';
+
+export function useMaterialUpload() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [session, setSession] = useState<UploadSession | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  // 本次上传的进度 id：轮询只读自己这次上传的进度，多人同时上传互不干扰
+  const progressIdRef = useRef<string | null>(null);
+
+  // 上传期间每秒轮询后端进度；上传结束（loading 变 false）自动停止并清空
+  useEffect(() => {
+    if (!loading) {
+      setProgress(null);
+      return;
+    }
+    const timer = setInterval(async () => {
+      const pid = progressIdRef.current;
+      if (!pid) return;
+      const p = await fetchUploadProgress(pid);
+      // 轮询可能在上传请求返回后才响应，只在任务仍活跃时更新，避免残留旧进度
+      if (p?.active) setProgress(p);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [loading]);
+
+  const addFiles = useCallback((incoming: File[]) => {
+    setFiles((prev) => mergeSelectedFiles(prev, incoming));
+    setError(null);
+  }, []);
+
+  const removeFile = (idx: number) => {
+    const file = files[idx];
+    setFiles((prev) => prev.filter((f) => f !== file));
+    setSession((s) => (s ? dropFile(s, file) : s));
+  };
+
+  const pending = pendingFiles(files, session);
+
+  const submit = async () => {
+    if (pending.length === 0) { setError('请至少上传一个文件'); return; }
+    const tooLarge = totalSizeError(pending);
+    if (tooLarge) { setError(tooLarge); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const progressId = newRequestKey();
+      progressIdRef.current = progressId;
+      const taken = session?.result.files.map((f) => f.filename) ?? [];
+      const result = await uploadFiles(pending, progressId, taken);
+      // 上传后先停在材料确认：律师核对每份文件的类型（认错可改）、看到解析失败的文件，再开始分析
+      const detected = { ...result, files: withDetectedTypes(result.files) };
+      setSession((s) => addUpload(s, pending, detected));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '上传失败，请重试');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updateMaterials = (update: (files: ParsedFile[]) => ParsedFile[]) =>
+    setSession((s) => (s ? withFiles(s, update(s.result.files)) : s));
+
+  return {
+    files, pending, session, loading, error, progress,
+    addFiles, removeFile, submit, updateMaterials,
+  };
+}

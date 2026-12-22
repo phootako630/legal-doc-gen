@@ -34,7 +34,14 @@ export function UploadProgressPanel({ progress }: { progress: UploadProgress | n
           </p>
         </>
       ) : (
-        <Progress value={null} />
+        <>
+          <Progress value={null} />
+          {progress === null && (
+            <p className="text-xs text-muted-foreground">
+              文件较大时可能需要几分钟，请不要关闭页面
+            </p>
+          )}
+        </>
       )}
     </div>
   );

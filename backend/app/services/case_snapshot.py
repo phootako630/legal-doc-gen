@@ -103,6 +103,23 @@ def put_material(content: bytes) -> str | None:
         return None
 
 
+def _discard_unused(source_ids: set[str]) -> None:
+    """
+    删掉没有任何案件引用的原件。合并文件拆开后，案件引用的是拆出的各份，合并文件本身再留 180 天只是白占磁盘
+    （一份可达 200MB）；上传后没拆、直接分析过的案件若引用着同一份，则保留。
+    """
+    if not source_ids:
+        return
+    used: set[str] = set()
+    for path in Path(_root("cases")).glob("*/case.json"):
+        with open(path, encoding="utf-8") as fh:
+            used |= {f.get("source_id") for f in json.load(fh).get("files") or []}
+    for source_id in source_ids - used:
+        path = material_path(source_id)
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
 def material_path(source_id: str) -> str | None:
     return _root("materials", source_id) if SOURCE_ID_RE.match(source_id or "") else None
 
@@ -142,6 +159,8 @@ def start(run_id: str, files: list[dict], internet_allowed: bool, owner: str | N
             "branch_table": None,
             "generated_at": None,
         })
+        merged = {(f.get("origin") or {}).get("source_id") for f in files}
+        _discard_unused({s for s in merged if s})
     except Exception as exc:  # noqa: BLE001
         _warn("开始", exc)
 

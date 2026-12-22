@@ -47,7 +47,7 @@ def test_readyz_low_disk_is_503(keys, monkeypatch):
     assert res.status_code == 503
     disk = [c for c in res.json()["checks"] if "磁盘" in c["name"]]
     assert len(disk) == 3 and not any(c["ok"] for c in disk)
-    assert "剩余 100 MB，低于 500 MB" in disk[0]["detail"]
+    assert "剩余 100 MB，低于 1000 MB" in disk[0]["detail"]
 
 
 def test_readyz_db_failure_is_503(keys, monkeypatch):

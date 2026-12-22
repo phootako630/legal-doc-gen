@@ -13,8 +13,10 @@ from fastapi import UploadFile
 from app import config
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
+from app.services.doc_types import DocType
 from app.services.error_category import UnsupportedFileError
-from app.services.text_layer import PageKind, page_kind
+from app.services.pdf_segments import suggest_segments
+from app.services.text_layer import PageKind, is_image_page, page_kind
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +36,6 @@ def _unreadable(filename: str, exc: BaseException) -> UnsupportedFileError:
 # PDF / Word 解析是同步的 CPU 活（上百页的合同要几秒）：放进专用线程，不卡住事件循环，
 # 一位律师上传大文件时其他律师的页面照常响应；2 核服务器给 2 个线程
 _PARSE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="parse")
-
-# 文件类型取值（上传页律师可改；分析接口按此校验）
-DocType = Literal["审批表", "合同", "补充协议", "验收报告", "战略合同", "未知"]
 
 # 文件名关键词 → 文件类型（简单规则，后续可升级为 LLM 判断）
 # 顺序有意义（按插入顺序匹配）：《XX合同补充协议》《合同修改单》也含「合同」，须先判补充协议
@@ -168,10 +167,32 @@ def _pdf_page_texts(content: bytes) -> list[tuple[str, PageKind]]:
         return out
 
 
-async def _parse_pdf(
-    filename: str, content: bytes, identified_type: str
-) -> dict[str, Any]:
+def _outline_and_image_pages(
+    content: bytes, blank_pages: list[int]
+) -> tuple[list[tuple[int, str, int]], list[int]]:
+    """（PDF 书签, blank_pages 里其实是扫描图的页码）。同步，在 _PARSE_POOL 里跑。"""
     import fitz  # PyMuPDF
+
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        outline = [(level, title, page) for level, title, page, *_ in doc.get_toc()]
+        return outline, [n for n in blank_pages if is_image_page(doc[n - 1])]
+
+
+async def parse_pdf_piece(filename: str, content: bytes, doc_type: DocType) -> dict[str, Any]:
+    """
+    解析从合并文件拆出的一份（services/pdf_split）。律师定了类型就照用；没定的只按这一份自己的标题认，
+    不看文件名——文件名沿用合并文件的，「某某安装合同全套材料」会把每一份都认成合同。
+    """
+    return await _parse_pdf(filename, content, doc_type, name_for_type="")
+
+
+async def _parse_pdf(
+    filename: str, content: bytes, identified_type: str, name_for_type: str | None = None
+) -> dict[str, Any]:
+    """name_for_type：认材料类型时用的文件名，缺省就是 filename。"""
+    import fitz  # PyMuPDF
+
+    name_for_type = filename if name_for_type is None else name_for_type
 
     loop = asyncio.get_running_loop()
     # 逐页文本单独保留（pages），用于抽取值回原文定位到具体页码（出处可追溯）；
@@ -201,11 +222,20 @@ async def _parse_pdf(
     title_text = "".join(t for t, _ in traced)
 
     layout = pdf_layout(per_page)
+    # 没有文字层的页里，扫描图才提醒，真正的空白页不提；扫描件会按需 OCR，不用提醒
+    blank = [i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"] if layout == "text" else []
+    outline, image_pages = await loop.run_in_executor(
+        _PARSE_POOL, _outline_and_image_pages, content, blank
+    )
+    # 合并文件：猜各份材料的分界，律师在材料确认页核对后再拆（扫描文字层认标题够用，乱码不用）
+    suggested = suggest_segments(
+        ["" if kind == "garbled" else t for t, kind in traced], outline, _identify_type
+    )
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
         if identified_type == "未知":
-            identified_type = _identify_type(filename, title_text)
+            identified_type = _identify_type(name_for_type, title_text)
         return {
             "filename": filename,
             "identified_type": identified_type,
@@ -215,6 +245,7 @@ async def _parse_pdf(
             "pages": [p for p in pages if len(p["text"].strip()) >= SCANNED_PAGE_TEXT_THRESHOLD],
             "scan_layer_pages": scan_layer_pages,
             "file_id": file_store.put(content),
+            "suggested_segments": suggested,
         }
     if layout == "scanned":
         # 扫描件不再在上传时整份 OCR（成本高、且多数条款字段可由审批表/验收报告补全）。
@@ -222,9 +253,9 @@ async def _parse_pdf(
         file_id = file_store.put(content)
         if identified_type == "未知":
             identified_type = (
-                _identify_type(filename, title_text)
+                _identify_type(name_for_type, title_text)
                 if scan_layer_pages
-                else await _identify_scanned_by_title(filename, content)
+                else await _identify_scanned_by_title(name_for_type, content)
             )
         return {
             "filename": filename,
@@ -235,6 +266,7 @@ async def _parse_pdf(
             "pages": [],  # 按需 OCR 后由 agent 回填
             "scan_layer_pages": scan_layer_pages,
             "file_id": file_id,
+            "suggested_segments": suggested,
         }
 
     if not text.strip():
@@ -242,11 +274,11 @@ async def _parse_pdf(
             f"文件《{filename}》内容为空，无法提取有效文本（可能为空白页或图像质量过低）"
         )
     if identified_type == "未知":
-        identified_type = _identify_type(filename, title_text)
+        identified_type = _identify_type(name_for_type, title_text)
 
     # 文字版材料里零星的扫描文字层 / 乱码文字层页已在 per_page 里清空：和没有文字层的扫描页一样不识别，
     # 上面的值宁缺勿造，不再以「正常」写进起诉状（#202，真实案卷里尚未见到这种文件）。
-    # unread_pages 交给上传接口提醒律师这几页要对照原件核对（PR #204 评审），不进 ParsedFile
+    # unread_pages / image_pages 交给上传接口提醒律师这几页要对照原件核对（PR #204 评审），不进 ParsedFile
     return {
         "filename": filename,
         "identified_type": identified_type,
@@ -259,6 +291,8 @@ async def _parse_pdf(
         "unread_pages": [
             i + 1 for i, (_, kind) in enumerate(traced) if kind in ("scan_layer", "garbled")
         ],
+        "image_pages": image_pages,
+        "suggested_segments": suggested,
     }
 
 

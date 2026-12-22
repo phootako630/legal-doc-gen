@@ -15,13 +15,14 @@ from langgraph.types import Command
 
 from app.agent import checkpoint
 from app.agent.graph import get_graph
-from app.agent.state import CaseState, PendingDecision
+from app.agent.state import CaseState, MergedMaterial, PendingDecision
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
     find_material,
     locate_fields,
     locate_noted_fields,
+    merged_materials,
 )
 from app.services.word_material import find_word
 from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
@@ -111,6 +112,9 @@ async def _collect(run_id: str, config: dict) -> CaseState:
         case = _case_from_interrupt(run_id, snapshot.values, payload, validations, locations)
     else:
         case = _case_from_values(run_id, snapshot.values, validations, locations)
+    case.merged_materials = [
+        MergedMaterial(**m) for m in merged_materials(run_id, snapshot.values.get("files") or [])
+    ]
     run_log.log_event(
         "run_state",
         run_id=run_id,

@@ -1,0 +1,37 @@
+// 补传：只传新增的文件，已上传的材料与拆分结果保留。数据全部虚构
+import { describe, expect, it } from 'vitest';
+import type { ParsedFile, UploadResponse } from './types';
+import { addUpload, dropFile, pendingFiles } from './upload-session';
+
+const file = (name: string) => new File(['x'], name, { type: 'application/pdf' });
+const response = (names: string[], warnings: string[] = []): UploadResponse => ({
+  files: names.map((filename, i) => ({ filename, upload_index: i }) as ParsedFile),
+  can_proceed: false,
+  missing_materials: [],
+  warnings,
+});
+
+describe('补传', () => {
+  const big = file('案件材料.pdf');
+  const report = file('验收报告.pdf');
+
+  it('已上传的不再传；新材料接在后面，序号对得上文件', () => {
+    const first = addUpload(null, [big], response(['案件材料.pdf']));
+    expect(pendingFiles([big, report], first)).toEqual([report]);
+    const both = addUpload(first, [report], response(['验收报告.pdf']));
+    expect(both.result.files.map((f) => both.sources[f.upload_index!])).toEqual([big, report]);
+    expect(pendingFiles([big, report], both)).toEqual([]);
+  });
+
+  it('移除一个文件：连同拆出的各份与失败提示去掉，其余序号不变', () => {
+    const bad = file('坏.pdf');
+    let s = addUpload(null, [big, bad], response(['案件材料.pdf'], ['坏.pdf：解析失败 — 损坏']));
+    s = addUpload(s, [report], response(['验收报告.pdf']));
+    const afterBad = dropFile(s, bad)!;
+    expect(afterBad.result.warnings).toEqual([]);
+    const afterBig = dropFile(afterBad, big)!;
+    expect(afterBig.result.files.map((f) => f.filename)).toEqual(['验收报告.pdf']);
+    expect(afterBig.sources[afterBig.result.files[0].upload_index!]).toBe(report);
+    expect(dropFile(afterBig, report)).toBeNull();
+  });
+});
