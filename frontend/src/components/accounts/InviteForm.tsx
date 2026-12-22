@@ -18,23 +18,35 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [pasted, setPasted] = useState('');
+  // busy 在刷新、停用等其他操作时也为真：转圈只表示正在生成邀请，不能跟着 busy 走
+  const [submitting, setSubmitting] = useState(false);
   const parsed = parsePeople(pasted);
   const people = invitablePeople(parsed);
   const tooMany = tooManyPeople(parsed);
 
+  const submit = async (list: Person[]) => {
+    setSubmitting(true);
+    const ok = await onSubmit(list);
+    setSubmitting(false);
+    return ok;
+  };
   const submitOne = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await onSubmit([{ display_name: name, phone }])) {
+    if (await submit([{ display_name: name, phone }])) {
       setName('');
       setPhone('');
     }
   };
   const submitMany = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (people && (await onSubmit(people))) setPasted('');
+    if (people && (await submit(people))) setPasted('');
   };
 
-  const icon = busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />;
+  const icon = submitting ? (
+    <Loader2 className="h-4 w-4 animate-spin" />
+  ) : (
+    <Link2 className="h-4 w-4" />
+  );
 
   return (
     <div className="space-y-4">

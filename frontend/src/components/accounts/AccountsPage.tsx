@@ -1,7 +1,15 @@
 // 「账号管理」页（仅管理员）：邀请律师、待开通的邀请、账号列表。只管账号，看不到任何人的案件
 import { useState } from 'react';
-import { Loader2, TriangleAlert } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { useAccounts } from '@/hooks/useAccounts';
 import {
   createInvites,
@@ -31,9 +39,12 @@ interface AccountsPageProps {
 const nameOf = (a: Account) => a.display_name ?? a.username;
 
 export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps) {
-  const { data, error, busy, run, reload } = useAccounts();
+  const { data, error, busy, run, refresh } = useAccounts();
   const [issued, setIssued] = useState<IssuedLink[]>([]);
   const [editing, setEditing] = useState<Account | null>(null);
+
+  // 首次读取还没返回时也算在读取：这时再点刷新，先发后到的旧结果会盖掉新的
+  const loading = busy || (!data && !error);
 
   const refreshSelf = async (account: Account) => {
     if (account.username === selfUsername) await onSelfChanged();
@@ -121,6 +132,13 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
           <CardDescription>
             律师忘记密码时，点「重设密码」生成链接发给本人。管理员看不到其他律师的案件。
           </CardDescription>
+          {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
+          <CardAction>
+            <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+              <RefreshCw className={loading ? 'animate-spin' : undefined} />
+              刷新
+            </Button>
+          </CardAction>
         </CardHeader>
         <CardContent>
           {data ? (
@@ -144,7 +162,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
           account={editing}
           onSave={async (person) => {
             await saveProfile(editing.username, person);
-            await reload();
+            await refresh();
             await refreshSelf(editing);
           }}
           onClose={() => setEditing(null)}

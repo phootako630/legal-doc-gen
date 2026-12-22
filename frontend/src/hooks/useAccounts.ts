@@ -39,5 +39,8 @@ export function useAccounts() {
     [reload],
   );
 
-  return { data, error, busy, run, reload };
+  /** 只重新读取：律师自己开通、登录后，管理员手动刷新才看得到；读取成功时上次的错误提示也随之消失 */
+  const refresh = useCallback(() => run(async () => {}), [run]);
+
+  return { data, error, busy, run, refresh };
 }
