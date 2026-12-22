@@ -170,8 +170,3 @@ export function collectEdits(rows: ReviewField[]): Record<string, string> {
   for (const r of rows) if (r.editedValue !== undefined) edits[r.key] = r.editedValue;
   return edits;
 }
-
-/** 将 ReviewField[] 中律师编辑的值写回 ExtractedFields（深拷贝） */
-export function applyEdits(original: ExtractedFields, reviewFields: ReviewField[]): ExtractedFields {
-  return applyEditMap(original, collectEdits(reviewFields));
-}

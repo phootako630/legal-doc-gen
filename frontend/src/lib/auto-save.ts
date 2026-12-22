@@ -56,7 +56,7 @@ export function isDirty(s: SaveState): boolean {
 
 /** 离开会丢修改：到期的案件怎么也存不上，不再拦 */
 export function losesEdits(s: SaveState): boolean {
-  return isDirty(s) && s.phase !== 'expired' && s.phase !== 'conflict';
+  return isDirty(s) && s.phase !== 'expired';
 }
 
 /** local 不传表示和服务器一致；传了是要补存的修改（升级前存在浏览器里的） */

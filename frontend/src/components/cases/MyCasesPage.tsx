@@ -1,5 +1,5 @@
 // 「我的案件」页面（#359）：本人发起、还没清除的案件，最新的在前；点开继续审核、回答问题或查看分析进度
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { fetchCases } from '@/lib/api';
@@ -8,6 +8,8 @@ import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { CaseTable } from './CaseTable';
 
 interface MyCasesPageProps {
+  /** 页面上打开着的案件已保存到第几版；没有打开的为空 */
+  savedVersion: number | undefined;
   /** 打开案件；打不开时抛中文错误 */
   onOpen: (runId: string) => Promise<void>;
   onBack: () => void;
@@ -15,26 +17,32 @@ interface MyCasesPageProps {
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操作失败，请重试');
 
-export function MyCasesPage({ onOpen, onBack }: MyCasesPageProps) {
+export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) {
   const [cases, setCases] = useState<CaseSummary[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // 先后发出的请求不一定按顺序返回：只用最后一次的结果
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    const seq = ++latest.current;
     setLoading(true);
     try {
-      setCases(await fetchCases());
+      const next = await fetchCases();
+      if (seq !== latest.current) return;
+      setCases(next);
       setError(null);
     } catch (err) {
-      setError(messageOf(err));
+      if (seq === latest.current) setError(messageOf(err));
     } finally {
-      setLoading(false);
+      if (seq === latest.current) setLoading(false);
     }
   }, []);
+  // 不等保存就先列出来；切到本页时还在存的修改（如改了被告名称）存上后版本会变，再取一次
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, savedVersion]);
 
   const open = async (runId: string) => {
     setOpening(runId);

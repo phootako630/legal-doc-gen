@@ -1,6 +1,12 @@
-// 断点作答没被接受时的说明：四种结果、各种取值怎么算「一样」，以及重新载入后留哪些说明（数据均为虚构）
-import { expect, it } from 'vitest';
-import { answerNotice, noticesAfterLoad, type ConflictNotice } from './conflict-notice';
+// 断点作答没被接受时的说明：四种结果、各种取值怎么算「一样」，重新载入后留哪些说明，以及怎么算处理完（数据均为虚构）
+import { describe, expect, it } from 'vitest';
+import {
+  answerNotice,
+  noticesAfterEdit,
+  noticesAfterLoad,
+  unresolvedLost,
+  type ConflictNotice,
+} from './conflict-notice';
 import type { CaseState } from './types';
 
 const latest = (over: Partial<CaseState> = {}, fields: Record<string, unknown> = {}): CaseState =>
@@ -95,4 +101,34 @@ it('没点「知道了」的说明一直留着，同一种的合并；重新选�
     { kind: 'answered', lost: { elevator_qty: '10', payable_ratio: '95%' } },
     edits,
   ]);
+});
+
+describe('离开前还有哪些内容没处理', () => {
+  const edits: ConflictNotice = { kind: 'edits', lost: { contract_no: '虚构-改', site: '' } };
+  const chosen: ConflictNotice = { kind: 'answered', lost: { payable_ratio: '95%' } };
+  const plain: ConflictNotice = { kind: 'edits', lost: {} };
+  const waiting: ConflictNotice = { kind: 'waiting', submitted: answered({ f: '1' }) };
+
+  it('只有列出了内容的说明才算', () => {
+    expect(unresolvedLost([edits, waiting, chosen])).toEqual([edits, chosen]);
+    expect(unresolvedLost([plain, waiting, { kind: 'retry' }])).toEqual([]);
+  });
+
+  it('重新填一项去掉一项，不要求填成同样的值；全部填过整条去掉', () => {
+    const one = noticesAfterEdit([edits, chosen], {}, { contract_no: '虚构-另一个' });
+    expect(one).toEqual([{ kind: 'edits', lost: { site: '' } }, chosen]);
+    const filled = { contract_no: '虚构-另一个', site: '虚构工地' };
+    expect(noticesAfterEdit(one, { contract_no: '虚构-另一个' }, filled)).toEqual([chosen]);
+  });
+
+  it('原来就改过、这次没动的字段不算重新填', () => {
+    const before = { contract_no: '别处改的' };
+    expect(noticesAfterEdit([edits], before, { ...before, other: '1' })).toEqual([edits]);
+  });
+
+  it('改别的字段、没列内容的说明都不受影响', () => {
+    const all = [edits, plain, waiting, { kind: 'retry' } as const];
+    expect(noticesAfterEdit(all, {}, { other: '1' })).toEqual(all);
+    expect(noticesAfterEdit([plain], {}, { contract_no: '1' })).toEqual([plain]);
+  });
 });

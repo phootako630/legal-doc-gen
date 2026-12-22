@@ -162,6 +162,16 @@ describe('存不了', () => {
     expect(phase(t)).toBe('saved');
   });
 
+  it.each([
+    ['saving', true],
+    ['retrying', true],
+    ['login', true],
+    ['conflict', true],
+    ['expired', false],
+  ] as const)('有修改没存上、状态为 %s：离开会丢？%s', (state, loses) => {
+    expect(losesEdits({ ...openState(3, {}, { a: '1' }), phase: state })).toBe(loses);
+  });
+
   it.each(['等待提交', '等待重试', '登录过期'])('%s时换人（stop）：之后什么都不发', async (when) => {
     const t = setup();
     if (when === '等待重试') t.replies.push(FAILED);

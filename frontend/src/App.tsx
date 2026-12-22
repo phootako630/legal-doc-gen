@@ -5,7 +5,7 @@
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
 import { Loader2, UserRoundCheck } from 'lucide-react';
-import { useComplaintFlow } from '@/hooks/useComplaintFlow';
+import { useComplaintFlow, type LeaveRisk } from '@/hooks/useComplaintFlow';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { useAccountLink } from '@/hooks/useAccountLink';
@@ -59,14 +59,24 @@ function Workspace({ auth }: { auth: AuthState }) {
   const guard = useLeaveGuard();
   useLeaveWarning(() => flow.hasUnsaved() || uploadBusy);
 
+  /** 案件有内容会丢时问律师，返回是否仍要离开；选留下就回到案件页，说明和保存状态都在那里 */
+  const confirmDiscard = async (risk: LeaveRisk) => {
+    const leave = await guard.ask(risk);
+    if (!leave) {
+      link.clear();
+      setView('flow');
+    }
+    return leave;
+  };
   /** 离开当前案件前：等修改存上；会丢东西时问律师，返回是否可以离开 */
   const canLeave = async () => {
-    if (uploadBusy) return guard.ask('upload');
-    return (await flow.flush()) || guard.ask('edits');
+    if (uploadBusy) return guard.ask({ reason: 'upload' });
+    const risk = await flow.settle();
+    return risk === null || confirmDiscard(risk);
   };
   // 切换页面不关案件，只有选好未分析的材料会丢
   const navigate = async (next: AppView) => {
-    if (next !== view && uploadBusy && !(await guard.ask('upload'))) return;
+    if (next !== view && uploadBusy && !(await guard.ask({ reason: 'upload' }))) return;
     if (next !== 'cases') flow.cancelOpen();
     setView(next);
   };
@@ -131,7 +141,9 @@ function Workspace({ auth }: { auth: AuthState }) {
         isAdmin={auth.isAdmin}
         displayName={auth.authEnabled ? auth.displayName : null}
         onLogout={async () => {
-          if (await canLeave()) await auth.logout();
+          if (!(await canLeave())) return;
+          await auth.logout();
+          flow.discardLost();
         }}
         collapsed={workspaceReview && tier !== 'wide'}
       />
@@ -163,8 +175,9 @@ function Workspace({ auth }: { auth: AuthState }) {
       {view === 'cases' ? (
         <main className="w-full max-w-6xl px-6 py-6">
           <MyCasesPage
+            savedVersion={flow.save?.version}
             onOpen={async (runId) => {
-              if (await flow.openCase(runId, () => guard.ask('edits'))) setView('flow');
+              if (await flow.openCase(runId, confirmDiscard)) setView('flow');
             }}
             onBack={() => void navigate('flow')}
           />
@@ -222,11 +235,11 @@ function Workspace({ auth }: { auth: AuthState }) {
           <ProcessingStep
             source={flow.source}
             onDone={flow.loadCase}
-            onReupload={flow.reset}
+            onReupload={() => void leaveCase()}
           />
         )}
         {flow.step === 'processing' && flow.caseState?.status === 'failed' && (
-          <FailedCase onReupload={flow.reset} />
+          <FailedCase onReupload={() => void leaveCase()} />
         )}
 
         {inCase && flow.caseState && <CaseNotices caseState={flow.caseState} save={flow.save} />}

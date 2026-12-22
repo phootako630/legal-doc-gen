@@ -13,6 +13,7 @@ import {
 } from '@/lib/auth-api';
 import { accountChange, switchedNotice } from '@/lib/account-switch';
 import { nextCaseOwner } from '@/lib/case-session';
+import { commitDraft } from '@/lib/draft';
 import { ACCOUNT_CHANGED_EVENT, LOGIN_REQUIRED_EVENT, setPageAccount } from '@/lib/page-account';
 import { AUTH_STATUS_RETRY_DELAYS, withRetries } from '@/lib/retry';
 
@@ -90,6 +91,7 @@ export function useAuth(): AuthState {
 
   const signOut = useCallback(
     (reason: string | null) => {
+      commitDraft(); // 换成登录页后输入框就没了；收下的留在页面上，本人重新登录后接着存，换人则一起清空
       accept(SIGNED_OUT);
       setNotice(reason);
     },

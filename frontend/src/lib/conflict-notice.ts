@@ -15,6 +15,29 @@ export type ConflictNotice =
   | { kind: 'waiting'; submitted: SubmittedAnswer }
   | { kind: 'retry' };
 
+/** 列出了没存上、没生效的内容的说明 */
+export type LostNotice = Extract<ConflictNotice, { lost: Edits }>;
+
+/** 律师还没处理的「没存上」：内容只剩说明里这一份，离开就再也看不到了 */
+export function unresolvedLost(notices: ConflictNotice[]): LostNotice[] {
+  return notices.filter((n): n is LostNotice => 'lost' in n && Object.keys(n.lost).length > 0);
+}
+
+/** 律师重新填了说明里列的字段（填成什么都算）：这一项不用再说，全部填过整条去掉 */
+export function noticesAfterEdit(
+  notices: ConflictNotice[],
+  before: Record<string, string | null>,
+  after: Record<string, string | null>,
+): ConflictNotice[] {
+  return notices.flatMap((n): ConflictNotice[] => {
+    if (!('lost' in n)) return [n];
+    const listed = Object.entries(n.lost);
+    const left = listed.filter(([key]) => before[key] === after[key]);
+    if (left.length === listed.length) return [n]; // 没填到，或本来就没列内容
+    return left.length > 0 ? [{ ...n, lost: Object.fromEntries(left) }] : [];
+  });
+}
+
 const asText = (value: unknown) => String(value ?? '').trim();
 
 /** 对照最新内容，这次作答要说明什么；采用的正是律师选的就不用说明 */

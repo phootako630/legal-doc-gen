@@ -51,7 +51,7 @@ def _interrupt_payload(snapshot) -> dict | None:
     return None
 
 
-async def _case_snapshot(run_id: str) -> StateSnapshot:
+async def _stopped_at(run_id: str) -> StateSnapshot:
     """
     案件停在哪：正常就是最新的快照；没跑完又没有断点时，退回最近一份带断点的，让律师从那里重新作答。
     质保金、台数断点各在自己的节点里，作答后节点已经跑完，之后的步骤出错或被重启打断，最新快照里就没有断点了；
@@ -116,7 +116,7 @@ class _Running:
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
-# 会话编号 → 正在进行的分析 / 断点作答。单进程部署，进程内字典即可；重启后自然为空，被打断的案件据此显示失败。
+# 会话编号 → 正在进行的分析 / 断点作答。单进程部署，进程内字典即可；重启后自然为空，状态改由 `_status` 按图的进度判定。
 # 不能用 _inflight 代替：它按请求编号登记，不知道会话编号，也不含断点作答
 _running: dict[str, _Running] = {}
 
@@ -140,7 +140,7 @@ def is_running(run_id: str) -> bool:
 
 def _status(run_id: str, snapshot: StateSnapshot, record: checkpoint.RunRecord) -> CaseStatus:
     """
-    状态判定，snapshot 来自 _case_snapshot。顺序不能换：停在断点的流程也没跑完，断点要先于失败判断，
+    状态判定，snapshot 来自 _stopped_at。顺序不能换：停在断点的流程也没跑完，断点要先于失败判断，
     作答后处理失败的才仍是「等您选择」。
     """
     if is_running(run_id):
@@ -153,10 +153,10 @@ def _status(run_id: str, snapshot: StateSnapshot, record: checkpoint.RunRecord) 
 
 
 async def read_case(record: checkpoint.RunRecord) -> tuple[StateSnapshot, CaseStatus]:
-    """案件停在哪（见 _case_snapshot）与案件状态。"""
+    """案件停在哪（见 _stopped_at）与案件状态。"""
     # 读图之前先看一次：读的途中恰好跑完的，读到的是半路的状态，不能当成失败
     running = is_running(record.run_id)
-    snapshot = await _case_snapshot(record.run_id)
+    snapshot = await _stopped_at(record.run_id)
     return snapshot, "analyzing" if running else _status(record.run_id, snapshot, record)
 
 
@@ -242,7 +242,7 @@ async def _log_abandoned() -> None:
     单个会话读不出状态时跳过它（记一条 abandoned_scan_error），不影响其余会话和随后的清理。"""
     for run_id in await checkpoint.expired_run_ids():
         try:
-            payload = _interrupt_payload(await _case_snapshot(run_id))
+            payload = _interrupt_payload(await _stopped_at(run_id))
         except Exception as exc:  # noqa: BLE001
             run_log.log_event("abandoned_scan_error", run_id=run_id, error=type(exc).__name__)
             continue
@@ -399,7 +399,7 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     record = await checkpoint.load_run(run_id)
     if record is None:
         raise KeyError(run_id)
-    snapshot = await _case_snapshot(run_id)
+    snapshot = await _stopped_at(run_id)
     if version is None and _already_answered(snapshot, decisions):
         return
     payload = _interrupt_payload(snapshot)
@@ -498,7 +498,7 @@ async def delivered_state(run_id: str, user: str | None = None) -> dict | None:
     """
     if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
         return None
-    snapshot = await _case_snapshot(run_id)
+    snapshot = await _stopped_at(run_id)
     values = snapshot.values or {}
     fields = values.get("extracted_fields")
     if not isinstance(fields, dict):
