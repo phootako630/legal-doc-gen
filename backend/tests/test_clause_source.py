@@ -179,6 +179,17 @@ def test_budget_note_keeps_the_quote():
     assert fields["warranty_period"]["value"] == "二年" and OCR_BUDGET_HINT in fields["warranty_period"]["src"]
 
 
+def test_quoted_breach_clause_is_read_past_the_first_batch(monkeypatch):
+    """付款、争议、签章页首批就读到，被引述的违约条款在第 6 页：要接着读到它。"""
+    breach = "第九条　甲方逾期付款的，每逾期一日按未付款的万分之三支付违约金"
+    head = CLAUSES_TEXT.replace("第四条　甲方逾期付款的，每逾期一日按未付款的万分之三支付违约金。\n", "")
+    sign = "甲方（盖章）　乙方（盖章）　签订日期：2024年1月8日"
+    pages = {CONTRACT: [head, sign, "附件", "附件", "附件", breach]}
+    files = [_file(APPROVAL, "审批表", breach), {**_file(CONTRACT, "合同", scanned=True), "page_count": 6}]
+    _, _, _, ocred = _run(monkeypatch, files, {"breach_clause_text": _node(breach)}, {CONTRACT: _contract_nodes()}, pages)
+    assert 6 in ocred
+
+
 def test_quoted_breach_clause_is_searched_for():
     assert nodes_mod._ocr_targets({"payment", "breach"}, False, False) == {"payment"}
     assert nodes_mod._ocr_targets({"payment", "breach"}, False, False, breach_quoted=True) == {"payment", "breach"}
@@ -464,12 +475,25 @@ def test_sibling_taken_from_the_contract_keeps_its_own_source():
     assert f"原出处：《{CONTRACT}》" in node["src"] and "引述：「虚构仲裁委员会」" not in node["src"]
 
 
-@pytest.mark.parametrize("quoted, hinted", [("提交虚构仲裁委员会仲裁", True), ("向工程所在地人民法院起诉", False)])
+@pytest.mark.parametrize("quoted, hinted", [
+    ("提交虚构仲裁委员会仲裁", True), ("「争议解决」提交虚构仲裁委员会仲裁", True), ("向工程所在地人民法院起诉", False),
+])
 def test_document_kind_mentions_quoted_arbitration(quoted, hinted):
     fields = _guarded({"dispute_clause_text": _node(quoted)}, _files())
     apply_derived_fields(fields)
     kind = fields["document_kind"]
     assert kind["value"] == "民事起诉状" and ("可能应为仲裁申请书" in kind["src"]) is hinted
+
+
+@pytest.mark.parametrize("fields, contract", [
+    ({"dispute_clause_location": _node("第十条"), "arbitration_institution": _node("虚构仲裁委员会")}, "第一条　工程概况"),
+    ({"dispute_clause_text": _node("按附录一处理"), "arbitration_institution": _node("虚构仲裁委员会", CONTRACT)},
+     "仲裁机构：虚构仲裁委员会"),
+])
+def test_document_kind_mentions_the_cleared_institution(fields, contract):
+    fields = _guarded(fields, _files(contract, scanned=False))
+    apply_derived_fields(fields)
+    assert "可能应为仲裁申请书" in fields["document_kind"]["src"]
 
 
 # ── 取自引述的条款不用战略合同代替 ────────────────────────────────────────────────
@@ -594,6 +618,49 @@ def test_ordinary_unknown_material_does_not_stop_the_reread(monkeypatch, name, m
     out, _, _, _ = _run(monkeypatch, files, _payment(), {CONTRACT: _contract_nodes()})
     node = out["payment_clause_text"]
     assert node["value"] == FULL and ("类型不明" in node["src"]) is marked
+
+
+# 移交句、支付至比例按条款内容写出：条款待核实的，派生句也标待核实
+_SETTLED = "电梯移交物业并办理结算后，甲方支付合同总价的１００％。"
+
+
+@pytest.mark.parametrize("unknown", [True, False])
+def test_handover_sentence_carries_the_unknown_material_note(monkeypatch, unknown):
+    files = [_file(APPROVAL, "审批表", APPROVAL_TEXT), _file(SALE, "合同", _SETTLED)]
+    files += [_file("001.pdf", "未知", scanned=True)] if unknown else []
+    fields = {**_payment(), "handover_clause_text": _node("移交甲方")}
+    clauses = {"payment_clause_text": _node(_SETTLED, SALE), "handover_clause_text": _node("电梯移交物业", SALE)}
+    out, text, _, _ = _run(monkeypatch, files, fields, {SALE: clauses})
+    assert out["handover_text"]["value"] == "已全部移交物业并办理结算"
+    assert ("案涉电梯⚠️ 待核实：已全部移交物业并办理结算" in text) is unknown
+
+
+def test_handover_sentence_carries_the_quote_note(monkeypatch):
+    approval = _file(APPROVAL, "审批表", "沟通说明：电梯移交甲方指定的物业公司")
+    files = [approval, _file(CONTRACT, "合同", CLAUSES_TEXT)]
+    fields = {**_contract_nodes(), "handover_clause_text": _node("移交甲方指定的物业公司")}
+    _, text, _, _ = _run(monkeypatch, files, fields, {CONTRACT: _contract_nodes()})
+    assert "案涉电梯⚠️ 待核实：已全部移交物业" in text
+
+
+def test_scanned_clause_alone_does_not_mark_the_handover_sentence(monkeypatch):
+    _, text, _, _ = _run(monkeypatch, _files(), {}, {CONTRACT: _contract_nodes()}, {CONTRACT: [CLAUSES_TEXT]})
+    assert "案涉电梯已全部移交被告" in text
+
+
+@pytest.mark.parametrize("unknown", [True, False])
+def test_no_retention_read_from_a_doubtful_contract_marks_the_ratio(monkeypatch, unknown):
+    files = [_file(APPROVAL, "审批表", "沟通说明：质保金５％"), _file(SALE, "合同", "货到付款。质保金：无")]
+    files += [_file("001.pdf", "未知", scanned=True)] if unknown else []
+    out, _, _, _ = _run(monkeypatch, files, {"retention_ratio": _node("5%")}, {SALE: {"retention_ratio": _node("无", SALE)}})
+    ratio = out["payable_ratio"]
+    assert ratio["value"] == "100%" and ("待核实" in ratio["src"]) is unknown
+
+
+def test_unknown_material_note_skips_fields_still_quoted(monkeypatch):
+    files = [*_text_files("第三条　付款方式"), _file("001.pdf", "未知", scanned=True)]
+    out, _, _, _ = _run(monkeypatch, files, {"warranty_period": _node("一年")}, {CONTRACT: {}})
+    assert is_quoted(out["warranty_period"]) and "类型不明" not in out["warranty_period"]["src"]
 
 
 def test_unknown_material_without_quotes_changes_nothing(monkeypatch):

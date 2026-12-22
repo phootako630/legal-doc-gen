@@ -674,6 +674,15 @@ def _handover_to_property(text: str) -> bool:
     return False
 
 
+def _unverified_note(fields: dict, key: str, label: str) -> str:
+    """
+    上游条款有值、出处写了「待核实」（取自审批表引述、另有类型不明的材料、原文未找到等）时带到派生值上（#366）。
+    与 `_source_risk_note` 不同，只是扫描识别（OCR）的不带：扫描合同很多，移交句件件标黄会盖过真正要核对的。
+    """
+    src = str(_node(fields, key).get("src") or "")
+    return f"（{label}待核实）" if _str_value(fields, key) and "待核实" in src else ""
+
+
 def handover_text_field(fields: dict) -> dict:
     """
     「案涉电梯___，被告应按合同约定支付至…」：
@@ -689,6 +698,8 @@ def handover_text_field(fields: dict) -> dict:
     basis = "合同约定移交物业" if to_property else (
         "合同未约定移交物业" if handover or clause else "未识别到移交条款，按移交被告写，待核实"
     )
+    basis += _unverified_note(fields, "handover_clause_text", "移交条款")
+    basis += _unverified_note(fields, "payment_clause_text", "付款条款")
     if not clause:
         return {
             "value": f"已全部移交{target}",
@@ -2898,9 +2909,13 @@ def document_kind_field(fields: dict) -> dict:
         # 没读到争议条款时不能说「约定诉讼」（#126）
         if mode == "general":
             return {"value": "民事起诉状", "src": "合同全文读完未见争议解决条款，按未约定，民事起诉状，待核实"}
-        # 出处里照抄的引述（clause_source.drop_quoted_clauses）提到仲裁：提醒律师，不据此改文书类型（#366）
-        quoted = re.search(r"引述：「.*仲裁", str(_node(fields, "dispute_clause_text").get("src") or ""), re.S)
-        hint = "；审批表等材料的引述提到仲裁，可能应为仲裁申请书，请查看合同" if quoted else ""
+        # 清空的值照抄在出处里（clause_source.drop_quoted_clauses），提到仲裁的提醒律师，不据此改文书类型（#366）。
+        # 仲裁机构的出处也查：争议条款原文没抽到时，它的出处可能只抄了条款位置；机构也可能取自合同、随原文一并清空
+        srcs = [str(_node(fields, key).get("src") or "") for key in ("dispute_clause_text", "arbitration_institution")]
+        dropped = any(
+            CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.S) for src in srcs
+        )
+        hint = "；没有采用的争议条款或仲裁机构提到仲裁，可能应为仲裁申请书，请查看合同" if dropped else ""
         return {"value": "民事起诉状", "src": f"争议条款未识别，暂按民事起诉状{hint}，待核实"}
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
@@ -3173,7 +3188,7 @@ def payable_ratio_field(fields: dict) -> dict | None:
             "src": f"合同约定的 {ratio:g}% 为乙方开具的银行质保保函，未扣留合同款，待核实",
         }
     if ratio == 0:
-        return {"value": "100%", "src": "合同无质保金"}
+        return {"value": "100%", "src": "合同无质保金" + _unverified_note(fields, "retention_ratio", "质保金约定")}
     if ratio is None:
         return {"value": "100%", "src": "未识别到质保金约定，待核实"}
     return {"value": "100%", "src": f"合同质保金 {ratio:g}%，请确认支付比例，待核实"}
