@@ -35,7 +35,7 @@ from app.services.acceptance_report import (
 from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
-from app.services.clause_source import drop_quoted_clauses, is_quoted, quoted_keys
+from app.services.clause_source import drop_quoted_clauses, is_quoted, reread_keys
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -627,7 +627,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
     主合同读完仍缺条款时接着读战略 / 框架合同：只补缺失的条款（`STRATEGIC_CLAUSE_KEYS`），争议条款
     位置写成「主合同第X条及战略合同第Y条」；文字版战略合同不 OCR，直接定向抽取。
     条款取自审批表引述的（#366，`clause_source.drop_quoted_clauses`）从合同里重新取；文字版主合同也定向抽取一遍，
-    只取这些字段。
+    只取这些字段和同组里缺的（`clause_source.reread_keys`）。
     """
     fields = state.get("extracted_fields", {})
     missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key)}
@@ -637,9 +637,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
     if not missing and not need_signature and not need_warranty:
         return {}
 
-    quoted = quoted_keys(fields)
+    reread = reread_keys(fields)
     if not _clause_ocr_targets(state.get("files", [])) and not (
-        quoted and _text_contracts_to_reread(state.get("files", []))
+        reread and _text_contracts_to_reread(state.get("files", []))
     ):
         return {}
 
@@ -647,7 +647,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
     files = copy.deepcopy(state.get("files", []))
     # 对深拷贝后的同名文件对象操作（保证返回的 files 带上 OCR 结果）
     contracts = _clause_ocr_targets(files)
-    rereads = _text_contracts_to_reread(files) if quoted else []
+    rereads = _text_contracts_to_reread(files) if reread else []
 
     budget = AGENT_MAX_OCR_PAGES
     strategic_budget = AGENT_MAX_STRATEGIC_OCR_PAGES  # 战略合同单独计，不被主合同用完
@@ -719,15 +719,15 @@ async def ocr_augment_node(state: GraphState) -> dict:
             _merge_pages(f, later)  # 后面的节点（台数核对等）用得上
         filename = f.get("filename", "合同")
         mark = _mark_ocr_src if f.get("is_scanned") else _mark_file_src
-        reread = f in rereads
+        text_reread = f in rereads
         for key in _ALL_CLAUSE_KEYS:
-            if (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (reread and key not in quoted):
+            if (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (text_reread and key not in reread):
                 continue
             if _is_missing(fields, key) or (is_quoted(fields[key]) and not strategic):
                 node = extracted.get(key)
                 if isinstance(node, dict) and not _is_missing({key: node}, key):
                     fields[key] = mark(node, filename)
-        for key in [] if strategic or reread else _CONTRACT_AUTHORITATIVE_KEYS:
+        for key in [] if strategic or text_reread else _CONTRACT_AUTHORITATIVE_KEYS:
             node = extracted.get(key)
             if isinstance(node, dict) and not _is_missing({key: node}, key):
                 fields[key] = mark(node, filename)

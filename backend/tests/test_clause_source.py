@@ -125,6 +125,25 @@ def test_text_contract_is_reread_for_quoted_fields_only(monkeypatch):
     assert out["extracted_fields"]["contract_title"]["value"] == "虚构项目安装合同"
 
 
+def test_reread_fills_missing_fields_of_the_same_clause(monkeypatch):
+    """审批表只引述争议条款、没写机构：合同附录里的仲裁机构也要补上，否则文书类型会定成民事起诉状。"""
+    files = _files(CLAUSES_TEXT, scanned=False)
+    given = {
+        "dispute_clause_text": _node("争议解决方式按附录一约定"),
+        "arbitration_institution": {"value": None, "src": ""},
+        "warranty_period": {"value": None, "src": ""},
+    }
+    clauses = _contract_nodes(
+        dispute_clause_location=_node("第五条", CONTRACT),
+        dispute_clause_text=_node("争议解决方式按附录一约定", CONTRACT),
+        arbitration_institution=_node("虚构仲裁委员会", CONTRACT),
+    )
+    out = _augment(monkeypatch, files, _guarded(given, files), clauses)["extracted_fields"]
+    assert out["arbitration_institution"]["value"] == "虚构仲裁委员会"
+    assert out["dispute_clause_location"]["value"] == "第五条"
+    assert out["warranty_period"]["value"] is None  # 与引述无关的缺失字段：上传时已读过合同全文，不动
+
+
 def test_text_contract_without_quotes_is_not_reread(monkeypatch):
     assert _augment(monkeypatch, _files(CLAUSES_TEXT, scanned=False), {}, _contract_nodes()) == {}
 
@@ -165,6 +184,8 @@ def test_quoted_breach_clause_is_searched_for():
 @pytest.mark.parametrize("value, kept, remark", [
     ("验收后支付20%（合同扫描件暂未识别，其余付款节点待核实）", "验收后支付20%", "合同扫描件暂未识别"),
     ("验收后支付20%(据审批表引述条款)。", "验收后支付20%。", "据审批表引述条款"),
+    ("验收后支付20%（须经付款审批表确认）", "验收后支付20%（须经付款审批表确认）", None),
+    ("验收后支付20%（摘自审批表沟通说明）", "验收后支付20%", "摘自审批表"),
     ("验收合格（取得检验合格证）后支付20%（含税）", "验收合格（取得检验合格证）后支付20%（含税）", None),
 ])
 def test_model_remark_moves_from_summary_to_source(value, kept, remark):

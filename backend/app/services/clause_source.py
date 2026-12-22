@@ -49,8 +49,14 @@ def is_quoted(node: object) -> bool:
     return isinstance(node, dict) and bool(node.get("quoted"))
 
 
-def quoted_keys(fields: dict) -> set[str]:
-    return {key for key, node in fields.items() if is_quoted(node)}
+def reread_keys(fields: dict) -> set[str]:
+    """要从合同里重新取的字段：取自引述的，加上同组里本来就缺的（争议条款取自引述时，仲裁机构可能只写在合同附录里）。"""
+    keys = {key for key, node in fields.items() if is_quoted(node)}
+    for leader, followers in _CLAUSE_GROUPS:
+        group = (leader, *followers)
+        if keys & set(group):
+            keys |= {key for key in group if is_missing(fields, key)}
+    return keys
 
 
 def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
