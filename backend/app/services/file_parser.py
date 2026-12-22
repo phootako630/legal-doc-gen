@@ -97,7 +97,7 @@ def _names_a_type(word: str) -> bool:
 def _is_watermark_line(line: str) -> bool:
     """
     电子签章平台的水印行（#343）：一行按空白切成若干段，同一个短词（水印单元）重复，如
-    「万象签   万象签   万象签」。文字层按版面换行，首尾两段可能被截断：「签   万象签   万象签   万象」也算。
+    「万象签   万象签   万象签」。文字层按版面换行，首尾两段可能被截断：「签   万象签   万象签   万象签   万象」也算。
 
     判定从严，以下都满足才算：
     - 第 2 段作水印单元，单元 2–10 字、含汉字或字母（「———— ———— ————」这类分隔线不算）；
@@ -113,10 +113,11 @@ def _is_watermark_line(line: str) -> bool:
     unit = segs[1]
     if not 2 <= len(unit) <= 10 or not _HAS_WORD_CHAR.search(unit) or _names_a_type(unit):
         return False
+    # 首段可以是单元的后缀、末段可以是单元的前缀（等于单元时 endswith / startswith 也成立）
     edges_ok = (
         all(seg == unit for seg in segs[1:-1])
-        and (segs[0] == unit or unit.endswith(segs[0]))
-        and (segs[-1] == unit or unit.startswith(segs[-1]))
+        and unit.endswith(segs[0])
+        and unit.startswith(segs[-1])
     )
     return edges_ok and sum(seg == unit for seg in segs) >= _WATERMARK_MIN_REPEATS
 
@@ -128,10 +129,21 @@ def _without_watermark_lines(text: str) -> str:
     标题区和正文开头 `_CONTENT_HEAD_CHARS` 字，文件名又是「XX0000000-A_20240101000000.pdf」这类编号，
     就认成「未知」。
 
+    只去标题前面的：从上往下看，遇到第一行含认类型关键词的行（`_names_a_type`，一般就是标题）就停，
+    该行及以后的行原样保留。标题后面「同意 同意 同意」「合格 合格 合格」这类整行重复是表格里的正文，
+    删了会让后面的行挤进标题区和正文开头，认成别的类型。也不能只去开头连续的水印行：水印前面可能还有
+    页眉一类的行，第 1 行不是水印、水印从第 2 行开始。
+
     只影响认类型：`text` / `pages` 原样保留，出处定位照旧按原文。文字版、半扫描、扫描文字层、扫描件首页 OCR、
     Word 认类型都经 `_identify_type`，在那里去一次即可。
     """
-    return "\n".join(line for line in text.splitlines() if not _is_watermark_line(line))
+    kept: list[str] = []
+    titled = False
+    for line in text.splitlines():
+        titled = titled or _names_a_type(line)
+        if titled or not _is_watermark_line(line):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _title_lines(text: str) -> str:
