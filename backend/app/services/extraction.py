@@ -521,6 +521,13 @@ _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报�
 _SUMMARY_MARK = "AI 归纳，待核实"
 
 
+def is_missing(fields: dict, key: str) -> bool:
+    """字段是否缺失（value 为 None 或空串 / 空白串）：agent 节点与 clause_absence 共用。"""
+    node = fields.get(key)
+    val = node.get("value") if isinstance(node, dict) else node
+    return val is None or (isinstance(val, str) and val.strip() == "")
+
+
 def _has_value(fields: dict, key: str) -> bool:
     node = fields.get(key)
     return isinstance(node, dict) and node.get("value") not in (None, "")

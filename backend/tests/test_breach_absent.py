@@ -1,16 +1,16 @@
 # 扫描主合同按需 OCR 后仍没有甲方逾期付款违约条款时，违约条款字段出处的写法（#344）。
 # 上传阶段模型写的「扫描件暂未识别」要换掉：全文读完 →「合同已全文读完，未见甲方逾期付款违约条款」；找到目标条款
-# 就停了（不论找的是违约还是付款 / 争议条款）→「合同第1–5页已识别，……；第6–25页未识别，待核实」。有页识别失败 /
-# 超时、页数上限、按目录读完、违约条款原文已抽到的照旧不改。OCR 与 LLM 一律打桩，材料为虚构数据。
+# 就停了（不论找的是违约还是付款 / 争议条款）→「合同第1–5页已识别，……；第6–25页未识别，待核实」，超时、返回空、
+# 只回来页码的页也列进未识别。没有提前停（第一批整批失败、读到最后仍有页没读到）、页数上限、按目录读完、违约条款
+# 原文已抽到的照旧不改。OCR 与 LLM 一律打桩，材料为虚构数据。
 import asyncio
 from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
-from app.services.clause_absence import mark_breach_absent
+from app.services.clause_absence import BREACH_ABSENT_NOTE, mark_breach_absent
 from app.services import file_store
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import (
-    BREACH_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
     apply_derived_fields,
@@ -89,7 +89,8 @@ def test_scanned_contract_fully_read_without_breach_clause(monkeypatch):
     assert "逾期付款利息" in breach_line and "一年期贷款市场报价利率" in breach_line
 
 
-def test_one_page_unread_keeps_upload_src(monkeypatch):
+def test_targets_found_in_last_batch_lists_timed_out_page(monkeypatch):
+    # 4 页合同第一批就读完、付款 / 争议 / 签章页都找到了：也是因找到目标而停，超时的第 3 页列进未识别
     async def ocr(_pdf, n):
         if n == 3:
             raise TimeoutError("第 3 页 OCR 超时")
@@ -97,7 +98,7 @@ def test_one_page_unread_keeps_upload_src(monkeypatch):
 
     fields = _run(monkeypatch, AsyncMock(side_effect=ocr))["extracted_fields"]
     for key in _BREACH_KEYS:
-        assert fields[key]["src"] == _UNREAD
+        assert fields[key]["src"] == f"《{_NAME}》合同第1–2、4页已识别，未见甲方逾期付款违约条款；第3页未识别，待核实"
 
 
 def test_budget_hit_keeps_budget_hint(monkeypatch):
@@ -195,8 +196,8 @@ def test_stopped_at_breach_page_lists_unread_pages(monkeypatch):
     assert "逾期付款利息" in breach_line and "一年期贷款市场报价利率" in breach_line
 
 
-def test_stopped_with_timed_out_page_keeps_upload_src(monkeypatch):
-    # 第 2 页超时没读到：不是「找到目标就停」留下的页，不能说成第 1–5 页都已识别
+def test_stopped_with_timed_out_page_lists_it_as_unread(monkeypatch):
+    # 第 2 页超时没读到：因找到目标而停，超时的页同停下后没去读的页一样列进未识别（维护者决定，2026-12-22）
     async def ocr(_pdf, n):
         if n == 2:
             raise TimeoutError("第 2 页 OCR 超时")
@@ -204,6 +205,28 @@ def test_stopped_with_timed_out_page_keeps_upload_src(monkeypatch):
 
     out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
                clauses={})
+    for key in _BREACH_KEYS:
+        assert out["extracted_fields"][key]["src"] == (
+            f"《{_NAME}》合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实"
+        )
+
+
+def test_first_batch_all_failed_keeps_upload_src(monkeypatch):
+    # 第一批整批识别失败：OCR 不可用而停，不是因找到目标而停 → 整句不改
+    out = _run(monkeypatch, AsyncMock(side_effect=TimeoutError("OCR 超时")), files=[_scanned(page_count=25)],
+               fields=_breach_only_fields(), clauses={})
+    for key in _BREACH_KEYS:
+        assert out.get("extracted_fields", _breach_only_fields())[key]["src"] == _UNREAD
+
+
+def test_read_to_end_with_short_page_keeps_upload_src(monkeypatch):
+    # 只剩违约条款这个目标、合同里没有违约条款正文：一直读到最后一页，没有提前停；第 6 页只回来页码 → 整句不改
+    async def ocr(_pdf, n):
+        return "- 6 -" if n == 6 else _PAGES.get(n, "附件：电梯技术参数表，额定载重量一千千克。")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=6)], fields=_breach_only_fields(),
+               clauses={})
+    assert out["ocr_pages_used"] == 6
     for key in _BREACH_KEYS:
         assert out["extracted_fields"][key]["src"] == _UNREAD
 
@@ -230,13 +253,13 @@ def test_read_pages_listed_as_ranges():
     # 按目录先读了后面的条款页：已识别的页不连续，照样按区间列
     f = dict(_scanned(page_count=12), pages=[{"page": n, "text": _LONG} for n in (1, 2, 3, 9, 10)])
     fields = _upload_fields()
-    assert mark_breach_absent(fields, [f], {f["file_id"]: {4, 5, 6, 7, 8, 11, 12}})
+    assert mark_breach_absent(fields, [f], {f["file_id"]})
     assert fields["breach_clause_text"]["src"] == (
         f"《{_NAME}》合同第1–3、9–10页已识别，未见甲方逾期付款违约条款；第4–8、11–12页未识别，待核实"
     )
-    # 第 4 页去读过、没读到（不在停下后没去读的页里）：不改
+    # 不是因找到目标而停的（没有记进 stopped_early）：不改
     fields = _upload_fields()
-    assert not mark_breach_absent(fields, [f], {f["file_id"]: {5, 6, 7, 8, 11, 12}})
+    assert not mark_breach_absent(fields, [f], set())
 
 
 def test_each_main_contract_written_separately():
@@ -244,7 +267,7 @@ def test_each_main_contract_written_separately():
                 pages=[{"page": 1, "text": _LONG}, {"page": 2, "text": _LONG}])
     part = dict(_scanned(page_count=25), pages=[{"page": n, "text": _STOP_PAGES[n]} for n in (1, 2, 3, 4, 5)])
     fields = _upload_fields()
-    assert mark_breach_absent(fields, [full, part], {part["file_id"]: set(range(6, 26))})
+    assert mark_breach_absent(fields, [full, part], {part["file_id"]})
     assert fields["breach_interest_rate_text"]["src"] == (
         f"《虚构补充合同.pdf》{BREACH_ABSENT_NOTE}；"
         f"《{_NAME}》合同第1–5页已识别，未见甲方逾期付款违约条款；第6–25页未识别，待核实"
@@ -257,13 +280,27 @@ def test_page_ranges():
     assert format_page_ranges([5, 9]) == "5、9"
 
 
-def test_page_with_only_page_number_is_not_read(monkeypatch):
-    # 第 5 页 OCR 只回来页码「- 5 -」：去读过、却不算读到（known_pages 严格口径，与 fully_read 同），
-    # 不能写进「第1–5页已识别」，也不是停下后没去读的页 → 整句不改
+def test_page_with_only_page_number_listed_as_unread(monkeypatch):
+    # 第 5 页 OCR 只回来页码「- 5 -」：不算读到（known_pages 严格口径，与 fully_read 同），列进未识别
     async def ocr(_pdf, n):
         return "- 5 -" if n == 5 else _STOP_PAGES.get(n, "附件：电梯技术参数表")
 
     out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
                clauses={})
     for key in _BREACH_KEYS:
-        assert out["extracted_fields"][key]["src"] == _UNREAD
+        assert out["extracted_fields"][key]["src"] == (
+            f"《{_NAME}》合同第1–4页已识别，未见甲方逾期付款违约条款；第5–25页未识别，待核实"
+        )
+
+
+def test_page_returned_empty_listed_as_unread(monkeypatch):
+    # 第 5 页 OCR 返回空串：可能是空白页，也可能是识别失败，代码分不清，统一列进未识别
+    async def ocr(_pdf, n):
+        return "" if n == 5 else _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
+               clauses={})
+    for key in _BREACH_KEYS:
+        assert out["extracted_fields"][key]["src"] == (
+            f"《{_NAME}》合同第1–4页已识别，未见甲方逾期付款违约条款；第5–25页未识别，待核实"
+        )

@@ -53,6 +53,7 @@ from app.services.extraction import (
     apply_rule_guards,
     apply_strategic_dispute_ref,
     apply_strategic_guards,
+    is_missing as _is_missing,
     is_strategic_supplement,
     mark_strategic_supplement,
     prefer_strategic_original,
@@ -404,13 +405,6 @@ def _clause_ocr_targets(files: list[dict]) -> list[dict]:
     return [f for f in scanned if f.get("identified_type") == "合同"] + sorted(strategic, key=is_strategic_supplement)
 
 
-def _is_missing(fields: dict, key: str) -> bool:
-    """字段是否缺失（value 为 None 或空串）。"""
-    node = fields.get(key)
-    val = node.get("value") if isinstance(node, dict) else node
-    return val is None or (isinstance(val, str) and val.strip() == "")
-
-
 def _mark_ocr_src(node: dict, filename: str) -> dict:
     """
     按需 OCR 补出的字段必然来自扫描件：确保 src 以《文件名》开头并带 OCR 标记。
@@ -526,11 +520,12 @@ def _ocr_targets(missing: set[str], need_signature: bool, need_warranty: bool) -
 
 async def _ocr_for_targets(
     pdf: bytes, f: dict, budget: int, targets: set[str]
-) -> tuple[list[dict], int, bool, set[int]]:
+) -> tuple[list[dict], int, bool, bool]:
     """
     按批并发 OCR（每批 OCR_MAX_CONCURRENCY 页），找到目标条款正文即停；返回逐页文本、剩余预算、是否 OCR 过，
-    以及因找到目标而没再去读的页（没文字的；没提前停止为空集）。最后一项用来区分「找到条款就停、后面的页没读」
-    与「识别失败 / 超时没读到」：前者的页都在这个集合里，后者不在（`clause_absence.mark_breach_absent`，#344）。
+    以及是否因找到目标条款而停（后面的页都已有文字层、没跳过任何页的也算）。最后一项交给
+    `clause_absence.mark_breach_absent`：提前停的合同违约字段出处按已识别 / 未识别页码写；整批失败而停、或读到
+    最后的都不算（#344）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
     长合同的条款常在 50 页上限之后）；没有目录照原顺序。
@@ -539,7 +534,7 @@ async def _ocr_for_targets(
     page_total = f.get("page_count") or pdf_page_count(pdf)
     ocr_pages: list[dict] = []
     got = False
-    skipped: set[int] = set()
+    stopped = False
     order = list(range(1, page_total + 1))
     pos = 0
     while pos < len(order):
@@ -559,7 +554,7 @@ async def _ocr_for_targets(
         ocr_pages.extend(sorted(reused + pages, key=lambda p: p["page"]))
         got = True
         if targets <= locate_clause_bodies(ocr_pages):
-            skipped = {n for n in order[pos:] if n not in known}
+            stopped = True
             break
         if first_batch:
             rest = set(order[pos:])
@@ -574,7 +569,7 @@ async def _ocr_for_targets(
     # 之前已退回去用的扫描文字层页同理（#202）：这次没重新识别到的照样带回去
     ocr_pages.extend(p for p in f.get("pages") or [] if p.get("scan_layer") and p["page"] not in seen)
     ocr_pages.sort(key=lambda p: p["page"])
-    return ocr_pages, budget, got, skipped
+    return ocr_pages, budget, got, stopped
 
 
 def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: str) -> None:
@@ -641,7 +636,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
     used = state.get("ocr_pages_used") or 0  # 两者都还受全案总上限约束
     did_ocr = False
     hit_limit = False  # 有扫描合同因页数上限没读完
-    stopped_early: dict[str, set[int]] = {}  # 扫描主合同 file_id → 找到目标条款就停、没再去读的页
+    stopped_early: set[str] = set()  # 因找到目标条款而提前停的扫描主合同 file_id
 
     for f in contracts:
         if not (missing or need_signature or need_warranty):
@@ -666,9 +661,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
                 if not _scan_layer_rest(f, {p["page"] for p in ocr_pages}):
                     continue
             else:
-                ocr_pages, left, got, skipped = await _ocr_for_targets(pdf, f, cap, targets)
-                if skipped and not strategic:
-                    stopped_early[f["file_id"]] = skipped
+                ocr_pages, left, got, stopped = await _ocr_for_targets(pdf, f, cap, targets)
+                if stopped and not strategic:
+                    stopped_early.add(f["file_id"])
                 spent = cap - left
                 used += spent
                 if strategic:

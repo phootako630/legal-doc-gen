@@ -714,15 +714,9 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
-# 合同全文读完、仍没有争议解决条款时，agent 节点写入争议条款出处的标记（`clause_absence.mark_dispute_absent`）。
+# 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
 DISPUTE_ABSENT_NOTE = "合同已全文读完，未见争议解决条款"
-
-# 合同全文读完、仍没有甲方逾期付款违约条款时，agent 节点写入违约条款字段出处的说法（`clause_absence.mark_breach_absent`）：
-# 替换上传阶段「扫描件暂未识别」的出处。派生规则不看它——违约字段都为空时照旧按合同未约定处理
-BREACH_ABSENT_NOTE = "合同已全文读完，未见甲方逾期付款违约条款"
-# 扫描合同按需 OCR 找到目标条款就停了（后面的页没读）、仍没有甲方逾期付款违约条款时写的说法，填已识别 / 未识别页码
-BREACH_PAGES_READ_NOTE = "合同第{read}页已识别，未见甲方逾期付款违约条款；第{unread}页未识别，待核实"
 
 # 违约条款原文里的具体计付标准（#175 评审第四轮）：分数（「万分之三」「十分之一」「百分之十」）、百分比
 # （「5%」「0.5‰」），或按期计付的金额（「每日支付100元」「每逾期一日壹佰元」「逐日支付100元」「每季度支付1000元」）。
@@ -2691,7 +2685,7 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return "sign_place", None, f"合同签订地「{place}」未写明区县，请律师确定管辖法院"
         return "sign_place", None, "约定合同签订地法院，合同签订地未识别，请律师确定管辖法院"
     if not dispute:
-        # 合同全文读完了也没有争议解决条款（agent 节点核对每份主合同的阅读覆盖后写入 DISPUTE_ABSENT_NOTE）= 未约定：
+        # 合同全文读完了也没有争议解决条款（clause_absence.mark_dispute_absent 核对每份主合同的阅读覆盖后写入 DISPUTE_ABSENT_NOTE）= 未约定：
         # 依民诉法第二十四条向被告住所地法院起诉（律师规则；新案件核对：系统原来按工程所在地推成了别的法院）
         if DISPUTE_ABSENT_NOTE in str(node.get("src") or ""):
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
