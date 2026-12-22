@@ -5,10 +5,10 @@
 from __future__ import annotations
 
 from app.services.derived_fields import DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE
-from app.services.extraction import SELLER_RATE_DROPPED_NOTE, is_missing
+from app.services.extraction import RETENTION_CLAUSE_DROPPED_NOTE, SELLER_RATE_DROPPED_NOTE, is_missing
 from app.services.page_reads import format_page_ranges, fully_read, known_pages
 
-# 违约条款的三个字段：合同全文读完仍都为空时一并改写出处（`mark_breach_absent`）
+# 违约条款的三个字段：合同全文读完或因找到目标条款提前停、仍都为空时一并改写出处（`mark_breach_absent`）
 BREACH_KEYS = ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location")
 # 合同全文读完、仍没有甲方逾期付款违约条款时违约字段出处的说法：替换上传阶段「扫描件暂未识别」的出处。
 # 派生规则不看它——违约字段都为空时照旧按合同未约定处理
@@ -43,13 +43,14 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
 
     逐份主合同写（`breach_pages_note`；扫描的战略 / 框架合同须全文读完，否则不改）：全文读完的写
     「合同已全文读完，未见甲方逾期付款违约条款」；因找到目标条款而提前停的写哪些页已识别、哪些页未识别并标待核实；
-    没有提前停（第一批整批识别失败、读到最后仍有页没读到）或原件缺失的整句不改，交律师看原件。多份主合同按文件分别写、
+    没有提前停（某一批整批识别失败、读到最后仍有页没读到）或原件缺失的整句不改，交律师看原件。多份主合同按文件分别写、
     以「；」相连；每份都读完时并成一句
     「《甲.pdf》、《乙.pdf》合同已全文读完，……」。
 
     下列情形照旧不改：已标页数上限（OCR_BUDGET_HINT）或按目录读完（TOC_CLAUSES_READ_NOTE）；违约条款原文、条款位置或
     利率有任一已抽到（只差利率不是「没有违约条款」）；抽到的利率出自乙方延迟交货、已去掉（SELLER_RATE_DROPPED_NOTE，
-    原出处说明了去掉的缘由）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
+    原出处说明了去掉的缘由）；违约条款其实是逾期返还保修款 / 质保金的约定、已清空（RETENTION_CLAUSE_DROPPED_NOTE，
+    `extraction.apply_rule_guards` 写明了缘由）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
     无甲方逾期付款违约条款」更具体，也没有「暂未识别」可换）。
     派生规则与起诉状不看这句：三个字段都为空时照旧按合同未约定写逾期付款利息 + 一年期 LPR。
     """
@@ -57,7 +58,8 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
         return False
     nodes = [fields.get(k) if isinstance(fields.get(k), dict) else {} for k in BREACH_KEYS]
     srcs = [str(n.get("src") or "") for n in nodes]
-    if any(hint in s for s in srcs for hint in (OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE)):
+    kept = (OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE, RETENTION_CLAUSE_DROPPED_NOTE)
+    if any(hint in s for s in srcs for hint in kept):
         return False
     main = [f for f in files if f.get("identified_type") == "合同"]
     strategic = [f for f in files if f.get("identified_type") == "战略合同" and f.get("is_scanned")]
@@ -86,7 +88,7 @@ def breach_pages_note(f: dict, stopped_early: set[str]) -> str | None:
     可能是空白页，也可能是识别失败，代码分不清，统一按未识别处理（维护者决定，2026-12-22）。停下时找的是违约条款
     还是付款 / 争议条款都这样写，不看读过的页里有没有违约条款正文。「已识别」与 `fully_read` 同用 `known_pages`
     的严格口径。
-    为 None（整句不改，交律师看原件）：没有提前停的（第一批就整批识别失败、读到最后仍有页没读到、原件缺失），
+    为 None（整句不改，交律师看原件）：没有提前停的（某一批整批识别失败、读到最后仍有页没读到、原件缺失），
     或一页都没识别出来。
     """
     if not f.get("is_scanned"):

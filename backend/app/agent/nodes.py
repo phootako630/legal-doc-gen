@@ -726,7 +726,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
         apply_registry_source_guard(fields, files)
     if hit_limit:
         _mark_ocr_budget_hit(fields, missing, need_warranty, _all_main_clause_sections_read(contracts))
-    # 合同都读完了仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
+    # 合同都读完了、或因找到目标条款提前停，仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
     breach_absent = mark_breach_absent(fields, files, stopped_early)
     if not did_ocr and not hit_limit and not breach_absent:
         return {}

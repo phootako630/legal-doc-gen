@@ -1,7 +1,7 @@
 # 扫描主合同按需 OCR 后仍没有甲方逾期付款违约条款时，违约条款字段出处的写法（#344）。
 # 上传阶段模型写的「扫描件暂未识别」要换掉：全文读完 →「合同已全文读完，未见甲方逾期付款违约条款」；找到目标条款
 # 就停了（不论找的是违约还是付款 / 争议条款）→「合同第1–5页已识别，……；第6–25页未识别，待核实」，超时、返回空、
-# 只回来页码的页也列进未识别。没有提前停（第一批整批失败、读到最后仍有页没读到）、页数上限、按目录读完、违约条款
+# 只回来页码的页也列进未识别。没有提前停（某一批整批失败、读到最后仍有页没读到）、页数上限、按目录读完、违约条款
 # 原文已抽到的照旧不改。OCR 与 LLM 一律打桩，材料为虚构数据。
 import asyncio
 from unittest.mock import AsyncMock
@@ -15,7 +15,7 @@ from app.services.derived_fields import (
     TOC_CLAUSES_READ_NOTE,
     apply_derived_fields,
 )
-from app.services.extraction import SELLER_RATE_DROPPED_NOTE
+from app.services.extraction import RETENTION_CLAUSE_DROPPED_NOTE, SELLER_RATE_DROPPED_NOTE
 from app.services.page_reads import format_page_ranges
 
 _NAME = "虚构安装合同.pdf"
@@ -304,3 +304,31 @@ def test_page_returned_empty_listed_as_unread(monkeypatch):
         assert out["extracted_fields"][key]["src"] == (
             f"《{_NAME}》合同第1–4页已识别，未见甲方逾期付款违约条款；第5–25页未识别，待核实"
         )
+
+
+# 违约条款其实是逾期返还保修款的约定：apply_rule_guards 清空违约三字段并写明缘由，全文读完、提前停都不能盖掉
+_RETENTION_CLAUSE = {
+    "breach_interest_clause_location": {"value": "第九条", "src": f"《{_NAME}》"},
+    "breach_clause_text": {"value": "甲方未按时返还保修款的，按同期银行存款利率支付利息。", "src": f"《{_NAME}》"},
+    "breach_interest_rate_text": {"value": "同期银行存款利率", "src": f"《{_NAME}》"},
+}
+
+
+def test_retention_clause_reason_kept_when_fully_read(monkeypatch):
+    fields = _run(monkeypatch, AsyncMock(side_effect=_ocr_all), clauses={**_CLAUSES, **_RETENTION_CLAUSE})[
+        "extracted_fields"
+    ]
+    for key in _BREACH_KEYS:
+        assert fields[key]["value"] is None and fields[key]["src"] == RETENTION_CLAUSE_DROPPED_NOTE
+
+
+def test_retention_clause_reason_kept_when_stopped_early(monkeypatch):
+    async def ocr(_pdf, n):
+        return _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=25)], fields=_breach_only_fields(),
+               clauses=_RETENTION_CLAUSE)
+    assert out["ocr_pages_used"] == 5
+    for key in _BREACH_KEYS:
+        node = out["extracted_fields"][key]
+        assert node["value"] is None and node["src"] == RETENTION_CLAUSE_DROPPED_NOTE
