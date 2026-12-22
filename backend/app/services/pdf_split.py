@@ -92,7 +92,7 @@ def piece_filename(merged_name: str, pages: Sequence[int]) -> str:
     return f"{stem}(原{label}页){ext}"
 
 
-# 拆出的各份合计超过原文件这么多倍，说明每一份都带着别份的图片
+# 拆出的各份合计超过合并文件这么多倍，说明每一份都带着别份的图片
 _BLOATED_RATIO = 1.2
 
 

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agent import nodes
+from app.services.clause_location import refine_clause_locations
 from app.services.derived_fields import apply_derived_fields
 from app.services.extraction import (
     UNCLEAR_PIECE_NOTE,
@@ -271,3 +272,33 @@ def test_strategic_original_piece_is_not_a_supplement():
     merged = "战略合同及补充协议"
     assert not is_strategic_supplement(_piece(merged, "1-9", "战略合同", "虚构集团战略合作合同\n第十条 争议解决"))
     assert is_strategic_supplement(_piece(merged, "10-11", "战略合同", "战略合作合同补充协议\n第十条 照旧"))
+
+
+@pytest.mark.parametrize("contract_name", ["安装合同.pdf", "虚构项目｜安装合同.pdf", "案件材料(原3-5页).pdf"])
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1)])  # 合同总排在审批表 / 战略合同后面：锚定先命中它们
+def test_party_cited_with_material_type_survives_the_second_guard(monkeypatch, contract_name, order):
+    files = [_single("审批表.pdf", "审批表", _APPROVAL_TEXT),
+             _single(contract_name, "合同", _CONTRACT_TEXT, file_id="c" * 32),
+             _single("战略合同.pdf", "战略合同", f"虚构集团战略合作合同\n适用于{_PARTY_A}", file_id="s" * 32)]
+    if "(原" in contract_name:
+        files[1]["origin"] = {"filename": "案件材料.pdf", "pages": [3]}
+    party = {"value": _PARTY_A, "src": f"《{contract_name}｜合同》第1页"}
+    approval = {"value": _BUYER, "src": "《审批表.pdf》合同买方名称"}
+    fields = _extract_then_read_on_demand(
+        monkeypatch, [files[i] for i in order], {"contract_party_a": party, "defendant_name": approval}, {})
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert fields["contract_party_a"]["src"] == f"《{contract_name}》第1页"
+
+
+def test_cited_material_type_keeps_review_mark_and_clause_number():
+    text = "第十二条 争议\n12.1 争议由项目所在地人民法院管辖解决"
+    files = [_single("审批表.pdf", "审批表", "政府验收时间 2020-08-03"), _single("合同.pdf", "合同", text)]
+    fields = {
+        "acceptance_latest_date": {"value": "2020年8月3日", "src": "《审批表.pdf｜审批表》政府验收时间（验收报告未识别，待核实）"},
+        "dispute_clause_text": {"value": "争议由项目所在地人民法院管辖解决", "src": "《合同.pdf｜合同》第十二条"},
+        "dispute_clause_location": {"value": "第十二条", "src": "《合同.pdf｜合同》"},
+    }
+    enrich_provenance(fields, files)
+    refine_clause_locations(fields, files)
+    assert "待核实" in fields["acceptance_latest_date"]["src"]
+    assert fields["dispute_clause_location"]["value"] == "第12.1条"

@@ -244,7 +244,7 @@ _SALE_TITLE_RE = re.compile(r"供货|买卖|设备|采购|购销")
 
 def _case_contract_kind(files: list[dict]) -> str | None:
     """
-    本案合同是买卖还是安装：文件名与正文标题一起看，只出现一类字样才判；两类都有（「电梯设备安装合同」
+    本案合同是买卖还是安装：文件名与正文标题一起看（从合并文件拆出的不看文件名），只出现一类字样才判；两类都有（「电梯设备安装合同」
     「设计、供应及安装」）或都没有、合同不止一份时返回 None，不动审批表金额（#80 评审）。
     """
     contracts = [f for f in files if f.get("identified_type") == "合同"]
@@ -1360,6 +1360,16 @@ def _with_verified_source(src: str, prov) -> str:
     return src
 
 
+def _drop_cited_types(src: str, files: list[dict]) -> str:
+    """
+    模型有时照提示词里的材料标题（`build_combined_text`）把出处写成《文件名｜类型》：去掉类型，否则锚定认不出引用的是
+    哪份材料，会把出处改成先命中的另一份（常是审批表）。只去真实文件名后面的，文件名本身带「｜」的不动。
+    """
+    for name in filter(None, (f.get("filename") for f in files)):
+        src = re.sub(rf"(《{re.escape(name)})｜[^》]*》", r"\1》", src)
+    return src
+
+
 def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> None:
     """
     递归遍历 extracted_fields，为每个 FieldValue 补充**已验证**的出处信息：
@@ -1376,6 +1386,8 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     """
     if isinstance(data, dict):
         if "value" in data and "src" in data:
+            if data["src"]:
+                data["src"] = _drop_cited_types(str(data["src"]), files)
             prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
