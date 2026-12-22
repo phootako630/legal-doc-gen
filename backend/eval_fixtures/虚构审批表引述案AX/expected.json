@@ -1,0 +1,29 @@
+{
+  "title": "虚构审批表引述案 AX（审批表只引述最后一期付款，扫描合同付款条款仍取全四期、引用合同原文）",
+  "fields": {
+    "contract_no": "AH9000051",
+    "total_amount": 200000,
+    "paid_amount": 160000,
+    "unpaid_amount": 40000,
+    "payment_clause_text": {
+      "value": "本合同签订后15个日历日内，甲方支付合同总价的20%作为预付款",
+      "match": "contains",
+      "source": "合同"
+    },
+    "payment_cite_location": {
+      "value": "第3.4条",
+      "review": "待核实"
+    },
+    "payment_cite_text": {
+      "value": "“电梯安装调试完毕，并经特种设备检验机构检验合格后15个日历日内，甲方支付合同总价的20%”",
+      "review": "待核实"
+    },
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "南京市江宁区",
+      "match": "contains"
+    }
+  }
+}

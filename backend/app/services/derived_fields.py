@@ -714,6 +714,29 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
+# 审批表等材料只引述了合同条款、合同原文没读到时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下
+# 「合同未约定」的结论，起诉状【待补充】后写明原因（#366）
+CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
+
+
+def _quoted_only(fields: dict, *keys: str) -> bool:
+    """这些条款字段都没有值，且至少一个是因为只有其他材料的引述才清空的。"""
+    nodes = [_node(fields, k) for k in keys]
+    if any(n.get("value") not in (None, "") for n in nodes):
+        return False
+    return any(CLAUSE_QUOTED_HINT in str(n.get("src") or "") for n in nodes)
+
+
+def _breach_unread(fields: dict) -> dict | None:
+    """违约条款没读到（页数用完，或只有审批表引述）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
+    keys = ("breach_interest_rate_text", "breach_clause_text")
+    if unread_by_budget(fields, *keys):
+        return {"value": None, "src": _BREACH_UNREAD_SRC}
+    if _quoted_only(fields, *keys):
+        src = f"审批表等材料引述了违约条款，合同原文未读到（{CLAUSE_QUOTED_HINT}），请查看合同材料"
+        return {"value": None, "src": src}
+    return None
+
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
 DISPUTE_ABSENT_NOTE = "合同已全文读完，未见争议解决条款"
@@ -979,8 +1002,8 @@ def interest_term_field(fields: dict) -> dict:
         return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{ambiguous}"}
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return {"value": "逾期付款利息", "src": _loan_rate_src(fields)}
-    if unread_by_budget(fields, "breach_interest_rate_text", "breach_clause_text"):
-        return {"value": None, "src": _BREACH_UNREAD_SRC}  # 没读到 ≠ 没约定，留给律师
+    if unread := _breach_unread(fields):
+        return unread
     src = _not_penalty_src(fields, term, "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）")
     return {"value": "逾期付款利息", "src": src or f"合同未约定甲方逾期付款违约金{_breach_toc_note(fields)}"}
 
@@ -1537,8 +1560,8 @@ def interest_basis_field(fields: dict) -> dict:
             "src": "按律师规则：合同约定了甲方逾期付款利率，采用合同约定，待核实",
             "channel": "text",
         }
-    if unread_by_budget(fields, "breach_interest_rate_text", "breach_clause_text"):
-        return {"value": None, "src": _BREACH_UNREAD_SRC}  # 不套用 LPR
+    if unread := _breach_unread(fields):
+        return unread
     if SELLER_RATE_DROPPED_NOTE in str(_node(fields, "breach_interest_rate_text").get("src") or "") and (
         RATE_MARK_RE.search(_str_value(fields, "breach_clause_text") or "")
     ):
@@ -3192,7 +3215,7 @@ def payment_cite_location_field(fields: dict) -> dict | None:
                     "引用退回条款位置，请律师核对应写到哪一段哪一项，待核实）"
                 )
             return node
-        return _payment_unread_by_budget(fields)
+        return _payment_unread(fields)
     src = "按律师规则：欠款对应的付款节点"
     parent = _concatenated_parent(fields)
     if parent:
@@ -3231,10 +3254,13 @@ def _refined_payment_location(fields: dict) -> dict:
     return node
 
 
-def _payment_unread_by_budget(fields: dict) -> dict | None:
-    """付款条款因扫描识别页数用完没读到：起诉状付款段落的【待补充】带上原因（#85 评审）。"""
+def _payment_unread(fields: dict) -> dict | None:
+    """付款条款因扫描识别页数用完没读到（#85 评审），或只有审批表引述（#366）：起诉状付款段落的【待补充】带上原因。"""
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
+    if _quoted_only(fields, "payment_clause_text", "payment_clause_summary"):
+        src = f"审批表等材料引述了付款条款，合同原文未读到（{CLAUSE_QUOTED_HINT}），请查看合同材料"
+        return {"value": None, "src": src}
     return None
 
 
@@ -3252,7 +3278,7 @@ def payment_cite_text_field(fields: dict) -> dict | None:
             node = _node(fields, key)
             if node.get("value"):
                 return dict(node)
-        return _payment_unread_by_budget(fields)
+        return _payment_unread(fields)
     # 去掉节点开头的小标题（「结算款及质保保函：」「验收款：」），其余照抄
     texts = list(dict.fromkeys(_STAGE_TITLE_RE.sub("", s.text).rstrip("。.") for s in owed))
     return {

@@ -4,7 +4,12 @@
 # 违约条款在 ocr_augment_node，后者传入因找到目标条款而提前停的合同）。「读到」的口径见 page_reads.known_pages。
 from __future__ import annotations
 
-from app.services.derived_fields import DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE
+from app.services.derived_fields import (
+    CLAUSE_QUOTED_HINT,
+    DISPUTE_ABSENT_NOTE,
+    OCR_BUDGET_HINT,
+    TOC_CLAUSES_READ_NOTE,
+)
 from app.services.extraction import RETENTION_CLAUSE_DROPPED_NOTE, SELLER_RATE_DROPPED_NOTE, is_missing
 from app.services.page_reads import format_page_ranges, fully_read, known_pages
 
@@ -21,13 +26,15 @@ def mark_dispute_absent(fields: dict, files: list[dict]) -> None:
     """
     争议条款为空、且每份主合同都全文读到了（文字版；扫描件每一页都有文字）时，在争议条款出处写明
     「合同已全文读完，未见争议解决条款」：派生规则只凭这个标记按「未约定」处理。没有主合同、有一页没读到、
-    已标页数上限 / 未识别的，都不写（#176 评审：出处为空不能证明合同读完了）。
+    已标页数上限 / 未识别的，都不写（#176 评审：出处为空不能证明合同读完了）。审批表引述了争议条款的也不写：
+    合同里多半有、只是没抽到，交律师核对（#366）。
     """
     node = fields.get("dispute_clause_text")
     if not is_missing(fields, "dispute_clause_text"):
         return
     src = str(node.get("src") or "") if isinstance(node, dict) else ""
-    if DISPUTE_ABSENT_NOTE in src or OCR_BUDGET_HINT in src or (isinstance(node, dict) and node.get("strategic_ref")):
+    told = (DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT, CLAUSE_QUOTED_HINT)
+    if any(note in src for note in told) or (isinstance(node, dict) and node.get("strategic_ref")):
         return
     main = main_contracts_read(files)
     if not main:
@@ -50,7 +57,7 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
     下列情形照旧不改：已标页数上限（OCR_BUDGET_HINT）或按目录读完（TOC_CLAUSES_READ_NOTE）；违约条款原文、条款位置或
     利率有任一已抽到（只差利率不是「没有违约条款」）；抽到的利率出自乙方延迟交货、已去掉（SELLER_RATE_DROPPED_NOTE，
     原出处说明了去掉的缘由）；违约条款其实是逾期返还保修款 / 质保金的约定、已清空（RETENTION_CLAUSE_DROPPED_NOTE，
-    `extraction.apply_rule_guards` 写明了缘由）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
+    `extraction.apply_rule_guards` 写明了缘由）；审批表引述了违约条款（CLAUSE_QUOTED_HINT，#366）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
     无甲方逾期付款违约条款」更具体，也没有「暂未识别」可换）。
     派生规则与起诉状不看这句：三个字段都为空时照旧按合同未约定写逾期付款利息 + 一年期 LPR。
     """
@@ -58,7 +65,10 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
         return False
     nodes = [fields.get(k) if isinstance(fields.get(k), dict) else {} for k in BREACH_KEYS]
     srcs = [str(n.get("src") or "") for n in nodes]
-    kept = (OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE, RETENTION_CLAUSE_DROPPED_NOTE)
+    kept = (
+        OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, SELLER_RATE_DROPPED_NOTE, RETENTION_CLAUSE_DROPPED_NOTE,
+        CLAUSE_QUOTED_HINT,
+    )
     if any(hint in s for s in srcs for hint in kept):
         return False
     main = [f for f in files if f.get("identified_type") == "合同"]

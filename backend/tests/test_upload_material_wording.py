@@ -30,7 +30,7 @@ def _upload_wording_messages() -> dict[str, str]:
     )
     return {
         "违约条款未读到": derived_fields.interest_term_field(unread_fields)["src"],
-        "付款条款未读到": derived_fields._payment_unread_by_budget(unread_fields)["src"],
+        "付款条款未读到": derived_fields._payment_unread(unread_fields)["src"],
         "争议条款未读到": derived["court_district"]["src"],
         "附录未读到": derived_fields._appendix_unresolved_note(""),
         "起诉状页数上限提醒": render_complaint(unread_fields),

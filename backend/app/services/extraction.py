@@ -519,6 +519,9 @@ _REGISTRY_FILE_RE = re.compile(
 # 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
 _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
+# 模型在付款条款归纳句末尾加的备注（「（合同扫描件暂未识别，其余付款节点待核实）」「（据审批表引述条款）」）：
+# 归纳句会写进起诉状，备注移到出处（#366）
+_SUMMARY_REMARK_RE = re.compile(r"[（(]([^（）()]*(?:待核实|未识别|审批表|引述|OCR)[^（）()]*)[）)](?=[。.]?\s*$)")
 
 
 def is_missing(fields: dict, key: str) -> bool:
@@ -991,7 +994,8 @@ def apply_rule_guards(fields: dict) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
-    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
+    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示；句末夹带的模型备注
+      移到出处，不写进起诉状。
     被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
     `apply_registry_source_guard` 做。
     """
@@ -1021,6 +1025,9 @@ def apply_rule_guards(fields: dict) -> None:
     node = fields.get("payment_clause_summary")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")
+        if remark := _SUMMARY_REMARK_RE.search(str(node["value"])):
+            node["value"] = _SUMMARY_REMARK_RE.sub("", node["value"])
+            src = node["src"] = f"{src}（归纳时备注：{remark[1]}）"
         if _SUMMARY_MARK not in src:
             node["src"] = f"{src}（{_SUMMARY_MARK}）" if src else f"（{_SUMMARY_MARK}）"
 
