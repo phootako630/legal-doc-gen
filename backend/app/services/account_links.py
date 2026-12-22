@@ -106,7 +106,7 @@ def _check_can_invite(conn: sqlite3.Connection, phone: str) -> None:
         return
     if pending[0] > time.time():
         raise AuthError("这个手机号已有还没使用的邀请，请在「待开通的邀请」里重新生成")
-    _revoke(conn, "phone = ?", phone)  # 过期的旧邀请由新的取代
+    auth_store.revoke_links(conn, "phone = ?", phone)  # 过期的旧邀请由新的取代
 
 
 def _insert_invite(
@@ -142,14 +142,14 @@ def renew_invite(link_id: str, created_by: str | None) -> IssuedLink:
     """重新生成邀请链接（没用过或已过期的）；旧链接立即失效。"""
     with auth_store.write_transaction() as conn:
         link = _open_invite(conn, link_id)
-        _revoke(conn, "id = ?", link_id)
+        auth_store.revoke_links(conn, "id = ?", link_id)
         return _insert_invite(conn, link.display_name or "", link.phone or "", created_by)
 
 
 def revoke_invite(link_id: str) -> None:
     with auth_store.write_transaction() as conn:
         _open_invite(conn, link_id)
-        _revoke(conn, "id = ?", link_id)
+        auth_store.revoke_links(conn, "id = ?", link_id)
 
 
 def _open_invite(conn: sqlite3.Connection, link_id: str) -> Link:
@@ -163,20 +163,18 @@ def _open_invite(conn: sqlite3.Connection, link_id: str) -> Link:
     return Link(*row)
 
 
-def _revoke(conn: sqlite3.Connection, where: str, value: str) -> None:
-    conn.execute(
-        "UPDATE account_links SET revoked_at = ?, display_name = NULL, phone = NULL "
-        f"WHERE {where} AND used_at IS NULL AND revoked_at IS NULL",
-        (time.time(), value),
-    )
+def purge_old() -> int:
+    """定时清理（agent/runner.py 每小时调用）：删除过期满 ACCOUNT_LINK_KEEP_DAYS 天的链接，返回条数。"""
+    with auth_store.write_transaction() as conn:
+        return _drop_old_links(conn)
 
 
-def _drop_old_links(conn: sqlite3.Connection) -> None:
+def _drop_old_links(conn: sqlite3.Connection) -> int:
     """失效很久的链接（含一直没开通的人的手机号）不再留着。"""
-    conn.execute(
+    return conn.execute(
         "DELETE FROM account_links WHERE expires_at < ?",
         (time.time() - config.ACCOUNT_LINK_KEEP_DAYS * 86400,),
-    )
+    ).rowcount
 
 
 def open_invites() -> list[Link]:
@@ -197,7 +195,7 @@ def issue_reset(username: str, created_by: str | None) -> IssuedLink:
         user = auth_store.require_user(conn, username)
         if not user.active:
             raise AuthError(f"「{user.shown_name}」已停用，请先启用再发重设链接")
-        auth_store.revoke_reset_links(conn, username)
+        auth_store.revoke_links(conn, "username = ?", username)
         expires = time.time() + config.RESET_LINK_HOURS * 3600
         return _insert(conn, KIND_RESET, username, user.shown_name, None, created_by, expires)
 
@@ -215,10 +213,15 @@ def describe(token: str) -> LinkTarget:
     return LinkTarget(link.kind, user.shown_name, user.phone or user.username)
 
 
-def redeem(token: str, password: str) -> str:
-    """设好密码、用掉链接：邀请链接开通新账号，重设链接换掉旧密码并让原有登录失效。返回内部账号名。"""
+def redeem(token: str, password: str, *, notice_accepted: bool) -> str:
+    """设好密码、用掉链接：邀请链接开通新账号，重设链接换掉旧密码并让原有登录失效。返回内部账号名。
+
+    开通须先勾选「已知晓」数据存放说明（notice_accepted），没勾选时报错、链接不算用掉；重设密码不要求。
+    """
     with auth_store.read_connection() as conn:
         link = _usable(conn, token)  # 先查一次：无效链接不必做昂贵的密码哈希
+    if link.kind == KIND_INVITE and not notice_accepted:
+        raise AuthError("请先阅读数据存放说明并勾选「已知晓」")
     auth_store.validate_new_password(password)
     password_hash = auth_store.hash_password(password)
     now = time.time()

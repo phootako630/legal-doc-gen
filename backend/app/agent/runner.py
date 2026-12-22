@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from langgraph.types import Command
 
+from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, PendingDecision
@@ -24,7 +25,14 @@ from app.services.material_location import (
     locate_noted_fields,
 )
 from app.services.word_material import find_word
-from app.services import call_recorder, case_snapshot, file_store, llm_progress, run_log
+from app.services import (
+    account_links,
+    call_recorder,
+    case_snapshot,
+    file_store,
+    llm_progress,
+    run_log,
+)
 
 
 def _config(run_id: str) -> dict:
@@ -128,7 +136,7 @@ _PURGE_INTERVAL_S = 3600
 
 
 async def purge_expired_cases() -> None:
-    """清除过期的 checkpoint 与上传文件。清理失败只记日志，不影响服务。"""
+    """清除过期的 checkpoint 与上传文件，以及过期已久的邀请 / 重设链接。清理失败只记日志，不影响服务。"""
     try:
         await _log_abandoned()
     except Exception as exc:  # noqa: BLE001 — 统计失败不能挡住保留期清理
@@ -143,6 +151,12 @@ async def purge_expired_cases() -> None:
         run_log.log_event("purge", runs=runs, files=files, logs=logs, calls=calls, snapshots=snapshots)
     except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
         run_log.log_event("purge_error", error=type(exc).__name__)
+    if config.AUTH_ENABLED:  # 未开启登录时没有账号库，不为清理凭空建一个
+        try:
+            links = await asyncio.to_thread(account_links.purge_old)
+            run_log.log_event("purge_links", links=links)
+        except Exception as exc:  # noqa: BLE001 — 与案件清理互不影响
+            run_log.log_event("purge_links_error", error=type(exc).__name__)
 
 
 async def _log_abandoned() -> None:

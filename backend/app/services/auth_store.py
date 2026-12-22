@@ -71,6 +71,10 @@ class AuthError(ValueError):
     """面向使用者的中文错误（账号格式、密码长度、账号不存在等）。"""
 
 
+class StaleCredentials(AuthError):
+    """密码校验通过之后、写入之前，账号被停用或密码被换掉了：这次操作作废。"""
+
+
 @dataclass
 class UserInfo:
     username: str
@@ -232,11 +236,19 @@ def create_user(username: str, password: str) -> None:
             raise AuthError(f"账号「{username}」已存在") from exc
 
 
-def set_password(username: str, password: str, keep_token: str | None = None) -> None:
-    """改密码并让该账号其他已登录的会话失效（keep_token 对应的当前会话保留）；没用过的重设链接一并作废。"""
+def set_password(
+    username: str, password: str, keep_token: str | None = None, verified_hash: str | None = None
+) -> None:
+    """改密码并让该账号其他已登录的会话失效（keep_token 对应的当前会话保留）；没用过的重设链接一并作废。
+
+    用户自己改密码时传 verified_hash（check_password 的返回值）：旧密码刚被重设掉就不许再改，
+    免得知道旧密码的人盖掉本人的新密码。命令行强制改密码不传，不受此限。
+    """
     validate_new_password(password)
     password_hash = hash_password(password)
     with write_transaction() as conn:
+        if verified_hash is not None:
+            _require_current(conn, username, verified_hash)
         replace_password(conn, username, password_hash, keep_token)
 
 
@@ -250,22 +262,37 @@ def replace_password(
     if cur.rowcount == 0:
         raise AuthError(f"账号「{username}」不存在")
     _delete_sessions(conn, username, keep_token)
-    revoke_reset_links(conn, username)
+    revoke_links(conn, "username = ?", username)
 
 
 def set_active(username: str, active: bool) -> None:
-    """停用 / 启用账号；停用时立即踢掉该账号所有会话，没用过的重设链接作废。最后一位管理员不能停用。"""
+    """停用 / 启用账号。最后一位管理员不能停用。
+
+    停用时立即踢掉该账号所有会话，发给该账号的、以及该账号（曾是管理员）发出的重设链接都作废，
+    否则还能凭自己发出的链接换一个账号进来。该账号发出的邀请改成已过期而不是作废：
+    旧链接失效，姓名和手机号仍在「待开通的邀请」里，其他管理员点「重新生成」即可接手。
+    """
     with write_transaction() as conn:
         user = require_user(conn, username)
         conn.execute("UPDATE users SET active = ? WHERE username = ?", (int(active), username))
         if not active:
             _require_remaining_admin(conn, user, "停用")
             _delete_sessions(conn, username, None)
-            revoke_reset_links(conn, username)
+            revoke_links(conn, "username = ?", username)
+            revoke_links(conn, "created_by = ? AND kind = 'reset'", username)
+            now = time.time()
+            conn.execute(
+                "UPDATE account_links SET expires_at = ? WHERE created_by = ? AND kind = 'invite' "
+                "AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
+                (now, username, now),
+            )
 
 
 def set_role(username: str, role: str) -> None:
-    """指定 / 取消管理员。最后一位启用中的管理员不能取消。"""
+    """指定 / 取消管理员。最后一位启用中的管理员不能取消。
+
+    取消时作废其发出的重设链接（能接管别人的账号）；其发出的邀请保留，律师照常开通。
+    """
     if role not in (ROLE_LAWYER, ROLE_ADMIN):
         raise AuthError("角色只能是律师或管理员")
     with write_transaction() as conn:
@@ -275,6 +302,7 @@ def set_role(username: str, role: str) -> None:
         conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         if role != ROLE_ADMIN:
             _require_remaining_admin(conn, user, "取消")
+            revoke_links(conn, "created_by = ? AND kind = 'reset'", username)
 
 
 def set_profile(username: str, display_name: str, phone: str) -> None:
@@ -292,11 +320,7 @@ def set_profile(username: str, display_name: str, phone: str) -> None:
             holder = account_using_phone(conn, number)
             if holder is not None and holder.username != username:
                 raise AuthError(f"这个手机号已经用在「{holder.shown_name}」的账号上")
-            conn.execute(
-                "UPDATE account_links SET revoked_at = ?, display_name = NULL, phone = NULL "
-                "WHERE phone = ? AND used_at IS NULL AND revoked_at IS NULL",
-                (time.time(), number),
-            )
+            revoke_links(conn, "phone = ?", number)
         conn.execute(
             "UPDATE users SET display_name = ?, phone = ? WHERE username = ?",
             (name, number, username),
@@ -324,11 +348,12 @@ def _require_remaining_admin(conn: sqlite3.Connection, before: UserInfo, action:
         raise AuthError(f"「{before.shown_name}」是最后一位启用中的管理员，不能{action}；请先指定另一位管理员")
 
 
-def revoke_reset_links(conn: sqlite3.Connection, username: str) -> None:
+def revoke_links(conn: sqlite3.Connection, where: str, value: str) -> None:
+    """作废符合条件的、没用过的链接，并清掉上面的姓名和手机号。作废只走这一处；where 只能是写死的条件。"""
     conn.execute(
-        "UPDATE account_links SET revoked_at = ? "
-        "WHERE username = ? AND used_at IS NULL AND revoked_at IS NULL",
-        (time.time(), username),
+        "UPDATE account_links SET revoked_at = ?, display_name = NULL, phone = NULL "
+        f"WHERE {where} AND used_at IS NULL AND revoked_at IS NULL",
+        (time.time(), value),
     )
 
 
@@ -362,25 +387,41 @@ def resolve_login(name: str) -> tuple[str | None, str]:
     return (row[0], row[0]) if row else (None, phone or name)
 
 
-def check_password(username: str, password: str) -> bool:
-    """账号存在、已启用且密码正确才返回 True；任何失败的耗时都相同。"""
+def check_password(username: str, password: str) -> str | None:
+    """账号存在、已启用且密码正确时返回校验所用的密码哈希，否则 None；任何失败的耗时都相同。
+
+    校验要几十毫秒，期间密码可能被重设：后面的写入（create_session、set_password）凭这个哈希再核对一次。
+    """
     with read_connection() as conn:
         row = conn.execute(
             "SELECT password_hash, active FROM users WHERE username = ?", (username,)
         ).fetchone()
     if row is None:
         verify_password(password, _DUMMY_HASH)
-        return False
+        return None
     ok = verify_password(password, row[0])
-    return ok and bool(row[1])
+    return row[0] if ok and row[1] else None
 
 
-def create_session(username: str) -> str:
-    """新建会话并记下登录时间，返回给浏览器的明文令牌（库里只存摘要）；顺手清掉已过期的会话。"""
+def _require_current(conn: sqlite3.Connection, username: str, verified_hash: str | None) -> None:
+    """在写事务里确认账号仍启用；传了 verified_hash 时还要确认密码没换过。"""
+    row = conn.execute(
+        "SELECT password_hash FROM users WHERE username = ? AND active = 1", (username,)
+    ).fetchone()
+    if row is None or (verified_hash is not None and row[0] != verified_hash):
+        raise StaleCredentials("账号已停用或密码已更改")
+
+
+def create_session(username: str, verified_hash: str | None = None) -> str:
+    """新建会话并记下登录时间，返回给浏览器的明文令牌（库里只存摘要）；顺手清掉已过期的会话。
+
+    账号已停用、或密码与 verified_hash 对不上时抛 StaleCredentials，不建会话。
+    """
     token = secrets.token_urlsafe(32)
     now = time.time()
     expires = now + config.SESSION_DAYS * 86400
     with write_transaction() as conn:
+        _require_current(conn, username, verified_hash)
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
         conn.execute("UPDATE users SET last_login_at = ? WHERE username = ?", (now, username))
         conn.execute(

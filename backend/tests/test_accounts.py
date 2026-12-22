@@ -1,4 +1,7 @@
 # 账号管理：邀请 / 重设链接的签发与使用、管理员角色、手机号登录、旧库就地升级（人名、手机号均为虚构）
+import asyncio
+import json
+import os
 import sqlite3
 import threading
 import time
@@ -8,12 +11,14 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app import config
+from app.agent import runner
 from app.main import app
 from app.routers import auth as auth_router
-from app.services import account_links, auth_store
+from app.services import account_links, auth_store, file_store, run_log
 from app.services.auth_store import AuthError
 from app.services.login_guard import guard
 from app.services.phone_number import normalize_phone
+from scripts import manage_users
 
 PW = "correct-horse-1"
 NEW_PW = "brand-new-pass-2"
@@ -60,6 +65,11 @@ def _redeem(token: str, password: str = NEW_PW, client: TestClient | None = None
         "/api/auth/link/redeem",
         json={"token": token, "password": password, "notice_accepted": accept},
     )
+
+
+def _use(token: str, password: str = NEW_PW) -> str:
+    """不经接口直接用掉链接，返回内部账号名。"""
+    return account_links.redeem(token, password, notice_accepted=True)
 
 
 def _login(name: str, password: str = PW, ip: str = "1.2.3.4"):
@@ -180,6 +190,45 @@ def test_long_expired_invites_are_deleted(monkeypatch):
     assert phones == [PHONE2]
 
 
+def _purge_events() -> list[dict]:
+    asyncio.run(runner.purge_expired_cases())
+    with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
+        return [e for e in map(json.loads, f) if e["event"].startswith("purge")]
+
+
+def test_hourly_purge_deletes_long_expired_links():
+    # 不必等到有人再生成链接：手机号不会一直留在库里
+    for days, phone in ((29, PHONE2), (31, PHONE)):
+        token = _invite(phone=phone)
+        with sqlite3.connect(config.AUTH_DB_PATH) as conn:
+            conn.execute(
+                "UPDATE account_links SET expires_at = ? WHERE token_hash = ?",
+                (time.time() - days * 86400, auth_store.token_hash(token)),
+            )
+    (links,) = [e for e in _purge_events() if e["event"] == "purge_links"]
+    assert links["links"] == 1 and PHONE not in str(links)
+    assert [i.phone for i in account_links.open_invites()] == [PHONE2]
+
+
+@pytest.mark.parametrize("broken", ["链接", "案件"])
+def test_link_purge_and_case_purge_do_not_block_each_other(broken, monkeypatch):
+    def fail():
+        raise sqlite3.OperationalError(PHONE)
+
+    module, name = (account_links, "purge_old") if broken == "链接" else (file_store, "purge_expired")
+    monkeypatch.setattr(module, name, fail)
+    events = {e["event"]: e for e in _purge_events()}
+    expected = {"purge", "purge_links_error"} if broken == "链接" else {"purge_error", "purge_links"}
+    assert set(events) == expected and PHONE not in str(events)
+
+
+def test_purge_does_not_create_account_db_when_login_is_off(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "AUTH_ENABLED", False)
+    monkeypatch.setattr(config, "AUTH_DB_PATH", str(tmp_path / "none" / "auth.sqlite"))
+    assert [e["event"] for e in _purge_events()] == ["purge"]
+    assert not os.path.exists(tmp_path / "none")
+
+
 def test_revoke_and_renew():
     first = _invite()
     boss = _client("boss")
@@ -273,7 +322,7 @@ def test_concurrent_submits_only_one_wins(kind, monkeypatch):
 
     monkeypatch.setattr(auth_store, "hash_password", hash_then_wait)
     results = _race(
-        [lambda i=i: account_links.redeem(token, f"password-no-{i:04d}") for i in range(8)]
+        [lambda i=i: _use(token, f"password-no-{i:04d}") for i in range(8)]
     )
     winners = [i for i, r in enumerate(results) if isinstance(r, str)]
     assert len(winners) == 1
@@ -297,6 +346,15 @@ def test_link_endpoints_are_rate_limited(monkeypatch):
     assert hit("/api/auth/link/redeem", "9.9.9.9") == 429
     assert hit("/api/auth/link", "9.9.9.9") == 429
     assert hit("/api/auth/link", "8.8.8.8") == 410  # 只限来源 IP
+
+
+def test_notice_must_be_accepted_to_open_an_account():
+    # 规则在服务层：不经接口直接调用也绕不过，且链接不算用掉
+    token = _invite()
+    with pytest.raises(AuthError, match="已知晓"):
+        account_links.redeem(token, NEW_PW, notice_accepted=False)
+    assert len(auth_store.list_users()) == 2
+    assert _use(token)
 
 
 # ── 重设密码 ───────────────────────────────────────────────────────────────────
@@ -351,6 +409,90 @@ def test_reset_clears_login_lock():
     assert _login("lawyer01", ip="testclient").status_code == 429
     assert _redeem(_reset()).status_code == 200
     assert _login("lawyer01", NEW_PW, ip="testclient").status_code == 200
+
+
+def test_reset_on_the_phone_unlocks_the_office_computer():
+    office, phone = "1.1.1.1", "9.9.9.9"
+    for _ in range(config.LOGIN_MAX_FAILURES):
+        _login("lawyer01", "nope-nope-1", ip=office)
+        _login("boss", "nope-nope-1", ip=office)
+    res = _client().post(
+        "/api/auth/link/redeem",
+        json={"token": _reset(), "password": NEW_PW},
+        headers={"X-Real-IP": phone},
+    )
+    assert res.status_code == 200
+    assert _login("lawyer01", NEW_PW, ip=office).status_code == 200
+    assert _login("boss", ip=office).status_code == 429  # 别的账号照旧锁着
+    # 这个 IP 的累计次数没有清零：再错够次数，整个 IP 锁定
+    left = config.LOGIN_MAX_FAILURES_PER_IP - 2 * config.LOGIN_MAX_FAILURES
+    for i in range(left):
+        assert _login(f"nobody{i}", "nope-nope-1", ip=office).status_code == 401
+    assert _login("lawyer01", NEW_PW, ip=office).status_code == 429
+
+
+# ── 校验密码与写入之间被别人抢先（重设、停用）──────────────────────────────────
+
+
+def _just_before(monkeypatch, name: str, action) -> None:
+    """auth_store.<name> 第一次被调用时，先做完 action 再执行。"""
+    real = getattr(auth_store, name)
+
+    def late(*args, **kwargs):
+        monkeypatch.setattr(auth_store, name, real)
+        action()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(auth_store, name, late)
+
+
+def _sessions(username: str) -> int:
+    with sqlite3.connect(config.AUTH_DB_PATH) as conn:
+        sql = "SELECT COUNT(*) FROM sessions WHERE username = ?"
+        return conn.execute(sql, (username,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("action", ["reset", "disable"])
+def test_login_loses_to_a_reset_or_disable_in_between(action, monkeypatch):
+    token = _reset()
+    _just_before(
+        monkeypatch,
+        "create_session",
+        lambda: _use(token) if action == "reset" else auth_store.set_active("lawyer01", False),
+    )
+    res = _login("lawyer01")
+    assert res.status_code == 401 and res.json()["detail"] == "账号或密码不正确"
+    assert _sessions("lawyer01") == 0  # 重新启用后也没有会话可复活
+
+
+def test_changing_password_with_the_old_one_loses_to_a_reset(monkeypatch):
+    holder, token = _client("lawyer01"), _reset()
+    _just_before(monkeypatch, "set_password", lambda: _use(token))
+    res = holder.post(
+        "/api/auth/change-password",
+        json={"old_password": PW, "new_password": "someone-else-3"},
+    )
+    assert res.status_code == 400 and res.json()["detail"] == "当前密码不正确"
+    assert _login("lawyer01", NEW_PW).status_code == 200  # 本人刚设的密码没被盖掉
+    assert holder.get("/api/branches").status_code == 401
+
+
+@pytest.mark.parametrize("kind", ["invite", "reset"])
+def test_link_leaves_no_session_when_account_is_disabled_in_between(kind, monkeypatch):
+    token = _invite() if kind == "invite" else _reset()
+
+    def disable_the_user():
+        (username,) = {u.username for u in auth_store.list_users()} - (
+            {"boss", "lawyer01"} if kind == "invite" else {"boss"}
+        )
+        disabled.append(username)
+        auth_store.set_active(username, False)
+
+    disabled: list[str] = []
+    _just_before(monkeypatch, "create_session", disable_the_user)
+    res = _redeem(token)
+    assert res.status_code == 410 and "已停用" in res.json()["detail"]
+    assert "session" not in res.cookies and _sessions(disabled[0]) == 0
 
 
 # ── 登录名与失败计数 ───────────────────────────────────────────────────────────
@@ -432,7 +574,7 @@ def test_adding_phone_to_old_account_revokes_its_pending_invite():
 
 
 def test_phone_change_moves_login_name_and_frees_old_number():
-    username = account_links.redeem(_invite(), NEW_PW)
+    username = _use(_invite())
     auth_store.set_profile(username, "虚构甲", PHONE2)
     assert _login(PHONE, NEW_PW).status_code == 401
     assert _login(PHONE2, NEW_PW).json()["username"] == username  # 内部账号名不变
@@ -440,7 +582,7 @@ def test_phone_change_moves_login_name_and_frees_old_number():
 
 
 def test_phone_cannot_be_cleared_while_active():
-    username = account_links.redeem(_invite(), NEW_PW)
+    username = _use(_invite())
     with pytest.raises(AuthError, match="不能清空"):
         auth_store.set_profile(username, "虚构甲", " ")
     auth_store.set_active(username, False)
@@ -518,6 +660,54 @@ def test_last_admin_cannot_be_disabled_or_demoted():
     auth_store.set_active("lawyer01", True)
     assert boss.post(f"{BASE}/role", json={"username": "boss", "role": "lawyer"}).status_code == 204
     assert boss.get(BASE).status_code == 403  # 取消后立即失去权限
+
+
+def _links_from_second_admin() -> tuple[str, str]:
+    """第二位管理员 leaver 给 boss 发的重设链接、给虚构甲发的邀请。"""
+    auth_store.create_user("leaver", PW)
+    auth_store.set_role("leaver", "admin")
+    reset = account_links.issue_reset("boss", "leaver").token
+    return reset, account_links.issue_invites([("虚构甲", PHONE)], "leaver")[0].token
+
+
+@pytest.mark.parametrize("by", ["web", "cli"])
+def test_disabling_an_admin_kills_the_links_they_issued(by, monkeypatch):
+    reset, invite = _links_from_second_admin()
+    others = [_reset(), _invite("虚构乙", PHONE2)]
+    if by == "web":
+        body = {"username": "leaver", "active": False}
+        assert _client("boss").post(f"{BASE}/active", json=body).status_code == 204
+    else:
+        monkeypatch.setattr("sys.argv", ["manage_users.py", "disable", "leaver"])
+        assert manage_users.main() == 0
+    for token in (reset, invite):
+        assert _open(token).status_code == 410 and _redeem(token).status_code == 410
+    assert [_open(t).status_code for t in others] == [200, 200]  # 别的管理员发的不受影响
+    # 名单还在：其他管理员重新生成即可，不必再问一遍姓名和手机号
+    rows = {i["phone"]: i for i in _accounts()["invites"]}
+    assert rows[PHONE]["expired"] and not rows[PHONE2]["expired"]
+    res = _client("boss").post(f"{BASE}/invites/renew", json={"id": rows[PHONE]["id"]})
+    assert _redeem(res.json()["token"]).json()["display_name"] == "虚构甲"
+
+
+def test_demoting_an_admin_revokes_only_their_reset_links():
+    reset, invite = _links_from_second_admin()
+    other = _reset()
+    auth_store.set_role("leaver", "lawyer")
+    assert _redeem(reset).status_code == 410
+    assert _open(other).status_code == 200
+    assert _redeem(invite).status_code == 200
+
+
+def test_refused_change_of_last_admin_keeps_their_links():
+    reset, invite = _reset(), _invite()
+    for change in (
+        lambda: auth_store.set_active("boss", False),
+        lambda: auth_store.set_role("boss", "lawyer"),
+    ):
+        with pytest.raises(AuthError, match="最后一位"):
+            change()
+    assert [_open(t).status_code for t in (reset, invite)] == [200, 200]
 
 
 def test_disabled_account_cannot_become_admin():

@@ -155,12 +155,16 @@ def login(req: LoginRequest, request: Request, response: Response) -> MeResponse
         minutes = (wait + 59) // 60
         raise HTTPException(status_code=429, detail=f"输错次数过多，请 {minutes} 分钟后再试")
     # 账号不存在也照样校验一次（传空账号名）：耗时与提示都和密码错误一样，看不出账号是否存在
-    password_ok = auth_store.check_password(username or "", req.password)
-    if username is None or not password_ok:
+    verified_hash = auth_store.check_password(username or "", req.password)
+    try:
+        if username is None or verified_hash is None:
+            raise auth_store.AuthError
+        session = auth_store.create_session(username, verified_hash)
+    except auth_store.AuthError as exc:  # 含校验通过后账号刚被停用、密码刚被重设
         guard.record_failure(ip, guard_key)
-        raise HTTPException(status_code=401, detail="账号或密码不正确")
+        raise HTTPException(status_code=401, detail="账号或密码不正确") from exc
     guard.record_success(ip, guard_key)
-    _set_cookie(response, request, auth_store.create_session(username))
+    _set_cookie(response, request, session)
     return _me(username)
 
 
@@ -200,19 +204,19 @@ def open_link(req: LinkRequest) -> LinkResponse:
 def redeem_link(req: RedeemRequest, request: Request, response: Response) -> MeResponse:
     """设密码并用掉链接，成功后直接登录。410 = 链接不能用了；400 = 改一下可以再提交。"""
     try:
-        if (
-            account_links.describe(req.token).kind == account_links.KIND_INVITE
-            and not req.notice_accepted
-        ):
-            raise HTTPException(status_code=400, detail="请先阅读数据存放说明并勾选「已知晓」")
-        username = account_links.redeem(req.token, req.password)
+        username = account_links.redeem(
+            req.token, req.password, notice_accepted=req.notice_accepted
+        )
+        session = auth_store.create_session(username)
+    except auth_store.StaleCredentials as exc:  # 链接刚用掉，账号就被停用了
+        raise HTTPException(status_code=410, detail="这个账号已停用，请联系管理员") from exc
     except account_links.LinkUnusable as exc:
         raise HTTPException(status_code=410, detail=str(exc)) from exc
     except auth_store.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # 之前连续输错被锁的律师，重设后本人已换好密码，不必再等
-    guard.record_success(client_ip(request), username)
-    _set_cookie(response, request, auth_store.create_session(username))
+    # 之前连续输错被锁的律师，重设后本人已换好密码，在哪台设备上都不必再等
+    guard.clear_account(username)
+    _set_cookie(response, request, session)
     return _me(username)
 
 
@@ -226,14 +230,22 @@ def change_password(req: ChangePasswordRequest, request: Request) -> None:
     if wait:
         minutes = (wait + 59) // 60
         raise HTTPException(status_code=429, detail=f"输错次数过多，请 {minutes} 分钟后再试")
-    if not auth_store.check_password(username, req.old_password):
+    verified_hash = auth_store.check_password(username, req.old_password)
+    if verified_hash is None:
         guard.record_failure(ip, username)
         raise HTTPException(status_code=400, detail="当前密码不正确")
     if req.new_password == req.old_password:
         raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
     try:
         # 当前这台电脑保持登录，其他地方登录的会话全部失效
-        auth_store.set_password(username, req.new_password, keep_token=request.cookies.get(COOKIE_NAME))
+        auth_store.set_password(
+            username,
+            req.new_password,
+            keep_token=request.cookies.get(COOKIE_NAME),
+            verified_hash=verified_hash,
+        )
+    except auth_store.StaleCredentials as exc:
+        raise HTTPException(status_code=400, detail="当前密码不正确") from exc
     except auth_store.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     guard.record_success(ip, username)
