@@ -25,4 +25,4 @@
 
 ## 日后有密钥时
 
-用 `--mode live --case 虚构签章水印案AW` 补录，核对：合同认成「合同」（报告材料清单）、strict eval 全部字段与本表一致、`dispute_clause_location` 来源为合同；有出入的按真实返回更新基线并在 PR 里说明。补录后可删本文件，并把 README 案件表与「缓存怎么来的」里「手工构造」的说明改掉。
+用 `--mode live --case 虚构签章水印案AW` 补录，核对：合同认成「合同」（报告材料清单）、strict eval 全部字段与 `expected.json` / `baseline.json` 一致、`dispute_clause_location` 来源为合同；有出入的按真实返回更新基线并在 PR 里说明。补录后可删本文件，并把 README 案件表与「缓存怎么来的」里「手工构造」的说明改掉。

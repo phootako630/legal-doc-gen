@@ -77,26 +77,61 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 ]
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
-# 水印行：整行（去掉空白后）是同一个 2–10 字短词连续出现 2 次及以上，如「万象签   万象签   万象签」
-_WATERMARK_LINE = re.compile(r"(\S{2,10}?)\1+")
+# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify_type`）；水印单元不能含它们（`_is_watermark_line`）
+_STRATEGIC_TITLE = re.compile(r"战略合同|战略合作|战略协议|框架合同|框架协议")
+_SUPPLEMENT_TITLE = "补充协议"
+_WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
+_HAS_WORD_CHAR = re.compile(r"[\u4e00-\u9fffA-Za-z]")
+
+
+def _names_a_type(word: str) -> bool:
+    """短词里有认类型用的关键词（文件名、正文开头、标题区三处的关键词）：这种行可能就是标题，不当水印。"""
+    return (
+        any(k in word for k in _TYPE_KEYWORDS)
+        or any(k in word for k, _ in _CONTENT_KEYWORDS)
+        or bool(_STRATEGIC_TITLE.search(word))
+        or _SUPPLEMENT_TITLE in word
+    )
+
+
+def _is_watermark_line(line: str) -> bool:
+    """
+    电子签章平台的水印行（#343）：一行按空白切成若干段，同一个短词（水印单元）重复，如
+    「万象签   万象签   万象签」。文字层按版面换行，首尾两段可能被截断：「签   万象签   万象签   万象」也算。
+
+    判定从严，以下都满足才算：
+    - 第 2 段作水印单元，单元 2–10 字、含汉字或字母（「———— ———— ————」这类分隔线不算）；
+    - 中间各段都等于单元；首段等于单元或是单元的后缀，末段等于单元或是单元的前缀（行首、行尾截断）；
+    - 完整单元至少出现 `_WATERMARK_MIN_REPEATS` 次（「万象签 万象签」只有 2 次，不算）；
+    - 单元不含任何认类型的关键词（「合同审批表 合同审批表 合同审批表」可能是标题，照留）。
+    不按空白分段的「合同审批表合同审批表」、单独一行的「合同书」「电梯安装合同」都不是水印行；
+    没有空格的水印、水印和正文在同一行的情况不处理。
+    """
+    segs = line.split()
+    if len(segs) < _WATERMARK_MIN_REPEATS:
+        return False
+    unit = segs[1]
+    if not 2 <= len(unit) <= 10 or not _HAS_WORD_CHAR.search(unit) or _names_a_type(unit):
+        return False
+    edges_ok = (
+        all(seg == unit for seg in segs[1:-1])
+        and (segs[0] == unit or unit.endswith(segs[0]))
+        and (segs[-1] == unit or unit.startswith(segs[-1]))
+    )
+    return edges_ok and sum(seg == unit for seg in segs) >= _WATERMARK_MIN_REPEATS
 
 
 def _without_watermark_lines(text: str) -> str:
     """
-    去掉电子签章平台的水印行，只给认类型用（#343）。文字版合同在签章平台盖过章，每页文字层开头是
-    一行行「万象签   万象签   万象签」，几十处水印排在标题前，把标题挤出 `_title_lines` 的标题区和
-    正文开头 `_CONTENT_HEAD_CHARS` 字，文件名又是「XX0000000-A_20240101000000.pdf」这类编号，就认成「未知」。
+    去掉电子签章平台的水印行（`_is_watermark_line`），只给认类型用（#343）。文字版合同在签章平台盖过章，
+    每页文字层开头是一行行「万象签   万象签   万象签」，几十处水印排在标题前，把标题挤出 `_title_lines` 的
+    标题区和正文开头 `_CONTENT_HEAD_CHARS` 字，文件名又是「XX0000000-A_20240101000000.pdf」这类编号，
+    就认成「未知」。
 
-    判定从严：整行去空白后只由同一个 2–10 字的短词重复组成（至少 2 次）才算水印行。「合同书」「电梯安装合同」
-    这类单独一行的短标题、一行里只出现一次的「万象签」都不是重复，照留；水印和正文在同一行的不处理。
     只影响认类型：`text` / `pages` 原样保留，出处定位照旧按原文。文字版、半扫描、扫描文字层、扫描件首页 OCR、
     Word 认类型都经 `_identify_type`，在那里去一次即可。
     """
-    return "\n".join(
-        line
-        for line in text.splitlines()
-        if not _WATERMARK_LINE.fullmatch(re.sub(r"\s+", "", line))
-    )
+    return "\n".join(line for line in text.splitlines() if not _is_watermark_line(line))
 
 
 def _title_lines(text: str) -> str:
@@ -125,9 +160,9 @@ def _identify_type(filename: str, text: str = "") -> DocType:
             return doc_type
     text = _without_watermark_lines(text)
     title = _title_lines(text)
-    if re.search(r"战略合同|战略合作|战略协议|框架合同|框架协议", title):
+    if _STRATEGIC_TITLE.search(title):
         return "战略合同"
-    if "补充协议" in title:
+    if _SUPPLEMENT_TITLE in title:
         return "补充协议"
     head = re.sub(r"\s+", "", text)[:_CONTENT_HEAD_CHARS]
     for keyword, doc_type in _CONTENT_KEYWORDS:

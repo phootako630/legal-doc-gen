@@ -53,7 +53,7 @@ def test_identify_type_by_content(filename, text, expected):
 
 
 # ── 电子签章平台水印行（#343）：文字层开头一行行「万象签   万象签 …」，把标题挤出标题区和正文开头 300 字 ──
-_WATERMARK_NAME = "XX0000000-A_20240101000000.pdf"  # 编号加时间戳，文件名里没有类型关键词
+_NO_KEYWORD_FILENAME = "XX0000000-A_20240101000000.pdf"  # 编号加时间戳，文件名里没有类型关键词
 _MARK_LINE = "         ".join(["万象签"] * 9)
 _WATERMARKED_CONTRACT = "\n".join(
     [_MARK_LINE] * 12
@@ -67,10 +67,10 @@ def test_watermark_lines_push_title_past_content_head():
 
 
 def test_watermark_lines_ignored_when_identifying_type():
-    assert _identify_type(_WATERMARK_NAME, _WATERMARKED_CONTRACT) == "合同"
+    assert _identify_type(_NO_KEYWORD_FILENAME, _WATERMARKED_CONTRACT) == "合同"
     # 水印下面是补充协议标题：标题区同样跳过水印行
     supplement = _WATERMARKED_CONTRACT.replace("某某项目电梯设备采购合同", "某某项目电梯设备采购合同补充协议")
-    assert _identify_type(_WATERMARK_NAME, supplement) == "补充协议"
+    assert _identify_type(_NO_KEYWORD_FILENAME, supplement) == "补充协议"
 
 
 @pytest.mark.parametrize(
@@ -82,6 +82,10 @@ def test_watermark_lines_ignored_when_identifying_type():
         "万象签",  # 一行里只出现一次的短词不算重复
         "万象签 某某项目电梯设备采购合同",  # 水印与正文在同一行：不在 #343 范围内，整行保留
         "甲方：虚构置业有限公司",
+        "万象签 万象签",  # 完整单元只出现 2 次
+        "合同审批表 合同审批表 合同审批表",  # 单元里有类型关键词：可能就是标题
+        "———— ———— ————",  # 分隔线：单元里没有汉字或字母
+        "合同审批表合同审批表",  # 没有按空白分段
     ],
 )
 def test_normal_lines_are_not_watermarks(line):
@@ -93,6 +97,50 @@ def test_short_title_still_identified_after_watermark_filter():
     """正常短标题不能被当成水印去掉：「合同书」单独一行仍按标题认出合同。"""
     assert _identify_type("001.pdf", "合同书\n甲方：虚构置业有限公司") == "合同"
     assert _identify_type("001.pdf", "补充协议\n甲方：虚构置业有限公司\n第一条 未尽事宜另行约定。") == "补充协议"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 分隔线、标题重复不当水印去掉：认类型结果与不去水印时相同
+        ("KA大客户收款不良合同诉讼审批表\n————————\n————————\n是否签订补充协议", "审批表"),
+        ("KA大客户收款不良合同诉讼审批表\n--------\n========\n是否签订补充协议", "审批表"),
+        ("电梯监督检验报告\n————————\n————————\n战略合作项目", "验收报告"),
+        ("合同审批表合同审批表\n甲方：虚构置业有限公司", "审批表"),
+    ],
+)
+def test_separator_and_repeated_title_lines_kept(text, expected):
+    assert _identify_type("001.pdf", text) == expected
+
+
+_MARK = "万象签"
+
+
+def _cut_marks(lines: int, cut: str) -> list[str]:
+    """水印行，文字层按版面换行截断：first —— 只有首行行首截断；last —— 只有末行行尾截断；each —— 每行首尾都截断。"""
+    rows = ["   ".join([_MARK] * 9) for _ in range(lines)]
+    if cut == "first":
+        rows[0] = "签   " + rows[0]
+    elif cut == "last":
+        rows[-1] = rows[-1] + "   万象"
+    else:
+        rows = [f"签   {row}   万象" for row in rows]
+    return rows
+
+
+@pytest.mark.parametrize("cut", ["first", "last", "each"])
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("某某项目电梯设备采购合同补充协议", "补充协议"),
+        ("某某集团电梯采购战略合作协议", "战略合同"),
+        ("某某项目电梯设备采购合同", "合同"),
+    ],
+)
+def test_cut_watermark_lines_ignored(cut, title, expected):
+    text = "\n".join([*_cut_marks(12, cut), title, "发包方（甲方）：虚构置业有限公司"])
+    assert re.sub(r"\s+", "", text).index(title) >= file_parser._CONTENT_HEAD_CHARS  # 标题在开头 300 字之外
+    assert _identify_type(_NO_KEYWORD_FILENAME, text) == expected
 
 
 def _text_pdf(text: str) -> bytes:
@@ -112,7 +160,7 @@ def _word(text: str) -> bytes:
 
 @pytest.mark.parametrize(
     ("filename", "build"),
-    [(_WATERMARK_NAME, _text_pdf), (_WATERMARK_NAME.replace(".pdf", ".docx"), _word)],
+    [(_NO_KEYWORD_FILENAME, _text_pdf), (_NO_KEYWORD_FILENAME.replace(".pdf", ".docx"), _word)],
     ids=["text_pdf", "docx"],
 )
 def test_watermarked_upload_identified_as_contract(filename, build):
