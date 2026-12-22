@@ -13,7 +13,7 @@ from app.services.derived_fields import _defendant_seat_court
 from app.services.extraction import (
     _CASE_DOC_TYPES,
     CODE_COUNT_MARK,
-    _is_registry_file,
+    is_registry_file,
     apply_registry_source_guard,
     apply_rule_guards,
     enrich_provenance,
@@ -102,7 +102,7 @@ def test_case_documents_with_registry_like_names_dropped(name, doc_type):
 )
 def test_registry_keywords_are_narrow(name):
     # 单独的「工商」不算：工商贸、工商业广场、工商银行；没有关键词的文件名也不算
-    assert not _is_registry_file(_file(name, "未知", ""))
+    assert not is_registry_file(_file(name, "未知", ""))
 
 
 @pytest.mark.parametrize(

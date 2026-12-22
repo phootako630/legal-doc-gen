@@ -194,11 +194,15 @@ def test_quoted_breach_clause_is_searched_for():
     ("验收后支付20%【合同无法识别】", "验收后支付20%", "合同无法识别"),
     ("验收后支付20%（合同尚未读取）", "验收后支付20%", "合同尚未读取"),
     ("验收后支付20%（引述合同第3.4条）", "验收后支付20%", "引述合同第3.4条"),
+    ("验收后支付20%（根据审批表沟通说明）", "验收后支付20%", "根据审批表沟通说明"),
+    ("验收后支付20%（依据审批表）", "验收后支付20%", "依据审批表"),
+    ("验收后支付20%（合同未识别，请律师确认）", "验收后支付20%", "合同未识别"),
     # 付款条件里的「待核实」「扫描件」「引述」「OCR」不是备注
     *((v, v, None) for v in (
         "支付至95%（工程量待核实后调整）", "支付至95%（以审计单位核定的工程量为准，待核实）",
         "验收后支付20%（凭验收报告扫描件付款）", "支付至95%（工程量引述审计报告）", "支付至95%（工程量引述验收条件）",
-        "验收后支付20%（凭OCR设备验收单付款）",
+        "验收后支付20%（凭OCR设备验收单付款）", "验收后支付20%（据付款审批表支付）",
+        "验收后支付20%（未能识别设备编号的除外）",
     )),
 ])
 def test_model_remark_moves_from_summary_to_source(value, kept, remark):
@@ -363,7 +367,7 @@ _AMOUNTS = {
 
 
 def _text_files(clause: str, approval: str = "诉讼审批表　沟通说明：质保期一年") -> list[dict]:
-    strategic = _file("虚构战略合同.pdf", "战略合同", "战略合作协议　质保期为３６个月。")
+    strategic = _file(STRATEGIC, "战略合同", "战略合作协议　质保期为３６个月。")
     return [_file(APPROVAL, "审批表", approval), _file(CONTRACT, "合同", f"{TEXT}{clause}\n签订日期：2024年1月8日"), strategic]
 
 
@@ -381,7 +385,7 @@ def test_quoted_warranty_alone_rereads_the_text_contract(monkeypatch):
 
 @pytest.mark.parametrize("amounts", [_AMOUNTS, {**_AMOUNTS, **_RETENTION_DEBT}], ids=["欠款大于质保金", "欠款就是质保金"])
 def test_quoted_warranty_stays_when_the_contract_has_none(monkeypatch, amounts):
-    strategic = {"虚构战略合同.pdf": {"warranty_period": _node("３６个月", "虚构战略合同.pdf")}}
+    strategic = {STRATEGIC: {"warranty_period": _node("３６个月", STRATEGIC)}}
     # 违约金按每日固定金额计：欠款就是质保金时要用质保期推算起算日，也不为它去读战略合同
     daily = {k: _node("每逾期一日支付违约金100元", CONTRACT) for k in ("breach_clause_text", "breach_interest_rate_text")}
     fields = {**_COMPLETE, **daily, **amounts, "warranty_period": _node("一年")}
@@ -446,3 +450,153 @@ def test_sign_place_in_contract_replaces_the_approval_one(monkeypatch):
     nodes = {CONTRACT: {k: _node(stamped, CONTRACT) for k in ("contract_sign_place", "contract_sign_place_cover")}}
     out, _, _, _ = _run(monkeypatch, files, fields, nodes)
     assert out["court_district"]["value"] == "南京市玄武区"
+
+
+def test_sibling_taken_from_the_contract_keeps_its_own_source():
+    """争议条款取自引述、仲裁机构取自合同：机构照旧一并清空，出处写原来的合同，不写成审批表引述。"""
+    files = _text_files("仲裁机构：虚构仲裁委员会。", "诉讼审批表　沟通说明：争议解决方式按附录一处理")
+    fields = _guarded({
+        "dispute_clause_text": _node("争议解决方式按附录一处理"),
+        "arbitration_institution": _node("虚构仲裁委员会", CONTRACT),
+    }, files)
+    node = fields["arbitration_institution"]
+    assert node["value"] is None and is_quoted(node)
+    assert f"原出处：《{CONTRACT}》" in node["src"] and "引述：「虚构仲裁委员会」" not in node["src"]
+
+
+@pytest.mark.parametrize("quoted, hinted", [("提交虚构仲裁委员会仲裁", True), ("向工程所在地人民法院起诉", False)])
+def test_document_kind_mentions_quoted_arbitration(quoted, hinted):
+    fields = _guarded({"dispute_clause_text": _node(quoted)}, _files())
+    apply_derived_fields(fields)
+    kind = fields["document_kind"]
+    assert kind["value"] == "民事起诉状" and ("可能应为仲裁申请书" in kind["src"]) is hinted
+
+
+# ── 取自引述的条款不用战略合同代替 ────────────────────────────────────────────────
+STRATEGIC = "虚构战略合同.pdf"
+STRATEGIC_TEXT = (
+    "战略合作协议\n第八条　到货后支付合同总价的100%。\n第九条　甲方逾期付款的，每逾期一日按万分之五支付违约金。\n"
+    "第十条　争议：提交虚构仲裁委员会仲裁。"
+)
+STRATEGIC_NODES = {
+    "payment_clause_location": _node("第八条", STRATEGIC),
+    "payment_clause_text": _node("到货后支付合同总价的100%", STRATEGIC),
+    "breach_interest_clause_location": _node("第九条", STRATEGIC),
+    "breach_clause_text": _node("甲方逾期付款的，每逾期一日按万分之五支付违约金", STRATEGIC),
+    "breach_interest_rate_text": _node("每日万分之五的标准", STRATEGIC),
+    "dispute_clause_location": _node("第十条", STRATEGIC),
+    "dispute_clause_text": _node("提交虚构仲裁委员会仲裁", STRATEGIC),
+    "arbitration_institution": _node("虚构仲裁委员会", STRATEGIC),
+}
+_QUOTED_BREACH = {
+    "breach_clause_text": _node("逾期每日万分之三支付违约金"), "breach_interest_rate_text": _node("每日万分之三的标准"),
+}
+_QUOTED_DISPUTE = {"dispute_clause_text": _node("向工程所在地人民法院起诉")}
+_QUOTING = f"诉讼审批表　沟通说明：合同3.4条：“{QUOTE}。”逾期每日万分之三支付违约金，向工程所在地人民法院起诉"
+_SIGNED = {k: _REST[k] for k in ("contract_sign_date", "contract_party_b")}
+_BY_STRATEGIC = "第二条　本合同争议按战略合同执行。（以下无正文）签订日期：2024年1月8日"
+
+
+def _with_strategic(contract_text: str = "", scanned: bool = True) -> list[dict]:
+    return [
+        _file(APPROVAL, "审批表", _QUOTING), _file(CONTRACT, "合同", contract_text, scanned),
+        _file(STRATEGIC, "战略合同", STRATEGIC_TEXT),
+    ]
+
+
+def test_unread_contract_is_not_replaced_by_the_strategic_one(monkeypatch):
+    fields = {**_payment(), **_QUOTED_BREACH, **_QUOTED_DISPUTE}
+    out, text, extracted, _ = _run(
+        monkeypatch, _with_strategic(), fields, {STRATEGIC: STRATEGIC_NODES}, {CONTRACT: [""]}
+    )
+    assert STRATEGIC not in extracted and all(out[k]["value"] is None for k in fields)
+    assert QUOTE in out["payment_clause_text"]["src"]
+    assert out["document_kind"]["value"] == "民事起诉状" and "到货后" not in text
+
+
+def test_text_contract_without_the_clause_is_not_replaced_by_the_strategic_one(monkeypatch):
+    files = _with_strategic(f"{TEXT}\n签订日期：2024年1月8日", scanned=False)
+    out, _, extracted, _ = _run(monkeypatch, files, {**_COMPLETE, **_payment()}, {STRATEGIC: STRATEGIC_NODES})
+    assert extracted == [CONTRACT] and out["payment_clause_text"]["value"] is None
+
+
+def test_scanned_strategic_contract_is_not_ocred_for_quoted_clauses(monkeypatch):
+    files = [*_with_strategic()[:2], _file(STRATEGIC, "战略合同", scanned=True)]
+    nodes = {CONTRACT: {**_contract_nodes(), **_SIGNED, "dispute_clause_text": _REST["dispute_clause_text"]}}
+    fields = {**_payment(), **_QUOTED_BREACH, **_QUOTED_DISPUTE}
+    pages = {CONTRACT: [CLAUSES_TEXT], STRATEGIC: [STRATEGIC_TEXT]}
+    out, _, extracted, ocred = _run(monkeypatch, files, fields, nodes, pages)
+    assert extracted == [CONTRACT] and len(ocred) == 1
+    assert out["payment_clause_text"]["value"] == FULL and out["breach_interest_rate_text"]["value"] is None
+
+
+def test_location_missing_after_reread_is_not_the_strategic_one(monkeypatch):
+    """主合同补上了付款原文、没给位置；战略合同因争议条款缺失被读到，付款位置也不能写成它的条号。"""
+    nodes = {
+        CONTRACT: {
+            **_SIGNED, "payment_clause_text": _node(FULL, CONTRACT),
+            "payment_clause_summary": _node("验收合格后15日内支付20%", CONTRACT),
+        },
+        STRATEGIC: STRATEGIC_NODES,
+    }
+    fields = {**_payment(), "payment_clause_location": {"value": None, "src": ""}}  # 审批表也没写条号
+    out, _, extracted, _ = _run(monkeypatch, _with_strategic(), fields, nodes, {CONTRACT: [CLAUSES_TEXT]})
+    assert STRATEGIC in extracted and out["dispute_clause_text"]["value"] == "提交虚构仲裁委员会仲裁"
+    assert out["payment_clause_text"]["value"] == FULL and out["payment_clause_location"]["value"] is None
+
+
+def test_dispute_referring_to_the_strategic_contract_is_still_read_there(monkeypatch):
+    """付款、争议都取自引述，主合同只写争议按战略合同执行：争议取战略合同、写两处条号，付款留空。"""
+    fields = {**_payment(), **_QUOTED_DISPUTE}
+    nodes = {CONTRACT: _SIGNED, STRATEGIC: STRATEGIC_NODES}
+    out, _, _, _ = _run(monkeypatch, _with_strategic(), fields, nodes, {CONTRACT: [_BY_STRATEGIC]})
+    assert out["dispute_clause_location"]["value"] == "第二条及战略合同第十条"
+    assert out["arbitration_institution"]["value"] == "虚构仲裁委员会"
+    assert out["payment_clause_text"]["value"] is None and out["payment_clause_location"]["value"] is None
+
+
+def test_dispute_stays_released_for_the_strategic_supplement(monkeypatch):
+    """战略合同原文填入争议条款后，仲裁机构仍可从随后读到的补充协议补上。"""
+    supplement = "虚构战略合同补充协议.pdf"
+    files = [*_with_strategic(), _file(supplement, "战略合同", "战略合作协议补充协议　仲裁机构：虚构仲裁委员会。")]
+    original = {"dispute_clause_text": _node("提交虚构仲裁委员会仲裁", STRATEGIC)}
+    nodes = {
+        CONTRACT: _SIGNED, STRATEGIC: original,
+        supplement: {"arbitration_institution": _node("虚构仲裁委员会", supplement)},
+    }
+    out, _, _, _ = _run(monkeypatch, files, _QUOTED_DISPUTE, nodes, {CONTRACT: [_BY_STRATEGIC]})
+    assert out["arbitration_institution"]["value"] == "虚构仲裁委员会"
+
+
+def test_without_quotes_the_strategic_contract_still_fills_missing_clauses(monkeypatch):
+    nodes = {CONTRACT: {**_SIGNED, "dispute_clause_text": _REST["dispute_clause_text"]}, STRATEGIC: STRATEGIC_NODES}
+    out, _, _, _ = _run(monkeypatch, _with_strategic(), {}, nodes, {CONTRACT: [_FIRST]})
+    assert out["payment_clause_location"]["value"] == "第八条"
+    assert out["breach_interest_rate_text"]["value"] == "每日万分之五的标准"
+
+
+# ── 另有类型不明的材料 ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("scanned", [True, False], ids=["扫描件", "文字版"])
+def test_unknown_material_marks_reread_clauses_for_review(monkeypatch, scanned):
+    """安装合同没认出类型、另有一份买卖合同：取到的条款都标待核实，写明是哪份材料类型不明。"""
+    unknown = _file("001.pdf", "未知", "" if scanned else CLAUSES_TEXT, scanned)
+    files = [_file(APPROVAL, "审批表", _QUOTING), unknown, _file(SALE, "合同", SALE_TEXT)]
+    out, text, _, _ = _run(monkeypatch, files, {**_payment(), **_QUOTED_DISPUTE}, {SALE: SALE_NODES})
+    for key in ("payment_clause_text", "dispute_clause_location", "dispute_clause_text"):
+        assert "类型不明的材料《001.pdf》" in out[key]["src"] and "待核实" in out[key]["src"]
+    assert "依据合同⚠️ 待核实：第" in text
+    assert "依据案涉合同⚠️ 待核实：第十条约定，⚠️ 待核实：提交虚构仲裁委员会仲裁" in text
+
+
+@pytest.mark.parametrize("name, marked", [("虚构催款函.pdf", True), ("虚构企查查截图.pdf", False)])
+def test_ordinary_unknown_material_does_not_stop_the_reread(monkeypatch, name, marked):
+    files = [*_files(CLAUSES_TEXT, scanned=False), _file(name, "未知", scanned=True)]
+    out, _, _, _ = _run(monkeypatch, files, _payment(), {CONTRACT: _contract_nodes()})
+    node = out["payment_clause_text"]
+    assert node["value"] == FULL and ("类型不明" in node["src"]) is marked
+
+
+def test_unknown_material_without_quotes_changes_nothing(monkeypatch):
+    files = [*_files(), _file("虚构催款函.pdf", "未知", scanned=True)]
+    out, _, _, _ = _run(monkeypatch, files, {}, {CONTRACT: _contract_nodes()}, {CONTRACT: [CLAUSES_TEXT]})
+    assert out["payment_clause_text"]["value"] == FULL and "类型不明" not in out["payment_clause_text"]["src"]

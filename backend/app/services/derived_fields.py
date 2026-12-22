@@ -2898,7 +2898,10 @@ def document_kind_field(fields: dict) -> dict:
         # 没读到争议条款时不能说「约定诉讼」（#126）
         if mode == "general":
             return {"value": "民事起诉状", "src": "合同全文读完未见争议解决条款，按未约定，民事起诉状，待核实"}
-        return {"value": "民事起诉状", "src": "争议条款未识别，暂按民事起诉状，待核实"}
+        # 出处里照抄的引述（clause_source.drop_quoted_clauses）提到仲裁：提醒律师，不据此改文书类型（#366）
+        quoted = re.search(r"引述：「.*仲裁", str(_node(fields, "dispute_clause_text").get("src") or ""), re.S)
+        hint = "；审批表等材料的引述提到仲裁，可能应为仲裁申请书，请查看合同" if quoted else ""
+        return {"value": "民事起诉状", "src": f"争议条款未识别，暂按民事起诉状{hint}，待核实"}
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
         return {"value": "民事起诉状", "src": f"{note_text}，待核实"}

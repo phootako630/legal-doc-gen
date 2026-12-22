@@ -5,17 +5,18 @@ from __future__ import annotations
 
 import re
 
-from app.services.clause_absence import BREACH_KEYS
+from app.services.clause_absence import BREACH_KEYS, cited_names
 from app.services.derived_fields import CLAUSE_QUOTED_HINT
-from app.services.extraction import field_source_file, is_missing
+from app.services.extraction import field_source_file, is_missing, is_registry_file
 
+_DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
 # 一组条款字段：（判断整组来源的原文字段, 随它一起去留的字段）。这几组写进「依据合同第X条约定」、诉请计付标准或定
 # 管辖，不是合同原文就清空。合同正文约定的总价同样清空：有补充协议时它写成原合同总价，不拿审批表合同总额顶替
 # （确认单（五）第 8 题）
 _CLAUSE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("payment_clause_text", ("payment_clause_location", "payment_clause_summary")),
     (BREACH_KEYS[0], BREACH_KEYS[1:]),
-    ("dispute_clause_text", ("dispute_clause_location", "arbitration_institution")),
+    (_DISPUTE_KEYS[0], _DISPUTE_KEYS[1:]),
     ("contract_total_in_contract", ()),
 )
 # 引述的值留着供律师参考、标待核实，按需读取读到合同后以合同为准。利率、仲裁机构只在同组条款原文取自合同时轮到这里
@@ -72,9 +73,34 @@ def quote_ambiguous(files: list[dict]) -> bool:
     return sum(f.get("identified_type") == "合同" for f in files) > 1
 
 
+def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
+    """
+    keys（`reread_keys` 的结果）里不从战略合同补的字段：审批表引述了某一条，说明主合同里多半有、只是没读到，拿战略合同的
+    条款顶上会改掉付款依据、违约金费率甚至文书类型。主合同写明争议按战略合同执行（`strategic_ref`）的，争议条款一组放开。
+    """
+    released = (fields.get("dispute_clause_text") or {}).get("strategic_ref")
+    return keys - set(_DISPUTE_KEYS) if released else keys
+
+
+def mark_unknown_materials(fields: dict, files: list[dict], keys: set[str]) -> None:
+    """
+    另有类型不明的材料时，从合同重新取到的字段（keys 是 `reread_keys` 的结果）标待核实：本案合同可能就是那份类型不明的，
+    取到的是另一份合同的条款。代码分不清扫描的催款函和扫描的合同，所以照常重读、只作提醒；工商登记材料不算。
+    重新锚定会改写出处，在其后调用。
+    """
+    unknown = [f for f in files if f.get("identified_type") == "未知" and not is_registry_file(f)]
+    if not unknown:
+        return
+    note = f"（另有类型不明的材料{cited_names(unknown)}，请核对条款出自的是不是本案合同，待核实）"
+    for key in keys:
+        if not is_missing(fields, key) and not is_quoted(fields[key]):
+            fields[key]["src"] = f"{fields[key].get('src') or ''}{note}"
+
+
 def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
     """
-    付款 / 违约 / 争议条款取自审批表等材料的引述时清空，出处照抄引述供律师参考；质保期等其他合同约定保留、标待核实。
+    付款 / 违约 / 争议条款和合同正文约定的总价取自审批表等材料的引述时清空，出处照抄引述供律师参考；质保期等其他合同约定
+    保留、标待核实。同组字段随条款原文一起清空，自身取自合同的在出处写明原出处。
     两者都带上 `quoted`，按需读取据此从合同里重新取；有多份合同时不取（`quote_ambiguous`），出处写明原因。
     没有上传合同时一律不清空、只标待核实：审批表之外没有别的依据，且整案合并成一份、被认成审批表的材料里可能就是
     合同正文。只在抽取节点的锚定之后调用：按需读取后再锚定，合同条款位置「第3.5条」可能只在审批表里逐字出现，
@@ -88,11 +114,13 @@ def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
             # 原文取自合同：位置、归纳随它；只有明写取自引述的才处理（归纳不锚定，出处是模型写的）
             followers = tuple(k for k in followers if k == "payment_clause_summary")
         for key in (leader, *followers):
-            source = _quoted_from(fields.get(key), files) or (quoted if not is_missing(fields, key) else None)
-            if source is None:
+            own = _quoted_from(fields.get(key), files)
+            if own is None and (quoted is None or is_missing(fields, key)):
                 continue
             if has_contract:
-                fields[key] = _dropped(fields[key], source, ask)
+                value, src = fields[key]["value"], fields[key].get("src") or "未注明"
+                kept = f"{own}引述：「{value}」" if own else f"同组的条款原文取自{quoted}引述，一并清空：「{value}」，原出处：{src}"
+                fields[key] = {"value": None, "src": f"{kept}。{CLAUSE_QUOTED_HINT}，{ask}", "quoted": True}
             else:
                 _mark_replaceable(fields[key])
         # 原文没抽到、只有位置等取自引述：原文出处也写上引述，免得按「合同未约定」处理；转引战略合同的另有处理，不动
@@ -103,10 +131,6 @@ def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
     for key in _REPLACEABLE_KEYS:
         if _quoted_from(fields.get(key), files):
             _mark_replaceable(fields[key])
-
-
-def _dropped(node: dict, source: str, ask: str) -> dict:
-    return {"value": None, "src": f"{source}引述：「{node['value']}」。{CLAUSE_QUOTED_HINT}，{ask}", "quoted": True}
 
 
 def _mark_replaceable(node: dict) -> None:
