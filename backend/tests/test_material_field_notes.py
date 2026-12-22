@@ -215,6 +215,17 @@ def test_derived_page_uses_anchored_page_when_src_names_no_page():
         assert _derived_page("r1", node, files) == {}, node
 
 
+def test_derived_page_skips_src_naming_no_material_even_with_unnamed_file():
+    # 律师在断点改过上游值：出处是「律师确认修改」、没写材料，节点仍带原来的页码；即使有一份能查看的材料没记下
+    # 文件名（filename 为空或缺），也不能当成出处写的那份去跳页
+    files = [
+        {"filename": "", "file_id": "f1", "is_scanned": True, "page_count": 3},
+        {"file_id": "f2", "is_scanned": True, "page_count": 3},
+    ]
+    for unnamed in files:
+        assert _derived_page("r1", {"page": 2, "src": "律师确认修改"}, [unnamed]) == {}, unnamed
+
+
 def test_derived_location_outputs_page_from_anchor_only_with_a_page():
     # page_from_anchor 只在出处没写页码、按锚定页跳页时输出；出处写了页码（老格式）、或没有页可跳时都不输出
     ref = material_ref("r1", "f1")

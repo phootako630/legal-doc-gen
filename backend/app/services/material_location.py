@@ -342,21 +342,27 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
 
 def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     """
-    派生字段沿用的上游出处那一页（derived_fields._with_cite：被告名称、原告名称等「以合同为准」的值，以及沿用违约
-    条款出处的逾期利息计算标准（interest_rate_basis），出处开头写
-    「《合同.pdf》第3页；」并带锚定页码；上游出处只写「签章页」「封面」等、没写页码时，_CITE_RE 只留文件名，开头是
-    「《合同.pdf》；」）：出处写的材料能在材料面板查看、出处写了页码时与锚定页一致（知道页数时还要在页数之内）时给
-    {material, page}，材料面板跳到这一页并注明按规则取自这里；出处没写页码时另给 page_from_anchor：锚定取的是上游
-    值（名称、违约条款原文）在材料中出现的页（同等命中的多处取页码最前的），不一定是出处说的签章页、条款位置，
-    材料面板据此换一句提示。
-    其余给空，照旧只提示在预览页核对。
-    同名材料有几份分不清、Word（没有分页）都不给。只跳页不画框：派生值不一定与原文逐字相同。
+    派生字段沿用的上游出处那一页。适用于 derived_fields._with_cite 写出处的字段：被告名称、原告名称等「以合同为准」
+    的值，以及沿用违约条款出处的逾期利息计算标准（interest_rate_basis）。这类出处开头是「《合同.pdf》第3页；」并带
+    锚定页码；上游出处只写「签章页」「封面」等、没写页码时，_CITE_RE 只留文件名，开头是「《合同.pdf》；」。
+
+    给 {material, page}（材料面板跳到这一页，注明按规则取自这里），须同时满足：
+      - 出处写的材料只有一份、能在材料面板查看；
+      - 出处写了页码时，与锚定页一致；
+      - 知道页数时，锚定页在页数之内。
+    另给 page_from_anchor：出处没写页码，页码来自上游值回原文锚定命中的页，即名称、违约条款原文在材料中出现的页
+    （同等命中的多处取页码最前的），不一定是出处说的签章页、条款位置；材料面板据此换一句提示。
+    给空（照旧只提示在预览页核对）：出处没写材料（如律师在断点改过上游值）、没有锚定页、页码与出处不一致、超出页数、
+    材料打不开、同名材料有几份分不清、Word（没有分页）。
+    只跳页不画框：派生值不一定与原文逐字相同。
     """
     page = node.get("page")
     name, cited = cited_file_page(str(node.get("src") or ""))
     # 出处常只写「《合同》签章页」不写页码：页码来自锚定命中，锚定时出处的文件名已改成命中的那份
     # （extraction._with_verified_source），照样可用；出处写了页码却与锚定页不同的不给
     if not isinstance(page, int) or (cited is not None and cited != page):
+        return {}
+    if name is None:  # 出处没写材料（如律师在断点改过上游值）不跳页
         return {}
     file = _viewable_named(name, files)
     # 页码来自上游字段回原文锚定命中的页，本就在材料之内：页数只在知道时核对（见 _page_within）

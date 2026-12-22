@@ -839,15 +839,19 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(view('lawyer_fixed')).toEqual(page(DERIVED_ANCHORED_PAGE_NOTICES.lawyer_fixed));
     // 值是空的：这一页上没有可核对的值，照旧请律师对照原文填写
     expect(view('rule', null)).toEqual(page(DERIVED_BLANK_PAGE_NOTICE));
-    // 跳到的可能是名称所在页，也可能是违约条款所在页（见下一条），文案不说成「该值」出现的页
+    // 跳到的可能是名称所在页，也可能是违约条款所在页（见下一条），文案不说成「该值」出现的页；
+    // 仍说「不是原样摘录」，免得律师在这一页找这个值（如计算标准「一年期LPR…」不在条款页上）
     expect(DERIVED_ANCHORED_PAGE_NOTICES).toEqual({
       rule:
-        '这一项按律师确认的规则推出；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项按律师确认的规则推出，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       plaintiff_table:
-        '这一项取自原告信息表；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项取自原告信息表，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       lawyer_fixed:
-        '这一项是律师给定的固定号码；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项是律师给定的固定号码，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
     });
+    for (const notice of Object.values(DERIVED_ANCHORED_PAGE_NOTICES)) {
+      expect(notice).toContain('不是原样摘录');
+    }
   });
 
   it('违约条款推出的派生字段（逾期利息计算标准）出处没写页码、按条款锚定页跳 → 同一句提示', () => {
