@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export default function WithFieldHeading({
+export default function FieldHeading({
   label,
   value,
   children,
@@ -13,7 +13,7 @@ export default function WithFieldHeading({
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <FieldHeading label={label} value={value} />
+      <HeadingBar label={label} value={value} />
       <div className="min-h-0 flex-1">{children}</div>
     </div>
   );
@@ -21,15 +21,15 @@ export default function WithFieldHeading({
 
 /**
  * 顶部标题条：注明正在看哪个字段和它的值，律师盯着 PDF 看时不用回左侧找是哪一行，也能直接拿值对照这一页。
- * 底色、左侧竖条与左侧字段表的选中行同一套（主题色），一眼看出两边是同一个字段；不用琥珀色，免得和 PDF 上的
- * 命中框混在一起。值长时最多两行，悬停看全文
+ * 左侧竖条、描边与左侧字段表的选中行一致（主题色），一眼看出两边是同一个字段；浅底只有标题条有（左侧选中行保留
+ * 状态底色）。不用琥珀色，免得和 PDF 上的命中框混在一起。值长时最多两行，悬停看全文
  */
-function FieldHeading({ label, value }: { label: string; value: string | null }) {
+function HeadingBar({ label, value }: { label: string; value: string | null }) {
   return (
     <div
       data-testid="material-field-heading"
       className={cn(
-        'shrink-0 rounded-md border border-primary/25 bg-primary/5 py-2 pl-4 pr-3',
+        'shrink-0 rounded-md border border-primary/40 bg-primary/5 py-2 pl-4 pr-3',
         'shadow-[inset_3px_0_0_var(--color-primary)]',
       )}
     >

@@ -308,13 +308,13 @@ export function panelFieldLabel(view: MaterialPanelView): string | null {
 }
 
 /**
- * 材料面板标题条上写的字段值：与左侧字段表这一行显示的相同——律师改过的显示改后的值（改成空的算没有值），
- * 联系人等按字段表的拼法。没有选中字段、字段表里没有这一行、值是空的时为 null（标题条写「待补充」）
+ * 材料面板标题条上写的字段值：与左侧字段表这一行（FieldRow）显示的一致——律师改过的原样显示改后的值（含空串），
+ * 联系人等按字段表的拼法。没有选中字段、字段表里没有这一行、抽取值为 null 时为 null（标题条写「待补充」）
  */
 export function panelFieldValue({ caseState, edits, selectedKey }: WorkspaceInput): string | null {
   if (selectedKey === null) return null;
   const edited = edits[selectedKey];
-  if (edited !== undefined) return edited.trim() === '' ? null : edited;
+  if (edited !== undefined) return edited;
   if (!caseState.extracted_fields) return null;
   const row = buildReviewFields(caseState.extracted_fields).find((r) => r.key === selectedKey);
   return row?.value ?? null;

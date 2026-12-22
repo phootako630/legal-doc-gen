@@ -1142,6 +1142,8 @@ describe('panelFieldValue：材料面板标题条上的字段值与左侧字段�
     defendant_name: { value: '虚构梧桐电梯安装有限公司', src: '《合同.pdf》第1页' },
     elevator_qty: { value: 12, src: '《合同.pdf》第3页' },
     defendant_address: { value: null, src: '' },
+    penalty_cap: { value: '以未付款总额的 30% 为限', src: '《合同.pdf》第5页' },
+    paid_note: { value: '', src: '合同未约定付款比例' },
     contacts: [
       { name: { value: '张三', src: '' }, phone: { value: null, src: '' } },
       { name: { value: null, src: '' }, phone: { value: null, src: '' } },
@@ -1156,14 +1158,20 @@ describe('panelFieldValue：材料面板标题条上的字段值与左侧字段�
     expect(valueOf('contacts')).toBe('张三（？）');
   });
 
-  it('律师改过的显示改后的值；改成空的算没有值', () => {
+  it('律师改过的原样显示改后的值（含空串、纯空格），与字段表这一行一致', () => {
     expect(valueOf('defendant_name', { defendant_name: '虚构梧桐电梯有限公司' })).toBe(
       '虚构梧桐电梯有限公司',
     );
-    expect(valueOf('defendant_name', { defendant_name: '  ' })).toBeNull();
+    expect(valueOf('defendant_name', { defendant_name: '  ' })).toBe('  ');
+    expect(valueOf('contacts', { contacts: '李四（13800000000）' })).toBe('李四（13800000000）');
   });
 
-  it('没选中字段、值是空的、字段表里没有这一行、没有抽取结果 → null', () => {
+  it('可选句字段清空（起诉状不写这句）显示空白，不写「待补充」', () => {
+    expect(valueOf('penalty_cap', { penalty_cap: '' })).toBe('');
+    expect(valueOf('paid_note')).toBe('');
+  });
+
+  it('没选中字段、抽取值为 null、字段表里没有这一行、没有抽取结果 → null', () => {
     expect(valueOf(null)).toBeNull();
     expect(valueOf('defendant_address')).toBeNull();
     expect(valueOf('not_a_field')).toBeNull();

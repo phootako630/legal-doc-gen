@@ -29,7 +29,7 @@ import {
 } from '@/lib/review-workspace';
 import type { HighlightBox } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
-import WithFieldHeading from './FieldHeading';
+import FieldHeading from './FieldHeading';
 import MaterialNotice from './MaterialNotice';
 import PanelContent from './PanelContent';
 import WordText from './WordText';
@@ -53,9 +53,9 @@ export default function MaterialPanel({ view, fieldValue }: MaterialPanelProps) 
   const label = panelFieldLabel(view);
   if (!label) return content;
   return (
-    <WithFieldHeading label={label} value={fieldValue}>
+    <FieldHeading label={label} value={fieldValue}>
       {content}
-    </WithFieldHeading>
+    </FieldHeading>
   );
 }
 
