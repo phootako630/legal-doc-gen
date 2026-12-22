@@ -704,27 +704,24 @@ def handover_text_field(fields: dict) -> dict:
 OCR_BUDGET_HINT = "扫描识别页数已达上限"
 
 
-def unread_by_budget(fields: dict, *keys: str) -> bool:
-    """这些字段都没有值，且至少一个是因扫描识别页数用完才没读到的（不等于合同没约定）。"""
+def _empty_with(fields: dict, mark: str, *keys: str) -> bool:
+    """这些字段都没有值，且至少一个的出处带这个标记。"""
     nodes = [_node(fields, k) for k in keys]
     if any(n.get("value") not in (None, "") for n in nodes):
         return False
-    return any(OCR_BUDGET_HINT in str(n.get("src") or "") for n in nodes)
+    return any(mark in str(n.get("src") or "") for n in nodes)
+
+
+def unread_by_budget(fields: dict, *keys: str) -> bool:
+    """这些字段都没有值，且至少一个是因扫描识别页数用完才没读到的（不等于合同没约定）。"""
+    return _empty_with(fields, OCR_BUDGET_HINT, *keys)
 
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
-# 审批表等材料只引述了合同条款、合同原文没读到时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下
+# 审批表等材料只引述了合同条款、没取得合同原文时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下
 # 「合同未约定」的结论，起诉状【待补充】后写明原因（#366）
 CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
-
-
-def _quoted_only(fields: dict, *keys: str) -> bool:
-    """这些条款字段都没有值，且至少一个是因为只有其他材料的引述才清空的。"""
-    nodes = [_node(fields, k) for k in keys]
-    if any(n.get("value") not in (None, "") for n in nodes):
-        return False
-    return any(CLAUSE_QUOTED_HINT in str(n.get("src") or "") for n in nodes)
 
 
 def _breach_unread(fields: dict) -> dict | None:
@@ -732,8 +729,8 @@ def _breach_unread(fields: dict) -> dict | None:
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if unread_by_budget(fields, *keys):
         return {"value": None, "src": _BREACH_UNREAD_SRC}
-    if _quoted_only(fields, *keys):
-        src = f"审批表等材料引述了违约条款，合同原文未读到（{CLAUSE_QUOTED_HINT}），请查看合同材料"
+    if _empty_with(fields, CLAUSE_QUOTED_HINT, *keys):
+        src = f"审批表等材料引述了违约条款，未取得该条款的合同原文（{CLAUSE_QUOTED_HINT}），请查看合同材料"
         return {"value": None, "src": src}
     return None
 
@@ -1837,12 +1834,14 @@ def _debt_is_retention(fields: dict) -> bool:
 
 def needs_warranty_period(fields: dict) -> bool:
     """
-    按需 OCR 是否还要找质保期：欠款是质保金、质保期没读到，且违约金可能按每日固定金额计
-    （违约条款还没读到，或已确认按日计）——这时起算日要用验收日 + 质保期推算（补充答复 Q6）。
+    按需 OCR 是否还要找质保期：欠款是质保金、质保期没从合同读到（缺失，或取自审批表引述，#366），且违约金可能按每日
+    固定金额计（违约条款还没读到，或已确认按日计）——这时起算日要用验收日 + 质保期推算（补充答复 Q6）。
+    其他情形不为取自引述的质保期多识别页：读到就换成合同的，没读到保留引述、标待核实。
     为真时 `nodes.ocr_augment_node` 把质保期列为扫描合同的 OCR 目标、找到才停（`nodes._ocr_targets`）；
     页数用完仍没读到时质保期出处写页数上限提示（`nodes._mark_ocr_budget_hit`）。
     """
-    if _str_value(fields, "warranty_period") or not _debt_is_retention(fields):
+    has_period = _str_value(fields, "warranty_period") and not _node(fields, "warranty_period").get("quoted")
+    if has_period or not _debt_is_retention(fields):
         return False
     no_breach = not (
         _str_value(fields, "breach_interest_rate_text")
@@ -3258,8 +3257,8 @@ def _payment_unread(fields: dict) -> dict | None:
     """付款条款因扫描识别页数用完没读到（#85 评审），或只有审批表引述（#366）：起诉状付款段落的【待补充】带上原因。"""
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
-    if _quoted_only(fields, "payment_clause_text", "payment_clause_summary"):
-        src = f"审批表等材料引述了付款条款，合同原文未读到（{CLAUSE_QUOTED_HINT}），请查看合同材料"
+    if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):
+        src = f"审批表等材料引述了付款条款，未取得该条款的合同原文（{CLAUSE_QUOTED_HINT}），请查看合同材料"
         return {"value": None, "src": src}
     return None
 

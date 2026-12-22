@@ -35,7 +35,7 @@ from app.services.acceptance_report import (
 from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
-from app.services.clause_source import drop_quoted_clauses, is_quoted, reread_keys
+from app.services.clause_source import drop_quoted_clauses, is_quoted, quote_ambiguous, reread_keys
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -627,19 +627,21 @@ async def ocr_augment_node(state: GraphState) -> dict:
     主合同读完仍缺条款时接着读战略 / 框架合同：只补缺失的条款（`STRATEGIC_CLAUSE_KEYS`），争议条款
     位置写成「主合同第X条及战略合同第Y条」；文字版战略合同不 OCR，直接定向抽取。
     条款取自审批表引述的（#366，`clause_source.drop_quoted_clauses`）从合同里重新取；文字版主合同也定向抽取一遍，
-    只取这些字段和同组里缺的（`clause_source.reread_keys`）。
+    只取这些字段和同组里缺的（`clause_source.reread_keys`）。有多份主合同、分不清引述的是哪一份时，这些字段不从任何
+    一份里补，也不为它们识别页。
     """
     fields = state.get("extracted_fields", {})
-    missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key)}
+    reread = reread_keys(fields)
+    unfilled: set[str] = set()
+    if quote_ambiguous(state.get("files", [])):
+        reread, unfilled = set(), reread
+    missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key) and key not in unfilled}
     need_signature = _needs_signature_page(fields, state.get("files", []))
     # 欠款是质保金、违约金可能按日计时，起算日要用质保期推算：质保期还没读到也要 OCR 找
-    need_warranty = needs_warranty_period(fields)
-    if not missing and not need_signature and not need_warranty:
-        return {}
-
-    reread = reread_keys(fields)
-    if not _clause_ocr_targets(state.get("files", [])) and not (
-        reread and _text_contracts_to_reread(state.get("files", []))
+    need_warranty = "warranty_period" not in unfilled and needs_warranty_period(fields)
+    has_reread = bool(reread and _text_contracts_to_reread(state.get("files", [])))
+    if not has_reread and not (
+        (missing or need_signature or need_warranty) and _clause_ocr_targets(state.get("files", []))
     ):
         return {}
 
@@ -657,10 +659,13 @@ async def ocr_augment_node(state: GraphState) -> dict:
     stopped_early: set[str] = set()  # 因找到目标条款而提前停的扫描主合同 file_id
 
     for f in rereads + contracts:
-        if not (missing or need_signature or need_warranty):
+        text_reread = f in rereads
+        if not (missing or need_signature or need_warranty or text_reread):
             break
         strategic = f.get("identified_type") == "战略合同"
-        if strategic and not (missing or need_warranty):
+        # 战略合同不替换取自引述的质保期，不为它去读
+        find_warranty = need_warranty and not (strategic and is_quoted(fields.get("warranty_period")))
+        if strategic and not (missing or find_warranty):
             continue  # 只差签章页：战略合同的签章页不是本案的
         later: list[dict] = []  # 提前停止时没读到的扫描文字层页：不给条款抽取看，只并进 pages
         if not f.get("is_scanned"):
@@ -671,7 +676,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
             pdf = file_store.get(f.get("file_id"))
             cap = min(strategic_budget if strategic else budget, _total_left(used))
             targets = _ocr_targets(
-                missing, need_signature and not strategic, need_warranty,
+                missing, need_signature and not strategic, find_warranty,
                 breach_quoted="breach" in missing and any(is_quoted(fields.get(k)) for k in BREACH_KEYS),
             )
             if pdf is None or cap <= 0:
@@ -719,9 +724,8 @@ async def ocr_augment_node(state: GraphState) -> dict:
             _merge_pages(f, later)  # 后面的节点（台数核对等）用得上
         filename = f.get("filename", "合同")
         mark = _mark_ocr_src if f.get("is_scanned") else _mark_file_src
-        text_reread = f in rereads
         for key in _ALL_CLAUSE_KEYS:
-            if (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (text_reread and key not in reread):
+            if key in unfilled or (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (text_reread and key not in reread):
                 continue
             if _is_missing(fields, key) or (is_quoted(fields[key]) and not strategic):
                 node = extracted.get(key)
@@ -733,13 +737,13 @@ async def ocr_augment_node(state: GraphState) -> dict:
                 fields[key] = mark(node, filename)
         if strategic:
             _mark_strategic_dispute_location(fields, extracted, filename)
-        else:
+        elif "dispute_clause_text" not in unfilled:
             apply_strategic_dispute_ref(fields, [f])  # 模型漏了「争议……按战略合同执行」时补上（#126）
         apply_rule_guards(fields)
         apply_strategic_guards(fields, files)
         missing = {c for c in missing if _is_missing(fields, _CLAUSE_INDICATOR[c])}
         need_signature = need_signature and _needs_signature_page(fields, files)
-        need_warranty = needs_warranty_period(fields)
+        need_warranty = "warranty_period" not in unfilled and needs_warranty_period(fields)
 
     if did_ocr:
         # 有新 OCR 文本：重新逐页锚定，令条款字段拿到真实页码 + channel=ocr
@@ -795,17 +799,18 @@ def _mark_ocr_budget_hit(fields: dict, missing: set[str], need_warranty: bool, t
     if need_warranty:
         keys.append("warranty_period")
     for key in keys:
-        if not _is_missing(fields, key):
-            continue
         node = dict(fields.get(key) or {})
-        node["value"] = None
-        # 违约条款原文已抽到（只差利率）时不是「没有违约条款」，照旧交律师核对（#175 评审）
         if is_quoted(node):
-            # 审批表引述过这一条（#366）：引述留在出处里，也不按「目录读完未见」处理
+            # 审批表引述过这一条（#366）：引述（出处里的，或保留的质保期）留着，也不按「目录读完未见」处理
             node["src"] = f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款；{node.get('src') or ''}"
+        elif not _is_missing(fields, key):
+            continue
         elif toc_read and key == _CLAUSE_INDICATOR["breach"] and _is_missing(fields, "breach_clause_text"):
+            # 违约条款原文已抽到（只差利率）时不是「没有违约条款」，照旧交律师核对（#175 评审）
+            node["value"] = None
             node["src"] = f"{TOC_CLAUSES_READ_NOTE}，未见甲方逾期付款违约条款；合同其余页（技术规范等）未全部识别，待核实"
         else:
+            node["value"] = None
             node["src"] = f"{OCR_BUDGET_HINT}，合同可能未读完，未读到此条款，请查看合同材料"
         fields[key] = node
 

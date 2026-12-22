@@ -1,12 +1,14 @@
 # 合同条款取自审批表引述（#366）：审批表沟通说明里引述的一条合同条款不当作合同原文，仍从合同里取；合同读不到时留给律师。
 # OCR 与 LLM 一律打桩，材料全部虚构。
 import asyncio
+import copy
+from datetime import date
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.agent import nodes as nodes_mod
-from app.services import file_store
+from app.services import derived_fields, file_store
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.clause_source import drop_quoted_clauses, is_quoted
 from app.services.complaint_renderer import render_complaint
@@ -163,17 +165,18 @@ def test_unread_contract_leaves_the_clause_to_the_lawyer():
     mark_dispute_absent(fields, files)
     apply_derived_fields(fields)
     text = render_complaint(fields)
-    assert "依据合同【待补充】（合同原文未读到，请查看合同）约定" in text
+    assert "依据合同【待补充】（未取得该条款的合同原文，请查看合同）约定" in text
     assert QUOTE not in text and "验收合格后15日内支付20%" not in text
     assert fields["interest_rate_basis"]["value"] is None and fields["interest_term"]["value"] is None
     assert not (fields.get("court_district") or {}).get("value")
 
 
 def test_budget_note_keeps_the_quote():
-    fields = _guarded(_payment(), _files())
-    nodes_mod._mark_ocr_budget_hit(fields, {"payment"}, False)
+    fields = _guarded({**_payment(), "warranty_period": _node("二年")}, _files())
+    nodes_mod._mark_ocr_budget_hit(fields, {"payment"}, True)
     src = fields["payment_clause_text"]["src"]
     assert OCR_BUDGET_HINT in src and QUOTE in src
+    assert fields["warranty_period"]["value"] == "二年" and OCR_BUDGET_HINT in fields["warranty_period"]["src"]
 
 
 def test_quoted_breach_clause_is_searched_for():
@@ -187,6 +190,16 @@ def test_quoted_breach_clause_is_searched_for():
     ("验收后支付20%（须经付款审批表确认）", "验收后支付20%（须经付款审批表确认）", None),
     ("验收后支付20%（摘自审批表沟通说明）", "验收后支付20%", "摘自审批表"),
     ("验收合格（取得检验合格证）后支付20%（含税）", "验收合格（取得检验合格证）后支付20%（含税）", None),
+    ("验收后支付20%（合同扫描件暂未识别）（据审批表引述）。", "验收后支付20%。", "合同扫描件暂未识别"),
+    ("验收后支付20%【合同无法识别】", "验收后支付20%", "合同无法识别"),
+    ("验收后支付20%（合同尚未读取）", "验收后支付20%", "合同尚未读取"),
+    ("验收后支付20%（引述合同第3.4条）", "验收后支付20%", "引述合同第3.4条"),
+    # 付款条件里的「待核实」「扫描件」「引述」「OCR」不是备注
+    *((v, v, None) for v in (
+        "支付至95%（工程量待核实后调整）", "支付至95%（以审计单位核定的工程量为准，待核实）",
+        "验收后支付20%（凭验收报告扫描件付款）", "支付至95%（工程量引述审计报告）", "支付至95%（工程量引述验收条件）",
+        "验收后支付20%（凭OCR设备验收单付款）",
+    )),
 ])
 def test_model_remark_moves_from_summary_to_source(value, kept, remark):
     fields = {"payment_clause_summary": _node(value, CONTRACT)}
@@ -194,3 +207,242 @@ def test_model_remark_moves_from_summary_to_source(value, kept, remark):
     node = fields["payment_clause_summary"]
     assert node["value"] == kept
     assert (remark in node["src"]) if remark else "归纳时备注" not in node["src"]
+
+
+# ── 多份主合同：分不清引述的是哪一份 ──────────────────────────────────────────────
+SALE = "虚构买卖合同.pdf"
+SALE_TEXT = (
+    "第五条　付款方式\n５.１ 合同签订后１０日内，甲方支付设备款的３０％。\n５.２ 发货前，甲方支付设备款的７０％。\n"
+    "第九条　甲方逾期付款的，每逾期一日按未付款的万分之五支付违约金。\n"
+    "第十条　争议：提交虚构仲裁委员会仲裁。质保期为６０个月。（以下无正文）"
+)
+SALE_NODES = {
+    "payment_clause_location": _node("第五条", SALE),
+    "payment_clause_text": _node("５.２ 发货前，甲方支付设备款的７０％。", SALE),
+    "payment_clause_summary": _node("发货前支付设备款的70%", SALE),
+    "dispute_clause_location": _node("第十条", SALE),
+    "dispute_clause_text": _node("提交虚构仲裁委员会仲裁", SALE),
+    "arbitration_institution": _node("虚构仲裁委员会", SALE),
+    "warranty_period": _node("６０个月", SALE),
+}
+
+
+def _run(monkeypatch, files: list[dict], fields: dict, nodes: dict[str, dict], pages: dict[str, list[str]] | None = None):
+    """从抽取结果跑到起诉状：nodes 是各文件定向抽取的结果，pages 是扫描件各页文字。返回字段、起诉状、抽取与识别记录。"""
+    extracted: list[str] = []
+    ocred: list[int] = []
+
+    async def extract(file: dict) -> dict:
+        extracted.append(file["filename"])
+        text = file["text"]
+        # 只给已经读到的页里有的条款，与真实抽取一致
+        return {k: dict(n) for k, n in nodes.get(file["filename"], {}).items() if k != "warranty_period" or n["value"] in text}
+
+    async def ocr(pdf: bytes, page: int) -> str:
+        ocred.append(page)
+        return (pages or {})[pdf.decode().removeprefix("%PDF-")][page - 1]
+
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", extract)
+    monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
+    state = {"files": files, "extracted_fields": _guarded(copy.deepcopy(fields), files)}
+    state |= asyncio.run(nodes_mod.ocr_augment_node(state))
+    out = state["extracted_fields"]
+    mark_dispute_absent(out, state["files"])
+    apply_derived_fields(out)
+    return out, render_complaint(out), extracted, ocred
+
+
+def _two_contracts(install_scanned: bool, sale_scanned: bool, sale_first: bool, approval: str = APPROVAL_TEXT) -> list[dict]:
+    install = _file(CONTRACT, "合同", "" if install_scanned else CLAUSES_TEXT, install_scanned)
+    sale = _file(SALE, "合同", "" if sale_scanned else SALE_TEXT, sale_scanned)
+    return [_file(APPROVAL, "审批表", approval), *([sale, install] if sale_first else [install, sale])]
+
+
+@pytest.mark.parametrize("layout", [(True, False, False), (False, False, True), (True, True, True)],
+                         ids=["安装扫描加买卖文字版", "两份文字版", "两份扫描件"])
+def test_two_contracts_leave_quoted_payment_to_the_lawyer(monkeypatch, layout):
+    fields = {**_payment(), "payment_clause_location": {"value": None, "src": ""}, "warranty_period": _node("二年")}
+    out, text, _, _ = _run(
+        monkeypatch, _two_contracts(*layout), fields, {CONTRACT: _contract_nodes(), SALE: SALE_NODES},
+        {CONTRACT: [CLAUSES_TEXT], SALE: [SALE_TEXT]},
+    )
+    assert all(out[k]["value"] is None for k in _payment())
+    assert "多份合同" in out["payment_clause_text"]["src"] and QUOTE in out["payment_clause_text"]["src"]
+    assert "设备款" not in text and "依据合同【待补充】（未取得该条款的合同原文" in text
+    assert out["warranty_period"]["value"] == "二年" and "待核实" in out["warranty_period"]["src"]
+
+
+def test_two_contracts_leave_quoted_dispute_to_the_lawyer(monkeypatch):
+    given = {"dispute_clause_text": _node("向工程所在地人民法院起诉"), "arbitration_institution": {"value": None, "src": ""}}
+    files = _two_contracts(False, False, True, "诉讼审批表　沟通说明：合同约定向工程所在地人民法院起诉")
+    files[2]["text"] = files[2]["pages"][0]["text"] = "第五条　争议：协商解决。"
+    out, text, _, _ = _run(monkeypatch, files, given, {CONTRACT: {}, SALE: SALE_NODES})
+    assert out["dispute_clause_text"]["value"] is None and "多份合同" in out["dispute_clause_text"]["src"]
+    assert out["arbitration_institution"]["value"] is None and "仲裁委员会" not in text
+
+
+def test_two_contracts_do_not_fill_the_strategic_reference(monkeypatch):
+    """另一份合同写着争议按战略合同执行：代码补转引句时同样不补进取自引述的争议条款。"""
+    files = _two_contracts(True, True, True, "诉讼审批表　沟通说明：合同约定向工程所在地人民法院起诉")
+    sale = "第二条　本合同争议按战略合同执行。（以下无正文）"
+    out, _, _, ocred = _run(
+        monkeypatch, files, {"dispute_clause_text": _node("向工程所在地人民法院起诉")}, {}, {SALE: [sale], CONTRACT: [_BLANK]}
+    )
+    assert ocred and out["dispute_clause_text"]["value"] is None and "多份合同" in out["dispute_clause_text"]["src"]
+
+
+@pytest.mark.parametrize("key, value", [("dispute_clause_location", "第八条"), ("breach_interest_clause_location", "第七条")])
+def test_quoted_location_alone_is_not_taken_as_not_agreed(monkeypatch, key, value):
+    """审批表只引述了条款位置：两份合同都读完也不能按「合同未约定」定管辖、写利息。"""
+    files = _two_contracts(False, False, False, f"诉讼审批表　沟通说明：见合同{value}")
+    out, _, _, _ = _run(monkeypatch, files, {key: _node(value)}, {})
+    leader = "dispute_clause_text" if key.startswith("dispute") else "breach_clause_text"
+    assert out[leader]["value"] is None and "多份合同" in out[leader]["src"]
+    assert ("未见" not in out[leader]["src"]) if key.startswith("dispute") else out["interest_rate_basis"]["value"] is None
+
+
+def test_quoted_location_keeps_the_strategic_reference():
+    fields = {
+        "dispute_clause_text": {"value": None, "src": "主合同约定按战略合同执行", "strategic_ref": True},
+        "dispute_clause_location": _node("第3.4条"),
+    }
+    drop_quoted_clauses(fields, _files())
+    assert fields["dispute_clause_text"]["strategic_ref"] and not is_quoted(fields["dispute_clause_text"])
+
+
+# 前五页（一批）里有违约、争议条款和签章页，付款条款、质保期在第六页
+_BLANK = "附件　技术规格表，设备主要参数及土建要求，本页仅列参数表格。"
+_FIRST = "第四条　甲方逾期付款的，每逾期一日按未付款的万分之三支付违约金。第五条　争议：向工程所在地人民法院起诉。\n（以下无正文）甲方（盖章）　乙方（盖章）　签订日期：2024年1月8日"
+_PAGES = [_FIRST, *[_BLANK] * 4, f"第三条　付款方式\n３.４ {QUOTE}。\n第六条　质保期为２４个月。", *[_BLANK] * 4]
+_REST = {
+    "breach_clause_text": _node("甲方逾期付款的，每逾期一日按未付款的万分之三支付违约金", CONTRACT),
+    "breach_interest_rate_text": _node("每日万分之三的标准", CONTRACT),
+    "dispute_clause_text": _node("向工程所在地人民法院起诉", CONTRACT),
+    "dispute_clause_location": _node("第五条", CONTRACT),
+    "contract_sign_date": _node("2024年1月8日", CONTRACT),
+    "contract_party_b": _node("虚构电梯有限公司", CONTRACT),
+}
+_RETENTION_DEBT = {"unpaid_amount": _node("10000"), "retention_unpaid_amount": _node("10000")}
+
+
+def _long_scan(name: str) -> dict:
+    return {**_file(name, "合同", scanned=True), "page_count": len(_PAGES)}
+
+
+def test_two_contracts_do_not_ocr_more_pages_for_quoted_fields(monkeypatch):
+    files = [_file(APPROVAL, "审批表", APPROVAL_TEXT), _long_scan(SALE), _long_scan(CONTRACT)]
+    fields = {**_payment(), **_RETENTION_DEBT, "warranty_period": _node("二年")}
+    _, _, extracted, ocred = _run(monkeypatch, files, fields, {SALE: _REST}, {SALE: _PAGES, CONTRACT: _PAGES})
+    assert extracted == [SALE] and sorted(ocred) == [1, 2, 3, 4, 5]
+
+
+def test_two_contracts_without_quotes_are_read_as_before(monkeypatch):
+    out, _, _, _ = _run(
+        monkeypatch, _two_contracts(True, False, False), {}, {CONTRACT: _contract_nodes(), SALE: SALE_NODES},
+        {CONTRACT: [CLAUSES_TEXT]},
+    )
+    assert out["payment_clause_text"]["value"] == FULL
+
+
+# ── 其余条款齐全、只有个别字段取自引述 ────────────────────────────────────────────
+TEXT = (
+    "第三条　付款方式\n３.１ 合同签订后１５日内，甲方支付合同总价的７５％。\n３.４ 验收合格后１５日内，甲方支付合同总价的２０％。\n"
+    "３.５ 质保期满后１４日内支付合同总价的５％。\n第四条　甲方逾期付款的，每逾期一日按未付款的万分之三支付违约金。\n"
+    "第五条　争议：向工程所在地人民法院起诉。\n第六条　"
+)
+_COMPLETE = {
+    **_REST,
+    "payment_clause_location": _node("第三条", CONTRACT),
+    "payment_clause_text": _node(TEXT.split("\n", 1)[1].split("\n第四条")[0], CONTRACT),
+    "retention_ratio": _node("5%", CONTRACT),
+}
+_AMOUNTS = {
+    "total_amount": _node("200000"), "paid_amount": _node("150000"), "unpaid_amount": _node("50000"),
+    "retention_unpaid_amount": _node("10000"), "acceptance_latest_date": _node("2024年10月10日"),
+}
+
+
+def _text_files(clause: str, approval: str = "诉讼审批表　沟通说明：质保期一年") -> list[dict]:
+    strategic = _file("虚构战略合同.pdf", "战略合同", "战略合作协议　质保期为３６个月。")
+    return [_file(APPROVAL, "审批表", approval), _file(CONTRACT, "合同", f"{TEXT}{clause}\n签订日期：2024年1月8日"), strategic]
+
+
+def test_quoted_warranty_alone_rereads_the_text_contract(monkeypatch):
+    """合同写 60 个月、审批表引述一年：只诉已到期部分（确认单（六）第 1 题）。"""
+    monkeypatch.setattr(derived_fields, "_today", lambda: date(2026, 6, 1))
+    fields = {**_COMPLETE, **_AMOUNTS, "warranty_period": _node("一年")}
+    out, text, extracted, _ = _run(
+        monkeypatch, _text_files("质保期为60个月。"), fields, {CONTRACT: {"warranty_period": _node("60个月", CONTRACT)}}
+    )
+    assert extracted == [CONTRACT]
+    assert out["warranty_period"]["value"] == "60个月" and out["claim_amount"]["value"] == "40000"
+    assert "质保期已经届满" not in text
+
+
+@pytest.mark.parametrize("amounts", [_AMOUNTS, {**_AMOUNTS, **_RETENTION_DEBT}], ids=["欠款大于质保金", "欠款就是质保金"])
+def test_quoted_warranty_stays_when_the_contract_has_none(monkeypatch, amounts):
+    strategic = {"虚构战略合同.pdf": {"warranty_period": _node("３６个月", "虚构战略合同.pdf")}}
+    # 违约金按每日固定金额计：欠款就是质保金时要用质保期推算起算日，也不为它去读战略合同
+    daily = {k: _node("每逾期一日支付违约金100元", CONTRACT) for k in ("breach_clause_text", "breach_interest_rate_text")}
+    fields = {**_COMPLETE, **daily, **amounts, "warranty_period": _node("一年")}
+    files = _text_files("每逾期一日支付违约金100元。")
+    out, _, extracted, _ = _run(monkeypatch, files, fields, strategic)
+    assert extracted == [CONTRACT]
+    assert out["warranty_period"]["value"] == "一年" and "待核实" in out["warranty_period"]["src"]
+
+
+def test_complete_text_contract_without_quotes_is_not_reread(monkeypatch):
+    fields = {**_COMPLETE, **_AMOUNTS, "warranty_period": _node("60个月", CONTRACT)}
+    assert _run(monkeypatch, _text_files("质保期为60个月。"), fields, {})[2] == []
+
+
+@pytest.mark.parametrize("key, quoted, stated, clause", [
+    ("breach_interest_rate_text", "每日千分之五的标准", "每日万分之三的标准", {}),
+    ("arbitration_institution", "虚构仲裁委员会", "另一虚构仲裁委员会",
+     {"dispute_clause_text": _node("提交约定的仲裁机构仲裁", CONTRACT)}),
+])
+def test_quoted_rate_or_institution_yields_to_the_contract(monkeypatch, key, quoted, stated, clause):
+    """条款原文取自合同，利率 / 仲裁机构取自审批表：保留、标待核实，合同里读到就换。"""
+    files = _text_files("提交约定的仲裁机构仲裁。", f"诉讼审批表　沟通说明：{quoted}")
+    fields = {**_COMPLETE, **clause, key: _node(quoted)}
+    out, *_ = _run(monkeypatch, copy.deepcopy(files), fields, {CONTRACT: {}})
+    assert out[key]["value"] == quoted and "待核实" in out[key]["src"]
+    out, *_ = _run(monkeypatch, files, fields, {CONTRACT: {key: _node(stated, CONTRACT)}})
+    assert out[key]["value"] == stated and CONTRACT in out[key]["src"]
+
+
+@pytest.mark.parametrize("unpaid, pages, period", [("10000", 10, "２４个月"), ("50000", 5, "二年")])
+def test_quoted_warranty_is_searched_only_when_the_debt_is_retention(monkeypatch, unpaid, pages, period):
+    """欠款就是质保金时起算日要用质保期推算，接着读到后面的页；其他情形不为它多识别页。"""
+    files = [_file(APPROVAL, "审批表", APPROVAL_TEXT), _long_scan(CONTRACT)]
+    fields = {**_RETENTION_DEBT, "unpaid_amount": _node(unpaid), "warranty_period": _node("二年")}
+    text = [_FIRST + f"第三条　付款方式：{QUOTE}。", *_PAGES[1:]]
+    nodes = {CONTRACT: {**_contract_nodes(), **_REST, "warranty_period": _node("２４个月", CONTRACT)}}
+    del nodes[CONTRACT]["breach_clause_text"], nodes[CONTRACT]["breach_interest_rate_text"]
+    out, _, _, ocred = _run(monkeypatch, files, fields, nodes, {CONTRACT: text})
+    assert len(ocred) == pages and out["warranty_period"]["value"] == period
+
+
+@pytest.mark.parametrize("read, stated", [(True, "100000"), (False, None)])
+def test_original_total_is_not_taken_from_approval(monkeypatch, read, stated):
+    """有补充协议：原合同总价只取合同正文，没读到留空（确认单（五）第 8 题）。"""
+    files = _text_files("合同总价为100000元。", "诉讼审批表　合同总额120000")
+    fields = {
+        **_COMPLETE, "total_amount": _node("120000"), "contract_total_in_contract": _node("120000"),
+        "supplement_agreement": _node("虚构补充协议.pdf"),
+    }
+    nodes = {CONTRACT: {"contract_total_in_contract": _node("100000", CONTRACT)} if read else {}}
+    out, _, _, _ = _run(monkeypatch, files, fields, nodes)
+    assert out["contract_total_stated"]["value"] == stated
+
+
+def test_sign_place_in_contract_replaces_the_approval_one(monkeypatch):
+    approval, stamped = "河北省保定市莲池区", "江苏省南京市玄武区"
+    files = _text_files(f"向合同签订地人民法院起诉。合同签订地：{stamped}", f"诉讼审批表　合同签订地：{approval}")
+    fields = {
+        **_COMPLETE, "dispute_clause_text": _node("向合同签订地人民法院起诉", CONTRACT),
+        "contract_sign_place": _node(approval), "contract_sign_place_cover": _node(approval),
+    }
+    nodes = {CONTRACT: {k: _node(stamped, CONTRACT) for k in ("contract_sign_place", "contract_sign_place_cover")}}
+    out, _, _, _ = _run(monkeypatch, files, fields, nodes)
+    assert out["court_district"]["value"] == "南京市玄武区"

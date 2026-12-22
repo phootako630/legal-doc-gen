@@ -520,10 +520,13 @@ _REGISTRY_FILE_RE = re.compile(
 _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
 # 模型在付款条款归纳句末尾加的备注（「（合同扫描件暂未识别，其余付款节点待核实）」「（据审批表引述条款）」）：
-# 归纳句会写进起诉状，备注移到出处（#366）。只认说明读取状态或引述来源的；「（须经付款审批表确认）」是付款条件，保留
+# 归纳句会写进起诉状，备注移到出处（#366）。只认括注里明说没读到、引述了哪条或出自审批表的；单独出现「待核实」「引述」
+# 「OCR」「扫描件」不算，「（工程量待核实后调整）」「（须经付款审批表确认）」是付款条件，保留
 _SUMMARY_REMARK_RE = re.compile(
-    r"[（(]((?:[^（）()]*(?:待核实|未识别|引述|OCR)|(?:据|摘自|引自|来自|出自|取自|来源)[^（）()，,；;]*审批表)[^（）()]*)[）)]"
-    r"(?=[。.]?\s*$)"
+    r"[（(【]((?:"
+    r"[^（）()【】]*(?:(?:未|无法)能?(?:识别|读取|读到)|付款节点[^（）()【】]*待核实|引述[^（）()【】]*(?:条(?!件)|审批表)|审批表[^（）()【】]*引述)"
+    r"|(?:据|摘自|引自|来自|出自|取自|来源)[^（）()【】，,；;]*审批表"
+    r")[^（）()【】]*)[）)】](?=[。.]?\s*$)"
 )
 
 
@@ -1028,7 +1031,7 @@ def apply_rule_guards(fields: dict) -> None:
     node = fields.get("payment_clause_summary")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")
-        if remark := _SUMMARY_REMARK_RE.search(str(node["value"])):
+        while remark := _SUMMARY_REMARK_RE.search(str(node["value"])):
             node["value"] = _SUMMARY_REMARK_RE.sub("", node["value"])
             src = node["src"] = f"{src}（归纳时备注：{remark[1]}）"
         if _SUMMARY_MARK not in src:
