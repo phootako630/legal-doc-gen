@@ -311,7 +311,7 @@ async def expired_run_ids(retention_days: float | None = None) -> list[str]:
 
 
 async def purge_expired(retention_days: float | None = None) -> int:
-    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 两种反馈），返回删除数量。"""
+    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
     saver = await get_saver()
     assert _conn is not None
     cutoff = _cutoff(retention_days)
@@ -322,6 +322,15 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM analyze_keys WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
+    # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
+    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._run_analyze）
+    async with _conn.execute(
+        "SELECT thread_id FROM checkpoints UNION SELECT thread_id FROM writes "
+        "EXCEPT SELECT thread_id FROM run_meta"
+    ) as cur:
+        unregistered = [row[0] async for row in cur]
+    for thread_id in unregistered:
+        await saver.adelete_thread(thread_id)
     # 兜底：会话登记已不在的过期编号 / 反馈也一并清掉；没有会话号的意见反馈按提交时间清除
     await _conn.execute("DELETE FROM analyze_keys WHERE created_at < ?", (cutoff,))
     await _conn.execute("DELETE FROM feedback WHERE created_at < ?", (cutoff,))

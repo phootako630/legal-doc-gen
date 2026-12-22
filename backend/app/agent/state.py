@@ -258,7 +258,8 @@ class CaseSummary(BaseModel):
     """「我的案件」列表的一项。名称以律师改过的为准；还没识别出来的为 None。"""
 
     run_id: str
-    status: CaseStatus
+    # unreadable：这次没读出来，不是案件本身的状态，稍后刷新再看
+    status: CaseStatus | Literal["unreadable"]
     defendant_name: str | None = None
     # 工程地点：抽取字段里没有单独的项目名称，项目名写在工程地点里
     project_site: str | None = None

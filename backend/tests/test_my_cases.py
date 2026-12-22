@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app import config
 from app.agent import checkpoint, runner
@@ -39,6 +40,16 @@ def _fields(total: float = 894934, **extra) -> dict:
 
 def _conflict() -> dict:
     return _fields(900000)
+
+
+def _retention(**extra) -> dict:
+    """停在质保金断点；作答后节点就跑完了，出错的是后面的校验说明。"""
+    return _fields(retention_ratio="5%", **extra)
+
+
+def _qty_then_retention() -> dict:
+    """先停在台数断点，答完再停在质保金断点。"""
+    return _retention(elevator_qty_by_contract="10", elevator_qty_by_acceptance="8")
 
 
 class Model:
@@ -105,9 +116,17 @@ def _generate(client: TestClient, case: dict, **extra):
     return client.post("/api/generate", json=body | extra)
 
 
-def _answer(client: TestClient, run_id: str, **extra):
-    body = {"run_id": run_id, "decisions": {"total_amount": 894934}}
+def _answer(client: TestClient, run_id: str, decisions: dict | None = None, **extra):
+    body = {"run_id": run_id, "decisions": decisions or {"total_amount": 894934}}
     return client.post("/api/resume", json=body | extra)
+
+
+def _ratio(percent: str) -> dict:
+    return {"payable_ratio": percent}
+
+
+def _asked(case: dict) -> tuple[str, list[str], int]:
+    return case["status"], case["pending"]["field_keys"], case["version"]
 
 
 def _listed(client: TestClient) -> list[dict]:
@@ -141,6 +160,24 @@ async def _until(cond) -> None:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("等待超时")
+
+
+async def _killed(model: Model, path: str, body: dict) -> None:
+    """请求停在模型调用时，进程被杀。"""
+    model.hold()
+    async with _async_client() as c:
+        task = asyncio.create_task(c.post(path, json=body))
+        await _until(lambda: model.waiting)
+        task.cancel()
+
+
+def _drop_last_checkpoint() -> None:
+    """退回「一步的结果已写下、下一份 checkpoint 还没写下」时被杀的样子。"""
+    asyncio.run(reset_graph())
+    with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
+        last = con.execute("SELECT MAX(checkpoint_id) FROM checkpoints").fetchone()
+        for table in ("checkpoints", "writes"):
+            con.execute(f"DELETE FROM {table} WHERE checkpoint_id = ?", last)
 
 
 def _play(scenario):
@@ -271,14 +308,7 @@ def test_failed_analysis_does_not_open_as_an_empty_case(model):
 
 
 def test_analysis_cut_short_by_a_restart_is_failed(model):
-    async def killed():
-        model.hold()
-        async with _async_client() as c:
-            task = asyncio.create_task(c.post("/api/analyze", json=_BODY))
-            await _until(lambda: model.waiting)
-            task.cancel()
-
-    _play(killed())
+    _play(_killed(model, "/api/analyze", _BODY))
     asyncio.run(reset_graph())
     # 很早就被杀掉的：登记过，但连第一份 checkpoint 都没写下
     asyncio.run(checkpoint.record_run("e" * 32, "jia"))
@@ -286,6 +316,14 @@ def test_analysis_cut_short_by_a_restart_is_failed(model):
     rows = _listed(c)
     assert [r["status"] for r in rows] == ["failed", "failed"]
     assert c.get(f"/api/case/{'e' * 32}").json()["status"] == "failed"
+
+
+def test_analysis_killed_between_a_result_and_its_checkpoint_is_failed(model):
+    c = _client()
+    run_id = _analyze(c, model, _fields())["run_id"]
+    _drop_last_checkpoint()
+    assert _listed(c)[0]["status"] == "failed"
+    assert c.get(f"/api/case/{run_id}").json()["status"] == "failed"
 
 
 def test_failed_answer_stays_pending_and_can_be_retried(model):
@@ -298,6 +336,111 @@ def test_failed_answer_stays_pending_and_can_be_retried(model):
     assert (opened["status"], opened["pending"]["kind"], opened["version"]) == ("pending", "conflict", 0)
     model.replies = [_PROSE]
     assert _answer(c, run_id, version=0).json()["status"] == "review"  # 同一版本就能重试
+
+
+# 质保金、台数断点在各自的节点里：作答后节点已跑完，后面出错时要退回断点，不能让前面的识别白费
+
+
+@pytest.mark.parametrize("page", [{"version": 0}, {}], ids=["带版本号", "旧页面"])
+def test_failed_retention_answer_can_be_answered_differently(model, page):
+    c = _client()
+    run_id = _analyze(c, model, _retention())["run_id"]
+    for percent in ("95%", "97%"):  # 连续失败两次也一样
+        model.replies = [RuntimeError("虚构的模型故障")]
+        assert _answer(c, run_id, _ratio(percent), **page).status_code == 500
+        assert _listed(c)[0]["status"] == "pending"
+        opened = c.get(f"/api/case/{run_id}").json()
+        assert _asked(opened) == ("pending", ["payable_ratio"], 0)
+        assert opened["extracted_fields"]["defendant_name"]["value"] == DEFENDANT
+    model.replies = [_PROSE]
+    done = _answer(c, run_id, _ratio("100%"), **page).json()
+    assert (done["status"], done["version"]) == ("review", 1)
+    assert done["extracted_fields"]["payable_ratio"]["value"] == "100%"
+
+
+def test_failure_after_the_second_breakpoint_keeps_the_first_answer(model):
+    c = _client()
+    run_id = _analyze(c, model, _qty_then_retention())["run_id"]
+    second = _answer(c, run_id, {"elevator_qty": "8"}, version=0).json()
+    assert _asked(second) == ("pending", ["payable_ratio"], 1)
+    model.replies = [RuntimeError("虚构的模型故障")]
+    assert _answer(c, run_id, _ratio("95%"), version=1).status_code == 500
+    opened = c.get(f"/api/case/{run_id}").json()
+    assert _asked(opened) == ("pending", ["payable_ratio"], 1)
+    assert opened["extracted_fields"]["elevator_qty"]["value"] == "8"
+    model.replies = [_PROSE]
+    done = _answer(c, run_id, _ratio("100%"), version=1).json()
+    values = {k: done["extracted_fields"][k]["value"] for k in ("elevator_qty", "payable_ratio")}
+    assert (done["status"], values) == ("review", {"elevator_qty": "8", "payable_ratio": "100%"})
+
+
+@pytest.mark.parametrize("answer_written", [False, True], ids=["断点节点已跑完", "答案刚写下"])
+def test_answer_cut_short_by_a_restart_can_be_answered_again(model, answer_written):
+    c = _client()
+    run_id = _analyze(c, model, _retention())["run_id"]
+    body = {"run_id": run_id, "decisions": _ratio("95%"), "version": 0}
+    _play(_killed(model, "/api/resume", body))
+    if answer_written:
+        _drop_last_checkpoint()
+    asyncio.run(reset_graph())
+    model.release()
+    assert _asked(c.get(f"/api/case/{run_id}").json()) == ("pending", ["payable_ratio"], 0)
+    model.replies = [_PROSE]
+    done = _answer(c, run_id, _ratio("100%"), version=0).json()
+    assert (done["status"], done["extracted_fields"]["payable_ratio"]["value"]) == ("review", "100%")
+
+
+def test_only_one_of_two_simultaneous_retries_runs(model):
+    c = _client()
+    run_id = _analyze(c, model, _retention())["run_id"]
+    model.replies = [RuntimeError("虚构的模型故障")]
+    _answer(c, run_id, _ratio("95%"), version=0)
+    model.replies = [_PROSE]  # 只够一处
+
+    async def scenario():
+        model.hold()
+        async with _async_client() as c:
+            def retry(percent):
+                body = {"run_id": run_id, "decisions": _ratio(percent), "version": 0}
+                return c.post("/api/resume", json=body)
+
+            first = asyncio.create_task(retry("100%"))
+            await _until(lambda: model.waiting)
+            second = await retry("97%")
+            model.release()
+            return (await first).json(), second
+
+    first, second = _play(scenario())
+    assert (first["status"], first["extracted_fields"]["payable_ratio"]["value"]) == ("review", "100%")
+    assert (second.status_code, second.json()["case"]["status"]) == (409, "analyzing")
+
+
+@pytest.mark.parametrize("page", [{"version": 0}, {}], ids=["带版本号", "旧页面"])
+def test_answering_a_failed_analysis_is_refused_without_calling_the_model(model, page):
+    c = _client()
+    model.replies = [ValueError("虚构的模型故障")]
+    with pytest.raises(ValueError):
+        c.post("/api/analyze", json=_BODY)
+    model.replies = [_retention(), _PROSE]
+    refused = _answer(c, _listed(c)[0]["run_id"], _ratio("95%"), **page)
+    assert (refused.status_code, refused.json()["case"]["status"]) == (409, "failed")
+    assert len(model.replies) == 2
+
+
+def test_a_case_that_cannot_be_read_right_now_is_not_called_failed(model, monkeypatch):
+    c = _client()
+    unreadable, fine = (_analyze(c, model, _fields())["run_id"] for _ in range(2))
+    read = runner.read_case
+
+    async def busy(record):
+        if record.run_id == unreadable:
+            raise sqlite3.OperationalError("database is locked")
+        return await read(record)
+
+    monkeypatch.setattr(runner, "read_case", busy)
+    assert {r["run_id"]: r["status"] for r in _listed(c)} == {unreadable: "unreadable", fine: "review"}
+    monkeypatch.setattr(runner, "read_case", read)
+    assert [r["status"] for r in _listed(c)] == ["review", "review"]
 
 
 # ── 名称 ──────────────────────────────────────────────────────────────────────
@@ -396,6 +539,17 @@ def test_answering_a_finished_case_is_refused(model):
     assert (res.status_code, res.json()["case"]["status"]) == (409, "review")
 
 
+def test_answer_to_the_previous_breakpoint_is_refused(model):
+    c = _client()
+    run_id = _analyze(c, model, _qty_then_retention())["run_id"]
+    assert _answer(c, run_id, {"elevator_qty": "8"}, version=0).json()["version"] == 1
+    late = _answer(c, run_id, {"elevator_qty": "10"}, version=0)  # 别处还停在台数断点
+    assert late.status_code == 409
+    for case in (late.json()["case"], c.get(f"/api/case/{run_id}").json()):
+        assert _asked(case) == ("pending", ["payable_ratio"], 1)
+        assert case["extracted_fields"]["elevator_qty"]["value"] == "8"
+
+
 # ── 升级时开着的旧页面（不带版本号）─────────────────────────────────────────────
 
 
@@ -410,6 +564,18 @@ def test_pages_opened_before_the_upgrade_keep_working(model):
     assert _generate(c, done.json()).status_code == 200
     [row] = _listed(c)
     assert (row["status"], row["changed_since_generated"]) == ("generated", False)
+
+
+def test_old_page_repeating_the_previous_answer_gets_the_current_question(model):
+    c = _client()
+    run_id = _analyze(c, model, _qty_then_retention())["run_id"]
+    for qty in ("8", "10"):
+        res = _answer(c, run_id, {"elevator_qty": qty})
+        assert res.status_code == 200 and _asked(res.json()) == ("pending", ["payable_ratio"], 1)
+        assert res.json()["extracted_fields"]["elevator_qty"]["value"] == "8"
+    model.replies = [_PROSE]
+    blank = _answer(c, run_id, {"payable_ratio": None}).json()  # 留空也是回答
+    assert (blank["status"], blank["version"]) == ("review", 2)
 
 
 def test_old_page_generating_without_the_saved_edits_is_flagged(model):
@@ -444,6 +610,66 @@ def test_expired_case_is_gone_together_with_the_edits(model):
     asyncio.run(checkpoint.close())
     with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
         assert EDITED not in "\n".join(con.iterdump())
+
+
+def _stored_rows() -> dict[str, int]:
+    asyncio.run(checkpoint.close())
+    with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
+        tables = ("run_meta", "checkpoints", "writes")
+        return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+
+
+def test_nothing_is_left_when_a_case_expires_while_being_answered(model):
+    run_id = _analyze(_client(), model, _retention())["run_id"]
+    model.replies = [_PROSE]
+
+    async def scenario():
+        model.hold()
+        async with _async_client() as c:
+            body = {"run_id": run_id, "decisions": _ratio("95%"), "version": 0}
+            answering = asyncio.create_task(c.post("/api/resume", json=body))
+            await _until(lambda: model.waiting)
+            await checkpoint._conn.execute("UPDATE run_meta SET created_at = 0")
+            await runner.purge_expired_cases()
+            model.release()
+            return await answering
+
+    assert _play(scenario()).status_code == 404
+    assert _stored_rows()["checkpoints"] > 0  # 清除之后流程又写回了案件内容
+    asyncio.run(runner.purge_expired_cases())
+    assert _stored_rows() == {"run_meta": 0, "checkpoints": 0, "writes": 0}
+
+
+def test_purge_leaves_running_cases_alone(model):
+    pending = _analyze(_client(), model, _retention())["run_id"]
+    model.replies = [_fields(), _PROSE]
+
+    async def scenario():
+        model.hold()
+        async with _async_client() as c:
+            analyzing = asyncio.create_task(c.post("/api/analyze", json=_BODY))
+            await _until(lambda: model.waiting)
+            await runner.purge_expired_cases()
+            model.release()
+            return (await analyzing).json(), (await c.get(f"/api/case/{pending}")).json()
+
+    analyzed, still_pending = _play(scenario())
+    assert (analyzed["status"], still_pending["status"]) == ("review", "pending")
+
+
+def test_every_checkpoint_belongs_to_a_registered_case(model, monkeypatch):
+    """清除时按「没有登记」删 checkpoint，前提是登记总在第一份 checkpoint 之前写好。"""
+    unregistered = []
+    aput = AsyncSqliteSaver.aput
+
+    async def checked(self, cfg, *args):
+        if not await checkpoint.run_exists(cfg["configurable"]["thread_id"]):
+            unregistered.append(cfg)
+        return await aput(self, cfg, *args)
+
+    monkeypatch.setattr(AsyncSqliteSaver, "aput", checked)
+    _analyze(_client(), model, _fields())
+    assert unregistered == []
 
 
 def test_edits_do_not_extend_the_retention(model):
@@ -488,7 +714,7 @@ def test_logs_have_no_edits_names_or_filenames(model, monkeypatch, caplog):
         _generate(c, case, version=0)
         _generate(c, c.get(f"/api/case/{run_id}").json(), version=1)
         monkeypatch.setattr(runner, "read_case", _unreadable)
-        assert _listed(c)[0]["status"] == "failed"  # 读不出来的案件不拖累列表
+        assert _listed(c)[0]["status"] == "unreadable"
     with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
         raw = f.read()
     assert {"lawyer_edits", "case_unreadable"} <= {json.loads(x)["event"] for x in raw.splitlines()}

@@ -51,6 +51,29 @@ def _interrupt_payload(snapshot) -> dict | None:
     return None
 
 
+async def _case_snapshot(run_id: str) -> StateSnapshot:
+    """
+    案件停在哪：正常就是最新的快照；没跑完又没有断点时，退回最近一份带断点的，让律师从那里重新作答。
+    质保金、台数断点各在自己的节点里，作答后节点已经跑完，之后的步骤出错或被重启打断，最新快照里就没有断点了；
+    只看它，前几分钟的识别会白费。从没停过断点的（首次分析就失败）仍返回最新的那份。
+    """
+    graph = await get_graph()
+    snapshot = await graph.aget_state(_config(run_id))
+    if snapshot.tasks and not _interrupt_payload(snapshot):
+        async for past in graph.aget_state_history(_config(run_id)):
+            if _interrupt_payload(past):
+                return past
+    return snapshot
+
+
+def _finished(snapshot: StateSnapshot) -> bool:
+    """
+    流程跑完了。不能看 snapshot.next：一步的结果已写下、下一份 checkpoint 还没写时被中断，next 是空的，
+    但 tasks 还在。登记过却连第一份 checkpoint 都没写下的（进程很早就被杀），values 为空。
+    """
+    return bool(snapshot.values) and not snapshot.tasks
+
+
 def _waited_s(snapshot) -> float | None:
     """断点快照写入（即暂停）距今的秒数；时间读不出时为 None。"""
     try:
@@ -117,24 +140,23 @@ def is_running(run_id: str) -> bool:
 
 def _status(run_id: str, snapshot: StateSnapshot, record: checkpoint.RunRecord) -> CaseStatus:
     """
-    状态判定，顺序不能换：断点作答后处理失败时，图里同时有断点和错误，仍要让律师重新作答，所以断点先于失败。
-    登记过但连第一份 checkpoint 都没写下的（进程很早就被杀），values 为空，算失败。
+    状态判定，snapshot 来自 _case_snapshot。顺序不能换：停在断点的流程也没跑完，断点要先于失败判断，
+    作答后处理失败的才仍是「等您选择」。
     """
     if is_running(run_id):
         return "analyzing"
     if _interrupt_payload(snapshot):
         return "pending"
-    if snapshot.next or not snapshot.values:
+    if not _finished(snapshot):
         return "failed"
     return "review" if record.generated_version is None else "generated"
 
 
 async def read_case(record: checkpoint.RunRecord) -> tuple[StateSnapshot, CaseStatus]:
-    """案件当前的图状态与案件状态。"""
+    """案件停在哪（见 _case_snapshot）与案件状态。"""
     # 读图之前先看一次：读的途中恰好跑完的，读到的是半路的状态，不能当成失败
     running = is_running(record.run_id)
-    graph = await get_graph()
-    snapshot = await graph.aget_state(_config(record.run_id))
+    snapshot = await _case_snapshot(record.run_id)
     return snapshot, "analyzing" if running else _status(record.run_id, snapshot, record)
 
 
@@ -216,12 +238,11 @@ async def purge_account_links() -> None:
 
 
 async def _log_abandoned() -> None:
-    """过期时仍停在断点、律师一直没作答的会话记 abandoned（统计放弃率）；只记断点类型。
+    """过期时仍停在断点（含作答后没处理成功、等重新作答的）的会话记 abandoned（统计放弃率）；只记断点类型。
     单个会话读不出状态时跳过它（记一条 abandoned_scan_error），不影响其余会话和随后的清理。"""
-    graph = await get_graph()
     for run_id in await checkpoint.expired_run_ids():
         try:
-            payload = _interrupt_payload(await graph.aget_state(_config(run_id)))
+            payload = _interrupt_payload(await _case_snapshot(run_id))
         except Exception as exc:  # noqa: BLE001
             run_log.log_event("abandoned_scan_error", run_id=run_id, error=type(exc).__name__)
             continue
@@ -337,7 +358,7 @@ async def run_resume(
 
     version 是律师看到的版本；已不是最新、断点已回答过或别处正在处理，抛 CaseChanged。处理要跑很久，
     「核对版本」与「版本加一」不能放进一个数据库事务，改由 _mark_running 独占这个案件：两处同时作答，后到的
-    直接被拒。处理成功才加一，失败时版本不变，本人可以用同一版本重试。
+    直接被拒。处理成功才加一，失败时版本不变，本人可以用同一版本重新作答，答案也可以换。
 
     version 为空是升级前就开着的旧页面：不核对版本；断点已回答过的，不重复提交，直接返回最新结果。
     """
@@ -355,26 +376,42 @@ async def run_resume(
         _end_run()
 
 
+def _already_answered(snapshot: StateSnapshot, decisions: dict) -> bool:
+    """
+    旧页面（不带版本号）提交的是已回答过的断点：流程已跑完，或当前断点问的是别的字段。
+    页面留空的字段也以空值提交，所以一个字段都对不上，就不是在回答当前断点。
+    """
+    payload = _interrupt_payload(snapshot)
+    if payload is None:
+        return _finished(snapshot)
+    return not decisions.keys() & set(payload["pending"]["field_keys"])
+
+
 async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
-    config = _config(run_id)
+    """
+    把答案交给断点，跑到下一个断点或跑完。先把断点那份快照原样复制成最新的一份，再从它恢复：
+    - 作答失败过的断点，上次的答案还记在那份快照名下，直接恢复会沿用上次的，律师换的答案不起作用；
+    - 也不能从中断处接着跑：断点已经过去，换的答案同样不起作用，还可能被后面的冲突断点当成自己的回答。
+    """
     if await checkpoint.is_expired(run_id):
         await purge_expired_cases()  # 过期会话当场清除，再按"会话不存在"处理
         raise CaseExpired(run_id)
     record = await checkpoint.load_run(run_id)
     if record is None:
         raise KeyError(run_id)
-    graph = await get_graph()
-    snapshot = await graph.aget_state(config)
-    payload = _interrupt_payload(snapshot)
-    if version is None and payload is None:
+    snapshot = await _case_snapshot(run_id)
+    if version is None and _already_answered(snapshot, decisions):
         return
+    payload = _interrupt_payload(snapshot)
     if payload is None or version not in (None, record.version):
         raise CaseChanged(run_id)
     run_log.set_run_id(run_id)
     # 只记律师本次决定了哪些字段，不记取值；wait_s = 停在断点到律师作答的秒数（#75）
     run_log.log_event("resume", decided_keys=sorted(decisions), wait_s=_waited_s(snapshot))
     t0 = time.monotonic()
-    await graph.ainvoke(Command(resume=decisions), config)
+    graph = await get_graph()
+    await graph.aupdate_state(snapshot.config, None, as_node="__copy__")
+    await graph.ainvoke(Command(resume=decisions), _config(run_id))
     await checkpoint.bump_version(run_id)
     # 恢复成功才记入快照：失败重试不留下没被 agent 接受的回答（#159 评审）；
     # 连同这一轮断点当时问的问题与候选项，统计律师选了哪个候选（#74）
@@ -461,8 +498,7 @@ async def delivered_state(run_id: str, user: str | None = None) -> dict | None:
     """
     if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
         return None
-    graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
+    snapshot = await _case_snapshot(run_id)
     values = snapshot.values or {}
     fields = values.get("extracted_fields")
     if not isinstance(fields, dict):

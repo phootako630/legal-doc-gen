@@ -19,14 +19,14 @@ def _name(record: checkpoint.RunRecord, fields: dict, key: str) -> str | None:
 async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
     summary = CaseSummary(
         run_id=record.run_id,
-        status="failed",
+        status="unreadable",
         created_at=record.created_at,
         expires_at=record.expires_at,
         changed_since_generated=record.changed_since_generated,
     )
     try:
         snapshot, summary.status = await runner.read_case(record)
-    except Exception as exc:  # noqa: BLE001 — 一个案件读不出来，不能让其余案件都打不开
+    except Exception as exc:  # noqa: BLE001 — 一个案件读不出来（多半是一时的），不能让其余案件都打不开
         run_log.log_event("case_unreadable", run_id=record.run_id, error=type(exc).__name__)
         return summary
     fields = snapshot.values.get("extracted_fields") or {}
