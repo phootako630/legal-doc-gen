@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.services import case_snapshot
+from app.services import case_snapshot, file_store
 from app.services.doc_types import DocType
 from app.services.error_category import UnsupportedFileError
 from app.services.file_names import unique_filenames
@@ -41,12 +41,14 @@ class MergedOrigin(BaseModel):
 
     filename: str
     pages: list[int]
-    # 合并文件的快照编号（#157）：分析开始时据此清掉没有案件用到的合并文件快照
-    source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class SplitError(ValueError):
     """划分不合法；消息是给律师看的中文说明。"""
+
+
+class StagedFileGone(Exception):
+    """暂存的合并文件已过期清除（或编号不对），要律师重新上传。"""
 
 
 def pages_of_pieces(pieces: Sequence[SplitPiece], page_count: int) -> list[list[int]]:
@@ -90,6 +92,22 @@ def piece_filename(merged_name: str, pages: Sequence[int]) -> str:
     return f"{stem}(原{label}页){ext}"
 
 
+# 拆出的各份合计超过原文件这么多倍，说明每一份都带着别份的图片
+_BLOATED_RATIO = 1.2
+
+
+def _cut(content: bytes, pages: Sequence[int], drop_unused: bool) -> bytes:
+    """
+    留下 pages 这几页，存成一份 PDF。drop_unused：把每页内容里没用到的资源从资源字典里去掉——有的扫描 / 合并工具
+    让所有页共用一个资源字典，留下任何一页都引用着全部图片。它会重写页面内容流，平时不用。
+    """
+    import fitz  # PyMuPDF
+
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        doc.select([n - 1 for n in pages])
+        return doc.tobytes(garbage=2, clean=drop_unused)
+
+
 def cut_pages(content: bytes, pieces: Sequence[SplitPiece]) -> list[tuple[bytes, list[int]]]:
     """
     切成几份 PDF，返回 [(字节, 在合并文件里的页码)]（同步，在 _SPLIT_POOL 里跑）。用 select 留页而不是把页
@@ -102,35 +120,45 @@ def cut_pages(content: bytes, pieces: Sequence[SplitPiece]) -> list[tuple[bytes,
             page_lists = pages_of_pieces(pieces, doc.page_count)
     except fitz.FileDataError as exc:
         raise UnsupportedFileError("合并文件无法读取，可能已损坏，请重新上传") from exc
-    out = []
+    out: list[tuple[bytes, list[int]]] = []
+    total = 0
     for pages in page_lists:
-        with fitz.open(stream=content, filetype="pdf") as doc:
-            doc.select([n - 1 for n in pages])
-            out.append((doc.tobytes(garbage=2), pages))
+        cut = _cut(content, pages, drop_unused=False)
+        total += len(cut)
+        if total > _BLOATED_RATIO * len(content):
+            # 一发现就停，不等全切完：150MB 的文件拆成 8 份，每份都带全部图片就要占 1.2GB 内存
+            return [(_cut(content, p, drop_unused=True), p) for p in page_lists]
+        out.append((cut, pages))
     return out
 
 
 def _cut_and_snapshot(
-    content: bytes, pieces: Sequence[SplitPiece]
+    content: bytes | None, file_id: str | None, pieces: Sequence[SplitPiece]
 ) -> list[tuple[bytes, list[int], str | None]]:
-    """切页，并给每份存线上案件快照（#157，未开启时为 None）：回放按拆出的文件读，不按合并文件。"""
+    """
+    取回暂存的合并文件（没有直接给字节时）、切页，并给每份存线上案件快照（#157，未开启时为 None）：回放按拆出的
+    文件读，不按合并文件。
+    """
+    content = file_store.get(file_id) if content is None else content
+    if content is None:
+        raise StagedFileGone
     return [(cut, pages, case_snapshot.put_material(cut)) for cut, pages in cut_pages(content, pieces)]
 
 
 async def split_pdf(
     merged_name: str,
-    content: bytes,
+    content: bytes | None,
     pieces: Sequence[SplitPiece],
     taken_names: Sequence[str] = (),
-    source_id: str | None = None,
+    file_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     拆分并逐份解析，返回与上传解析（file_parser.parse_file）相同结构的结果，另带 origin。
+    content：合并文件的字节；为 None 时凭 file_id 取回暂存的，取不到抛 StagedFileGone。
     taken_names：本次上传里其余材料的文件名，拆出的文件名不与它们重复（出处按文件名认文件，#121）。
-    source_id：合并文件的快照编号。
     """
     loop = asyncio.get_running_loop()
-    cuts = await loop.run_in_executor(_SPLIT_POOL, _cut_and_snapshot, content, pieces)
+    cuts = await loop.run_in_executor(_SPLIT_POOL, _cut_and_snapshot, content, file_id, pieces)
     wanted = [piece_filename(merged_name, pages) for _, pages, _ in cuts]
     names = unique_filenames([*taken_names, *wanted])[0][len(taken_names):]
     # 没选类型的扫描件要 OCR 首页认标题，并行着做；识别并发由 ocr_engine 统一限制
@@ -141,7 +169,7 @@ async def split_pdf(
         {
             **result,
             "source_id": piece_source,
-            "origin": MergedOrigin(filename=merged_name, pages=pages, source_id=source_id),
+            "origin": MergedOrigin(filename=merged_name, pages=pages),
             "suggested_segments": [],
         }
         for result, (_, pages, piece_source) in zip(parsed, cuts)

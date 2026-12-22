@@ -1,14 +1,19 @@
 // 补传：只传新增的文件，已上传的材料与拆分结果保留。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import type { ParsedFile, UploadResponse } from './types';
-import { addUpload, dropFile, pendingFiles } from './upload-session';
+import { addUpload, dropFile, keepSelected, pendingFiles } from './upload-session';
 
 const file = (name: string) => new File(['x'], name, { type: 'application/pdf' });
-const response = (names: string[], warnings: string[] = []): UploadResponse => ({
+const response = (
+  names: string[],
+  warnings: string[] = [],
+  warning_indexes = warnings.map((_, i) => names.length + i),
+): UploadResponse => ({
   files: names.map((filename, i) => ({ filename, upload_index: i }) as ParsedFile),
   can_proceed: false,
   missing_materials: [],
   warnings,
+  warning_indexes,
 });
 
 describe('补传', () => {
@@ -33,5 +38,29 @@ describe('补传', () => {
     expect(afterBig.result.files.map((f) => f.filename)).toEqual(['验收报告.pdf']);
     expect(afterBig.sources[afterBig.result.files[0].upload_index!]).toBe(report);
     expect(dropFile(afterBig, report)).toBeNull();
+  });
+
+  it('上传途中移除的文件，结果并入后去掉；途中新选的留待补传', () => {
+    const wrong = file('安装合同.pdf');
+    const merged = addUpload(null, [wrong, big], response(['安装合同.pdf', '案件材料.pdf']));
+    const kept = keepSelected(merged, [big, report])!;
+    expect(kept.result.files.map((f) => f.filename)).toEqual(['案件材料.pdf']);
+    expect(kept.sources[kept.result.files[0].upload_index!]).toBe(big);
+    expect(pendingFiles([big, report], kept)).toEqual([report]);
+    // 这一次传的全被移除：回到还没上传的状态
+    expect(keepSelected(merged, [report])).toBeNull();
+    expect(keepSelected(merged, [wrong, big])).toEqual(merged);
+  });
+
+  it('同名文件都解析失败，移除其中一份，另一份的失败提示还在', () => {
+    const [a, b, c] = [file('001.pdf'), file('001.pdf'), file('001.pdf')];
+    let s = addUpload(null, [a, big, b], {
+      ...response([], ['001.pdf：解析失败 — 损坏', '001.pdf：解析失败 — 内容为空'], [0, 2]),
+      files: [{ filename: '案件材料.pdf', upload_index: 1 } as ParsedFile],
+    });
+    s = addUpload(s, [c], response([], ['001.pdf：解析失败 — 格式不支持']));
+    const left = dropFile(s, a)!;
+    expect(left.result.warnings).toEqual(['001.pdf：解析失败 — 内容为空', '001.pdf：解析失败 — 格式不支持']);
+    expect(dropFile(left, c)!.result.warnings).toEqual(['001.pdf：解析失败 — 内容为空']);
   });
 });

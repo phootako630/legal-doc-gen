@@ -155,6 +155,36 @@ def test_purge_keeps_referenced_materials_fresh(snap, monkeypatch):
     assert not (snap / "cases" / run_id).exists() and not material.exists()
 
 
+def test_purge_drops_materials_no_case_uses(snap):
+    """合并文件、重新拆分换下的旧各份、上传后没分析的：没有案件引用、存满 1 天就删，刚上传的和案件用到的留着。"""
+    names = ("合并文件", "换下的旧一份", "案件用到的", "刚上传的")
+    ids = {n: case_snapshot.put_material(n.encode()) for n in names}
+    two_days_ago = time.time() - 2 * 86400
+    run_id = "a" * 32
+    case_snapshot.start(run_id, [{"filename": "a.pdf", "source_id": ids["案件用到的"]}], True, None)
+    for name in names[:3]:
+        os.utime(case_snapshot.material_path(ids[name]), (two_days_ago, two_days_ago))
+    assert case_snapshot.purge_old() == 2
+    assert set(os.listdir(snap / "materials")) == {ids["案件用到的"], ids["刚上传的"]}
+
+    # 隔天才点开始分析：引用的原件刷新修改时间
+    os.utime(case_snapshot.material_path(ids["刚上传的"]), (two_days_ago, two_days_ago))
+    case_snapshot.start("b" * 32, [{"filename": "b.pdf", "source_id": ids["刚上传的"]}], True, None)
+    assert os.path.getmtime(case_snapshot.material_path(ids["刚上传的"])) > two_days_ago
+
+
+@pytest.mark.parametrize("broken", ["{坏的 json", "[]", '{"files": ["x"]}'])
+def test_purge_keeps_everything_when_a_case_is_unreadable(snap, broken):
+    # 读不了的案件不知道引用了哪些原件：宁可多占磁盘，不误删
+    source_id = case_snapshot.put_material("虚构原件".encode())
+    case_snapshot.start("a" * 32, [{"filename": "a.pdf", "source_id": source_id}], True, None)
+    (snap / "cases" / ("a" * 32) / "case.json").write_text(broken, encoding="utf-8")
+    path = case_snapshot.material_path(source_id)
+    old = time.time() - 2 * 86400
+    os.utime(path, (old, old))
+    assert case_snapshot.purge_old() == 0 and os.path.exists(path)
+
+
 def test_failed_resume_not_recorded_until_retry_succeeds(snap, monkeypatch):
     # 恢复失败、律师重试：快照里只留成功那一轮（#159 评审）
     from app.agent.graph import get_graph

@@ -7,14 +7,21 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
-from app.services import file_store, run_log, upload_progress
+from app.services import run_log, upload_progress
 from app.services.doc_types import DocType
 from app.services.error_category import UnsupportedFileError
 from app.services.file_names import renamed_notes, unique_filenames
 from app.services.file_parser import parse_file
 from app.services.materials import material_status
 from app.services.pdf_segments import Segment
-from app.services.pdf_split import MergedOrigin, SplitError, SplitPiece, page_ranges, split_pdf
+from app.services.pdf_split import (
+    MergedOrigin,
+    SplitError,
+    SplitPiece,
+    StagedFileGone,
+    page_ranges,
+    split_pdf,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,8 @@ class UploadResponse(BaseModel):
     can_proceed: bool
     missing_materials: list[str]
     warnings: list[str]
+    # 每条 warnings 说的是本次上传的第几个文件（0 起）：律师移除那个文件时，前端据此去掉它的提示
+    warning_indexes: list[int] = []
     # 同名材料自动编号的说明（#121）；旧客户端忽略
     renamed: list[str] = []
 
@@ -78,8 +87,7 @@ class SplitRequest(BaseModel):
 
     filename: str  # 合并文件在本次上传里的名字（已按同名编号）
     pieces: list[SplitPiece]
-    file_id: str | None = None  # 扫描件上传时已暂存，凭它取回，不必再传一遍
-    source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")  # 合并文件的快照编号
+    file_id: str | None = None  # 上传时已暂存的，凭它取回，不必再传一遍
     taken_names: list[str] = []  # 其余材料的文件名
 
 
@@ -127,6 +135,7 @@ async def upload(
 
     parsed: list[ParsedFile] = []
     warnings: list[str] = []
+    warning_indexes: list[int] = []
 
     with upload_progress.track(progress_id, total_files=len(files)):
         for idx, upload_file in enumerate(files, start=1):
@@ -138,6 +147,7 @@ async def upload(
                 # 文件本身的问题（格式不支持、损坏、内容为空）：报错是写给律师看的中文说明，原样给出
                 logger.warning("第 %d 份文件解析失败：%s", idx, type(e).__name__)
                 warnings.append(f"{upload_file.filename}：解析失败 — {e}")
+                warning_indexes.append(idx - 1)
             except Exception as e:
                 # 服务器这边的故障（磁盘写满 OSError、内存不足 MemoryError 等）或代码问题：异常原文是英文、
                 # 也不是律师能处理的，给中文通用提示；排查信息写日志。必须打印，否则只能靠猜。
@@ -145,6 +155,7 @@ async def upload(
                 detail = f"（errno={e.errno} {e.strerror}）" if isinstance(e, OSError) else ""
                 logger.warning("第 %d 份文件解析失败：%s%s", idx, type(e).__name__, detail)
                 warnings.append(f"{upload_file.filename}：解析失败 — {_SERVER_ERROR_HINT}")
+                warning_indexes.append(idx - 1)
 
     # 同名材料自动编号：出处、材料面板按文件名认文件，一次会话内须唯一（#121）
     names, renamed = unique_filenames([*taken_names, *(f.filename for f in parsed)])
@@ -159,6 +170,7 @@ async def upload(
         can_proceed=status.can_proceed,
         missing_materials=status.missing,
         warnings=warnings,
+        warning_indexes=warning_indexes,
         renamed=renamed_notes(renamed),
     )
 
@@ -169,20 +181,20 @@ async def split(
     file: UploadFile | None = File(default=None),
 ) -> SplitResponse:
     """
-    拆分合并文件。扫描件凭 file_id 取回暂存的字节；文字版 PDF 默认不暂存（TEXT_PDF_STAGING_ENABLED，等律所
-    书面确认），由前端把文件再传一次，拆完即弃，不为拆分扩大暂存范围。
+    拆分合并文件。上传时暂存过的凭 file_id 取回；文字版 PDF 在暂存开关（TEXT_PDF_STAGING_ENABLED）关闭时没有
+    暂存，由前端把文件再传一次，拆完即弃，不为拆分扩大暂存范围。
     """
     try:
         req = SplitRequest.model_validate_json(request)
     except ValidationError as e:
         raise HTTPException(status_code=400, detail="拆分请求格式不正确，请刷新页面后重试") from e
-    content = await file.read() if file is not None else file_store.get(req.file_id)
-    if content is None:
-        raise HTTPException(status_code=404, detail=_SPLIT_EXPIRED)
+    content = await file.read() if file is not None else None
     try:
         results = await split_pdf(
-            req.filename, content, req.pieces, req.taken_names, req.source_id
+            req.filename, content, req.pieces, req.taken_names, req.file_id
         )
+    except StagedFileGone as e:
+        raise HTTPException(status_code=404, detail=_SPLIT_EXPIRED) from e
     except (SplitError, UnsupportedFileError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:

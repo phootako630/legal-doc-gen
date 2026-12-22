@@ -11,6 +11,7 @@ import {
   PDFDataRangeTransport,
   getDocument,
   type PDFDocumentProxy,
+  type PDFPageProxy,
   type RenderTask,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -40,9 +41,12 @@ const DOC_OPTIONS = {
   enableXfa: false,
 };
 
-/** 从浏览器里的 File 按需读一段，几十 MB 的合并文件不整份读进内存 */
+/** 从浏览器里的 File 按需读一段，几十 MB 的合并文件不整份读进内存。读不到时 PDF.js 自己不会知道，经 onError 告诉打开的一方 */
 class LocalFileTransport extends PDFDataRangeTransport {
-  constructor(private readonly file: File) {
+  constructor(
+    private readonly file: File,
+    private readonly onError: (reason: unknown) => void,
+  ) {
     super(file.size, null);
   }
 
@@ -50,14 +54,25 @@ class LocalFileTransport extends PDFDataRangeTransport {
     void this.file
       .slice(begin, end)
       .arrayBuffer()
-      .then((buf) => this.onDataRange(begin, new Uint8Array(buf)));
+      .then((buf) => this.onDataRange(begin, new Uint8Array(buf)), this.onError);
   }
 }
 
-/** 打开律师刚选的本地 PDF（拆分合并文件时看缩略图），不经服务器 */
+/**
+ * 打开律师刚选的本地 PDF（拆分合并文件时看缩略图），不经服务器。文件选好后被移走、删除或改过，浏览器就读不到了：
+ * 还没打开时 promise 拒绝；打开后才读不到的，关掉文档，正在画和之后要画的页都报错（getPage 检查），已画好的不受影响
+ */
 export function openLocalPdf(file: File): PdfLoad {
-  const task = getDocument({ range: new LocalFileTransport(file), ...DOC_OPTIONS });
-  return { promise: task.promise, destroy: () => void task.destroy() };
+  let fail: (reason: unknown) => void = () => undefined;
+  const unreadable = new Promise<never>((_, reject) => {
+    fail = reject;
+  });
+  const range = new LocalFileTransport(file, (reason) => {
+    fail(reason);
+    void task.destroy();
+  });
+  const task = getDocument({ range, ...DOC_OPTIONS });
+  return { promise: Promise.race([task.promise, unreadable]), destroy: () => void task.destroy() };
 }
 
 /**
@@ -69,10 +84,27 @@ export function openPdf(url: string): PdfLoad {
   return { promise: task.promise, destroy: () => void task.destroy() };
 }
 
+/** 取一页；文档已关掉时直接报错——PDF.js 这时不会有回应，会一直等下去 */
+async function getPage(doc: PdfDocument, pageNumber: number): Promise<PDFPageProxy> {
+  if (doc.loadingTask.destroyed) throw new Error('PDF 已关闭');
+  return doc.getPage(pageNumber);
+}
+
 /** 页面在 1 倍缩放下的宽度（CSS px），用于按面板宽度适配 */
 export async function pageWidth(doc: PdfDocument, pageNumber: number): Promise<number> {
-  const page = await doc.getPage(pageNumber);
+  const page = await getPage(doc, pageNumber);
   return page.getViewport({ scale: 1 }).width;
+}
+
+/**
+ * 释放一页解码后的扫描图（300 dpi 的 A4 约 33 MB）：PDF.js 画完会一直留着，翻几百页就耗尽内存。画完、取消、画失败后
+ * 都要调用。同一页还有别处在画时，PDF.js 等那边画完再释放。不等结果、不报错：文档可能已经关掉。
+ */
+export function releasePage(doc: PdfDocument, pageNumber: number): void {
+  getPage(doc, pageNumber).then(
+    (page) => page.cleanup(),
+    () => undefined,
+  );
 }
 
 /** 把第 pageNumber 页按 scale（CSS px 倍数）画到 canvas；高分屏按 devicePixelRatio 提高清晰度 */
@@ -82,7 +114,7 @@ export async function renderPage(
   scale: number,
   canvas: HTMLCanvasElement,
 ): Promise<RenderTask> {
-  const page = await doc.getPage(pageNumber);
+  const page = await getPage(doc, pageNumber);
   const viewport = page.getViewport({ scale });
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.floor(viewport.width * ratio);
@@ -118,7 +150,7 @@ export async function boxesOnPage(
   scale: number,
   boxes: readonly HighlightBox[],
 ): Promise<ScreenRect[]> {
-  const viewport = (await doc.getPage(pageNumber)).getViewport({ scale });
+  const viewport = (await getPage(doc, pageNumber)).getViewport({ scale });
   return boxes.map(({ x0, y0, x1, y1 }) => {
     const [ax, ay, bx, by] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
     return {

@@ -18,9 +18,9 @@ export function mergedPageOfField(
 ): string | null {
   const { src, page, source_file } = field;
   if (page == null) return null;
-  const cited = src.slice(src.indexOf('《') + 1);
-  const shown = (name: string) =>
-    source_file ? name === source_file : src.includes('《') && cited.startsWith(`${name}》`);
+  // 模型有时照提示词里的材料标题写成《文件名｜审批表》，竖线后面是类型
+  const cited = src.match(/《([^》]+)》/)?.[1].split('｜')[0];
+  const shown = (name: string) => name === (source_file || cited);
   return note(
     state.merged_materials?.find((m) => shown(m.name)),
     page,

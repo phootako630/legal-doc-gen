@@ -73,8 +73,8 @@ export async function uploadFiles(
 }
 
 /**
- * 按律师确认的划分拆分合并文件，返回拆出的各份材料。扫描件服务器已暂存，凭 file_id 取回；
- * 文字版 PDF 服务器默认不存，把浏览器里的文件再传一次。
+ * 按律师确认的划分拆分合并文件，返回拆出的各份材料。服务器暂存过的凭 file_id 取回；
+ * 没有暂存的（暂存开关关闭时的文字版 PDF）把浏览器里的文件再传一次。
  */
 export async function splitMaterial(
   material: ParsedFile,
@@ -89,7 +89,6 @@ export async function splitMaterial(
       filename: material.filename,
       pieces,
       file_id: material.file_id ?? null,
-      source_id: material.source_id ?? null,
       taken_names: takenNames,
     }),
   );

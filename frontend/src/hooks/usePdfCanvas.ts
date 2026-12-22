@@ -1,6 +1,7 @@
-// 把 PDF 的一页按给定宽度画到 canvas 上（拆分弹窗的缩略图与预览共用）；页、宽度变了或卸载时取消上一次绘制
+// 把 PDF 的一页按给定宽度画到 canvas 上（拆分弹窗的缩略图与预览共用）；页、宽度变了或卸载时取消上一次绘制。
+// 画完、取消、画失败都释放这一页占的内存：律师要翻完几百页的扫描件
 import { useEffect, useState, type RefObject } from 'react';
-import { pageWidth, renderPage, type PdfDocument } from '@/lib/pdf-document';
+import { pageWidth, releasePage, renderPage, type PdfDocument } from '@/lib/pdf-document';
 
 /** width 为 0 时先不画（还没滚到可见处、容器宽度未知）；返回是否画失败 */
 export function usePdfCanvas(
@@ -21,8 +22,12 @@ export function usePdfCanvas(
       if (cancelled) return;
       const task = await renderPage(doc, page, scale, canvas);
       cancelRender = () => task.cancel();
-      if (cancelled) return task.cancel();
-      await task.promise;
+      if (cancelled) task.cancel();
+      try {
+        await task.promise;
+      } finally {
+        releasePage(doc, page);
+      }
     })().catch(() => {
       if (!cancelled) setFailed(true);
     });

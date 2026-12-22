@@ -2,7 +2,7 @@
 import type { ParsedFile, UploadResponse } from './types';
 
 export interface UploadSession {
-  /** 传过的文件，只增不减：材料的 upload_index 是在这里的下标 */
+  /** 传过的文件，只增不减：材料的 upload_index、失败提示的 warning_indexes 是在这里的下标 */
   sources: File[];
   result: UploadResponse;
 }
@@ -30,6 +30,10 @@ export function addUpload(
       ...response,
       files: [...(prev?.files ?? []), ...files],
       warnings: [...(prev?.warnings ?? []), ...response.warnings],
+      warning_indexes: [
+        ...(prev?.warning_indexes ?? []),
+        ...response.warning_indexes.map((i) => i + offset),
+      ],
       renamed: [...(prev?.renamed ?? []), ...(response.renamed ?? [])],
     },
   };
@@ -41,10 +45,21 @@ export function dropFile(session: UploadSession, file: File): UploadSession | nu
   if (index < 0) return session;
   const { result } = session;
   const files = result.files.filter((f) => f.upload_index !== index);
-  // 处理失败的提示写成「文件名：解析失败 — 原因」（后端 routers/files.py）
-  const warnings = result.warnings.filter((w) => !w.startsWith(`${file.name}：`));
+  const others = result.warning_indexes.map((i) => i !== index);
+  const warnings = result.warnings.filter((_, at) => others[at]);
+  const warning_indexes = result.warning_indexes.filter((_, at) => others[at]);
   if (files.length === 0 && warnings.length === 0) return null;
-  return { ...session, result: { ...result, files, warnings } };
+  return { ...session, result: { ...result, files, warnings, warning_indexes } };
+}
+
+/**
+ * 只留还在文件列表里的：大文件要传几分钟，律师可能传到一半就把它移除，这时会话里还没有它，等结果并入后再去掉，
+ * 否则它会留在材料里参与分析，又没有入口移除
+ */
+export function keepSelected(session: UploadSession, selected: File[]): UploadSession | null {
+  return session.sources
+    .filter((f) => !selected.includes(f))
+    .reduce<UploadSession | null>((s, f) => s && dropFile(s, f), session);
 }
 
 export function withFiles(session: UploadSession, files: ParsedFile[]): UploadSession {

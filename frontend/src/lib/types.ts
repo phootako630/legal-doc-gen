@@ -27,7 +27,6 @@ export interface SplitPiece {
 export interface MergedOrigin {
   filename: string;
   pages: number[];
-  source_id?: string | null;
 }
 
 export interface ParsedFile {
@@ -53,6 +52,8 @@ export interface UploadResponse {
   can_proceed: boolean;
   missing_materials: string[];
   warnings: string[];
+  /** 每条 warnings 说的是第几个上传的文件（同 upload_index），移除那个文件时据此去掉提示 */
+  warning_indexes: number[];
   /** 同名材料自动编号的说明（#121），旧后端不返回 */
   renamed?: string[];
 }

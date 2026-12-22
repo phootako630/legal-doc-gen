@@ -23,6 +23,8 @@ describe('合并文件页码', () => {
   it('没有唯一来源的字段、派生字段，按出处里写的第一份文件换算', () => {
     const src = '合同约定台数（《材料(原4-5、9页).pdf》第3页第1.3条）；《材料(原1-3页).pdf》第1页';
     expect(mergedPageOfField(state, field(null, 3, src))).toBe('合并文件第 9 页');
+    const withType = '《材料(原1-3页).pdf｜审批表》第2页';
+    expect(mergedPageOfField(state, field(null, 2, withType))).toBe('合并文件第 2 页');
     const other = '《检验报告.pdf》第1页；《材料(原1-3页).pdf》第1页';
     expect(mergedPageOfField(state, field(null, 1, other))).toBeNull();
   });

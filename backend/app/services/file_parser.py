@@ -132,8 +132,11 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
         )
     else:
         raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 PDF 和 Word（.docx）文件")
-    # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None
-    result["source_id"] = case_snapshot.put_material(content)
+    # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None。
+    # 算哈希与写盘放线程池：一份可达 200MB，不能卡住其他律师的请求
+    result["source_id"] = await asyncio.get_running_loop().run_in_executor(
+        _PARSE_POOL, case_snapshot.put_material, content
+    )
     return result
 
 
@@ -229,8 +232,15 @@ async def _parse_pdf(
     )
     # 合并文件：猜各份材料的分界，律师在材料确认页核对后再拆（扫描文字层认标题够用，乱码不用）
     suggested = suggest_segments(
-        ["" if kind == "garbled" else t for t, kind in traced], outline, _identify_type
+        ["" if kind == "garbled" else t for t, kind in traced],
+        outline,
+        _identify_type,
+        no_text_pages={i for i, (_, kind) in enumerate(traced, 1) if kind == "no_text"},
     )
+    # 扫描件暂存原始字节，供 agent 按需 OCR；文字版只供审核时查看（#245），由开关决定。写盘放线程池（同上传快照）
+    file_id = None
+    if layout != "text" or config.TEXT_PDF_STAGING_ENABLED:
+        file_id = await loop.run_in_executor(_PARSE_POOL, file_store.put, content)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
@@ -244,13 +254,12 @@ async def _parse_pdf(
             "page_count": page_count,
             "pages": [p for p in pages if len(p["text"].strip()) >= SCANNED_PAGE_TEXT_THRESHOLD],
             "scan_layer_pages": scan_layer_pages,
-            "file_id": file_store.put(content),
+            "file_id": file_id,
             "suggested_segments": suggested,
         }
     if layout == "scanned":
         # 扫描件不再在上传时整份 OCR（成本高、且多数条款字段可由审批表/验收报告补全）。
-        # 只暂存原始字节并返回 file_id，交给 agent 在缺条款字段时按需逐页 OCR。
-        file_id = file_store.put(content)
+        # 只返回暂存的 file_id，交给 agent 在缺条款字段时按需逐页 OCR。
         if identified_type == "未知":
             identified_type = (
                 _identify_type(name_for_type, title_text)
@@ -287,7 +296,7 @@ async def _parse_pdf(
         "page_count": page_count,
         "pages": pages,
         # 文字版 PDF 暂存（#245）只供审核时查看，不改变按需 OCR：OCR 路径都同时判断 is_scanned 与 file_id
-        "file_id": file_store.put(content) if config.TEXT_PDF_STAGING_ENABLED else None,
+        "file_id": file_id,
         "unread_pages": [
             i + 1 for i, (_, kind) in enumerate(traced) if kind in ("scan_layer", "garbled")
         ],

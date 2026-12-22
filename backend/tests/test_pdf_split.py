@@ -1,16 +1,15 @@
 # 拆分合并文件：分段建议、拆分接口、没识别的扫描页提醒、原页码进会话结果。PDF 用 PyMuPDF 现场合成，材料全部虚构；
 # OCR 一律打桩
-import asyncio
+import hashlib
 import io
 import json
-import os
+import threading
 from unittest.mock import AsyncMock
 
 import fitz
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config
 from app.agent import nodes
 from app.main import app
 from app.routers.analyze import FileInput
@@ -82,6 +81,22 @@ def _split(pieces: list[dict], content: bytes | None = None, **request):
     ("本合同总价以验收报告为准，双方签订合同", None),
     ("合同总额 300000 元", None),
     ("电梯验收报告........12", None),
+    # 审批系统导出的表以流程名作标题
+    ("AH0000001虚构丁戊置业有限公司诉讼流程", "审批表"),
+    ("虚构丁戊置业有限公司诉讼审批流程", "审批表"),
+    ("虚构丁戊置业有限公司诉讼流程表", "审批表"),
+    ("诉讼流程说明", None),
+    # 正文折行后以报告、协议结尾的半句话
+    ("乙方应在安装完成后七日内向甲方提交电梯监督检验报告", None),
+    ("内向甲方提交电梯监督检验报告", None),
+    ("使用前应取得特种设备检验机构出具的检验报告", None),
+    ("未尽事宜由双方协商一致后另行签订补充协议", None),
+    ("案涉电梯的监督检验报告", None),
+    ("其余条款仍按原合同", None),
+    # 标题里本来就有「应」「的」
+    ("虚构项目电梯供应及安装合同", "合同"),
+    ("虚构美的置业项目电梯安装合同", "合同"),
+    ("虚构项目电梯安装合同的补充协议", "补充协议"),
 ])
 def test_title_type(line, expected):
     assert title_type(line) == expected
@@ -90,6 +105,28 @@ def test_title_type(line, expected):
 def test_body_text_is_not_a_title():
     # 整份文件认类型时看开头 300 字；逐页认只认标题行，合同正文提到「验收报告」不算
     assert page_title_type("乙方提交验收报告后，甲方按本合同付款。\n第五条 付款") is None
+    # 上一句写完、下一句折行后只剩「监督检验报告」几个字
+    assert page_title_type("付款。安装完成后七日内，乙方提交\n电梯监督检验报告\n原件一份") is None
+
+
+@pytest.mark.parametrize("text", [
+    "附件三\n电梯安装验收报告（样本）\n项目名称",
+    "附表 2\n虚构项目\n电梯检验报告",
+    "第八条 验收\n电梯验收报告",
+])
+def test_title_below_annex_number_is_part_of_the_material(text):
+    assert page_title_type(text) is None
+
+
+def test_title_may_follow_company_name_or_labelled_lines():
+    assert page_title_type("虚构丁戊置业有限公司\n合同编号：XG-0001\n电梯设备安装合同") == "合同"
+    assert page_title_type("甲方：虚构丁戊置业有限公司\n电梯设备安装合同") == "合同"
+
+
+def test_wrapped_sentence_or_annex_does_not_split_a_contract():
+    texts = [CONTRACT, "正文", "乙方应在安装完成后七日内向甲方提交电梯监督检验报告\n原件，甲方收到后付款"]
+    texts += ["正文"] * 10 + ["附件三\n电梯安装验收报告（样本）\n项目名称"]
+    assert suggest_segments(texts, [], file_parser._identify_type) == []
 
 
 def test_suggest_groups_repeated_headers_and_reports():
@@ -116,6 +153,50 @@ def test_suggest_from_bookmarks_and_leading_pages():
     ]
 
 
+def _suggest(texts: list[str], outline=(), no_text=()) -> list[tuple[int, int, str]]:
+    segs = suggest_segments(texts, outline, file_parser._identify_type, no_text)
+    return [(s.start, s.end, s.type) for s in segs]
+
+
+def test_unrecognised_file_bookmark_is_still_a_boundary():
+    outline = [(1, "审批表.pdf", 1), (1, "001.pdf", 3), (1, "安装合同.pdf", 6)]
+    assert _suggest([""] * 9, outline) == [(1, 2, "审批表"), (3, 5, "未知"), (6, 9, "合同")]
+    # 每个文件名书签各是一份；页首标题认得出类型时用标题的
+    outline = [(1, "001.pdf", 1), (1, "002.pdf", 3), (1, "003.pdf", 5)]
+    assert _suggest(["", "", "", "", REPORT, ""], outline) == [
+        (1, 2, "未知"), (3, 4, "未知"), (5, 6, "验收报告"),
+    ]
+    # 一页一个的图片书签合成一段，不切成几十份
+    outline = [(1, "安装合同.pdf", 1), *((1, f"IMG_{n}.jpg", n) for n in range(3, 9))]
+    assert _suggest([""] * 8, outline) == [(1, 2, "合同"), (3, 8, "未知")]
+
+
+# 审批系统导出的审批表：第一行是页码，第二行是流程名，「审批表」字样在后面；续页的表格内容像标题
+FLOW = [
+    "1/3\nAH0000001虚构丁戊置业有限公司诉讼流程\n编号\nXG-0001\n创建人\n张三",
+    "2/3\n电梯监督检验报告\n电梯安装合同\n原件",
+    "3/3\n审批记录\n同意",
+]
+
+
+def test_scans_after_text_approval_become_their_own_segment():
+    # 文字版审批表 + 扫描合同 + 文字版验收报告（夹着一页扫描的）
+    texts = [*FLOW, "", "", "", REPORT, "", REPORT]
+    assert _suggest(texts, no_text={4, 5, 6, 8}) == [(1, 3, "审批表"), (4, 6, "未知"), (7, 9, "验收报告")]
+    # 后面全是扫描页，也要分开
+    assert _suggest([*FLOW, "", ""], no_text={4, 5}) == [(1, 3, "审批表"), (4, 5, "未知")]
+    # 单独一份审批表不提示拆分
+    assert _suggest(FLOW) == []
+
+
+def test_scans_elsewhere_do_not_split():
+    # 文字版合同里夹扫描的签字页很常见
+    assert _suggest([APPROVAL, CONTRACT, "", "正文", ""], no_text={3, 5}) == [(1, 1, "审批表"), (2, 5, "合同")]
+    # 审批表本身就是扫描件（靠书签认出）：后面的扫描页说明不了什么
+    outline = [(1, "审批表.pdf", 1), (1, "安装合同.pdf", 4)]
+    assert _suggest([""] * 6, outline, no_text=set(range(1, 7))) == [(1, 3, "审批表"), (4, 6, "合同")]
+
+
 # ── 上传：建议与没识别的扫描页 ──────────────────────────────────────────────────
 
 
@@ -127,6 +208,27 @@ def test_upload_suggests_split_and_reports_unread_scan_pages():
     ]
     # 真正的空白页（第 6 页）不提醒
     assert body["unread_note"].startswith("第 7–8 页是扫描页，系统没有识别。")
+
+
+def test_upload_separates_scans_after_text_approval():
+    body = _upload(_merged("审", "审", "扫", "扫", "扫", "报"))
+    assert [(s["start"], s["end"], s["type"]) for s in body["suggested_segments"]] == [
+        (1, 2, "审批表"), (3, 5, "未知"), (6, 6, "验收报告"),
+    ]
+
+
+@pytest.mark.parametrize(("rect", "noted"), [
+    ((0, 197, 595, 645), True),  # 横着拍的照片居中放在竖版 A4 上，约占 53%
+    ((60, 100, 535, 400), True),  # 约 28%
+    ((40, 30, 240, 80), False),  # 页眉徽标，约 2%
+])
+def test_photo_not_filling_the_page_is_still_noted(rect, noted):
+    doc = fitz.open(stream=_merged("合", "合", "合"), filetype="pdf")
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 80, 60), False)
+    pix.clear_with(200)
+    doc.new_page().insert_image(fitz.Rect(rect), pixmap=pix, keep_proportion=False)
+    note = _upload(doc.tobytes(), "虚构安装合同.pdf")["unread_note"]
+    assert (note or "").startswith("第 4 页是扫描页，系统没有识别。") is noted
 
 
 def test_plain_material_has_no_note_or_suggestion():
@@ -150,9 +252,9 @@ def test_split_text_pdf_makes_scanned_part_readable():
     assert [f["filename"] for f in (approval, contract, report)] == [
         "案件材料(原1页).pdf", "案件材料(原2-4页).pdf", "案件材料(原5-6页).pdf",
     ]
-    assert contract["origin"] == {"filename": "案件材料.pdf", "pages": [2, 3, 4], "source_id": None}
+    assert contract["origin"] == {"filename": "案件材料.pdf", "pages": [2, 3, 4]}
     assert "叁拾万元" in contract["pages"][0]["text"] and contract["pages"][0]["page"] == 1
-    # 文字版仍不暂存（等律所书面确认），扫描的那份暂存
+    # 暂存开关关着时文字版不暂存，扫描的那份暂存
     assert approval["file_id"] is None and contract["file_id"] is None
     assert report["is_scanned"] and file_store.get(report["file_id"])
 
@@ -231,20 +333,79 @@ def test_cut_keeps_annotations():
         assert out.page_count == 1
 
 
-def test_split_runs_off_the_event_loop(monkeypatch):
-    seen = []
-    real = pdf_split.cut_pages
+def _shared_resources_pdf(pages: int) -> bytes:
+    """有些扫描 / 合并工具的写法：所有页共用一个资源字典。第 2 页盖签章批注，第 3 页有表单域，每页有隐形文字层。"""
+    doc = fitz.open()
+    for n in range(pages):
+        page = doc.new_page()
+        noise = b"".join(hashlib.sha256(f"{n}-{i}".encode()).digest() for i in range(1500))
+        page.insert_image(page.rect, pixmap=fitz.Pixmap(fitz.csRGB, 160, 100, noise, False), keep_proportion=False)
+        page.insert_text((50, 80), "虚构扫描文字层", fontname="china-s", render_mode=3)
+    images = []
+    for n, page in enumerate(doc):
+        xref, name = page.get_images()[0][0], page.get_images()[0][7]
+        images.append(f"/Im{n} {xref} 0 R")
+        for content in page.get_contents():
+            stream = doc.xref_stream(content)
+            doc.update_stream(content, stream.replace(f"/{name} Do".encode(), f"/Im{n} Do".encode()))
+    fonts = {f"/{f[4]} {f[0]} 0 R" for page in doc for f in page.get_fonts()}
+    shared = doc.get_new_xref()
+    doc.update_object(shared, f"<</XObject<<{' '.join(images)}>>/Font<<{' '.join(sorted(fonts))}>>>>")
+    for page in doc:
+        doc.xref_set_key(page.xref, "Resources", f"{shared} 0 R")
+    doc = fitz.open(stream=doc.tobytes(garbage=1), filetype="pdf")
+    doc[1].add_stamp_annot(fitz.Rect(300, 600, 420, 700))
+    widget = fitz.Widget()
+    widget.field_name, widget.field_type, widget.field_value = "seal", fitz.PDF_WIDGET_TYPE_TEXT, "ABC 123"
+    widget.rect, widget.fill_color = fitz.Rect(60, 500, 240, 530), (1, 1, 0.6)
+    doc[2].add_widget(widget)
+    return doc.tobytes()
 
-    def spy(*args):
-        import threading
 
-        seen.append(threading.current_thread().name)
-        return real(*args)
+def test_pieces_of_a_pdf_sharing_one_resource_dict_drop_other_pages_images():
+    content = _shared_resources_pdf(10)
+    pieces = [pdf_split.SplitPiece(**_piece("合同", r)) for r in ((1, 3), (4, 10))]
+    # 普通切法每份都和原文件一样大
+    assert len(pdf_split._cut(content, [1, 2, 3], drop_unused=False)) > 0.9 * len(content)
+    cuts = pdf_split.cut_pages(content, pieces)
+    assert len(cuts[0][0]) < 0.4 * len(content) and sum(len(c) for c, _ in cuts) < 1.1 * len(content)
+    # 显示不变：扫描图、签章批注、表单域逐页逐像素一致，隐形文字层也在
+    with fitz.open(stream=content, filetype="pdf") as original:
+        for cut, pages in cuts:
+            with fitz.open(stream=cut, filetype="pdf") as out:
+                for page, n in zip(out, pages, strict=True):
+                    before = original[n - 1]
+                    assert page.get_pixmap(dpi=50).samples == before.get_pixmap(dpi=50).samples, n
+                    assert page.get_text() == before.get_text() != ""
+    with fitz.open(stream=cuts[0][0], filetype="pdf") as out:
+        assert len(list(out[1].annots())) == 1 and [w.field_value for w in out[2].widgets()] == ["ABC 123"]
 
-    monkeypatch.setattr(pdf_split, "cut_pages", spy)
-    pieces = [pdf_split.SplitPiece(**_piece("合同", r)) for r in ((1, 1), (2, 2))]
-    asyncio.run(pdf_split.split_pdf("a.pdf", _merged("审", "合"), pieces))
-    assert seen[0].startswith("pdf-split")
+
+def _threads(monkeypatch, module, name: str, seen: dict[str, str]) -> None:
+    """记下 module.name 在哪个线程里跑。"""
+    real = getattr(module, name)
+
+    def spy(*args, **kwargs):
+        seen[name] = threading.current_thread().name
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, spy)
+
+
+def test_reading_and_writing_large_files_stays_off_the_event_loop(monkeypatch):
+    # 一份可达 200MB：读盘、写暂存、算哈希存快照、切页都不能占着事件循环
+    seen: dict[str, str] = {}
+    _threads(monkeypatch, file_store, "put", seen)
+    _threads(monkeypatch, case_snapshot, "put_material", seen)
+    merged = _upload(_merged("审", "合", "扫", "扫", "扫", "扫"))
+    assert {k: v.rsplit("_", 1)[0] for k, v in seen.items()} == {"put": "parse", "put_material": "parse"}
+    seen.clear()
+    _threads(monkeypatch, file_store, "get", seen)
+    _threads(monkeypatch, pdf_split, "cut_pages", seen)
+    assert _split(PIECES, file_id=merged["file_id"]).status_code == 200
+    assert {k: v.rsplit("_", 1)[0] for k, v in seen.items()} == {
+        "get": "pdf-split", "cut_pages": "pdf-split", "put_material": "pdf-split", "put": "parse",
+    }
 
 
 # ── 原页码进会话 ───────────────────────────────────────────────────────────────
@@ -254,7 +415,7 @@ def test_origin_only_enters_state_for_split_materials():
     # 没拆过的材料不带 origin：升级前落盘的请求编号重试时摘要不变，不会误报「编号用于另一组材料」
     assert "origin" not in FileInput(filename="a.pdf", text="").as_state()
     piece = FileInput(filename="a.pdf", text="", origin={"filename": "合并.pdf", "pages": [4, 5]})
-    assert piece.as_state()["origin"] == {"filename": "合并.pdf", "pages": [4, 5], "source_id": None}
+    assert piece.as_state()["origin"] == {"filename": "合并.pdf", "pages": [4, 5]}
 
 
 def test_merged_materials_lists_only_split_ones():
@@ -274,7 +435,7 @@ def test_merged_materials_lists_only_split_ones():
     assert text["material"] is None and text["pages"] == [1, 2, 3]
 
 
-# ── 补传与快照 ─────────────────────────────────────────────────────────────────
+# ── 补传 ─────────────────────────────────────────────────────────────────
 
 
 def test_supplementary_upload_does_not_reuse_existing_names():
@@ -284,21 +445,3 @@ def test_supplementary_upload_does_not_reuse_existing_names():
         files=[("files", ("验收报告.pdf", io.BytesIO(_merged("报")), "application/pdf"))],
     )
     assert [f["filename"] for f in res.json()["files"]] == ["验收报告(2).pdf"]
-
-
-def test_merged_snapshot_is_dropped_once_only_pieces_are_used(monkeypatch, tmp_path):
-    # 合并文件一份可达 200MB，快照留 180 天：案件只引用拆出的各份时不再留它
-    monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
-    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path / "snap"))
-    merged = _upload(_merged("审", "合", "合", "合", "扫", "扫"))
-    parts = _split(
-        PIECES, _merged("审", "合", "合", "合", "扫", "扫"), source_id=merged["source_id"]
-    ).json()["files"]
-    path = case_snapshot.material_path(merged["source_id"])
-    case_snapshot.start("a" * 32, [merged], True, None)
-    case_snapshot.start("b" * 32, parts, True, None)
-    assert os.path.exists(path)  # 另一个案件没拆、直接用了它：保留
-    os.remove(case_snapshot._case_path("a" * 32))
-    case_snapshot.start("c" * 32, parts, True, None)
-    assert not os.path.exists(path)
-    assert all(os.path.exists(case_snapshot.material_path(p["source_id"])) for p in parts)
