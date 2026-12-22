@@ -9,6 +9,7 @@ import {
   logout as apiLogout,
   type AuthStatus,
 } from '@/lib/auth-api';
+import { nextCaseOwner } from '@/lib/case-session';
 
 export type AuthPhase = 'loading' | 'login' | 'ready';
 
@@ -17,6 +18,8 @@ export interface AuthState {
   /** 后端是否开启了登录；false 时不显示账号菜单 */
   authEnabled: boolean;
   username: string | null;
+  /** 页面上的案件归谁：最近一次登录的内部账号名，过期、退出后仍保留；没登录过、未开启登录为 null */
+  caseOwner: string | null;
   /** 界面上显示的名字：真实姓名，没补姓名的老账号是原账号名 */
   displayName: string | null;
   /** 是否显示管理员入口；真正的权限由后端逐个接口校验 */
@@ -41,15 +44,21 @@ const SIGNED_OUT: AuthStatus = {
 export function useAuth(): AuthState {
   const [phase, setPhase] = useState<AuthPhase>('loading');
   const [status, setStatus] = useState<AuthStatus>({ ...SIGNED_OUT, auth_enabled: false });
+  const [caseOwner, setCaseOwner] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // 后端返回登录状态的地方（启动查询、登录 / 开通、刷新资料）都走这里，不漏掉换人
+  const accept = useCallback((s: AuthStatus) => {
+    setStatus(s);
+    setCaseOwner((prev) => nextCaseOwner(prev, s.username));
+    setPhase(s.auth_enabled && !s.username ? 'login' : 'ready');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     fetchAuthStatus()
       .then((s) => {
-        if (cancelled) return;
-        setStatus(s);
-        setPhase(s.auth_enabled && !s.username ? 'login' : 'ready');
+        if (!cancelled) accept(s);
       })
       .catch(() => {
         // 查不到状态（后端暂时连不上）：先进入系统，真正调接口时若需要登录会再切回登录页
@@ -58,7 +67,7 @@ export function useAuth(): AuthState {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [accept]);
 
   useEffect(() => {
     const onRequired = () => {
@@ -70,22 +79,20 @@ export function useAuth(): AuthState {
     return () => window.removeEventListener(LOGIN_REQUIRED_EVENT, onRequired);
   }, []);
 
-  const enter = useCallback((s: AuthStatus) => {
-    setStatus(s);
-    setNotice(null);
-    setPhase('ready');
-  }, []);
+  const enter = useCallback(
+    (s: AuthStatus) => {
+      accept(s);
+      setNotice(null);
+    },
+    [accept],
+  );
 
   const login = useCallback(
     async (name: string, password: string) => enter(await apiLogin(name, password)),
     [enter],
   );
 
-  const refresh = useCallback(async () => {
-    const s = await fetchAuthStatus();
-    setStatus(s);
-    if (s.auth_enabled && !s.username) setPhase('login');
-  }, []);
+  const refresh = useCallback(async () => accept(await fetchAuthStatus()), [accept]);
 
   const logout = useCallback(async () => {
     await apiLogout();
@@ -98,6 +105,7 @@ export function useAuth(): AuthState {
     phase,
     authEnabled: status.auth_enabled,
     username: status.username,
+    caseOwner,
     displayName: status.display_name,
     isAdmin: status.role === 'admin',
     notice,

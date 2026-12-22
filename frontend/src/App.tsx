@@ -1,6 +1,7 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
 // 左侧导航「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
+// 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
@@ -8,7 +9,7 @@ import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
 import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAccountLink } from '@/hooks/useAccountLink';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, type AuthState } from '@/hooks/useAuth';
 import { useLayoutTier } from '@/hooks/useReviewLayout';
 import { AccountsPage } from '@/components/accounts/AccountsPage';
 import { AccountLinkPage } from '@/components/auth/AccountLinkPage';
@@ -24,15 +25,21 @@ import { BranchTablePage } from '@/components/branches/BranchTablePage';
 import { UploadGuide } from '@/components/upload/UploadGuide';
 
 export default function App() {
-  const flow = useComplaintFlow();
   const auth = useAuth();
+  // 换人时按 key 重新挂载：案件、字段修改、停在哪一页都清空，上一个人还没返回的请求结果也落不到新页面上；
+  // 同一人过期后重新登录 key 不变，案件还在
+  return <Workspace key={auth.caseOwner ?? ''} auth={auth} />;
+}
+
+function Workspace({ auth }: { auth: AuthState }) {
+  const flow = useComplaintFlow(auth.caseOwner);
   const tier = useLayoutTier();
   const link = useAccountLink();
   const [chosenView, setView] = useState<AppView>('flow');
   // 被取消管理员、或换成律师账号登录后，不停留在账号管理页
   const view = chosenView === 'accounts' && !auth.isAdmin ? 'flow' : chosenView;
   // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
-  const [savedCase, setSavedCase] = useState(loadCaseSession);
+  const [savedCase, setSavedCase] = useState(() => loadCaseSession(auth.caseOwner));
   useLeaveWarning(flow.step !== 'upload');
 
   if (auth.phase === 'loading') return <div className="min-h-screen bg-background" />;
@@ -45,7 +52,7 @@ export default function App() {
         hasOpenCase={flow.step !== 'upload' || savedCase !== null}
         onSignOut={async () => {
           await auth.logout();
-          // 换人使用：不把上一个人的案件留在页面和本标签页的记录里
+          // 退出前已提醒「没处理完的案件也会关闭」：即使接着用链接的是同一个人，也从头开始
           flow.reset();
           setSavedCase(null);
         }}

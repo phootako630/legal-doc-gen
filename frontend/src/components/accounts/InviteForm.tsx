@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { parsePeople, type Person } from '@/lib/account-links';
+import { InvitePreview } from './InvitePreview';
 
 interface InviteFormProps {
   busy: boolean;
@@ -80,7 +81,11 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
                 className="min-h-28 max-w-lg"
               />
             </label>
-            <Button type="submit" disabled={busy || people.length === 0}>
+            {people.length > 0 && <InvitePreview people={people} />}
+            <Button
+              type="submit"
+              disabled={busy || people.length === 0 || people.some((p) => p.problem)}
+            >
               {icon}
               {people.length > 0 ? `生成 ${people.length} 条邀请链接` : '生成邀请链接'}
             </Button>

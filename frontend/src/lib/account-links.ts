@@ -24,11 +24,21 @@ export interface Person {
 // 号码里允许夹空格和短横线，前面可带 +86；两侧不能再接数字，免得从更长的一串里截出一个手机号。
 // 不用后行断言 (?<!)：旧版 iOS（微信内置浏览器）不认识，会让整个页面打不开
 const PHONE = /(?:^|\D)((?:(?:\+|00)?86[\s-]*)?1[3-9](?:[\s-]*\d){9})(?!\d)/;
-// 写错位数的号码也要从姓名里分出来，交给后端指出「第几位的手机号不对」
-const DIGITS = /\+?\d[\d\s-]*/;
+// 写错位数的号码也要从姓名里分出来，交给后端指出「第几位的手机号不对」。少于 5 位的当作序号，不算号码
+const DIGITS = /\+?\d(?:[\s-]*\d){4,}/;
+// 行首的项目符号和序号：- 、1. 、1、 、1) 、(1)
+const ORDINAL = /^[\s•*-]*(?:\(?\d{1,2}(?!\d)[\s.)-]*)?/;
 
-/** 粘贴的名单 → 逐人的姓名和手机号：每行一位，姓名、手机号谁在前都行；空行忽略。格式对不对由后端判断 */
-export function parsePeople(text: string): Person[] {
+export interface ParsedPerson extends Person {
+  /** 这一行不能直接生成的原因；此时 display_name 是整行原文 */
+  problem?: string;
+}
+
+/**
+ * 粘贴的名单 → 逐人的姓名和手机号，生成前给管理员核对。每行一位，姓名、手机号谁在前都行；空行忽略。
+ * 手机号格式对不对由后端判断。
+ */
+export function parsePeople(text: string): ParsedPerson[] {
   return text
     .normalize('NFKC')
     .split(/\r?\n/)
@@ -36,8 +46,17 @@ export function parsePeople(text: string): Person[] {
     .filter(Boolean)
     .map((line) => {
       const phone = line.match(PHONE)?.[1] ?? line.match(DIGITS)?.[0] ?? '';
-      const name = line.replace(phone, ' ').replace(/[,，、;；:：|\t]+/g, ' ');
-      return { display_name: name.trim(), phone: phone.trim() };
+      const rest = line.replace(phone, ' ');
+      if (phone && DIGITS.test(rest))
+        return { display_name: line, phone: '', problem: '这一行有两个号码，请换行，一人一行' };
+      const name = rest
+        .replace(/[([【]\s*[)\]】]/g, ' ')
+        .replace(/[,，、;；:：|]+/g, ' ')
+        .trim()
+        .replace(ORDINAL, '')
+        .replace(/[\s-]+$/, '')
+        .replace(/\s+/g, ' ');
+      return { display_name: name, phone };
     });
 }
 

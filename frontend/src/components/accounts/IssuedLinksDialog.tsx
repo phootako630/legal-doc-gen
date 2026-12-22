@@ -40,8 +40,7 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
         <DialogHeader>
           <DialogTitle>{isReset ? '重设链接已生成' : `已生成 ${links.length} 条邀请链接`}</DialogTitle>
           <DialogDescription>
-            请{links.length > 1 ? '逐条' : ''}复制链接，用微信发给本人，不要发到群里。链接只能用一次，{isReset ? '24 小时' : '7 天'}
-            内有效；关闭这个窗口后就看不到了，只能重新生成。
+            请{links.length > 1 ? '逐条' : ''}复制链接，用微信发给本人，不要发到群里。链接只能用一次，有效期见下方；关闭这个窗口后就看不到了，只能重新生成。
           </DialogDescription>
         </DialogHeader>
         <ul className="max-h-[50vh] space-y-3 overflow-y-auto p-0.5">
