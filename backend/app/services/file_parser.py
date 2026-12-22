@@ -77,20 +77,24 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 ]
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
-# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify_type`）；水印单元不能含它们（`_is_watermark_line`）
+# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify_type`）；水印单元不能含它们（`_is_watermark_line`），
+# 也用来判断标题行，遇到就停止去水印（`_without_watermark_lines`）
 _STRATEGIC_TITLE = re.compile(r"战略合同|战略合作|战略协议|框架合同|框架协议")
 _SUPPLEMENT_TITLE = "补充协议"
 _WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
 _HAS_WORD_CHAR = re.compile(r"[\u4e00-\u9fffA-Za-z]")
 
 
-def _names_a_type(word: str) -> bool:
-    """短词里有认类型用的关键词（文件名、正文开头、标题区三处的关键词）：这种行可能就是标题，不当水印。"""
+def _names_a_type(text: str) -> bool:
+    """
+    文字里有认类型用的关键词（文件名、正文开头、标题区三处的关键词）：这种行可能就是标题，不当水印；
+    也用来判断标题行，遇到就停止去水印。
+    """
     return (
-        any(k in word for k in _TYPE_KEYWORDS)
-        or any(k in word for k, _ in _CONTENT_KEYWORDS)
-        or bool(_STRATEGIC_TITLE.search(word))
-        or _SUPPLEMENT_TITLE in word
+        any(k in text for k in _TYPE_KEYWORDS)
+        or any(k in text for k, _ in _CONTENT_KEYWORDS)
+        or bool(_STRATEGIC_TITLE.search(text))
+        or _SUPPLEMENT_TITLE in text
     )
 
 
@@ -130,7 +134,8 @@ def _without_watermark_lines(text: str) -> str:
     就认成「未知」。
 
     只去标题前面的：从上往下看，遇到第一行含认类型关键词的行（`_names_a_type`，一般就是标题）就停，
-    该行及以后的行原样保留。标题后面「同意 同意 同意」「合格 合格 合格」这类整行重复是表格里的正文，
+    该行及以后的行原样保留；判断前先去空白（标题字间可能有空格，如「合 同 审 批 表」），与 `_identify_type`
+    看正文开头的口径一致。标题后面「同意 同意 同意」「合格 合格 合格」这类整行重复是表格里的正文，
     删了会让后面的行挤进标题区和正文开头，认成别的类型。也不能只去开头连续的水印行：水印前面可能还有
     页眉一类的行，第 1 行不是水印、水印从第 2 行开始。
 
@@ -140,7 +145,7 @@ def _without_watermark_lines(text: str) -> str:
     kept: list[str] = []
     titled = False
     for line in text.splitlines():
-        titled = titled or _names_a_type(line)
+        titled = titled or _names_a_type(re.sub(r"\s+", "", line))
         if titled or not _is_watermark_line(line):
             kept.append(line)
     return "\n".join(kept)
