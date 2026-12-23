@@ -105,7 +105,7 @@ class _Run:
 
     def __init__(self, monkeypatch, files: list[dict], fields: dict | None = None, ocr_error: Exception | None = None,
                  extracted: dict | None = None, fail_names: tuple[str, ...] | None = None,
-                 prefer: str = SALE):
+                 prefer: str = SALE, fail_pages: tuple[int, ...] | None = None):
         self.ocred: list[tuple[str, int]] = []
         self.extracted: list[str] = []
         self.signed: list[str] = []
@@ -114,7 +114,7 @@ class _Run:
 
         async def ocr(pdf: bytes, page: int) -> str:
             self.ocred.append((names[pdf], page))
-            if ocr_error and (fail_names is None or names[pdf] in fail_names):
+            if ocr_error and (fail_names is None or names[pdf] in fail_names) and (fail_pages is None or page in fail_pages):
                 raise ocr_error
             return json.loads(pdf)[page - 1]
 
@@ -247,11 +247,13 @@ def test_breach_clause_not_reached_is_not_taken_as_not_agreed(monkeypatch):
     assert "LPR" not in run.text and "万分之五" not in run.text
 
 
+_VGE = "<table><tr><td>型号</td><td>台数</td></tr><tr><td>VGE-320</td><td>1</td></tr></table>"
+
+
 def test_vge_units_are_counted_in_the_case_contract_only(monkeypatch):
     """合同 6 台、验收 5 台：另一份合同设备清单里的家用电梯不算本案的。"""
-    vge = "<table><tr><td>型号</td><td>台数</td></tr><tr><td>VGE-320</td><td>1</td></tr></table>"
     sale = _pages(*_OF[SALE])
-    sale[1] += vge
+    sale[1] += _VGE
     run = _Run(monkeypatch, _case(_contract(SALE, pages=sale), _contract(INSTALL)), {"elevator_qty_by_acceptance": _from(5)})
     assert "elevator_qty_vge" not in run.fields and run.value("elevator_qty_by_contract") == 6
 
@@ -284,6 +286,54 @@ def test_same_result_as_uploading_only_the_case_contract(monkeypatch, sale, inst
     assert run.prompt == alone.prompt
     assert {k: run.value(k) for k in run.fields} == {k: alone.value(k) for k in alone.fields} and run.text == alone.text
     _assert_from(run, INSTALL)
+
+
+def _same_as_alone(monkeypatch, case: dict, given: dict | None = None, failing: tuple[int, ...] = ()) -> _Run:
+    """本案合同与买卖合同一起上传，failing 这几页识别失败：字段、出处、起诉状正文、读过的页与只上传本案合同时相同。"""
+    how = {"ocr_error": TimeoutError("超时"), "fail_pages": failing}
+    alone = _Run(monkeypatch, _case(case), given, **how)
+    run = _Run(monkeypatch, _case(_contract(SALE), case), given, **how)
+    assert run.fields == alone.fields and run.text == alone.text
+    assert read_and_unread(run.files[INSTALL]) == read_and_unread(alone.files[INSTALL])
+    return run
+
+
+def _short(p: list[str]) -> list[str]:
+    return [f"{p[0]}\n{p[2]}", p[1], f"{p[3]}\n{p[5]}", p[4]]
+
+
+@pytest.mark.parametrize("pages, failing", [
+    (_short(_pages(*_OF[INSTALL])), (4,)),
+    ([*_pages(*_OF[INSTALL])[:3], FILLER, FILLER, _pages(*_OF[INSTALL])[3], FILLER, _pages(*_OF[INSTALL])[5]], (4, 5)),
+], ids=["条款在开头3页", "条款在后面批次"])
+def test_failed_pages_after_the_first_ones_do_not_drop_the_contract(monkeypatch, pages, failing):
+    """开头几页认合同时已识别，同一批剩下的页全部失败：不算整批失败，不当成合同未约定（PR #403 第 3 轮评审）。"""
+    run = _same_as_alone(monkeypatch, _contract(INSTALL, pages=pages), failing=failing)
+    _assert_from(run, INSTALL)
+    assert run.value("interest_term") == "违约金" and "贷款市场报价利率" not in run.text
+
+
+_PRICE_TABLE = (
+    "一体化合同价格表（单位：元）\n| 序号 | 设备总价 |\n| 小计 | 150000 |\n"
+    "| 序号 | 安装总价 |\n| 小计 | 50000 |\n| 总计 | 200000 |"
+)
+
+
+def test_first_pages_are_kept_when_the_quantity_check_has_nothing_left_to_read(monkeypatch):
+    """条款已从文字层取全，补读台数时只差认合同时识别过的第 2 页（价格表）：照样写回，校验时用得上。"""
+    pages = _pages(*_OF[INSTALL])
+    pages[1] = _PRICE_TABLE
+    case = _contract(INSTALL, pages=pages, layer=(1, 3, 4, 5, 6))
+    run = _same_as_alone(monkeypatch, case, {"elevator_qty_by_acceptance": _from(5), "contract_type": _from("一体化合同")})
+    assert float(run.value("contract_equipment_amount")) == 150000 and float(run.value("contract_install_amount")) == 50000
+
+
+def test_failed_pages_in_the_quantity_check_do_not_stop_it_early(monkeypatch):
+    """补读台数时同理：第 2 页认合同时已识别，第 5–9 页失败，照样读到第 10 页的设备清单。"""
+    pages = [*_pages(*_OF[INSTALL])[:4], *[FILLER] * 5, _VGE, FILLER, _pages(*_OF[INSTALL])[5]]
+    case = _contract(INSTALL, pages=pages, layer=(1, 3, 4, 12))
+    run = _same_as_alone(monkeypatch, case, {"elevator_qty_by_acceptance": _from(5)}, failing=(5, 6, 7, 8, 9))
+    assert run.value("elevator_qty_vge") == 1
 
 
 def test_values_also_found_in_the_case_contract_are_not_mixed_up(monkeypatch):
@@ -403,6 +453,8 @@ def test_unclear_contracts_leave_the_fields_blank(monkeypatch, sale_no, install_
     assert why in run.src("payment_clause_text")
     assert SALE in run.src("payment_clause_text") and INSTALL in run.src("payment_clause_text")
     assert run.extracted == [] and run.signed == []
+    if "对得上" not in why:  # 审批表的编号不是恰好一个：看了合同也认不准，不识别
+        assert run.ocred == [] and run.used == 0
 
 
 @pytest.mark.parametrize("error", [RuntimeError("OCR 不可用"), TimeoutError("超时")])
@@ -470,11 +522,7 @@ def test_no_more_pages_are_read_for_the_quantity_check(monkeypatch):
 
 
 def test_price_table_of_an_unclear_contract_is_not_used(monkeypatch):
-    table = (
-        "一体化合同价格表（单位：元）\n| 序号 | 设备总价 |\n| 小计 | 150000 |\n"
-        "| 序号 | 安装总价 |\n| 小计 | 50000 |\n| 总计 | 200000 |"
-    )
-    pages = [f"虚构项目合同\n合同编号：XX9000052\n{table}", FILLER]
+    pages = [f"虚构项目合同\n合同编号：XX9000052\n{_PRICE_TABLE}", FILLER]
     priced = _contract(SALE, scanned=False, pages=pages)
     assert nodes_mod.apply_integrated_contract_amounts(alone := {}, [priced]) is None and alone["contract_equipment_amount"]["value"]
     files = _case(priced, _contract(INSTALL, number="XX9000053"), approval=f"{APPROVAL_TEXT} 一体化")

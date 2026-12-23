@@ -39,7 +39,7 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
 - **Agent graph.** One case runs through a fixed set of nodes:
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
-  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract.
+  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract. If no single contract can be identified, nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
   4. `extract`: the LLM extracts fields as structured output.
   5. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
   6. `qty_check`, `retention`, `validate`: lawyer breakpoints.

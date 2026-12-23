@@ -34,7 +34,7 @@
 - **agent 图**：一个案件依次经过固定节点：
   1. `approval_ocr`：扫描审批表 OCR。
   2. `intake`：清点上传了哪些材料，纯代码。
-  3. `case_contract`：有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号对照审批表认本案合同，之后各步只看它。
+  3. `case_contract`：有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号对照审批表认本案合同，之后各步只看它；认不准时不取扫描合同的内容，留空请律师核对。
   4. `extract`：LLM 结构化抽取字段。
   5. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
   6. `qty_check`、`retention`、`validate`：问律师的断点。

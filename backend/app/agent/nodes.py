@@ -49,7 +49,6 @@ from app.services.clause_source import (
     is_quoted,
     mark_contract_unclear,
     mark_unknown_materials,
-    quote_ambiguous,
     reread_keys,
 )
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
@@ -101,7 +100,7 @@ from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
 from app.services.ocr_engine import ocr_page, ocr_signature_page, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import fully_read, is_read, known_pages, text_pages
+from app.services.page_reads import fully_read, is_read, known_pages
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -321,8 +320,8 @@ async def checklist_node(state: GraphState) -> dict:
 async def case_contract_node(state: GraphState) -> dict:
     """
     有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号认本案合同（#369，services/case_contract.py）。放在抽取
-    之前：认出后抽取和之后各步只看本案合同（`case_files`）。审批表没有编号可对照时不识别；页数不够、识别失败都不中断，
-    按认不准处理。识别到的页另存在 head_pages：初次抽取看到的与只上传本案合同时一样（没有这几页），按需读条款时直接用。
+    之前：认出后抽取和之后各步只看本案合同（`case_files`）。审批表没读到编号、或写了几个编号时必然认不准，不识别；页数不够、
+    识别失败都不中断，按认不准处理。识别到的页另存在 head_pages：初次抽取看到的与只上传本案合同时一样（没有这几页），按需读条款时直接用。
     """
     contracts = [f for f in state.get("files", []) if f.get("identified_type") == "合同"]
     if len(contracts) < 2 or not any(f.get("is_scanned") for f in contracts):
@@ -330,7 +329,7 @@ async def case_contract_node(state: GraphState) -> dict:
     files = copy.deepcopy(state["files"])
     used = state.get("ocr_pages_used") or 0
     short = False
-    for f in files if approval_numbers(files) else []:
+    for f in files if len(approval_numbers(files)) == 1 else []:
         scanned = f.get("identified_type") == "合同" and f.get("is_scanned") and f.get("file_id")
         pdf = file_store.get(f["file_id"]) if scanned else None
         if pdf is None:
@@ -591,9 +590,11 @@ async def _ocr_for_targets(
     最后的都不算（#344）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
-    长合同的条款常在 50 页上限之后）；没有目录照原顺序。认本案合同时识别过的开头几页字数再少也不重复识别。
+    长合同的条款常在 50 页上限之后）；没有目录照原顺序。认本案合同时识别过的开头几页字数再少也不重复识别，同一批里有它们
+    就不算整批失败（只上传本案合同时，它们在这一批里识别成功）。
     """
-    known = {**{p["page"]: p for p in f.get("head_pages") or []}, **known_pages(f)}
+    head = {p["page"]: p for p in f.get("head_pages") or []}
+    known = {**head, **known_pages(f)}
     page_total = f.get("page_count") or pdf_page_count(pdf)
     ocr_pages: list[dict] = []
     got = False
@@ -612,7 +613,7 @@ async def _ocr_for_targets(
             continue
         pages = await _ocr_batch(pdf, to_ocr) if to_ocr else []
         budget -= len(to_ocr)
-        if to_ocr and not pages:
+        if to_ocr and not pages and not any(n in head for n in chunk):
             break  # 整批失败 → OCR 不可用，停止，优雅降级
         ocr_pages.extend(sorted(reused + pages, key=lambda p: p["page"]))
         got = True
@@ -696,15 +697,15 @@ async def ocr_augment_node(state: GraphState) -> dict:
         mark_contract_unclear(fields, files, why, _CONTRACT_KEYS)
         return {"extracted_fields": fields}
     quoted_keys = reread_keys(fields)  # 开头定下来：主合同补上原文后，同组还缺的位置照样不从战略合同补
-    ambiguous = quote_ambiguous(files)
-    reread = set() if ambiguous else quoted_keys
-    blocked = quoted_keys if ambiguous else set()  # 哪份合同都不许补的字段
+    picked = pick_case_contract(files)
+    reread = set() if picked.why else quoted_keys
+    blocked = quoted_keys if picked.why else set()  # 分不清引述的是哪一份：哪份合同都不许补的字段
     missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key) and key not in blocked}
     need_signature = _needs_signature_page(fields, files)
     # 欠款是质保金、违约金可能按日计时，起算日要用质保期推算：质保期还没读到也要 OCR 找
     need_warranty = "warranty_period" not in blocked and needs_warranty_period(fields)
     contracts = _clause_ocr_targets(files)
-    rereads = [f for f in _text_contracts_to_reread(files) if reread and f is pick_case_contract(files).case]
+    rereads = [f for f in _text_contracts_to_reread(files) if reread and f is picked.case]
     if not rereads and not ((missing or need_signature or need_warranty) and contracts):
         return _unknown_marked_only(state)
 
@@ -1336,7 +1337,8 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
 async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bool, int]:
     """
     把扫描合同尚未 OCR 的页补读完（受 AGENT_MAX_OCR_PAGES 与全案剩余总页数 total_left 约束），
-    就地更新 files；返回（是否读到新页，送 OCR 的页数）。
+    就地更新 files；返回（files 是否有更新，送 OCR 的页数）。认本案合同时识别过、还没并进 pages 的开头几页一起并进去，
+    分批与整批失败的判断同只上传本案合同时一样：当作在这里识别成功。
     """
     did = False
     spent = 0
@@ -1348,15 +1350,20 @@ async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bo
         if pdf is None:
             continue
         # 退回去用的扫描文字层页不算读过：照样补读，读到就替换（#202）
-        done = {p.get("page") for p in text_pages(f) if not p.get("scan_layer")}
+        have = {p.get("page") for p in f.get("pages") or [] if not p.get("scan_layer")}
+        head = {p["page"]: p for p in f.get("head_pages") or [] if p["page"] not in have}
+        done = have | set(head)
         budget -= len(done)
         total = f.get("page_count") or pdf_page_count(pdf)
         todo = [n for n in range(1, total + 1) if n not in done][
             : max(min(budget, total_left - spent), 0)
         ]
-        by_page = {p.get("page"): p for p in text_pages(f)}
-        for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
-            got = await _ocr_batch(pdf, todo[start : start + OCR_MAX_CONCURRENCY])
+        by_page = {p.get("page"): p for p in f.get("pages") or []}
+        order = sorted([*head, *todo])
+        for start in range(0, len(order), OCR_MAX_CONCURRENCY):
+            chunk = order[start : start + OCR_MAX_CONCURRENCY]
+            to_ocr = [n for n in chunk if n not in head]
+            got = [head[n] for n in chunk if n in head] + (await _ocr_batch(pdf, to_ocr) if to_ocr else [])
             if not got:
                 break
             by_page.update({p["page"]: p for p in got})
