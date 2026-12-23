@@ -1,12 +1,18 @@
 # 合同条款出自哪份材料（#366）：审批表的沟通说明常引述合同里的一条，合同是扫描件、抽取时还没正文时，模型会把这一条
 # 当成合同条款全文填进来；字段有了值，按需 OCR 就不再从合同里补，起诉状引用的也不是合同原文。抽取并锚定之后按来源把关
 # （`drop_quoted_clauses`），由 extract_node 调用；取自引述的字段随后由按需读取从合同里重新取。
+# 材料里有几份合同、认不准哪份是本案的（#369，services/case_contract.py 判断）：缺的留空并写明原因（`mark_contract_unclear`）。
 from __future__ import annotations
 
 import re
 
+from app.services.case_contract import pick_case_contract
 from app.services.clause_absence import BREACH_KEYS, cited_names
-from app.services.derived_fields import CLAUSE_QUOTED_HINT
+from app.services.derived_fields import (
+    CLAUSE_QUOTED_HINT,
+    CONTRACT_UNCLEAR_HINT,
+    UNKNOWN_MATERIAL_LEAD,
+)
 from app.services.extraction import field_source_file, is_missing, is_registry_file
 
 _DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
@@ -31,6 +37,11 @@ _APPROVAL_FIRST_RE = re.compile(r"《?[^《》]*审批表")
 _REPLACEABLE_NOTE = "（不是取自合同原文，待核实）"
 
 
+def _named_source(node: dict) -> str:
+    """字段出自哪份文件；命中几份材料（source_file 为 None）时按出处写的那份算，《文件名｜类型》里的类型在锚定时已去掉。"""
+    return field_source_file(node) or field_source_file({"src": str(node.get("src") or "")}) or ""
+
+
 def _quoted_from(node: object, files: list[dict]) -> str | None:
     """
     字段取自哪份引述材料，返回出处说明；取自合同、或说不清时返回 None。按锚定后的来源判断（没命中原文的看模型写的
@@ -39,8 +50,7 @@ def _quoted_from(node: object, files: list[dict]) -> str | None:
     if not isinstance(node, dict) or node.get("value") in (None, ""):
         return None
     src = str(node.get("src") or "")
-    # 命中几份材料（source_file 为 None）时按出处写的那份算；《文件名｜类型》里的类型在锚定时已去掉
-    name = field_source_file(node) or field_source_file({"src": src}) or ""
+    name = _named_source(node)
     cited = next((f for f in files if f.get("filename") == name), None)
     if cited is None:
         return "审批表" if _APPROVAL_FIRST_RE.match(src) else None  # 没写完整文件名：「审批表沟通说明引述合同第3.5条」
@@ -67,10 +77,10 @@ def reread_keys(fields: dict) -> set[str]:
 
 def quote_ambiguous(files: list[dict]) -> bool:
     """
-    主合同不止一份（如买卖、安装各一份）：分不清引述的是哪一份，取自引述的字段（`reread_keys`）不从任何一份里补，
-    免得把另一份合同的条款写进起诉状。
+    主合同不止一份（如买卖、安装各一份）、认不准哪份是本案的：分不清引述的是哪一份，取自引述的字段（`reread_keys`）不从任何
+    一份里补，免得把另一份合同的条款写进起诉状。
     """
-    return sum(f.get("identified_type") == "合同" for f in files) > 1
+    return bool(pick_case_contract(files).why)
 
 
 def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
@@ -82,26 +92,53 @@ def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
     return keys - set(_DISPUTE_KEYS) if released else keys
 
 
-def mark_unknown_materials(fields: dict, files: list[dict], keys: set[str]) -> None:
+def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[str] | set[str] = frozenset()) -> bool:
     """
-    另有类型不明的材料时，从合同重新取到的字段（keys 是 `reread_keys` 的结果）标待核实：本案合同可能就是那份类型不明的，
-    取到的是另一份合同的条款。代码分不清扫描的催款函和扫描的合同，所以照常重读、只作提醒；工商登记材料不算。
-    重新锚定会改写出处，在其后调用。
+    另有类型不明的材料时，出自扫描合同的字段（#369）和因引述从合同重新取的字段（reread，#366）标待核实，标了返回 True：本案合同
+    可能就是那份类型不明的，取到的是另一份合同的。代码分不清扫描的催款函和扫描的合同，所以照常取、只作提醒；工商登记材料
+    不算，初次抽取就取自文字版合同的不标。
+    重新锚定会改写出处，在其后调用；已标过的不重复标。
     """
     unknown = [f for f in files if f.get("identified_type") == "未知" and not is_registry_file(f)]
     if not unknown:
-        return
-    note = f"（另有类型不明的材料{cited_names(unknown)}，请核对条款出自的是不是本案合同，待核实）"
-    for key in keys:
-        if not is_missing(fields, key) and not is_quoted(fields[key]):
-            fields[key]["src"] = f"{fields[key].get('src') or ''}{note}"
+        return False
+    scans = {f.get("filename") for f in files if f.get("identified_type") == "合同" and f.get("is_scanned")}
+    note = f"{UNKNOWN_MATERIAL_LEAD}{cited_names(unknown)}，请核对这一项出自的是不是本案合同，待核实）"
+    marked = False
+    for key, node in fields.items():
+        if not isinstance(node, dict) or is_missing(fields, key) or is_quoted(node):
+            continue
+        src = str(node.get("src") or "")
+        if (key in reread or _named_source(node) in scans) and UNKNOWN_MATERIAL_LEAD not in src:
+            node["src"] = f"{src}{note}"
+            marked = True
+    return marked
+
+
+def mark_contract_unclear(fields: dict, files: list[dict], why: str, keys: list[str]) -> None:
+    """
+    有几份合同、认不准哪份是本案的（#369）：缺的合同字段（keys）留空，出处写明是哪几份分不清、为什么；取到的只可能出自文字版
+    合同，保留、标待核实，合同字段说不清出自哪份的同样标。审批表等其他材料的值不动。files 是 `case_files` 给的。
+    """
+    contracts = [f for f in files if f.get("identified_type") == "合同"]
+    names, others = {f.get("filename") for f in contracts}, {f.get("filename") for f in files if f not in contracts}
+    note = f"{CONTRACT_UNCLEAR_HINT}：{cited_names(contracts)}（{why}），没有从扫描的合同里取，请律师核对"
+    for key in dict.fromkeys([*keys, *(k for k, node in fields.items() if isinstance(node, dict))]):
+        node = fields.get(key) if isinstance(fields.get(key), dict) else {}
+        src, source = str(node.get("src") or ""), _named_source(node)
+        if not is_missing(fields, key):
+            if source in names or (key in keys and source not in others):
+                node["src"] = f"{src}（{CONTRACT_UNCLEAR_HINT}，请核对，待核实）"
+        elif key in keys:
+            kept = f"{src}。" if src else ""  # 引述的原文、文字版合同「按战略合同执行」的转引句等
+            fields[key] = {"value": None, "src": f"{kept}{note}", **({"quoted": True} if is_quoted(node) else {})}
 
 
 def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
     """
     付款 / 违约 / 争议条款和合同正文约定的总价取自审批表等材料的引述时清空，出处照抄引述供律师参考；质保期等其他合同约定
     保留、标待核实。同组字段随条款原文一起清空，自身取自合同的在出处写明原出处。
-    两者都带上 `quoted`，按需读取据此从合同里重新取；有多份合同时不取（`quote_ambiguous`），出处写明原因。
+    两者都带上 `quoted`，按需读取据此从合同里重新取；有多份合同、认不准时不取（`quote_ambiguous`），出处写明原因。
     没有上传合同时一律不清空、只标待核实：审批表之外没有别的依据，且整案合并成一份、被认成审批表的材料里可能就是
     合同正文。只在抽取节点的锚定之后调用：按需读取后再锚定，合同条款位置「第3.5条」可能只在审批表里逐字出现，
     那时再判断会误清空。

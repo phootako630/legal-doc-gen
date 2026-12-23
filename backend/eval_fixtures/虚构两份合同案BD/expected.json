@@ -1,0 +1,41 @@
+{
+  "title": "虚构两份合同案 BD（买卖、安装两份扫描合同，按审批表的合同编号只从安装合同取）",
+  "fields": {
+    "contract_no": "AH9000054",
+    "total_amount": 300000,
+    "unpaid_amount": 60000,
+    "contract_party_a": {
+      "value": "南京虚构澜湾置业有限公司",
+      "source": "合同"
+    },
+    "contract_party_b": {
+      "value": "日立电梯（中国）有限公司梧桐分公司",
+      "source": "合同"
+    },
+    "contract_sign_date": {
+      "value": "2024年4月18日",
+      "review": "待核实"
+    },
+    "elevator_qty_contract": 2,
+    "payment_clause_text": {
+      "value": "电梯安装完毕后15个日历日内，甲方支付合同总价的40%",
+      "match": "contains",
+      "source": "合同"
+    },
+    "payment_cite_location": {
+      "value": "第3.3条",
+      "review": "待核实"
+    },
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "万分之三",
+      "match": "contains"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "南京市浦口区",
+      "match": "contains"
+    }
+  }
+}

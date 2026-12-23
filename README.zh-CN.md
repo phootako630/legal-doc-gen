@@ -34,9 +34,10 @@
 - **agent 图**：一个案件依次经过固定节点：
   1. `approval_ocr`：扫描审批表 OCR。
   2. `intake`：清点上传了哪些材料，纯代码。
-  3. `extract`：LLM 结构化抽取字段。
-  4. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
-  5. `qty_check`、`retention`、`validate`：问律师的断点。
+  3. `case_contract`：有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号对照审批表认本案合同，之后各步只看它；认不准时不取扫描合同的内容，留空请律师核对。
+  4. `extract`：LLM 结构化抽取字段。
+  5. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
+  6. `qty_check`、`retention`、`validate`：问律师的断点。
 
   每个断点都是 LangGraph 的 `interrupt`，案件状态 checkpoint 到 SQLite，律师作答、刷新或稍后回来，agent 都从原处继续。
 - **分工**：LLM 只把值和条款原文从材料里读出来，其余全部由确定性 Python 代码完成：
@@ -151,7 +152,7 @@ flowchart TB
             RM["GET /api/case/{run_id}/material/*（审核工作区）<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph 状态图"]
-                N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
+                N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N1b["case_contract 按编号认本案合同"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
                 N3 --> N4["report_ocr 扫描报告 OCR"] --> N4b["signature_ocr 签署栏识别"] --> N5["contract_scan 设备清单 / VGE"]
                 N5 --> N6["qty_check 台数断点"] --> N7["retention 质保金断点"] --> N8["validate 校验（冲突断点）"]
             end
