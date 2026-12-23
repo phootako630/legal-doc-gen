@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CaseWatching } from '@/hooks/useCaseWatch';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
-import { CaseTable } from './CaseTable';
+import { CaseTable, type CaseAction } from './CaseTable';
 
 interface MyCasesPageProps {
   list: Pick<CaseWatching, 'cases' | 'loading' | 'error' | 'reload'>;
@@ -22,7 +22,7 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Êìç‰Ω
 
 export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }: MyCasesPageProps) {
   const { cases, loading, reload } = list;
-  const [busy, setBusy] = useState<{ runId: string; action: 'open' | 'reanalyze' } | null>(null);
+  const [busy, setBusy] = useState<CaseAction | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const error = failure ?? list.error;
 
@@ -31,7 +31,7 @@ export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }:
     void reload();
   }, [reload, savedVersion]);
 
-  const run = async (runId: string, action: 'open' | 'reanalyze') => {
+  const run = async ({ runId, action }: CaseAction) => {
     setBusy({ runId, action });
     setFailure(null);
     try {
@@ -85,8 +85,8 @@ export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }:
             <CaseTable
               cases={cases}
               busy={busy}
-              onOpen={(id) => void run(id, 'open')}
-              onReanalyze={(id) => void run(id, 'reanalyze')}
+              onOpen={(id) => void run({ runId: id, action: 'open' })}
+              onReanalyze={(id) => void run({ runId: id, action: 'reanalyze' })}
             />
           )}
         </CardContent>

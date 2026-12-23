@@ -106,7 +106,7 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
     waitForCase(source, ctrl.signal, showProgress).then(
       (result) => {
         // 已离开本页（可能正在看另一个案件）：迟到的结果不能替换页面上的内容
-        if (ctrl.signal.aborted || !result) return;
+        if (ctrl.signal.aborted) return;
         if (result.status === 'failed') return onDoneRef.current(result);
         setPhase('done');
         // 稍停片刻让律师看到全部完成的绿勾，再推进到审核页（命中断点则由审核页处理 pending）
@@ -135,8 +135,6 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
   }, [phase, analyzeKey, showProgress]);
 
   const steps = buildSteps(phase, activeStage, elapsed, errorMsg);
-  // 还没受理的，材料只在这一页，离开会丢
-  const canLeave = source.kind !== 'start';
 
   return (
     <Card className="shadow-sm">
@@ -154,7 +152,7 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
             重新上传材料
           </Button>
         )}
-        {phase !== 'error' && canLeave && (
+        {phase !== 'error' && (
           <div className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-primary/30 bg-primary/5 px-5 py-4">
             <p className="text-sm">
               <span className="font-medium">不用在这里等。</span>

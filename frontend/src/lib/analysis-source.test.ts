@@ -1,4 +1,4 @@
-// 等分析结束：还没受理的先发起、只记着请求编号的凭编号接回；轮询时一次查询失败继续等、跑完取案件、离开页面后停下（数据均为虚构）
+// 等分析结束：只记着请求编号的凭编号接回；轮询时一次查询失败继续等、跑完取案件、离开页面后停下（数据均为虚构）
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { POLL_MS, waitForCase, type AnalysisSource } from './analysis-source';
 import { fetchAnalyzeResult, fetchCase, fetchCaseProgress } from './api';
@@ -27,14 +27,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.resetAllMocks();
-});
-
-it('还没受理的只管发起，受理后由页面换成案件；没受理的原因原样抛出', async () => {
-  const { signal } = new AbortController();
-  const start = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('虚构的原因'));
-  expect(await waitForCase({ kind: 'start', start }, signal, vi.fn())).toBeNull();
-  await expect(waitForCase({ kind: 'start', start }, signal, vi.fn())).rejects.toThrow('虚构的原因');
-  expect(fetchCaseProgress).not.toHaveBeenCalled();
 });
 
 it('升级前发起的凭请求编号接回', async () => {

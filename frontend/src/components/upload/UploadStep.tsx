@@ -1,5 +1,5 @@
 // 第一步：上传案件材料
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -9,57 +9,31 @@ import { InternetToggle } from './InternetToggle';
 import { MaterialReview } from './MaterialReview';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
-import { useMaterialSplit } from '@/hooks/useMaterialSplit';
-import { useMaterialUpload } from '@/hooks/useMaterialUpload';
+import type { UploadDraft } from '@/hooks/useUploadDraft';
 import { materialStatus } from '@/lib/materials';
 import { ACCEPTED_FORMATS_LABEL, formatMB } from '@/lib/upload-limits';
-import type { DocType, ParsedFile } from '@/lib/types';
+import type { DocType } from '@/lib/types';
 import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
 
 // PDF.js 只在律师点「拆分」后才下载
 const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
 
 interface UploadStepProps {
-  /** 开始分析：受理后页面转到进度页，没受理抛中文原因 */
-  onStart: (files: ParsedFile[], internetAllowed: boolean) => Promise<void>;
+  draft: UploadDraft;
   onOpenBranches: () => void;
-  /** 有材料选好了、还没开始分析：离开页面会丢 */
-  onBusyChange: (busy: boolean) => void;
 }
 
-export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStepProps) {
-  const upload = useMaterialUpload();
+export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
+  const { upload, split, starting, refusal } = draft;
   const { files, pending, session, loading, updateMaterials } = upload;
   const uploadResult = session?.result ?? null;
-  const split = useMaterialSplit(session, updateMaterials);
-  const [internetAllowed, setInternetAllowed] = useState(true);
-
-  // 选中的、已上传的、拆分好的都随文件列表：列表空了才没有可丢的
-  const busy = files.length > 0;
-  useEffect(() => {
-    onBusyChange(busy);
-    return () => onBusyChange(false);
-  }, [busy, onBusyChange]);
 
   const changeType = (idx: number, type: DocType) =>
     updateMaterials((all) => all.map((f, i) => (i === idx ? { ...f, identified_type: type } : f)));
 
   // 按律师确认后的类型重算材料是否齐全，再进入分析
   const status = uploadResult ? materialStatus(uploadResult.files) : null;
-  const [starting, setStarting] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const confirm = async () => {
-    if (!uploadResult) return;
-    setStarting(true);
-    setRefusal(null);
-    try {
-      await onStart(uploadResult.files, internetAllowed);
-    } catch (err) {
-      setRefusal(err instanceof Error ? err.message : '没能开始分析，请重试');
-    } finally {
-      setStarting(false);
-    }
-  };
+  const submit = uploadResult && pending.length === 0 ? draft.start : upload.submit;
 
   return (
     <Card className="shadow-sm">
@@ -75,18 +49,22 @@ export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStep
 
       <CardContent className="flex flex-col gap-5 pt-6">
         <BranchTableNotice onOpen={onOpenBranches} />
-        <FileDropzone onFiles={upload.addFiles} />
+        {/* 提交途中不能再动材料：受理后就离开本页，这时的改动进不了这次分析 */}
+        <div className="flex flex-col gap-5 inert:opacity-60" inert={starting}>
+          <FileDropzone onFiles={upload.addFiles} />
 
-        {files.length > 0 && <FileList files={files} onRemove={upload.removeFile} />}
+          {files.length > 0 && <FileList files={files} onRemove={upload.removeFile} />}
 
-        {uploadResult && (
-          <MaterialReview
-            files={uploadResult.files}
-            onChangeType={changeType}
-            onSplit={split.open}
-            onUndoSplit={split.undo}
-          />
-        )}
+          {uploadResult && (
+            <MaterialReview
+              files={uploadResult.files}
+              onChangeType={changeType}
+              onSplit={split.open}
+              onUndoSplit={split.undo}
+            />
+          )}
+          <InternetToggle checked={draft.internetAllowed} onChange={draft.setInternetAllowed} />
+        </div>
         {split.target && (
           <Suspense fallback={null}>
             <MaterialSplitDialog
@@ -98,8 +76,6 @@ export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStep
             />
           </Suspense>
         )}
-
-        <InternetToggle checked={internetAllowed} onChange={setInternetAllowed} />
 
         {loading && <UploadProgressPanel progress={upload.progress} />}
 
@@ -141,12 +117,14 @@ export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStep
           </Alert>
         )}
 
-        {refusal && (
+        {refusal && files.length > 0 && (
           <Alert role="alert" className="border-amber-300 bg-amber-50 text-amber-900">
             <TriangleAlert className="h-4 w-4 text-amber-600" />
             <AlertDescription className="text-amber-900">
-              <p className="font-semibold">{refusal}</p>
-              <p>材料都还在，稍后直接再点一次「开始分析」即可，不用重新上传。</p>
+              <p className="font-semibold">{refusal.reason}</p>
+              {refusal.canRetry && (
+                <p>材料都还在，稍后直接再点一次「开始分析」即可，不用重新上传。</p>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -159,7 +137,7 @@ export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStep
               : `已选择 ${files.length} 个文件，共 ${formatMB(files.reduce((n, f) => n + f.size, 0))}`}
           </p>
           <Button
-            onClick={uploadResult && pending.length === 0 ? confirm : upload.submit}
+            onClick={() => void submit()}
             disabled={loading || starting || files.length === 0}
             className="min-w-32 gap-2"
           >

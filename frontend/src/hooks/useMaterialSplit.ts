@@ -1,5 +1,5 @@
 // 材料确认页拆分合并文件的状态：打开哪份、提交中、报错；拆分、重新拆分、撤销都改已上传的材料列表
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { splitMaterial } from '@/lib/api';
 import {
   initialSections,
@@ -31,6 +31,8 @@ export function useMaterialSplit(
   const [target, setTarget] = useState<SplitTarget | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 每次拆分、清空加一：清空之后才拆完的，不能换进后来上传的材料里（上传序号会重复）
+  const seq = useRef(0);
 
   /** 拆出来的一份 → 它的合并文件；没拆过的就是它自己 */
   const originalOf = (m: ParsedFile): ParsedFile | undefined =>
@@ -52,6 +54,7 @@ export function useMaterialSplit(
   const confirm = async (sections: Section[]) => {
     if (!target || !session) return;
     const { material, file } = target;
+    const mine = ++seq.current;
     setSubmitting(true);
     setError(null);
     try {
@@ -61,13 +64,14 @@ export function useMaterialSplit(
       const parts = withDetectedTypes(
         await splitMaterial(material, file, toPieces(sections), names),
       );
+      if (mine !== seq.current) return;
       setOriginals((o) => ({ ...o, [material.upload_index as number]: material }));
       updateMaterials((files) => replaceMaterial(files, material, parts));
       setTarget(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '拆分失败，请重试');
+      if (mine === seq.current) setError(e instanceof Error ? e.message : '拆分失败，请重试');
     } finally {
-      setSubmitting(false);
+      if (mine === seq.current) setSubmitting(false);
     }
   };
 
@@ -76,5 +80,13 @@ export function useMaterialSplit(
     if (original) updateMaterials((files) => replaceMaterial(files, original, [original]));
   };
 
-  return { target, submitting, error, open, close: () => setTarget(null), confirm, undo };
+  const clear = () => {
+    seq.current++;
+    setOriginals({});
+    setTarget(null);
+    setSubmitting(false);
+    setError(null);
+  };
+
+  return { target, submitting, error, open, close: () => setTarget(null), confirm, undo, clear };
 }

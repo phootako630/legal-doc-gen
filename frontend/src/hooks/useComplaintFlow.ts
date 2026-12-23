@@ -9,7 +9,6 @@ import {
   CaseGoneError,
   fetchCase,
   generateComplaint,
-  LoginRequiredError,
   reanalyzeCase,
   resumeCase,
   saveCaseEdits,
@@ -83,12 +82,14 @@ const stepFor = (cs: CaseState): FlowStep =>
 
 /**
  * owner：案件所属账号，换人时由 App 整个重新挂载；signedIn：当前能不能发请求（登录过期时为 false）；
- * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），律师离开了也要在结束时提醒
+ * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），律师离开了也要在结束时提醒；
+ * onUnsure：上面几种提交没成功或没收到答复，要向服务器核对到底开始了没有
  */
 export function useComplaintFlow(
   owner: string | null,
   signedIn: boolean,
   onAnalyzing: (runId: string) => void,
+  onUnsure: (runId?: string) => void,
 ) {
   // 页面打开时读一次：刷新前正在做的案件，直接回去
   const [saved] = useState(() => (signedIn ? loadCaseSession(owner) : null));
@@ -262,30 +263,20 @@ export function useComplaintFlow(
   /** 开始分析上传好的材料：受理了才进进度页，没受理抛中文原因，材料留在上传页 */
   const startAnalysis = async (files: ParsedFile[], internetAllowed: boolean): Promise<void> => {
     const seq = ++pageSeq.current;
-    try {
-      const id = await starter(files, internetAllowed);
-      onAnalyzing(id);
-      if (seq === pageSeq.current) showProgress(id);
-    } catch (err) {
-      // 登录过期后上传页会被登录页换掉：先记着这组材料，本人重新登录后由进度页接着发起
-      if (err instanceof LoginRequiredError && seq === pageSeq.current) {
-        const source: AnalysisSource = {
-          kind: 'start',
-          start: () => startAnalysis(files, internetAllowed),
-        };
-        setState((s) =>
-          s.source?.kind === 'start'
-            ? s
-            : { ...initialState, caseSeq: s.caseSeq, step: 'processing', source },
-        );
-      }
+    const id = await starter(files, internetAllowed).catch((err: unknown) => {
+      onUnsure();
       throw err;
-    }
+    });
+    onAnalyzing(id);
+    if (seq === pageSeq.current) showProgress(id);
   };
 
   /** 重新分析一个分析失败的案件，受理后返回；不能重新分析时抛中文原因 */
   const reanalyze = async (id: string): Promise<void> => {
-    const finished = await reanalyzeCase(id);
+    const finished = await reanalyzeCase(id).catch((err: unknown) => {
+      onUnsure();
+      throw err;
+    });
     if (!finished) onAnalyzing(id);
     if (opened.current?.runId !== id) return;
     if (finished) return loadCase(finished);
@@ -307,6 +298,7 @@ export function useComplaintFlow(
       setNotices(noticesAfterEdit(opened.current.notices, {}, decisions)); // 这次回答的字段已经生效
       loadCase(next, { keepView: true });
     } catch (err) {
+      if (!(err instanceof CaseChangedError)) onUnsure(cs.run_id);
       if (opened.current?.saver !== saver) return;
       if (!(err instanceof CaseChangedError)) throw err;
       loadCase(err.latest, { conflict: answerNotice({ version, decisions }, err.latest) });

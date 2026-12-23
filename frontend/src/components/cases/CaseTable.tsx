@@ -29,17 +29,23 @@ function statusHint(c: CaseSummary): string | null {
   return c.changed_since_generated ? '之后又改过，请重新生成' : null;
 }
 
+/** 正在对哪个案件做什么 */
+export interface CaseAction {
+  runId: string;
+  action: 'open' | 'reanalyze';
+}
+
 interface CaseTableProps {
   cases: CaseSummary[];
   /** 正在打开、正在提交重新分析的案件：等它有了结果再点别的 */
-  busy: { runId: string; action: 'open' | 'reanalyze' } | null;
+  busy: CaseAction | null;
   onOpen: (runId: string) => void;
   onReanalyze: (runId: string) => void;
 }
 
 export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) {
   const now = Date.now();
-  const spinner = (runId: string, action: 'open' | 'reanalyze') =>
+  const spinner = (runId: string, action: CaseAction['action']) =>
     busy?.runId === runId && busy.action === action ? (
       <Loader2 className="h-3.5 w-3.5 animate-spin" />
     ) : null;
