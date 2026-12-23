@@ -635,6 +635,30 @@ def test_retry_brings_back_materials_that_were_never_saved(model, monkeypatch):
 # ── 保密 ──────────────────────────────────────────────────────────────────────
 
 
+def test_failure_outside_the_nodes_is_logged_with_its_types(model, monkeypatch):
+    """写进度库失败这类不在节点里的错误，没有节点出错的记录，只能看 analyze_failed 这一条。"""
+
+    async def broken_steps(*_a, **_k):
+        try:
+            raise TimeoutError(f"虚构的写库超时，材料里写着{DEFENDANT}")
+        except TimeoutError as e:
+            raise RuntimeError("虚构的写库失败") from e
+
+    async def scenario():
+        saver = await checkpoint.get_saver()
+        monkeypatch.setattr(saver, "aput", broken_steps)
+        async with _async_client() as c:
+            return await _finished(c, (await _start(c)).json()["run_id"])
+
+    model.replies = [_fields(), _PROSE]
+    assert _play(scenario())["status"] == "failed"
+    [failed] = [e for e in _events() if e["event"] == "analyze_failed"]
+    types = (failed["error"], failed["error_category"], failed["cause"])
+    assert types == ("RuntimeError", "llm_timeout", "TimeoutError")
+    assert not [e for e in _events() if e["event"] == "node" and e["outcome"] == "error"]
+    assert "写库" not in json.dumps(failed, ensure_ascii=False)
+
+
 def test_logs_have_no_names_or_reasons(model, caplog):
     c = _client()
     run_id = _failed(c, model, [_FAULT])

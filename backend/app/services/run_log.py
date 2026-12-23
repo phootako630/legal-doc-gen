@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from app.config import RUN_LOG_ENABLED, RUN_LOG_PATH, RUN_LOG_RETENTION_DAYS
-from app.services.error_category import categorize
+from app.services.error_category import error_types
 from app.services.ocr_source import has_ocr_mark
 
 # 当前协程所属的 run_id；runner 入口设置，节点/LLM 调用无需逐层传参
@@ -178,13 +178,7 @@ def traced_node(
             if type(exc).__name__ == "GraphInterrupt":
                 outcome = {"outcome": "interrupt", **_interrupt_info(exc)}
             else:
-                outcome = {
-                    "outcome": "error",
-                    "error": type(exc).__name__,
-                    "error_category": categorize(exc),
-                    # 模型出错都转成了 RuntimeError，看成因才分得清是参数错、key 无效还是连不上
-                    "cause": type(exc.__cause__).__name__ if exc.__cause__ else None,
-                }
+                outcome = {"outcome": "error", **error_types(exc)}
             raise
         finally:
             log_event(

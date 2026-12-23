@@ -86,6 +86,16 @@ def categorize(exc: BaseException) -> str:
     return INTERNAL
 
 
+def error_types(exc: BaseException) -> dict[str, str | None]:
+    """记进运行日志的错误说明：只有类型名和类别，异常原文里可能有案件内容。"""
+    return {
+        "error": type(exc).__name__,
+        "error_category": categorize(exc),
+        # 模型出错都转成了 RuntimeError，看成因才分得清是参数错、key 无效还是连不上
+        "cause": type(exc.__cause__).__name__ if exc.__cause__ else None,
+    }
+
+
 # 能告诉律师的原因，列在这里的才说：异常原文可能是英文、JSON、模型返回的片段或配置文件名
 _LAWYER_REASON = {
     LLM_TIMEOUT: "模型响应超时",

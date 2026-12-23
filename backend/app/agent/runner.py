@@ -23,7 +23,7 @@ from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
-from app.services.error_category import lawyer_reason
+from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
@@ -398,8 +398,8 @@ def _start(
         if reason := lawyer_reason(exc):
             _failures[run_id] = reason
         if accepted.done():
-            # 发起的页面可能早已离开，没有人收到这个错误：留一条记录，只记类型，消息里可能有案件内容
-            run_log.log_event("analyze_failed", run_id=run_id, error=type(exc).__name__)
+            # 发起的页面可能早已离开，没有人收到这个错误；写进度库失败这类不在节点里的，也没有节点的出错记录
+            run_log.log_event("analyze_failed", run_id=run_id, **error_types(exc))
         elif task.cancelled():
             accepted.cancel()
         else:
