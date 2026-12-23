@@ -24,6 +24,7 @@ from app.agent.runner import (
 from app.agent.state import CaseState
 from app.services import llm_progress, run_log
 from app.services.doc_types import DocType
+from app.services.error_category import lawyer_reason
 from app.services.pdf_split import MergedOrigin
 
 router = APIRouter()
@@ -106,6 +107,11 @@ def not_started(exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
 
 
+def failure_detail(what: str, exc: Exception) -> str:
+    """处理到一半出错时给律师的说明，不带异常原文。"""
+    return f"{what}：{lawyer_reason(exc) or '处理途中出错'}，请稍后重试"
+
+
 def _checked_key(key: str) -> str:
     if not _KEY_RE.fullmatch(key):
         raise HTTPException(status_code=400, detail="请求编号格式不正确")
@@ -148,7 +154,7 @@ async def analyze(
     except REFUSALS as e:
         raise not_started(e) from e
     except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"分析失败：{e}") from e
+        raise HTTPException(status_code=500, detail=failure_detail("分析失败", e)) from e
 
 
 @router.get("/analyze/result", response_model=CaseState)
@@ -159,7 +165,7 @@ async def get_analyze_result(key: str = Query(...)) -> CaseState:
     try:
         case = await analyze_result(_checked_key(key), run_log.current_user())
     except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"分析失败：{e}") from e
+        raise HTTPException(status_code=500, detail=failure_detail("分析失败", e)) from e
     if case is None:
         raise HTTPException(
             status_code=404,

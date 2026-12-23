@@ -2,6 +2,8 @@
 #
 # 只看异常类型和异常链（__cause__ / __context__），类别是固定的几个英文标识，不记异常原文
 # （原文可能夹带案件内容）。确定性校验「不通过」是业务结论，不是错误，不走这里。
+#
+# 律师看到的失败原因也从类别来（lawyer_reason）：固定中文，认不出的不说，异常原文一律不上页面。
 from __future__ import annotations
 
 import json
@@ -78,3 +80,20 @@ def categorize(exc: BaseException) -> str:
     if is_ocr:
         return OCR_FAILED
     return INTERNAL
+
+
+# 能告诉律师的原因，列在这里的才说：异常原文可能是英文、JSON、模型返回的片段或配置文件名
+_LAWYER_REASON = {
+    LLM_TIMEOUT: "模型响应超时",
+    LLM_RATE_LIMIT: "模型服务繁忙",
+    LLM_EMPTY: "模型没有返回可用的内容",
+    LLM_BAD_JSON: "模型没有返回可用的内容",
+}
+
+
+def lawyer_reason(exc: BaseException) -> str | None:
+    """分析出错的原因，给律师看；认不出的为 None，由显示的地方写通用说明。具体类型看运行日志。"""
+    if reason := _LAWYER_REASON.get(categorize(exc)):
+        return reason
+    down = (openai.APIConnectionError, openai.InternalServerError)
+    return "模型服务暂时不可用" if any(isinstance(e, down) for e in _chain(exc)) else None

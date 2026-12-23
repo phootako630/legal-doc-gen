@@ -349,9 +349,10 @@ def test_progress_and_logs_of_a_reanalysis_belong_to_the_case(model):
 def test_failed_again_can_be_tried_again(model):
     c = _client()
     run_id = _failed(c, model, [_FAULT])
-    model.replies = [RuntimeError("又一次故障")]
+    model.replies = [TimeoutError("虚构的超时原文")]
     case = _play(_reanalyzed(run_id))
-    assert (case["status"], case["can_reanalyze"], case["failure"]) == ("failed", True, "又一次故障")
+    expected = ("failed", True, "模型响应超时")
+    assert (case["status"], case["can_reanalyze"], case["failure"]) == expected
     model.replies = [_fields(), _PROSE]
     case = _play(_reanalyzed(run_id))
     assert (case["status"], case["failure"]) == ("review", None)

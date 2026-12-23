@@ -182,6 +182,8 @@ def traced_node(
                     "outcome": "error",
                     "error": type(exc).__name__,
                     "error_category": categorize(exc),
+                    # 模型出错都转成了 RuntimeError，看成因才分得清是参数错、key 无效还是连不上
+                    "cause": type(exc.__cause__).__name__ if exc.__cause__ else None,
                 }
             raise
         finally:

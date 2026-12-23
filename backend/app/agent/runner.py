@@ -23,6 +23,7 @@ from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
+from app.services.error_category import lawyer_reason
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
@@ -390,8 +391,8 @@ def _start(
         exc = asyncio.CancelledError() if task.cancelled() else task.exception()
         if exc is None:
             return
-        if isinstance(exc, RuntimeError):  # 模型、识别出错时写明了中文原因；其他异常的消息律师看不懂
-            _failures[run_id] = str(exc)
+        if reason := lawyer_reason(exc):
+            _failures[run_id] = reason
         if accepted.done():
             # 发起的页面可能早已离开，没有人收到这个错误：留一条记录，只记类型，消息里可能有案件内容
             run_log.log_event("analyze_failed", run_id=run_id, error=type(exc).__name__)

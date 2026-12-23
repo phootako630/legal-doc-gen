@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.runner import CaseChanged, Draining, run_resume
 from app.agent.state import CaseState
-from app.routers.analyze import DRAINING_DETAIL
+from app.routers.analyze import DRAINING_DETAIL, failure_detail
 from app.routers.cases import rejected
 from app.services import run_log
 
@@ -36,4 +36,4 @@ async def resume(req: ResumeRequest) -> CaseState | JSONResponse:
     except Draining as e:
         raise HTTPException(status_code=503, detail=DRAINING_DETAIL) from e
     except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"恢复失败：{e}") from e
+        raise HTTPException(status_code=500, detail=failure_detail("恢复失败", e)) from e
