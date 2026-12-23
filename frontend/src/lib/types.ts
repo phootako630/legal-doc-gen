@@ -60,7 +60,7 @@ export interface UploadResponse {
   renamed_indexes?: number[];
 }
 
-/** GET /api/analyze/progress 的响应：三步 LLM 处理的实时阶段（前端轮询用） */
+/** GET /api/case/{run_id}/progress 的响应：三步 LLM 处理的实时阶段。升级前发起的按请求编号查 /api/analyze/progress */
 export interface LlmProgress {
   active: boolean;
   stage: '材料清点' | '字段抽取' | '校验高亮' | '';
@@ -241,7 +241,7 @@ export interface CaseSummary {
 }
 
 /**
- * agent 会话状态：POST /api/analyze、/api/resume 的响应体。
+ * agent 会话状态：GET /api/case/{run_id}、POST /api/resume 的响应体；升级前发起的由 /api/analyze/result 取回。
  * 是 ExtractResponse 的超集，额外携带 run_id（供 resume 定位会话）、
  * readiness（起诉状就绪度 0–100）、pending（断点，null 表示无待决）。
  */

@@ -117,7 +117,7 @@ wait_idle() {
       return 0
     fi
     if [ "$waited" -ge "$timeout" ]; then
-      echo "!! 等了 ${timeout} 秒仍有 ${running} 个分析在进行，继续重启（这些分析会中断，律师在「我的案件」里点「重新分析」即可）" >&2
+      echo "!! 等了 ${timeout} 秒仍有 ${running} 个分析在进行，继续重启（这些分析会中断，律师在「我的案件」里点「重新分析」即可；正在处理律师回答的，案件回到「等您选择」，要重新回答）" >&2
       return 0
     fi
     echo "   有 ${running} 个分析正在进行，等它结束再重启（已等 ${waited} 秒）"
