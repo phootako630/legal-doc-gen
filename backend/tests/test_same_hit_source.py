@@ -15,16 +15,18 @@ _NOTICE = "虚构工程联系单.pdf"
 _RUN = "r" * 32
 
 
+def _scan(name: str, texts: list[str]) -> dict:
+    # 暂存了的扫描件：材料面板能查看，派生字段能跳页、候选带材料引用与页码（定位不读暂存的文件本身）
+    pages = [{"page": i, "text": t} for i, t in enumerate(texts, start=1)]
+    return {"filename": name, "is_scanned": True, "file_id": f"id-{name}", "page_count": len(pages), "pages": pages}
+
+
 def _files() -> list[dict]:
     """上传顺序：买卖合同（第 1 页写着甲方名称）、安装合同（第 2 页写着）、工程联系单（不含名称）。"""
     return [
-        {"filename": _SALE, "is_scanned": False, "pages": [{"page": 1, "text": f"买方：{_NAME}"}]},
-        {
-            "filename": _INSTALL,
-            "is_scanned": False,
-            "pages": [{"page": 1, "text": "封面"}, {"page": 2, "text": f"甲方：{_NAME}"}],
-        },
-        {"filename": _NOTICE, "is_scanned": False, "pages": [{"page": 1, "text": "工程联系单 无名称"}]},
+        _scan(_SALE, [f"买方：{_NAME}"]),
+        _scan(_INSTALL, ["封面", f"甲方：{_NAME}"]),
+        _scan(_NOTICE, ["工程联系单 无名称"]),
     ]
 
 
@@ -73,12 +75,11 @@ def test_mark_dropped_when_value_is_cleared():
     assert SRC_FILE_BY_SYSTEM not in fields["contract_party_a"]
 
 
-def _locations(src: str, validations: list[dict] | None = None) -> tuple[dict, dict]:
+def _locations(src: str, validations: list[dict] | None = None, located: set[str] | None = None) -> tuple[dict, dict]:
     fields = {"contract_party_a": {"value": _NAME, "src": src}}
     enrich_provenance(fields, _files())
     apply_derived_fields(fields)
-    # 单测里的材料都没有暂存：候选只列名字，不带材料引用与页码
-    return fields, locate_noted_fields(_RUN, fields, _files(), validations or [], set())
+    return fields, locate_noted_fields(_RUN, fields, _files(), validations or [], located or set())
 
 
 def test_same_hit_picked_by_upload_order_marks_none_as_chosen():
@@ -113,23 +114,50 @@ def test_derived_field_keeps_model_choice_of_upstream():
     assert [(c["name"], c["chosen"]) for c in loc["candidates"]] == [(_INSTALL, True), (_SALE, False)]
 
 
-def test_derived_field_falls_back_when_upstream_is_a_conflict():
-    # 上游字段判为冲突（按冲突来源显示）：派生字段不列同等命中候选，照旧按 derived 定位
+def test_same_hit_candidates_carry_material_and_page():
+    _, out = _locations(f"《{_NOTICE}》第1页")
+    assert [(c["page"], bool(c["material"])) for c in out["contract_party_a"]["candidates"]] == [
+        (1, True),
+        (2, True),
+    ]
+
+
+def test_derived_field_does_not_jump_when_upstream_conflict_is_checked():
+    # 上游字段同等命中、但校验判为冲突（材料面板按冲突来源显示）：派生字段不列同等命中候选，也不按出处前缀跳到
+    # 买卖合同第 1 页，只按来源提示
     conflict = [{"is_conflict": True, "related_fields": ["contract_party_a"]}]
     _, out = _locations(f"《{_NOTICE}》第1页", conflict)
     assert "contract_party_a" not in out
-    assert out["defendant_name"]["reason"] == "derived"
+    assert out["defendant_name"] == {"reason": "derived", "source": "rule"}
 
 
-def test_derived_field_falls_back_when_upstream_hit_one_material():
-    # 只有安装合同写着甲方名称：上游不是同等命中，派生字段照旧按 derived 定位（#256 的跳页口径）
+def test_derived_field_does_not_jump_when_upstream_src_says_conflict():
+    # 出处文字写了「不一致」：上游按冲突显示，派生字段同样不跳到某一份
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_NOTICE}》第1页"}}
+    enrich_provenance(fields, _files())
+    fields["contract_party_a"]["src"] += "；与审批表不一致"
+    apply_derived_fields(fields)
+    out = locate_noted_fields(_RUN, fields, _files(), [], set())
+    assert "contract_party_a" not in out
+    assert out["defendant_name"] == {"reason": "derived", "source": "rule"}
+
+
+def test_derived_field_does_not_jump_when_upstream_already_located():
+    # 断点候选已给上游定位（located）：派生字段同样不跳到某一份
+    _, out = _locations(f"《{_NOTICE}》第1页", located={"contract_party_a"})
+    assert out["defendant_name"] == {"reason": "derived", "source": "rule"}
+
+
+def test_derived_field_still_jumps_when_upstream_hit_one_material():
+    # 只有安装合同写着甲方名称：上游不是同等命中，派生字段照旧跳到出处页（#256 的跳页口径）
     fields = {"contract_party_a": {"value": _NAME, "src": f"《{_INSTALL}》第2页"}}
     files = [f for f in _files() if f["filename"] != _SALE]
     enrich_provenance(fields, files)
     apply_derived_fields(fields)
     out = locate_noted_fields(_RUN, fields, files, [], set())
     assert fields["contract_party_a"]["source_file"] == _INSTALL
-    assert out["defendant_name"] == {"reason": "derived", "source": "rule"}  # 材料没暂存，不跳页
+    loc = out["defendant_name"]
+    assert (loc["reason"], loc["source"], loc["page"]) == ("derived", "rule", 2) and loc["material"]
 
 
 def test_derived_field_without_cited_upstream_records_no_cite_field():

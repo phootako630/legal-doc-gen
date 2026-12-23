@@ -285,24 +285,27 @@ def locate_fields(
     return out
 
 
+def _hit_several(node: Any) -> bool:
+    """值同等质量地命中几份材料、系统说不清来源（锚定写回 source_file 为 None、source_candidates 不止一份，见 extraction.enrich_provenance）。"""
+    return (
+        isinstance(node, dict)
+        and node.get("verified") is True
+        and not node.get("source_file")
+        and len(node.get("source_candidates") or []) > 1
+    )
+
+
 def _is_same_hit(node: Any) -> bool:
     """
-    值同等质量地命中几份材料、系统说不清来源的字段（锚定写回 source_file 为 None、source_candidates 不止一份，
-    见 extraction.enrich_provenance）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
+    按「多份同等命中」显示的字段（_hit_several）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
     """
-    if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
+    if not _hit_several(node) or node.get("derived") or is_lawyer_confirmed(node):
         return False
     value = node.get("value")
     if value is None or (isinstance(value, str) and value.strip() == ""):
         return False
     src = str(node.get("src") or "")
-    return (
-        node.get("verified") is True
-        and not node.get("source_file")
-        and len(node.get("source_candidates") or []) > 1
-        and "冲突" not in src
-        and "不一致" not in src
-    )
+    return "冲突" not in src and "不一致" not in src
 
 
 def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
@@ -414,7 +417,9 @@ def locate_noted_fields(
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
                   派生字段沿用出处的上游字段（derived_fields.CITE_FIELD）在这里列为 same_hit 时，派生字段同样列上游的
-                  候选，另带 source（#354）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。
+                  候选，另带 source（#354）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。上游同样多份
+                  同等命中、却按冲突显示（校验判冲突、出处写了冲突、断点候选已给定位）时，派生字段也不跳到那一份，
+                  只给 derived 与 source，不另列候选（与上游显示的冲突来源不一致）。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
     """
     conflicts = _conflict_keys(validations)
@@ -431,8 +436,11 @@ def locate_noted_fields(
             continue
         if node.get("derived") and not is_lawyer_confirmed(node):
             source = derived_source(key)
-            if upstream := same_hit(node.get(CITE_FIELD)):
+            upstream_key = node.get(CITE_FIELD)
+            if upstream := same_hit(upstream_key):
                 out[key] = {**upstream, "source": source}
+            elif isinstance(upstream_key, str) and _hit_several(fields.get(upstream_key)):
+                out[key] = {"reason": "derived", "source": source}
             else:
                 out[key] = {"reason": "derived", "source": source, **_derived_page(run_id, node, files)}
         elif loc := same_hit(key):

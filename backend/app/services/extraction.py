@@ -1345,7 +1345,8 @@ def _is_anchored(key: str | None, node: dict) -> bool:
 
 
 # 字段节点上的标记（#354）：src 里的文件名是锚定改写或补上的（模型写的文件没命中、没写文件），不是模型写的。
-# 同等命中几份材料时，这份是按上传顺序挑的，审核页不标「系统所选」（material_location._same_hit_candidates）。
+# 同等命中几份材料时，这份是系统挑的（多为按上传顺序，也可能是第一次锚定时唯一的命中），不是模型按原文写的，
+# 审核页不标「系统所选」（material_location._same_hit_candidates）。
 # 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以标记一经写上就留着；
 # 节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
 SRC_FILE_BY_SYSTEM = "src_file_by_system"
