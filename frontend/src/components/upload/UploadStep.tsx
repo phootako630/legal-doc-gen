@@ -71,7 +71,8 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
               target={split.target}
               submitting={split.submitting}
               error={split.error}
-              onConfirm={split.confirm}
+              onEdit={split.edit}
+              onConfirm={() => void split.confirm()}
               onClose={split.close}
             />
           </Suspense>
@@ -117,7 +118,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
           </Alert>
         )}
 
-        {refusal && files.length > 0 && (
+        {refusal && (
           <Alert role="alert" className="border-amber-300 bg-amber-50 text-amber-900">
             <TriangleAlert className="h-4 w-4 text-amber-600" />
             <AlertDescription className="text-amber-900">

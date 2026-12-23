@@ -17,9 +17,12 @@ import type { UploadSession } from '@/lib/upload-session';
 export interface SplitTarget {
   file: File;
   material: ParsedFile;
+  /** 弹窗里当前的划分。放在这里而不是弹窗里：登录过期时弹窗会卸载，重新登录后还是律师划好的 */
   sections: Section[];
-  /** sections 是系统建议的分界（不是律师上次的划分） */
+  /** 打开时填的是系统建议的分界（不是律师上次的划分） */
   suggested: boolean;
+  /** 打开之后律师改过 */
+  edited: boolean;
 }
 
 export function useMaterialSplit(
@@ -48,12 +51,16 @@ export function useMaterialSplit(
       material,
       sections: initialSections(material, parts),
       suggested: startsFromSuggestion(material, parts),
+      edited: false,
     });
   };
 
-  const confirm = async (sections: Section[]) => {
+  const edit = (update: (sections: Section[]) => Section[]) =>
+    setTarget((t) => t && { ...t, sections: update(t.sections), edited: true });
+
+  const confirm = async () => {
     if (!target || !session) return;
-    const { material, file } = target;
+    const { material, file, sections } = target;
     const mine = ++seq.current;
     setSubmitting(true);
     setError(null);
@@ -88,5 +95,6 @@ export function useMaterialSplit(
     setError(null);
   };
 
-  return { target, submitting, error, open, close: () => setTarget(null), confirm, undo, clear };
+  const close = () => setTarget(null);
+  return { target, submitting, error, open, edit, close, confirm, undo, clear };
 }
