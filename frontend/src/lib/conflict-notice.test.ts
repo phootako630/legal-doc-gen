@@ -20,6 +20,10 @@ const latest = (over: Partial<CaseState> = {}, fields: Record<string, unknown> =
     ...over,
   }) as unknown as CaseState;
 
+/** 停在断点、版本没变 */
+const asking = (key: string, fields: Record<string, unknown> = {}) =>
+  latest({ status: 'pending', version: 0, pending: { field_keys: [key] } as never }, fields);
+
 const answered = (decisions: Record<string, string | null>) => ({ version: 0, decisions });
 
 it('还在处理：等有了结果再说', () => {
@@ -31,8 +35,17 @@ it('还在处理：等有了结果再说', () => {
 });
 
 it('版本没变：上一次回答没处理成功，要重新选', () => {
-  const pending = latest({ status: 'pending', version: 0 });
+  const pending = asking('payable_ratio');
   expect(answerNotice(answered({ payable_ratio: '95%' }), pending)).toEqual({ kind: 'retry' });
+});
+
+it('版本没变但已经在问下一个问题：上一次回答其实生效了，只对照选择', () => {
+  const next = asking('payable_ratio', { elevator_qty: '8' });
+  expect(answerNotice(answered({ elevator_qty: '8' }), next)).toBeNull();
+  expect(answerNotice(answered({ elevator_qty: '10' }), next)).toEqual({
+    kind: 'answered',
+    lost: { elevator_qty: '10' },
+  });
 });
 
 it('采用的就是这次选的：不用说明', () => {
@@ -85,7 +98,7 @@ it('等到结果后重新载入：对照当时的选择', () => {
   expect(noticesAfterLoad(waiting, latest({}, { f: '100%' }))).toEqual([
     { kind: 'answered', lost: { f: '95%' } },
   ]);
-  expect(noticesAfterLoad(waiting, latest({ status: 'pending', version: 0 }))).toEqual([
+  expect(noticesAfterLoad(waiting, asking('f'))).toEqual([
     { kind: 'retry' },
   ]);
 });

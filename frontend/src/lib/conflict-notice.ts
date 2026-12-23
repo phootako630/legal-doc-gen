@@ -43,8 +43,11 @@ const asText = (value: unknown) => String(value ?? '').trim();
 /** 对照最新内容，这次作答要说明什么；采用的正是律师选的就不用说明 */
 export function answerNotice(submitted: SubmittedAnswer, latest: CaseState): ConflictNotice | null {
   if (latest.status === 'analyzing') return { kind: 'waiting', submitted };
-  // 作答处理成功版本才加一
-  if (latest.version === submitted.version) return { kind: 'retry' };
+  // 处理成功版本才加一，仍在问同一个问题就是没处理成功。问题已经换了、版本却没来得及加一的，按实际结果对照
+  const asked = latest.pending?.field_keys ?? [];
+  if (latest.version === submitted.version && asked.some((key) => key in submitted.decisions)) {
+    return { kind: 'retry' };
+  }
   const fields = latest.extracted_fields as unknown as Record<string, FieldValue | undefined>;
   const lost = Object.entries(submitted.decisions)
     .map(([key, chosen]) => [key, asText(chosen)])

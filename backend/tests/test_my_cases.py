@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -548,6 +549,25 @@ def test_answer_to_the_previous_breakpoint_is_refused(model):
     for case in (late.json()["case"], c.get(f"/api/case/{run_id}").json()):
         assert _asked(case) == ("pending", ["payable_ratio"], 1)
         assert case["extracted_fields"]["elevator_qty"]["value"] == "8"
+
+
+def test_answer_is_not_taken_for_the_next_question_when_the_version_was_not_bumped(model, monkeypatch):
+    c = _client()
+    run_id = _analyze(c, model, _qty_then_retention())["run_id"]
+    with monkeypatch.context() as m:
+        m.setattr(checkpoint, "bump_version", AsyncMock(side_effect=sqlite3.OperationalError("locked")))
+        with pytest.raises(sqlite3.OperationalError):
+            _answer(c, run_id, {"elevator_qty": "8"}, version=0)
+    again = _answer(c, run_id, {"elevator_qty": "10"}, version=0)  # 流程已停在质保金，版本还是 0
+    assert again.status_code == 409
+    for case in (again.json()["case"], c.get(f"/api/case/{run_id}").json()):
+        assert _asked(case) == ("pending", ["payable_ratio"], 0)
+        assert case["extracted_fields"]["elevator_qty"]["value"] == "8"
+        assert not (case["extracted_fields"].get("payable_ratio") or {}).get("value")
+    model.replies = [_PROSE]
+    done = _answer(c, run_id, _ratio("95%"), version=0).json()
+    assert (done["status"], done["version"]) == ("review", 1)
+    assert done["extracted_fields"]["payable_ratio"]["value"] == "95%"
 
 
 # ── 升级时开着的旧页面（不带版本号）─────────────────────────────────────────────

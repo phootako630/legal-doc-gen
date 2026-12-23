@@ -1,4 +1,4 @@
-// 页面内离开当前内容（切换页面、打开别的案件、退出登录）前的确认：先等修改存上，会丢东西时弹窗让律师决定
+// 离开当前内容会丢东西时弹窗，让律师决定留下还是离开。只管询问：等修改存上、判断会丢什么在 useComplaintFlow 的 settle
 import { useCallback, useState } from 'react';
 import type { LeaveRisk } from '@/hooks/useComplaintFlow';
 

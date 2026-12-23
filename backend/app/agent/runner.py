@@ -360,7 +360,7 @@ async def run_resume(
     在断点处提交律师决定并恢复 agent。run_id 未知，或不是该账号发起的会话，抛 KeyError
     （按「不存在」处理，不透露别人的会话是否存在）。
 
-    version 是律师看到的版本；已不是最新、断点已回答过或别处正在处理，抛 CaseChanged。处理要跑很久，
+    version 是律师看到的版本；已不是最新、提交的不是当前断点问的字段或别处正在处理，抛 CaseChanged。处理要跑很久，
     「核对版本」与「版本加一」不能放进一个数据库事务，改由 _mark_running 独占这个案件：两处同时作答，后到的
     直接被拒。处理成功才加一，失败时版本不变，本人可以用同一版本重新作答，答案也可以换。
 
@@ -382,7 +382,8 @@ async def run_resume(
 
 def _already_answered(snapshot: StateSnapshot, decisions: dict) -> bool:
     """
-    旧页面（不带版本号）提交的是已回答过的断点：流程已跑完，或当前断点问的是别的字段。
+    提交的是已回答过的断点：流程已跑完，或当前断点问的是别的字段。旧页面不带版本号，只能这样认；带版本号的
+    也要核对：上一次回答已处理完、版本却没来得及加一时（写库失败、进程被杀），版本对得上，问题已经换了。
     页面留空的字段也以空值提交，所以一个字段都对不上，就不是在回答当前断点。
     """
     payload = _interrupt_payload(snapshot)
@@ -404,10 +405,11 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     if record is None:
         raise KeyError(run_id)
     snapshot = await _stopped_at(run_id)
-    if version is None and _already_answered(snapshot, decisions):
+    answered = _already_answered(snapshot, decisions)
+    if version is None and answered:
         return
     payload = _interrupt_payload(snapshot)
-    if payload is None or version not in (None, record.version):
+    if payload is None or answered or version not in (None, record.version):
         raise CaseChanged(run_id)
     run_log.set_run_id(run_id)
     # 只记律师本次决定了哪些字段，不记取值；wait_s = 停在断点到律师作答的秒数（#75）
