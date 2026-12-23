@@ -1523,12 +1523,14 @@ def case_dispute_pick_after_list() -> None:
 def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
     breach: str, dispute: str, extra_pages: list[str] | None = None,
-    contract_name: str | None = None, watermark: list[str] | None = None,
+    contract_name: str | None = None, watermark: list[str] | None = None, seal_page: bool = False,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
     contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
+    seal_page：合同分成三页——封面（标题、编号、甲方 / 乙方、第一条）、条款页、签章页（虚构签章页案BC）；
+    默认整份合同一页。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -1542,17 +1544,15 @@ def _sales_case(
         "gov_accept": dates["accept_iso"], "last_pay_date": dates["last_pay"], "reason": "电梯已验收，买方未付验收款。",
     })
     contract_name = contract_name or f"{city[:2]}{proj}项目电梯采购合同.pdf"
-    _text_pdf(os.path.join(ROOT, case, "materials", contract_name), [
-        f"""电梯采购合同
+    cover = f"""电梯采购合同
 
 合同编号：AH90000{n}
 甲方：{buyer}
 乙方：日立电梯（中国）有限公司梧桐分公司
 
 第一条 标的
-乙方向甲方供应电梯2台，工程地点：{site}。合同总价为人民币{money["total"][:-3]}元。
-
-第五条 付款方式
+乙方向甲方供应电梯2台，工程地点：{site}。合同总价为人民币{money["total"][:-3]}元。"""
+    clauses = f"""第五条 付款方式
 5.1 电梯到货后15日内，甲方支付合同总价的90%。
 5.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
 
@@ -1560,14 +1560,13 @@ def _sales_case(
 {breach}
 
 第十五条 争议解决
-{dispute}
-
-（以下无正文）
+{dispute}"""
+    sign = f"""（以下无正文）
 甲方（盖章）：{buyer}
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
-签订日期：{dates["sign_cn"]}""",
-        *(extra_pages or []),
-    ], watermark)
+签订日期：{dates["sign_cn"]}"""
+    body = [cover, clauses, sign] if seal_page else ["\n\n".join([cover, clauses, sign])]
+    _text_pdf(os.path.join(ROOT, case, "materials", contract_name), [*body, *(extra_pages or [])], watermark)
     for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
             "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
@@ -2642,6 +2641,21 @@ def case_site_in_function_zone() -> None:
     )
 
 
+def case_seal_page_after_cover() -> None:
+    """出处写「盖章页」没写页码时取盖章所在的页（#353）：文字版买卖合同分三页，甲方、乙方名称在封面（第 1 页）和签章页
+    （第 3 页「甲方（盖章）：……」）都出现，模型给合同甲方 / 乙方写的出处是「《合同》盖章页甲方 / 乙方」→ 两个字段与沿用
+    合同甲方的被告名称都是「材料第 3 页」。改动前取名称第一次出现的封面（第 1 页），页码错误，门槛失败。"""
+    _sales_case(
+        "虚构签章页案BC", "57", "常州虚构实业有限公司", "新北区", "常州市", "虚构湾", "虚构巳",
+        {"buyer_address": "常州市天宁区虚构路57号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        seal_page=True,
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2693,4 +2707,5 @@ if __name__ == "__main__":
     case_signature_watermark()
     case_clause_quoted_in_approval()
     case_site_in_function_zone()
+    case_seal_page_after_cover()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

@@ -220,6 +220,104 @@ def test_cited_page_without_filename_ignored_when_file_is_ambiguous():
     assert (prov.filename, prov.page) == ("虚构补充协议.pdf", 1)
 
 
+# ── 出处写签章类位置、没写页码：取盖章所在的页（#353）──────────────────────────────
+_PARTY_A = "虚构梧桐电梯工程有限公司"
+# issue 复现：名称在封面（第 1 页）和盖章页（第 3 页）都出现
+_COVER_SEAL = {
+    "filename": "虚构安装合同.pdf",
+    "is_scanned": True,
+    "pages": _pages(f"甲方：{_PARTY_A} 乙方：虚构乙方", "第一条 ……", f"甲方（盖章）：{_PARTY_A}"),
+}
+
+
+def test_seal_spot_without_page_prefers_page_with_seal_words():
+    for src in ("《虚构安装合同.pdf》签章页", "《虚构安装合同.pdf》盖章页甲方", "《虚构安装合同.pdf》签署页",
+                "《虚构安装合同.pdf》甲方盖章处（OCR识别，请核实）", "合同签字页"):
+        assert resolve_provenance(_PARTY_A, src, [_COVER_SEAL]).page == 3, src
+
+
+def test_seal_spot_rule_keeps_page_written_in_src():
+    # 写了页码的照旧按出处页：模型说第 1 页签章页，第 1 页能命中就取第 1 页
+    assert resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》第1页签章页", [_COVER_SEAL]).page == 1
+
+
+def test_other_positions_still_take_first_hit():
+    # 出处不是签章类位置（封面、首部、没写位置）的照旧取第一处命中
+    for src in ("《虚构安装合同.pdf》封面", "《虚构安装合同.pdf》首部甲方", "《虚构安装合同.pdf》", None):
+        assert resolve_provenance(_PARTY_A, src, [_COVER_SEAL]).page == 1, src
+
+
+def test_seal_words_beat_last_page():
+    # 盖章字样所在页优先于命中的最后一页（附件清单页也写了甲方名称）
+    contract = _COVER_SEAL | {"pages": _pages(
+        f"甲方：{_PARTY_A}", f"甲方（盖章）：{_PARTY_A}", f"附件：{_PARTY_A}项目设备清单",
+    )}
+    assert resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》签章页", [contract]).page == 2
+
+
+def test_without_seal_words_falls_back_to_last_hit():
+    # 命中页里都没有盖章字样：取命中的最后一页（第 3 页没有这个值，不算）
+    contract = _COVER_SEAL | {"pages": _pages(
+        f"甲方：{_PARTY_A}", f"甲方代表签字：虚构甲 单位：{_PARTY_A}", "第九条 ……",
+    )}
+    assert resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》签章页", [contract]).page == 2
+
+
+def test_seal_words_with_ocr_spaces_and_halfwidth_brackets():
+    # OCR 在字间插空格、括号识别成半角：照样认作盖章字样
+    for seal in ("甲方（ 盖 章 ）：", "甲方(章)：", "甲方签章："):
+        contract = _COVER_SEAL | {"pages": _pages(
+            f"甲方：{_PARTY_A}", f"{seal}{_PARTY_A}", f"甲方联系人：虚构乙\n{_PARTY_A}",
+        )}
+        assert resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》盖章页", [contract]).page == 2, seal
+
+
+def test_seal_page_needs_the_same_anchor_quality():
+    # 只在同等质量的命中里挑页：盖章页上的名称 OCR 认错了一个字（模糊命中），仍取封面的精确命中
+    contract = _COVER_SEAL | {"pages": _pages(
+        f"甲方：{_PARTY_A}", "第一条 ……", "甲方（盖章）：虚构梧桐电悌工程有限公司",
+    )}
+    prov = resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》签章页", [contract])
+    assert (prov.page, prov.anchor_quality) == (1, "exact")
+
+
+def test_seal_spot_keeps_file_choice():
+    # 只换页不换文件：审批表里也有这个名称，出处写的是合同签章页 → 仍是合同，取合同的盖章页
+    approval = {"filename": "虚构审批表.pdf", "is_scanned": False, "pages": _pages(f"合同买方名称：{_PARTY_A}")}
+    prov = resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》签章页", [approval, _COVER_SEAL])
+    assert (prov.filename, prov.page) == ("虚构安装合同.pdf", 3)
+    assert set(prov.candidates) == {"虚构安装合同.pdf", "虚构审批表.pdf"}
+
+
+def test_seal_spot_of_a_later_file_does_not_apply_to_the_cited_one():
+    # 「《甲》封面；《乙》签章页」：签章页说的是乙，选中的甲照旧取第一处命中
+    prov = resolve_provenance(_PARTY_A, "《虚构安装合同.pdf》封面；《虚构补充协议.pdf》签章页", [_COVER_SEAL])
+    assert prov.page == 1
+
+
+def test_seal_page_flows_to_upstream_and_derived_fields():
+    # issue 复现整条链：抽取锚定后合同甲方、乙方取第 3 页，沿用它们的被告名称、原告名称也是第 3 页
+    from app.services.derived_fields import apply_derived_fields
+
+    party_b = "日立电梯（中国）有限公司梧桐分公司"
+    contract = _COVER_SEAL | {"pages": _pages(
+        f"甲方：{_PARTY_A} 乙方：{party_b}", "第一条 ……", f"甲方（盖章）：{_PARTY_A}\n乙方（盖章）：{party_b}",
+    )}
+    fields = {
+        "contract_type": {"value": "安装合同", "src": "《虚构审批表.pdf》合同类型"},
+        "contract_party_a": {"value": _PARTY_A, "src": "《虚构安装合同.pdf》签章页"},
+        "contract_party_b": {"value": party_b, "src": "《虚构安装合同.pdf》盖章页乙方"},
+    }
+    approval = {"filename": "虚构审批表.pdf", "is_scanned": False, "pages": _pages("合同类型：安装合同")}
+    files = [approval, contract]
+    for key, node in fields.items():
+        enrich_provenance(node, files, key)
+    apply_derived_fields(fields)
+    assert fields["contract_party_a"]["page"] == 3 and fields["contract_party_b"]["page"] == 3
+    assert fields["defendant_name"]["page"] == 3
+    assert fields["plaintiff_name_final"]["page"] == 3
+
+
 # ── 台数、地址回原文（#231）──────────────────────────────────────────────────────
 _REPORT = {
     "filename": "电梯监督检验报告1.pdf", "is_scanned": False,

@@ -11,6 +11,7 @@ from scripts.case_eval.attribution import CAUSES
 from scripts.case_eval.scoring import (
     CORRECT,
     MISSING,
+    PAGE_WRONG,
     PENDING,
     REVIEW_EXTRA,
     SILENT,
@@ -68,6 +69,8 @@ def _label(r: dict[str, Any]) -> str:
         parts.append(SILENT)
     if r.get("review_ok") is False:
         parts.append(REVIEW_EXTRA)
+    if r.get("page_ok") is False:
+        parts.append(f"{PAGE_WRONG}（应为第 {r.get('expected_page')} 页，实际 {r.get('actual_page') or '无页码'}）")
     return "，".join(parts)
 
 
@@ -214,7 +217,7 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
         bad = [
             r for r in c.get("results") or []
             if r["verdict"] in (WRONG, MISSING) or r.get("source_ok") is False or r.get("silent")
-            or r.get("review_ok") is False
+            or r.get("review_ok") is False or r.get("page_ok") is False
         ]
         if bad:
             lines += [
