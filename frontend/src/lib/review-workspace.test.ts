@@ -25,6 +25,7 @@ import {
   missingFieldPageView,
   multipleHitsNote,
   panelFieldLabel,
+  panelFieldStatus,
   panelFieldValue,
   pendingInputs,
   plainOptions,
@@ -38,6 +39,7 @@ import type {
   ExtractedFields,
   NoBoxReason,
   PendingDecision,
+  ValidationCheck,
 } from './types';
 
 const RUN_ID = 'a'.repeat(32);
@@ -1177,6 +1179,78 @@ describe('panelFieldValue：材料面板标题条上的字段值与左侧字段�
     expect(valueOf('not_a_field')).toBeNull();
     expect(
       panelFieldValue({ caseState: caseWith({}), edits: {}, selectedKey: 'defendant_name' }),
+    ).toBeNull();
+  });
+});
+
+describe('panelFieldStatus：标题条的状态小标与左侧字段表这一行的状态相同，正常不出标', () => {
+  const fields = {
+    contract_no: { value: 'HT-虚构-2024-001', src: '《合同.pdf》第1页' },
+    defendant_name: { value: '虚构梧桐电梯安装有限公司', src: '验收报告第2页（OCR识别，请核实）' },
+    defendant_address: { value: null, src: '' },
+    elevator_qty: { value: 12, src: '《验收报告（扫描件）.pdf》第3页' },
+    penalty_cap: { value: '以未付款总额的 30% 为限', src: '《合同.pdf》第5页' },
+  } as unknown as ExtractedFields;
+  const qtyConflict: ValidationCheck = {
+    key: 'qty_consistency',
+    passed: false,
+    applicable: true,
+    is_conflict: true,
+    message: '合同 12 台，验收报告 10 台',
+    related_fields: ['elevator_qty_contract', 'elevator_qty_vge'],
+  };
+  const statusOf = (
+    selectedKey: string | null,
+    edits: Record<string, string> = {},
+    validations: ValidationCheck[] = [],
+  ) =>
+    panelFieldStatus({
+      caseState: { ...caseWith({}), extracted_fields: fields },
+      edits,
+      selectedKey,
+      validations,
+    });
+
+  it('正常值不出标；出处《文件名》里的「扫描件」不算待核实（与字段表同口径）', () => {
+    expect(statusOf('contract_no')).toBeNull();
+    expect(statusOf('elevator_qty')).toBeNull();
+  });
+
+  it('出处标了 OCR 识别 → 待核实；值为 null → 缺失', () => {
+    expect(statusOf('defendant_name')).toBe('ocr_uncertain');
+    expect(statusOf('defendant_address')).toBe('missing');
+  });
+
+  it('当前校验结论里台数三源不一致 → 台数一行标冲突，优先于其他状态', () => {
+    expect(statusOf('elevator_qty', {}, [qtyConflict])).toBe('conflict');
+    expect(statusOf('contract_no', {}, [{ ...qtyConflict, related_fields: ['contract_no'] }])).toBe(
+      'conflict',
+    );
+    expect(statusOf('elevator_qty', {}, [{ ...qtyConflict, is_conflict: false }])).toBeNull();
+  });
+
+  it('律师改过后按改后的值重算：待核实改正后不出标，补填缺失不出标，改成空白标缺失', () => {
+    expect(statusOf('defendant_name', { defendant_name: '虚构梧桐电梯有限公司' })).toBeNull();
+    expect(statusOf('defendant_address', { defendant_address: '虚构市梧桐路 1 号' })).toBeNull();
+    expect(statusOf('contract_no', { contract_no: '  ' })).toBe('missing');
+    // 改过之后重算的校验仍判冲突，照样标冲突
+    expect(statusOf('elevator_qty', { elevator_qty: '11' }, [qtyConflict])).toBe('conflict');
+  });
+
+  it('可选句字段律师清空（起诉状不写这句）：字段表显示正常，标题条也不出缺失标', () => {
+    expect(statusOf('penalty_cap', { penalty_cap: '' })).toBeNull();
+  });
+
+  it('没选中字段、字段表里没有这一行、没有抽取结果 → 不出标', () => {
+    expect(statusOf(null)).toBeNull();
+    expect(statusOf('not_a_field')).toBeNull();
+    expect(
+      panelFieldStatus({
+        caseState: caseWith({}),
+        edits: {},
+        selectedKey: 'defendant_name',
+        validations: [],
+      }),
     ).toBeNull();
   });
 });

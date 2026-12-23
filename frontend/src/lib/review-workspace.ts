@@ -1,6 +1,6 @@
 // 审核工作区视图模型（#246，规格 #251「审核工作区视图模型」）：纯函数，输入案件状态、律师修改、当前选中字段，
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
-import { buildReviewFields, isMissingValue } from './build-review-fields';
+import { applyEditMap, buildReviewFields, isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
 import type {
   CaseState,
@@ -8,10 +8,12 @@ import type {
   DerivedSource,
   ExtractedFields,
   FieldOption,
+  FieldStatus,
   HighlightBox,
   NoBoxReason,
   PendingDecision,
   SameHitMaterial,
+  ValidationCheck,
 } from './types';
 import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
 
@@ -318,6 +320,23 @@ export function panelFieldValue({ caseState, edits, selectedKey }: WorkspaceInpu
   if (!caseState.extracted_fields) return null;
   const row = buildReviewFields(caseState.extracted_fields).find((r) => r.key === selectedKey);
   return row?.value ?? null;
+}
+
+/**
+ * 材料面板标题条上的状态小标：与左侧字段表这一行显示的状态相同，正常值不出标（返回 null）。字段表按提交的字段
+ * （律师修改写回后）与当前校验结论（律师改字段后重算的，#216）推状态（withValidations），这里照同一口径算：
+ * 律师改正待核实的值后不再标、改成空白标缺失、可选句字段清空不算缺失，重算仍判冲突的照样标冲突
+ */
+export function panelFieldStatus({
+  caseState,
+  edits,
+  selectedKey,
+  validations,
+}: WorkspaceInput & { validations: ValidationCheck[] }): FieldStatus | null {
+  if (selectedKey === null || !caseState.extracted_fields) return null;
+  const submitted = applyEditMap(caseState.extracted_fields, edits);
+  const row = buildReviewFields(submitted, validations).find((r) => r.key === selectedKey);
+  return !row || row.status === 'normal' ? null : row.status;
 }
 
 export function materialPanelView(input: WorkspaceInput): MaterialPanelView {

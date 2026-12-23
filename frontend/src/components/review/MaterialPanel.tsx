@@ -6,7 +6,8 @@
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
 // 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
-// 顶部标题条注明当前字段和它的值（panelFieldLabel / panelFieldValue），律师看 PDF 时不会跟丢是哪个字段的出处。
+// 顶部标题条注明当前字段、它的值与状态（panelFieldLabel / panelFieldValue / panelFieldStatus），律师看 PDF 时
+// 不会跟丢是哪个字段的出处。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -26,7 +27,7 @@ import {
   type MaterialPanelView,
 } from '@/lib/review-workspace';
 import { mergedPageOfUrl } from '@/lib/merged-page';
-import type { HighlightBox, MergedMaterial } from '@/lib/types';
+import type { FieldStatus, HighlightBox, MergedMaterial } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import FieldHeading from './FieldHeading';
 import MaterialNotice from './MaterialNotice';
@@ -44,11 +45,18 @@ type DocLoad =
 type MaterialPanelProps = {
   view: MaterialPanelView;
   fieldValue: string | null;
+  /** 标题条字段名旁的状态小标（与左侧字段表这一行相同）；不出标时为 null */
+  fieldStatus: FieldStatus | null;
   /** 从合并文件拆出的材料：页码旁注明是合并文件的第几页（lib/merged-page） */
   merged?: MergedMaterial[];
 };
 
-export default function MaterialPanel({ view, fieldValue, merged }: MaterialPanelProps) {
+export default function MaterialPanel({
+  view,
+  fieldValue,
+  fieldStatus,
+  merged,
+}: MaterialPanelProps) {
   const content =
     view.kind === 'page' ? (
       <MaterialViewer view={view} merged={merged} />
@@ -58,7 +66,7 @@ export default function MaterialPanel({ view, fieldValue, merged }: MaterialPane
   const label = panelFieldLabel(view);
   if (!label) return content;
   return (
-    <FieldHeading label={label} value={fieldValue}>
+    <FieldHeading label={label} value={fieldValue} status={fieldStatus}>
       {content}
     </FieldHeading>
   );
