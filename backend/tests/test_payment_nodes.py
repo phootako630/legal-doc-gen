@@ -141,6 +141,15 @@ def test_unmatched_ratio_with_guarantee_only_left_blank_without_asking():
     assert "手动核对" in node["src"]
 
 
+def test_retention_amount_without_ratio_pays_full_for_review_without_asking():
+    # 质保金条款只写了金额、没有比例，付款节点又拆不出：不暂停，写 100%、标待核实
+    raw = _case("验收合格后付清全部款项。", 1000000, 900000, 100000,
+                retention_clause_text="质保金人民币50000元，质保期满后支付")
+    assert _retention_asks(raw) == []
+    node = apply_derived_fields(raw)["payable_ratio"]
+    assert node["value"] == "100%" and "待核实" in node["src"]
+
+
 def test_guarantee_under_retention_heading_is_not_a_payment():
     clause = "1、验收后支付至合同总价的95%；2、质保金：乙方向甲方开具合同总价5%的银行质保保函。"
     assert parse_payment_stages(clause) == []  # 保函不算付款，累计到不了 100%，不拿来匹配

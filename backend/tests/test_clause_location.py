@@ -165,6 +165,16 @@ def test_strategic_combo_main_article_to_arabic():
     assert "原写作「第二条及战略合同第10条」" in loc["src"]
 
 
+@pytest.mark.parametrize(
+    "raw", ["第二条及战略合同第10.2款", "第二条及战略合同第10条（争议解决）", "第二条第1款及战略合同第10条", "第二条及战略合同"]
+)
+def test_strategic_combo_only_when_both_sides_stop_at_article(raw):
+    # 两边都只写到「条」才改前半；带款 / 项、括注，或战略合同条款号没读到的照旧
+    loc = _combo(raw)
+    assert loc["value"] == raw
+    assert "原写作" not in loc["src"]
+
+
 def test_strategic_combo_left_alone_when_main_contract_uses_chinese_numbering():
     main = "第一条 合同组成\n第二条 争议的解决按“战略合同”内相关条款执行。"
     assert _combo("第二条及战略合同第10条", main)["value"] == "第二条及战略合同第10条"

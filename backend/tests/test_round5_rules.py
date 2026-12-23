@@ -399,6 +399,8 @@ def test_without_supplement_total_is_approval_total_and_no_sentence():
         ("第十四条第13.1条", "第13.1条"),
         ("第十条第10.2款", "第10.2条"),
         ("第十条第10.2项", "第10.2条"),
+        ("第十条第10.2条第3款", "第10.2条"),
+        ("第7.6条和第7.8条", "第7.8条"),
     ],
 )
 def test_finest_clause_no(loc, expected):

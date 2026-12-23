@@ -1420,6 +1420,16 @@ def test_issue_293_unrecognized_period_left_to_lawyer(clause):
     assert "违约金⚠️ 待核实：¥" not in text
 
 
+@pytest.mark.parametrize("rate", [None, "违约金为100元"])
+def test_daily_period_apart_from_fixed_amount_left_to_lawyer(rate):
+    # 「每逾期一日」与金额隔着一个分句：认不准是每日 100 元，不按日累计、也不当一次性 100 元，留【待补充】
+    clause = "甲方逾期付款的，每逾期一日，甲方应支付违约金，违约金为100元。"
+    derived = apply_derived_fields(_period_case(clause, rate))
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "识别不出" in derived["interest_rate_basis"]["src"]
+    assert "penalty_amount" not in derived
+
+
 def test_issue_293_unrecognized_period_rate_keeps_cap():
     # 认不出周期、先按 LPR 写时，条款约定的上限照写（确认单（八）第 3 题），不当成未约定上限丢掉（#330）
     clause = "甲方逾期付款的，每迟付一日，按欠款的1%支付违约金，最高不超过合同总价的10%。"
