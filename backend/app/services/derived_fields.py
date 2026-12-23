@@ -1534,6 +1534,24 @@ def _is_periodic_rate(text: str | None) -> bool:
     return bool(_tied_periods(text, _RATE_RE))
 
 
+# 计算周期紧挨着比率的简写（「年化6%」「年6%」「日利万分之五」「年利息6%」「季度利率1.5%」），_PERIOD_RE 认不出。只用于利息：
+# 写成违约金的这类写法现在按没有计算周期处理，要不要改与违约金周期判断一并定（#334）。单位前面是数字、「个」「之」的不算
+# （「满30日5%」「逾期之日利息……」），「每年度」同违约金算认不出
+_SHORT_RATE_PERIOD_RE = re.compile(rf"(?<![{_CN_NUM}\d个之每])[日月年周季]度?(?:化|利|率|费率|罚息|\d)")
+
+
+def _ratio_without_period(rate: str) -> bool:
+    """
+    约定逾期利息的费率是比率、却看不出按日还是按年计：漏了计算周期（「欠款的万分之五」），或周期认不出
+    （「每迟付一日按欠款的1%」）。周期认法同违约金（_is_periodic_rate），另认开头就写着周期的（「每日，按欠款的万分之五」，
+    照抄不会丢周期）与 _SHORT_RATE_PERIOD_RE 的简写。先去掉上限说法：
+    「欠款的万分之五，每日不超过1000元」的「每日」不是费率的周期，「每日100元，最高不超过合同总价的5%」的 5% 不是费率。
+    """
+    text = _CAP_PHRASE_RE.sub("", re.sub(r"\s+", "", rate))
+    has_period = _is_periodic_rate(text) or _PERIOD_RE.match(text) or _SHORT_RATE_PERIOD_RE.search(text)
+    return bool(_RATE_RE.search(text)) and not has_period
+
+
 def _is_periodic_amount(text: str | None) -> bool:
     """按期计付的固定金额（「每逾期一日支付违约金100元」「100元/日」），不是一次性总额。"""
     return bool(_tied_periods(text, _YUAN_RE))
@@ -1617,7 +1635,7 @@ def _per_item_penalty(fields: dict) -> bool:
 
 def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
     """
-    违约条款写了具体计付标准、系统却没识别出费率：先按一年期 LPR 写，标待核实，出处带条款原文所在
+    违约条款写了具体计付标准、系统却没识别出费率或认不出计算周期：先按一年期 LPR 写，标待核实，出处带条款原文所在
     文件页码，提醒律师按原文核对（确认单（九）第 4 题选 C：「优先按照 LPR 输出，提示办案律师核实」）。
     """
     result = {
@@ -1644,10 +1662,12 @@ def _unrecognized_amount_only(fields: dict) -> bool:
 
 def interest_basis_field(fields: dict) -> dict:
     """
-    合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。
+    合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。约定的比率看不出计算周期的，违约金、利息都
+    先按一年期 LPR 写、标待核实，不照抄（确认单（九）第 4 题）。
     违约金为固定金额 / 一次性比例时不按利率计算（诉请直接写金额，见 penalty_amount_field）。
     """
     breach = _str_value(fields, "breach_interest_rate_text")
+    is_penalty = _breach_is_penalty(fields)
     loan = loan_rate_reference(fields)
     if loan == LOAN_RATE_PLAIN:
         return {"value": LPR_INTEREST_BASIS, "src": _loan_rate_src(fields), "channel": "text"}
@@ -1667,11 +1687,11 @@ def interest_basis_field(fields: dict) -> dict:
             "value": "不适用（违约金按每日固定金额计算，诉请写金额与起算日）",
             "src": "按律师规则：合同约定按日计付的固定金额违约金，不按利率计算",
         }
-    if _breach_is_penalty(fields) and _penalty_period(fields) == "无" and _per_item_penalty(fields):
+    if is_penalty and _penalty_period(fields) == "无" and _per_item_penalty(fields):
         # 按笔 / 按次触发的违约金（#306 待律师确认）：不算一次性金额、不套 LPR，计付标准留【待补充】
         result = {"value": None, "src": _PER_ITEM_SRC}
         return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
-    if _breach_is_penalty(fields) and _penalty_period(fields) == "认不出":
+    if is_penalty and _penalty_period(fields) == "认不出":
         # 写着「每……日 / 周 / 月 / 年」或违约按期计算，系统却认不出确切周期或费率（#293）：不当一次性违约金算金额。
         # 每期固定金额（没有比率、只有金额）同下面按周 / 月 / 年计的固定金额，写法待律师确认，留【待补充】（补充答复 Q6）
         if _unrecognized_amount_only(fields):
@@ -1687,13 +1707,19 @@ def interest_basis_field(fields: dict) -> dict:
         )
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」
-    if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
+    if is_penalty and not _is_periodic_rate(breach):
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
             # 按周 / 月 / 年计的每期固定金额（按日的已由 is_daily_amount_penalty 处理）：写法待律师确认（补充答复 Q6）
             return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}
         # 条款按日 / 周 / 月 / 年计违约金，但费率没抽出来：先按 LPR 写、标待核实（确认单（九）第 4 题）
         return _unrecognized_standard_lpr(fields, "合同按日 / 周 / 月 / 年计违约金，但未识别出约定费率")
+    rate_edited = is_lawyer_confirmed(fields.get("breach_interest_rate_text"))  # 律师填的违约利率照用
+    if breach and not is_penalty and not rate_edited and _ratio_without_period(breach):
+        return _unrecognized_standard_lpr(
+            fields,
+            f"合同约定了逾期付款利息的费率（「{breach}」），但费率没带计算周期，或系统识别不出确切的计算周期（按日 / 周 / 月 / 年计）",
+        )
     if breach:
         return {
             "value": breach,

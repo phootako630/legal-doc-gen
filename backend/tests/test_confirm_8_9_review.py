@@ -3,6 +3,7 @@
 # 全部虚构数据。
 import pytest
 
+from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import LPR_INTEREST_BASIS, apply_derived_fields
 
 
@@ -252,6 +253,123 @@ def test_unrecognized_standard_falls_back_to_lpr_for_review(clause, term, reason
     assert f["interest_term"]["value"] == term
     assert basis["value"] == LPR_INTEREST_BASIS and reason in basis["src"]
     assert "待核实" in basis["src"] and "确认单（九）第 4 题" in basis["src"] and basis.get("page") == 7
+
+
+def _interest(clause, rate):
+    """甲方逾期付款条款写的是「利息」，抽出的费率为 rate。"""
+    return _breach(f"甲方逾期付款的，{clause}。", breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》第10条"})
+
+
+# 九-4：约定的是利息，抽出的费率漏了计算周期或系统认不出（「欠款的万分之五」看不出按日还是按年）→ 同违约金，先按 LPR 写、标待核实
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        # 条款写着周期，抽出的费率漏了
+        ("每逾期一日按欠款的万分之五支付利息", "欠款的万分之五"),
+        ("每延误一周按欠款的1%支付利息", "欠款的1%"),
+        ("每月按欠款的1%支付利息", "欠款的1%的标准"),
+        ("年利率为6%支付利息", "6%"),
+        # 周期认不出，抽全了也一样
+        ("每迟付一日按欠款的1%支付利息", "每迟付一日按欠款的1%"),
+        ("每迟付一日按欠款的1%支付利息", "欠款的1%"),
+        ("逾期超过30日按欠款的5%支付利息", "逾期超过30日按欠款的5%"),  # 触发期限不是计算周期
+        # 只有限额写着「每日」，费率本身仍看不出周期
+        ("每逾期一日按欠款的万分之五支付利息，每日不超过1000元", "欠款的万分之五，每日不超过1000元"),
+        ("每逾期一日按欠款的万分之五支付利息，每日不低于100元", "欠款的万分之五，每日不低于100元"),
+        # 条款完全没写周期
+        ("按欠款的5%支付利息", "欠款的5%"),
+    ],
+)
+def test_interest_rate_without_known_period_falls_back_to_lpr(clause, rate):
+    f = _interest(clause, rate)
+    basis = f["interest_rate_basis"]
+    assert f["interest_term"]["value"] == "逾期付款利息"
+    assert basis["value"] == LPR_INTEREST_BASIS and basis.get("page") == 7
+    assert "计算周期" in basis["src"] and f"「{rate}」" in basis["src"]
+    assert "确认单（九）第 4 题" in basis["src"] and "待核实：请按条款原文核对" in basis["src"]
+    assert f["penalty_cap"]["value"] == ""
+
+
+@pytest.mark.parametrize("rate", ["欠款的万分之五", "欠款的万分之五，最高不超过合同总价的5%"])
+def test_interest_rate_without_known_period_keeps_cap(rate):
+    # 八-3：先按 LPR 写时，约定的上限照写
+    cap = _interest("每逾期一日按欠款的万分之五支付利息，最高不超过合同总价的5%", rate)["penalty_cap"]
+    assert cap["value"] == "，最高不超过合同总价的5%" and "待核实" in cap["src"]
+
+
+@pytest.mark.parametrize(
+    "rate",
+    [
+        "每日按欠款的万分之五",
+        "每逾期一日，按欠款的万分之五",
+        "每日，按欠款的万分之五",
+        "日万分之五的利率",
+        "日息万分之五",
+        "月息1%",
+        "月利率1%",
+        "年利率6%的标准",
+        "年息6%",
+        "按日0.05%",
+        "0.05%/天",
+        "欠款的万分之五逐日",
+        "每日按欠款的万分之五，最高不超过合同总价的5%",
+        # 计算周期紧挨着比率的简写
+        "年化6%",
+        "按照年化利率6%",
+        "年6%",
+        "日0.05%",
+        "日利万分之五",
+        "年利息6%",
+        "月费率1%",
+        "季度利率1.5%",
+        # 周期认得出、比率写法认不出：照抄不会丢周期
+        "月息2分",
+        "每日按欠款的1/1000",
+        # 固定金额、没写数字的利率不是比率，不看计算周期
+        "每日100元",
+        "每日100元，最高不超过合同总价的5%",
+        "5000元",
+        "同期银行存款利率",
+    ],
+)
+def test_interest_rate_with_known_period_or_no_ratio_kept(rate):
+    basis = _interest(f"{rate}支付利息", rate)["interest_rate_basis"]
+    assert basis["value"] == rate and "采用合同约定" in basis["src"]
+
+
+def test_lawyer_edited_interest_rate_kept():
+    # 律师在审核页改过的违约利率照用，没写周期也不改按 LPR
+    f = _breach(
+        "甲方逾期付款的，每逾期一日按欠款的万分之五支付利息。",
+        breach_interest_rate_text={"value": "欠款的万分之四", "src": "律师人工确认修改"},
+    )
+    assert f["interest_rate_basis"]["value"] == "欠款的万分之四"
+
+
+@pytest.mark.parametrize("arbitration", [False, True])
+def test_interest_rate_without_period_rendered(arbitration):
+    # 端到端：诉请 / 仲裁请求与事实理由两句都写 LPR + 上限，看不到漏了周期的费率
+    fields = {
+        "breach_clause_text": {
+            "value": "甲方逾期付款的，每逾期一日按欠款的万分之五支付利息，最高不超过合同总价的5%。",
+            "src": "《虚构合同.pdf》第10条",
+        },
+        "breach_interest_rate_text": {"value": "欠款的万分之五", "src": "《虚构合同.pdf》第10条"},
+        "unpaid_amount": {"value": 100000, "src": "《虚构审批表.pdf》"},
+    }
+    if arbitration:
+        fields["dispute_clause_text"] = {"value": "提交南京仲裁委员会仲裁", "src": "《虚构合同.pdf》第17条"}
+    text = render_complaint(fields).replace("⚠️ 待核实：", "")
+    payer, payee = ("被申请人", "申请人") if arbitration else ("被告", "原告")
+    assert text.startswith("仲 裁 申 请 书") is arbitration
+    span = (
+        f"{payee}支付逾期付款利息（以¥100000元为基数，自起诉之日起，按照{LPR_INTEREST_BASIS}"
+        "计至实际付清之日止，最高不超过合同总价的5%）"
+    )
+    if arbitration:
+        span = span.replace("自起诉之日", "自申请仲裁之日")
+    assert f"{payer}向{span}" in text and f"{payer}应向{span}" in text
+    assert "万分之五" not in text
 
 
 # 八-4：费率没抽出时定位费率分句——先取既有费率又有计算周期的分句；没有再取所在句有计算周期的费率分句
