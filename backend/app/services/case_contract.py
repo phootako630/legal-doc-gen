@@ -37,7 +37,13 @@ _OWN_NO_RE = re.compile(
 # 后面是连字符加项目名的只取编号（#125，同 extraction._guard_contract_no）
 _APPROVAL_LABEL_RE = re.compile(rf"(?<![^\s|]){_LABEL}[:|\s_为是]*(?=[A-Za-z0-9])")
 _APPROVAL_NO_RE = re.compile(rf"(?P<no>{_NO}[一-鿿]?)")
-_APPROVAL_NEXT_RE = re.compile(rf"[\s、,;|和及与]+(?P<no>[A-Za-z]+-?\d{_NO_TAIL}[一-鿿]?)")
+# 同一栏里后面还有没有别的编号：漏读会把写了几个编号的审批表当成只写了一个，悄悄认错本案合同，宁可多读、按认不准处理
+_NO_GAP_RE = re.compile(r"[\s、,;|和及与&+~/\\]+")
+_NO_NOTE_RE = re.compile(r"[ \t]*\([^()\n|]*\)")  # 「XX9000050(买卖)、XX9000051(安装)」
+_NO_PROJECT_RE = re.compile(r"[ \t]*-[^\n|;]*")  # 「XX9000050-虚构小区⏎XX9000051-虚构小区」
+_LETTER_NO_RE = re.compile(rf"(?P<no>[A-Za-z]+-?\d{_NO_TAIL}[一-鿿]?)")
+# 省略了字母、只写数字的编号（「XX9000050、9000051」「XX9000050、51」）；日期、带单位的数、千分位或小数的金额不是编号
+_DIGIT_NO_RE = re.compile(r"(?!\d{4}[-/.]\d{1,2}[-/.]\d)(?P<no>\d[A-Za-z0-9-]*+)(?!\.\d|,\d{3}(?!\d)|\s*[年月日元台份万%])")
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,29 @@ def contract_numbers(f: dict) -> dict[str, str]:
     return _numbers([m for m in _OWN_NO_RE.finditer(text) if not text[: m.start()].rstrip().endswith("(")])
 
 
+def _next_approval_no(text: str, pos: int, first: str) -> re.Match[str] | None:
+    """
+    合同号栏里接着写的下一个编号。只写数字的：用「、」等连着写的都算；只隔换行、空格或单元格的，可能是下一栏的总额、台数，
+    数字位数与第一个编号相同才算。编号带项目名的，名字里的「1、2号楼」「A1、A2栋」不是编号：同样要求位数相同，带字母的至少 4 位数字。
+    """
+    if note := _NO_NOTE_RE.match(text, pos):
+        pos = note.end()
+    project = _NO_PROJECT_RE.match(text, pos)
+    end = project.end() if project else pos
+    gaps = [*_NO_GAP_RE.finditer(text, pos, end), _NO_GAP_RE.match(text, end)]
+    for gap in filter(None, gaps):
+        if (m := _LETTER_NO_RE.match(text, gap.end())) and (not project or _digits(m["no"]) >= 4):
+            return m
+        listed = not project and re.search(r"[^\s|]", gap[0])
+        if (m := _DIGIT_NO_RE.match(text, gap.end())) and (listed or _digits(m["no"]) == _digits(first)):
+            return m
+    return None
+
+
+def _digits(no: str) -> int:
+    return len(re.findall(r"\d", no))
+
+
 def approval_numbers(files: list[dict]) -> dict[str, str]:
     """各份审批表合同号栏写的编号：归一后 → 原写法。不看 fields["contract_no"]：模型可能就是从某份合同里取的，不能自证。"""
     found: list[re.Match[str]] = []
@@ -89,10 +118,10 @@ def approval_numbers(files: list[dict]) -> dict[str, str]:
             continue
         text = _flat("\n".join(p.get("text") or "" for p in f.get("pages") or []) or f.get("text"))
         for label in _APPROVAL_LABEL_RE.finditer(text):
-            m = _APPROVAL_NO_RE.match(text, label.end())
+            m = first = _APPROVAL_NO_RE.match(text, label.end())
             while m:
                 found.append(m)
-                m = _APPROVAL_NEXT_RE.match(text, m.end())
+                m = _next_approval_no(text, m.end(), first["no"])
     return _numbers(found)
 
 
