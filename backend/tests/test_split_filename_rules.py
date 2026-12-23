@@ -430,6 +430,7 @@ def test_wrapped_mention_elsewhere_in_the_contract_is_not_the_party(monkeypatch,
 
 @pytest.mark.parametrize("text", [
     "甲 方（盖章）：\n单位名称：虚构甲方置业有\n限公司", "虚构甲方置业有\n限公司（以下简称“甲方”）", "甲方：乙方：\n虚构甲方置业有\n限公司",
+    "甲方（发包方）：____虚构甲方置业有\n限公司", "买受人：虚构甲方置业有\n限公司", "虚构甲方置业有\n限公司（下称：甲方）",
 ])
 def test_wrapped_name_beside_the_party_title_needs_no_review(monkeypatch, text):
     fields = _extract_then_read_on_demand(
@@ -462,3 +463,86 @@ def test_unclear_party_also_named_in_strategic_piece_is_kept(monkeypatch):
         monkeypatch, files, {"contract_party_a": {"value": _PARTY_A, "src": "《材料.pdf》盖章页"}}, {})
     apply_derived_fields(fields)
     assert fields["defendant_name"]["value"] == _PARTY_A and "待核实" in fields["defendant_name"]["src"]
+
+
+# ── 名称不能从合同里证实：原告、被告名称都要标待核实 ─────────────────────────────────────────────────────
+_HQ = "日立电梯（中国）有限公司"
+_WRAPPED_BRANCH, _WRAPPED_OTHER = f"{_HQ}梧\n桐分公司", f"{_HQ}虚构\n分公司"
+_SALE = {"contract_type": {"value": "买卖合同", "src": "《审批表.pdf》"}}
+_CITE = "《安装合同.pdf》第1页"
+
+
+def _final_names(monkeypatch, files: list[dict], extracted: dict) -> dict:
+    fields = _extract_then_read_on_demand(monkeypatch, files, extracted, {})
+    apply_derived_fields(fields)
+    return fields
+
+
+@pytest.mark.parametrize("extra", [_SALE, _INSTALL], ids=["买卖", "安装"])
+@pytest.mark.parametrize("text", [
+    f"甲方（盖章）： 乙方（盖章）：\n{_PARTY_A}\n{_WRAPPED_BRANCH}", f"设备由以下单位供货\n{_WRAPPED_BRANCH}",
+])
+@pytest.mark.parametrize("other", ["战略合同", "验收报告"])
+def test_wrapped_name_away_from_the_title_stays_with_the_contract(monkeypatch, other, text, extra):
+    # 别的材料里同样断行写着这个名称：不能改认别的材料、再被清空，原告换成总公司
+    files = _wrapped_case(text, _WRAPPED_BRANCH if other == "战略合同" else "虚构集团战略合作合同")
+    files += [_report(_WRAPPED_BRANCH)] if other == "验收报告" else []
+    fields = _final_names(monkeypatch, files, {"contract_party_b": {"value": _BRANCH, "src": _CITE}, **extra})
+    party, plaintiff = fields["contract_party_b"], fields["plaintiff_name_final"]
+    assert (party["value"], party["source_file"], party["page"]) == (_BRANCH, "安装合同.pdf", 1)
+    assert "原文未找到" not in party["src"]
+    assert plaintiff["value"] == _BRANCH and "待核实" in plaintiff["src"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "维保由乙方委托{n}承担", "维保由乙方指定的{n}承担", "维保由乙方及{n}承担", "维保由乙方、{n}承担", "通知乙方。{n}承担维保",
+    "维保由{n}（乙方委托）承担", "乙方：某某有限责任公司、{n}",
+])
+def test_narrative_about_the_party_does_not_confirm_the_name(monkeypatch, sentence):
+    text = f"电梯安装合同\n甲方：{_PARTY_A}\n乙方：{_BRANCH}\n第九条 {sentence.format(n=_WRAPPED_OTHER)}"
+    fields = _final_names(
+        monkeypatch, _wrapped_case(text), {"contract_party_b": {"value": _OTHER_BRANCH, "src": _CITE}, **_INSTALL})
+    assert "待核实" in fields["plaintiff_name_final"]["src"]
+
+
+@pytest.mark.parametrize(("name", "strategic_text"), [(_BRANCH, _BRANCH), (_HQ, _HQ), (_HQ, "虚构集团战略合作合同")])
+def test_sale_plaintiff_is_flagged_when_party_b_is_not_confirmed(monkeypatch, name, strategic_text):
+    # 签署栏左右并排拼不出乙方，名称只在战略合同里（乙方被清空）或哪里都没有：照写总公司，不能不提示
+    text = f"电梯买卖合同\n甲方：虚构甲方置业有　乙方：{name[:-4]}\n限公司　（盖章）{name[-4:]}"
+    fields = _final_names(
+        monkeypatch, _wrapped_case(text, strategic_text), {"contract_party_b": {"value": name, "src": _CITE}, **_SALE})
+    plaintiff = fields["plaintiff_name_final"]
+    assert plaintiff["value"] == _HQ and "待核实" in plaintiff["src"] and "一致" not in plaintiff["src"]
+
+
+@pytest.mark.parametrize("party", [
+    {"value": None, "src": "合同为扫描件，未识别，待核实"}, {"value": None, "src": ""}, {"value": _HQ, "src": _CITE},
+])
+def test_sale_plaintiff_is_normal_when_party_b_was_never_read_or_is_confirmed(monkeypatch, party):
+    files = _wrapped_case(f"电梯买卖合同\n甲方：{_PARTY_A}\n乙方：日立电梯（中国）有\n限公司")
+    fields = _final_names(monkeypatch, files, {"contract_party_b": party, **_SALE})
+    assert fields["plaintiff_name_final"]["value"] == _HQ and "待核实" not in fields["plaintiff_name_final"]["src"]
+
+
+@pytest.mark.parametrize("read_strategic", [True, False])
+@pytest.mark.parametrize("doc_type", ["未知", "补充协议"])
+def test_name_only_in_other_material_is_flagged(monkeypatch, doc_type, read_strategic):
+    files = _wrapped_case(f"电梯安装合同\n甲方：{_PARTY_A}\n乙方：{_BRANCH}")[: 3 if read_strategic else 2]
+    files.append(_single("工程联系单.pdf", doc_type, f"工程联系单\n{_OTHER_BRANCH}", file_id="r" * 32))
+    fields = _final_names(
+        monkeypatch, files, {"contract_party_b": {"value": _OTHER_BRANCH, "src": _CITE}, **_INSTALL})
+    assert fields["contract_party_b"]["source_file"] == "工程联系单.pdf"
+    assert "待核实" in fields["plaintiff_name_final"]["src"]
+
+
+def test_page_points_to_where_the_party_is_named():
+    contract = _single("安装合同.pdf", "合同", _WRAPPED)
+    contract["pages"] = [{"page": 1, "text": "本项目由虚构甲方置业有\n限公司开发"}, {"page": 2, "text": _WRAPPED}]
+    fields = {"contract_party_a": {"value": _PARTY_A, "src": "《安装合同.pdf》"}}
+    for _ in range(2):  # 按需读取后会再锚定一次，结果不变
+        enrich_provenance(fields, [contract])
+        assert fields["contract_party_a"]["page"] == 2 and "待核实" not in fields["contract_party_a"]["src"]
+    contract["pages"].pop()
+    for _ in range(2):
+        enrich_provenance(fields, [contract])
+        assert fields["contract_party_a"]["page"] == 1 and fields["contract_party_a"]["src"].count("待核实") == 1
