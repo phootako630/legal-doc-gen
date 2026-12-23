@@ -1574,7 +1574,7 @@ PenaltyPeriod = Literal["按期", "认不出", "无"]
 # 就是比率或金额，中间没有别的数字（「一次性」也含数字「一」，不命中）。可能是按日计，也可能只是触发条件，分不清不算金额
 _OVERDUE_ONE_DAY_RE = re.compile(
     rf"(?:^|[，,；;。])(?:(?!每|{_PLAINTIFF_SIDE})[^，,；;。])*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*[一壹1１]{_QTY_NOTE}?[日天](?!期)"
-    rf"[^{_CN_NUM}\d；;。]{{0,20}}?(?:{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})"
+    rf"[^{_CN_NUM}\d；;。]{{0,20}}?({_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})"
 )
 
 
@@ -1598,9 +1598,10 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
         return "按期"
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
         return "认不出"
-    # 律师改过违约金金额的不改判，免得填的金额不写进诉请
+    # 律师改过违约金金额的不改判，免得填的金额不写进诉请。抽出了费率时，「逾期一日」后面的标准要在费率里，否则是乙方等别处的
+    own = re.sub(r"\s+", "", rate or "")
     if not is_lawyer_confirmed(fields.get("penalty_amount")) and any(
-        _OVERDUE_ONE_DAY_RE.search(re.sub(r"\s+", "", t or "")) for t in (rate, clause)
+        not own or m.group(1) in own for t in (own, clause) for m in _OVERDUE_ONE_DAY_RE.finditer(re.sub(r"\s+", "", t or ""))
     ):
         return "认不出"
     return "无"
