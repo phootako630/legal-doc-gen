@@ -13,6 +13,7 @@ from app.agent.nodes import (
     contract_scan_node,
     extract_node,
     ocr_augment_node,
+    penalty_mode_node,
     qty_check_node,
     report_ocr_node,
     signature_ocr_node,
@@ -44,6 +45,8 @@ async def get_graph():
         builder.add_node("signature_ocr", traced_node("signature_ocr", signature_ocr_node))
         # 台数核对：合同与验收报告台数不一致时补读合同设备清单数 VGE 家用电梯，仍对不上则暂停问律师
         builder.add_node("contract_scan", traced_node("contract_scan", contract_scan_node))
+        # 违约金计付方式专用识别（#334 原型，开关默认关）：条款都读完之后、断点节点之前
+        builder.add_node("penalty_mode", traced_node("penalty_mode", penalty_mode_node))
         builder.add_node("qty_check", traced_node("qty_check", qty_check_node))
         # 质保金确认：合同有质保金时暂停问律师起诉状写「支付至 X% 合同款」
         builder.add_node("retention", traced_node("retention", retention_node))
@@ -58,7 +61,8 @@ async def get_graph():
         # 签署栏复核排在验收报告 OCR 之后：不抢报告首页的页数（#172 评审）
         builder.add_edge("report_ocr", "signature_ocr")
         builder.add_edge("signature_ocr", "contract_scan")
-        builder.add_edge("contract_scan", "qty_check")
+        builder.add_edge("contract_scan", "penalty_mode")
+        builder.add_edge("penalty_mode", "qty_check")
         builder.add_edge("qty_check", "retention")
         builder.add_edge("retention", "validate")
         builder.add_edge("validate", END)

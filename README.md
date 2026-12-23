@@ -349,6 +349,8 @@ pnpm dev                   # http://localhost:5173, /api/* proxied to :8000
 
 Login is off by default in local development (`AUTH_ENABLED=0`), and everyone is treated as an admin. Case data is stored under `backend/data/`. To view text PDFs in the review workspace locally, set `TEXT_PDF_STAGING_ENABLED=1` in `backend/.env` (off by default outside Docker). Without it the review workspace can still show scans and Word files; Word is not affected by this flag.
 
+Penalty-mode prototype ([#334](https://github.com/phootako630/legal-doc-gen/issues/334)): `PENALTY_MODE_LLM=1` in `backend/.env` makes one extra small model call per case on the late-payment penalty clause (prompt `prompts/prompt-penalty-mode.md`) to tell whether the penalty accrues per period or is a lump sum. The answer is checked against the clause text in code and combined with the existing rules (`derived_fields._period_verdict`); it is stored as an internal field and never shown on the review page. Off by default; when off, no extra call is made and complaints are exactly as before.
+
 Checks and tests:
 
 ```bash
