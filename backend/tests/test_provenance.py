@@ -133,6 +133,7 @@ def test_enrich_provenance_writes_fields():
 # ── 出处文字里的页码与锚定页码一致（#120）──────────────────────────────────
 _SEAL_CONTRACT = {
     "filename": "虚构安装合同.pdf",
+    "identified_type": "合同",
     "is_scanned": True,
     # 乙方名称在封面（第 1 页）和盖章页（第 3 页）都出现
     "pages": _pages("乙方：虚构电梯工程有限公司", "付款方式", "乙方（盖章）：虚构电梯工程有限公司"),
