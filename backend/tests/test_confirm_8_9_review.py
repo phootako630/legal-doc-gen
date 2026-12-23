@@ -1,9 +1,11 @@
 # 确认单（八）（九）落实后的评审补丁（#183 评审）：九-4 LPR 兜底时上限照写与出处页码、八-4 违约金 / 利息按带费率
 # 那句的叫法、八-1 选中项里的仲裁机构。八-1 争议条款写法 → 情况的测试已并入 test_dispute_choice.py（#184）。
 # 全部虚构数据。
+import re
+
 import pytest
 
-from app.services.complaint_renderer import render_complaint
+from app.services.complaint_renderer import fill_status, render_complaint
 from app.services.derived_fields import LPR_INTEREST_BASIS, apply_derived_fields
 
 
@@ -316,13 +318,19 @@ def test_interest_rate_without_known_period_keeps_cap(rate):
         ("，每日不超过1000元，累计不超过合同总价的5%", "每日不超过1000元，累计不超过合同总价的5%"),
         ("，累计不超过合同总价（含税）的5%的标准", "累计不超过合同总价（含税）的5%"),
         ("，累计不超过合同总价的5%的利息", "累计不超过合同总价的5%"),
+        # 费率抽到了句末：「支付……」「计算的……」不带进上限
+        ("，累计不超过合同总价的5%的标准支付利息", "累计不超过合同总价的5%"),
+        ("，累计不超过合同总价的5%计算的利息", "累计不超过合同总价的5%"),
         # 写在括号里的，不带出括号
         ("（最高不超过合同总价的5%）", "最高不超过合同总价的5%"),
         ("（累计不超过合同总价的5%）", "累计不超过合同总价的5%"),
         ("（累计不超过合同总价（含税）的5%）", "累计不超过合同总价（含税）的5%"),
-        # 另有下限：分开写的只取上限；连着写的分不开，整句照抄
+        ("，累计不超过合同总价（含税）的5%，最高不超过5万元", "累计不超过合同总价（含税）的5%，最高不超过5万元"),
+        ("【累计不超过合同总价的5%】", "累计不超过合同总价的5%"),
+        # PDF 断行、空格
+        ("，累计不超过合同总\n价的 5%", "累计不超过合同总价的5%"),
+        # 另有下限：只取上限
         ("，每日不低于100元，每日最高不超过1000元", "每日最高不超过1000元"),
-        ("，每日不低于100元且最高不超过1000元", "每日不低于100元且最高不超过1000元"),
     ],
 )
 def test_limit_in_rate_copied_when_lpr_used(limit, cap):
@@ -341,15 +349,36 @@ def test_limit_in_rate_copied_for_penalty_too():
     assert f["penalty_cap"]["value"] == "，累计不超过合同总价的5%"
 
 
-@pytest.mark.parametrize("standard", ["欠款的1/1000", "欠款的十分之一", "同期银行存款利率"])
-def test_limit_run_into_rate_does_not_carry_rate(standard):
-    # 限额与计付标准连写、中间没有逗号：只取「最高……」，不把计付标准带进上限
-    rate = f"{standard}最高不超过合同总价的5%"
+# 费率里有限额、但不是整个分句干干净净就是限额：不猜，留给律师；也不能说成没有约定上限
+@pytest.mark.parametrize(
+    "rate",
+    [
+        # 与计付标准连写，没有逗号
+        "欠款的万分之五但累计不超过合同总价的5%",
+        "欠款的1%最高不超过合同总价的5%",
+        "欠款的十分之一最高不超过合同总价的5%",
+        "同期银行存款利率最高不超过合同总价的5%",
+        "每迟付一日按最高不超过合同总价的5%",
+        # 没写数字比率 / 金额，或写法不认得
+        "欠款的万分之五，以合同总价的5%封顶",
+        "欠款的万分之五，累计不超过合同总价的十分之一",
+        "欠款的万分之五，累计不超过欠款本金",
+        # 一句两个数
+        "欠款的万分之五，累计不超过合同总价的5%且不超过5万元",
+        # 按欠款金额分档的门槛
+        "欠款不超过10万元的，按万分之三，超过10万元的，按万分之五",
+        "欠款不超过100万元的部分万分之五，超过100万元的部分万分之三",
+    ],
+)
+def test_unclear_limit_in_rate_left_to_lawyer(rate):
     f = _breach(
-        f"甲方逾期付款的，每逾期一日按{rate}支付违约金。", breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》"}
+        # 前半句乙方的上限不能拿来用
+        "乙方逾期交货的，每日按货款的万分之三向甲方支付违约金，最高不超过合同总价的3%。"
+        f"甲方逾期付款的，每迟付一日按{rate}支付违约金。",
+        breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》"},
     )
     assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
-    assert f["penalty_cap"]["value"] == "，最高不超过合同总价的5%"
+    assert f["penalty_cap"]["value"] is None and "请律师填写" in f["penalty_cap"]["src"]
 
 
 @pytest.mark.parametrize(
@@ -358,15 +387,20 @@ def test_limit_run_into_rate_does_not_carry_rate(standard):
         "逾期不超过30日的按欠款的万分之三，超过30日的按欠款的万分之五",
         "欠款的万分之五，逾期不超过30日万分之三",
         "欠款的万分之五，逾期不超过一年的按万分之三",
+        "逾期不超过30（三十）日的，按万分之三，超过的，按万分之五",
+        "逾期不超过1年的万分之三，超过1年的万分之五",
+        "逾期不超过15个工作日的万分之三，超过的万分之五",
+        "逾期不超过 30 日的，按万分之三，超过 30 日的，按万分之五",  # PDF 抽出的空格
     ],
 )
 def test_deadline_in_rate_is_not_cap(rate):
     # 「不超过30日」是分档的期限，不是限额
     f = _interest(f"{rate}支付利息", rate)
     assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS and f["penalty_cap"]["value"] == ""
+    assert "未约定上限" not in f["penalty_cap"]["src"]  # 只是没识别到，不断言合同没有约定
 
 
-@pytest.mark.parametrize("limit", ["，最高不超过欠款的3%", "（最高不超过欠款的3%）", "最高不超过欠款的3%"])
+@pytest.mark.parametrize("limit", ["，最高不超过欠款的3%", "（最高不超过欠款的3%）"])
 def test_cap_taken_from_rate_not_from_seller_clause(limit):
     # 条款前半句是乙方的上限：取甲方费率自带的
     f = _breach(
@@ -430,6 +464,7 @@ def test_lpr_fallback_cites_rate_source_without_clause_text(term):
         # 百分数是在参照利率上调整，不是漏了周期的费率
         "中国人民银行同期同类贷款基准利率上浮30%",
         "同期银行贷款基准利率上浮50%的标准",
+        "同期同类贷款基准利率加30%",
         "同期活期存款利率上浮30%",
         "银行同期存款利率的150%",
         "同期银行利率的130%",
@@ -482,6 +517,62 @@ def test_interest_rate_without_period_rendered(rate, cap, arbitration):
         span = span.replace("自起诉之日", "自申请仲裁之日")
     assert f"{payer}向{span}" in text and f"{payer}应向{span}" in text
     assert "万分之五" not in text
+
+
+def _penalty_calc_spans(cap_node=None, clause="甲方逾期付款的，每迟付一日按欠款的1%且累计不超过合同总价的5%支付利息。", arbitration=False):
+    """起诉状 / 仲裁申请书里请求、事实与理由两句「计至实际付清之日止」到右括号之间的内容；cap_node 为律师改过的上限。"""
+    fields = {
+        "breach_clause_text": {"value": clause, "src": "《虚构合同.pdf》第10条"},
+        "breach_interest_rate_text": {
+            "value": clause.removeprefix("甲方逾期付款的，").removesuffix("支付利息。"),
+            "src": "《虚构合同.pdf》第10条",
+        },
+        "unpaid_amount": {"value": 100000, "src": "《虚构审批表.pdf》"},
+    }
+    if arbitration:
+        fields["dispute_clause_text"] = {"value": "提交南京仲裁委员会仲裁", "src": "《虚构合同.pdf》第17条"}
+    if cap_node:
+        fields["penalty_cap"] = cap_node
+    text = render_complaint(fields)
+    assert text.startswith("仲 裁 申 请 书") is arbitration
+    return re.findall(r"计至实际付清之日止(.*?)）[；。]", text), "penalty_cap" in fill_status(fields)[1]
+
+
+@pytest.mark.parametrize("arbitration", [False, True])
+def test_unclear_cap_rendered_as_missing(arbitration):
+    # 八-3：约定了上限、系统取不干净 → 两句都留【待补充】，也计入缺失，不能悄悄少了上限
+    assert _penalty_calc_spans(arbitration=arbitration) == (["，上限为【待补充】"] * 2, True)
+
+
+@pytest.mark.parametrize("arbitration", [False, True])
+def test_no_cap_not_rendered_as_missing(arbitration):
+    clause = "甲方逾期付款的，每迟付一日按欠款的1%支付利息。"
+    assert _penalty_calc_spans(clause=clause, arbitration=arbitration) == (["", ""], False)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("", ""),  # 律师清空：不写上限
+        ("，累计不超过合同总价的5%", "，累计不超过合同总价的5%"),
+        ("累计不超过合同总价的5%", "，累计不超过合同总价的5%"),  # 没写开头的逗号也接得上
+    ],
+)
+def test_lawyer_filled_or_cleared_cap(value, shown):
+    assert _penalty_calc_spans({"value": value, "src": "律师人工确认修改"}) == ([shown] * 2, False)
+
+
+def test_lawyer_basis_with_limit_needs_no_cap():
+    # 律师把限额写进了计付标准（字段上仍留着「费率没认出」的标记）：不再另写上限、不留【待补充】
+    f = _breach(
+        "甲方逾期付款的，每迟付一日按欠款的1%且累计不超过合同总价的5%支付利息。",
+        breach_interest_rate_text={"value": "每迟付一日按欠款的1%且累计不超过合同总价的5%", "src": "《虚构合同.pdf》第10条"},
+    )
+    assert f["penalty_cap"]["value"] is None
+    f["interest_rate_basis"].update(value="每日按欠款的1%，累计不超过合同总价的5%", src="律师人工确认修改")
+    assert apply_derived_fields(f)["penalty_cap"]["value"] == ""
+    f["interest_rate_basis"].update(value="每日按欠款的1%")  # 没写限额的仍提醒
+    assert apply_derived_fields(f)["penalty_cap"]["value"] is None
 
 
 # 八-4：费率没抽出时定位费率分句——先取既有费率又有计算周期的分句；没有再取所在句有计算周期的费率分句

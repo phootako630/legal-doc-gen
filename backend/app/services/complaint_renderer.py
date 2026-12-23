@@ -230,7 +230,7 @@ def _contacts_display(contacts: object) -> str:
 # 不是填空，不标注、不高亮
 _WORDING_KEYS = {"contract_action", "price_term", "plaintiff_rep_label", "interest_term", "debt_term"}
 # 可有可无的句子 / 括注（违约条款引用、已付与欠款的比例或算式）：规则判定不需要时为空，
-# 渲染为空串，不算【待补充】，也不计入就绪度
+# 渲染为空串，不算【待补充】，也不计入就绪度（上限值为 None 是认不全、不是不需要，见 _annotate）
 _OPTIONAL_KEYS = {
     "breach_clause_sentence",
     "paid_note",
@@ -309,8 +309,10 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
         value, src = node, ""
 
     if value is None or (isinstance(value, str) and value.strip() == ""):
+        if key == "penalty_cap" and value is None:
+            return f"，上限为{_MISSING_MARK}"  # 合同约定了上限、写法认不全（penalty_cap_field）：留给律师，不悄悄少写
         if key in _OPTIONAL_KEYS:
-            return ""  # 规则判定此句不需要
+            return ""  # 规则判定此句不需要，或律师清空
         if OCR_BUDGET_HINT in src:
             # 页数用完没读到：说明原因，免得律师当成「合同没约定」（#71）
             return f"{_MISSING_MARK}（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）"
@@ -319,6 +321,8 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
         return _MISSING_MARK  # 缺失：字面提示，留给律师手填
 
     base = _base_display(key, value)
+    if key == "penalty_cap":
+        base = "，" + base.lstrip("，, ")  # 律师填写时常不写开头的逗号
     if key in conflict_keys:
         return f"【高亮冲突：{base}】"
     if _uncertain_src(src):
