@@ -18,6 +18,9 @@ _INSTALL_ADDRESS_RE = re.compile(r"安装地点[\s|｜:：]*([^|｜\n]{4,60}?)\s
 _TAG_RE = re.compile(r"<[^>]+>")
 # 每份监督检验报告的首页才有「设备品种」栏（后续页没有）：按首页数报告份数
 _FIRST_PAGE_RE = re.compile(r"设备品种")
+# 文字版报告里的「设备品种」「设备代码」栏：文字层的字间可能夹空格或换行。只用来认一份文件是不是报告，
+# 扫描报告按页计数仍用 _FIRST_PAGE_RE
+_REPORT_LABEL_RE = re.compile(r"设\s*备\s*(?:品\s*种|代\s*码)")
 
 
 def _plain(text: str) -> str:
@@ -27,12 +30,9 @@ def _plain(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text)
 
 
-def count_report_first_pages(pages: list[dict]) -> int:
-    """
-    扫描报告按首页计数（每台电梯一份报告）：手机拍照常把报告编号裁掉，按编号去重会少数，
-    首页的「设备品种」栏则每份都在。
-    """
-    return sum(1 for page in pages if _FIRST_PAGE_RE.search(_plain(page.get("text") or "")))
+def has_report_label(pages: list[dict]) -> bool:
+    """文字版材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。"""
+    return any(_REPORT_LABEL_RE.search(_plain(page.get("text") or "")) for page in pages)
 
 
 # 首页上的设备代码（每台电梯唯一）/ 报告编号：合并版与单份报告同时上传时据此去重

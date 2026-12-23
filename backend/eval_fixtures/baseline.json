@@ -2252,7 +2252,6 @@
     },
     "虚构断行日期案BA": {
       "acceptance_latest_date": {
-        "review_ok": true,
         "silent": false,
         "source_ok": true,
         "verdict": "正确"
