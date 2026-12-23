@@ -18,6 +18,7 @@ import re
 
 from app.services.derived_fields import (
     CLAUSE_QUOTED_HINT,
+    CONTRACT_UNCLEAR_HINT,
     OCR_BUDGET_HINT,
     apply_derived_fields,
     dispute_not_agreed,
@@ -342,6 +343,9 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     if not base:
         if key in _OPTIONAL_KEYS:
             return ""  # 规则判定此句不需要
+        if CONTRACT_UNCLEAR_HINT in src:
+            limit = f"；{OCR_BUDGET_HINT}，可能未读到" if OCR_BUDGET_HINT in src else ""
+            return f"{_MISSING_MARK}（{CONTRACT_UNCLEAR_HINT}，请核对{limit}）"
         if OCR_BUDGET_HINT in src:
             # 页数用完没读到：说明原因，免得律师当成「合同没约定」（#71）
             return f"{_MISSING_MARK}（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）"

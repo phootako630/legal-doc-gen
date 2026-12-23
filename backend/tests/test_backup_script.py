@@ -6,10 +6,11 @@ import stat
 import subprocess
 import sys
 import tarfile
+from datetime import date
 from pathlib import Path
 
 from app import config
-from app.services import account_links, auth_store, branch_table
+from app.services import account_links, auth_store, branch_table, register_store
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "deploy" / "backup.sh"
@@ -24,7 +25,7 @@ def _fake_docker(bin_dir: Path, data: Path) -> None:
         "shift 5  # compose exec -T backend python\n"
         f'cd "{_REPO / "backend"}"\n'
         f'BRANCH_INFO_PATH="{data}/branch_info.json" BRANCH_HISTORY_DIR="{data}/branch_history" '
-        f'AUTH_DB_PATH="{data}/auth.sqlite" exec "{sys.executable}" "$@"\n',
+        f'AUTH_DB_PATH="{data}/auth.sqlite" REGISTER_DB_PATH="{data}/register.sqlite" exec "{sys.executable}" "$@"\n',
         encoding="utf-8",
     )
     fake.chmod(0o755)
@@ -55,6 +56,20 @@ def _make_data(tmp_path: Path, monkeypatch) -> Path:
     auth_store.create_session("lawyer01")
     account_links.issue_invites([("虚构乙", "13800005678")], "lawyer01")
     account_links.issue_reset("lawyer01", "lawyer01")
+    monkeypatch.setattr(config, "REGISTER_DB_PATH", str(data / "register.sqlite"))
+    register_store.add_entry(
+        register_store.EntryInput("虚构丁置业有限公司", "AH9000001", date(2026, 12, 1)), "lawyer01"
+    )
+    # 删除过的登记：用默认连接删，内容还留在库文件的空闲页里
+    con = sqlite3.connect(data / "register.sqlite")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE gone (name TEXT)")
+    con.executemany("INSERT INTO gone VALUES (?)", [("虚构已删除置业有限公司",)] * 500)
+    con.commit()
+    con.execute("DROP TABLE gone")
+    con.commit()
+    con.close()
+    assert "虚构已删除".encode() in (data / "register.sqlite").read_bytes()
     (data / "checkpoints.sqlite").write_bytes(b"case data must not be backed up")
     return data
 
@@ -113,8 +128,15 @@ def test_backup_and_restore_drill(tmp_path, monkeypatch):
     ]
     con.close()
 
+    assert "虚构已删除".encode() not in (tmp_path / "x" / "register.sqlite").read_bytes()
+    con = sqlite3.connect(tmp_path / "x" / "register.sqlite")
+    assert con.execute("SELECT contract_no FROM entries").fetchall() == [("AH9000001",)]
+    con.close()
+
     drill = _run(["verify", str(archive)], tmp_path, {})
     assert drill.returncode == 0, drill.stderr
+    assert "起诉登记库：完整性 ok，1 条登记" in drill.stdout
+    assert "虚构丁" not in drill.stdout and "AH9000001" not in drill.stdout
     assert "原告信息表：可读，1 行" in drill.stdout
     assert "历史版本：1 份" in drill.stdout
     assert "1 个账号" in drill.stdout and "恢复演练通过" in drill.stdout

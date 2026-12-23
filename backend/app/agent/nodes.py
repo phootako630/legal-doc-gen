@@ -32,6 +32,14 @@ from app.services.acceptance_report import (
     latest_approved_date,
     report_first_page_ids,
 )
+from app.services.case_contract import (
+    approval_numbers,
+    case_files,
+    mark_case_contract,
+    pick_case_contract,
+    unclear_reason,
+    unread_head_pages,
+)
 from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
@@ -39,8 +47,8 @@ from app.services.clause_source import (
     barred_from_strategic,
     drop_quoted_clauses,
     is_quoted,
+    mark_contract_unclear,
     mark_unknown_materials,
-    quote_ambiguous,
     reread_keys,
 )
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
@@ -144,6 +152,8 @@ _CONTRACT_AUTHORITATIVE_KEYS = [
     "elevator_qty_by_contract",
     "project_site",
 ]
+# 几份合同里认不准本案那一份时要写明原因的字段（#369）；被告名称、合同编号一般取自审批表，模型也可能取自合同
+_CONTRACT_KEYS = [*_ALL_CLAUSE_KEYS, *_CONTRACT_AUTHORITATIVE_KEYS, "defendant_name", "contract_no"]
 
 
 def _build_conflict_pending(conflicts: list[ValidationCheck], fields: dict) -> dict:
@@ -307,10 +317,38 @@ async def checklist_node(state: GraphState) -> dict:
     return {"checklist": checklist}
 
 
+async def case_contract_node(state: GraphState) -> dict:
+    """
+    有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号认本案合同（#369，services/case_contract.py）。放在抽取
+    之前：认出后抽取和之后各步只看本案合同（`case_files`）。审批表没读到编号、或写了几个编号时必然认不准，不识别；页数不够、
+    识别失败都不中断，按认不准处理。识别到的页另存在 head_pages：初次抽取看到的与只上传本案合同时一样（没有这几页），按需读条款时直接用。
+    """
+    contracts = [f for f in state.get("files", []) if f.get("identified_type") == "合同"]
+    if len(contracts) < 2 or not any(f.get("is_scanned") for f in contracts):
+        return {}
+    files = copy.deepcopy(state["files"])
+    used = state.get("ocr_pages_used") or 0
+    short = False
+    for f in files if len(approval_numbers(files)) == 1 else []:
+        scanned = f.get("identified_type") == "合同" and f.get("is_scanned") and f.get("file_id")
+        pdf = file_store.get(f["file_id"]) if scanned else None
+        if pdf is None:
+            continue
+        f["page_count"] = f.get("page_count") or pdf_page_count(pdf)
+        unread = unread_head_pages(f)
+        todo = unread[: _total_left(used)]
+        short = short or len(todo) < len(unread)
+        f["head_pages"] = await _ocr_in_batches(pdf, todo)
+        used += len(todo)
+    mark_case_contract(files, f"，{OCR_BUDGET_HINT}" if short else "")
+    return {"files": files, "ocr_pages_used": used}
+
+
 async def extract_node(state: GraphState) -> dict:
     """字段抽取：结构化输出 + 代码层补全 OCR 标记。"""
     llm_progress.start_stage("字段抽取", 2)
-    combined = build_combined_text(state["files"])
+    files = case_files(state["files"])
+    combined = build_combined_text(files)
     checklist_summary = json.dumps(
         state.get("checklist", {}), ensure_ascii=False, indent=2
     )
@@ -327,29 +365,29 @@ async def extract_node(state: GraphState) -> dict:
     )
     mark_ocr_fields(fields, set(state.get("scanned_filenames", [])))
     # 验收口径台数由代码数报告里的设备代码，不信 LLM 数数（实测会数错）
-    apply_acceptance_count(fields, state.get("files", []))
+    apply_acceptance_count(fields, files)
     # 多份文字版报告的最晚批准日期也由代码取（LLM 常只看第一份）
-    apply_acceptance_date(fields, state.get("files", []))
+    apply_acceptance_date(fields, files)
     # 确认单（五）第 8 题：有补充协议时记下，起诉状加一句并提醒律师
-    mark_supplement_agreements(fields, state.get("files", []))
+    mark_supplement_agreements(fields, files)
     # 一张审批表同时列买卖、安装两份合同：按本案合同取对应一栏的金额（律师新案例第二批，PR #80）
-    apply_dual_contract_amounts(fields, state.get("files", []))
+    apply_dual_contract_amounts(fields, files)
     # 争议条款没抽到、主合同里写着「争议……按战略合同执行」：代码补上这句及条款位置（#126）
-    apply_strategic_dispute_ref(fields, state.get("files", []))
+    apply_strategic_dispute_ref(fields, files)
     # 律师规则把关：合同当事人只取合同、AI 归纳的付款条款标待核实等
-    apply_rule_guards(fields, state.get("files", []))
+    apply_rule_guards(fields, files)
     # 战略 / 框架合同只提供条款；主合同争议条款只转引战略合同时，留给按需读取去战略合同找
-    apply_strategic_guards(fields, state.get("files", []))
+    apply_strategic_guards(fields, files)
     # 值回原文逐页锚定：补充已验证页码 + 命中片段 + 通道 + confidence（出处可追溯）
-    enrich_provenance(fields, state.get("files", []))
+    enrich_provenance(fields, files)
     # 锚定可能把出处改成实际命中的战略合同：按实际来源再把关一次（#56 评审）
-    apply_strategic_guards(fields, state.get("files", []))
+    apply_strategic_guards(fields, files)
     # 被告住址 / 法定代表人只用工商登记信息：锚定之后按值实际出现在哪份材料里判断（确认单第 5 题）
-    apply_registry_source_guard(fields, state.get("files", []))
+    apply_registry_source_guard(fields, files)
     # 争议条款取自战略合作协议的补充协议、原文也上传了：清空，按需读取先读原文（#141）
-    prefer_strategic_original(fields, state.get("files", []))
+    prefer_strategic_original(fields, files)
     # 合同条款取自审批表等材料的引述：清空或标待核实，按需读取从合同里重新取（#366）
-    drop_quoted_clauses(fields, state.get("files", []))
+    drop_quoted_clauses(fields, files)
     return {"extracted_fields": fields}
 
 
@@ -359,16 +397,19 @@ def _all_checks(state: GraphState, fields: dict) -> list[ValidationCheck]:
 
 
 async def validate_node(state: GraphState) -> dict:
-    """确定性校验：有冲突则 interrupt 问律师，resume 后应用决定并复核。"""
+    """确定性校验：有冲突则 interrupt 问律师，resume 后应用决定并复核。有几份合同时只看本案那一份（#369）。"""
     fields = copy.deepcopy(state["extracted_fields"])
+    files = case_files(state.get("files", []))
     # 条款号写法兜底：「第十二条」→ 原文前子项「第12.1条」、合同用阿拉伯数字时「第六条」→「第6条」（#142）
-    refine_clause_locations(fields, state.get("files", []))
+    refine_clause_locations(fields, files)
     # 一体化合同的设备款 / 安装款：等按需 OCR 补读完合同各页再从价格表读（#140）
-    apply_integrated_contract_amounts(fields, state.get("files", []))
+    # 认不准本案合同时不读任何一份的价格表
+    unclear = unclear_reason(files)
+    apply_integrated_contract_amounts(fields, [f for f in files if not (unclear and f.get("identified_type") == "合同")])
     # 争议条款最终取自战略合作协议的补充协议：提醒上传原文（#141）
-    mark_strategic_supplement(fields, state.get("files", []))
+    mark_strategic_supplement(fields, files)
     # 合同全文读完仍没有争议条款：写明，派生规则才按「未约定」定管辖（#176）
-    mark_dispute_absent(fields, state.get("files", []))
+    mark_dispute_absent(fields, files)
     # 派生字段（逾期利息标准、管辖法院辖区）进审核页，律师可见可改
     apply_derived_fields(fields)
     checks = _all_checks(state, fields)
@@ -549,9 +590,11 @@ async def _ocr_for_targets(
     最后的都不算（#344）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
-    长合同的条款常在 50 页上限之后）；没有目录照原顺序。
+    长合同的条款常在 50 页上限之后）；没有目录照原顺序。认本案合同时识别过的开头几页字数再少也不重复识别，同一批里有它们
+    就不算整批失败（只上传本案合同时，它们在这一批里识别成功）。
     """
-    known = known_pages(f)
+    head = {p["page"]: p for p in f.get("head_pages") or []}
+    known = {**head, **known_pages(f)}
     page_total = f.get("page_count") or pdf_page_count(pdf)
     ocr_pages: list[dict] = []
     got = False
@@ -570,7 +613,7 @@ async def _ocr_for_targets(
             continue
         pages = await _ocr_batch(pdf, to_ocr) if to_ocr else []
         budget -= len(to_ocr)
-        if to_ocr and not pages:
+        if to_ocr and not pages and not any(n in head for n in chunk):
             break  # 整批失败 → OCR 不可用，停止，优雅降级
         ocr_pages.extend(sorted(reused + pages, key=lambda p: p["page"]))
         got = True
@@ -625,6 +668,12 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     )
 
 
+def _unknown_marked_only(state: GraphState) -> dict:
+    """按需读取没有新内容：字段照旧，只在另有类型不明的材料时提醒核对（部分页有文字层的扫描合同，抽取时已经取到值）。"""
+    fields = copy.deepcopy(state.get("extracted_fields", {}))
+    return {"extracted_fields": fields} if mark_unknown_materials(fields, case_files(state.get("files", []))) else {}
+
+
 async def ocr_augment_node(state: GraphState) -> dict:
     """
     按需从合同里补读条款，两种情形：扫描合同 OCR 后抽取，文字版合同直接抽取。
@@ -637,32 +686,33 @@ async def ocr_augment_node(state: GraphState) -> dict:
     取自审批表引述的字段（#366，`clause_source.drop_quoted_clauses`）和同组里缺的（`clause_source.reread_keys`）从主合同里
     重新取：只要有这样的字段，文字版主合同就定向抽取一遍，只取这些字段；扫描合同不为取自引述的质保期等多识别页，
     欠款就是质保金时除外。这些字段不从战略合同补，也不为它们读战略合同（例外见 `clause_source.barred_from_strategic`）；
-    有多份主合同、分不清引述的是哪一份时，不从任何一份里补，也不为它们识别页。
+    有几份文字版主合同时，引述的只从按编号认准的那一份里补，认不准不补。
+    有几份合同、其中有扫描件的（#369），这里只看 `case_files` 给的材料：认准了，与只上传了本案合同时一样处理；认不准，哪份都
+    不读、也不拿战略合同代替，缺的留空、出处写明原因。
     """
-    fields = state.get("extracted_fields", {})
+    fields = copy.deepcopy(state.get("extracted_fields", {}))
+    all_files = copy.deepcopy(state.get("files", []))
+    files = case_files(all_files)  # 以下只看它；就地更新，返回的 all_files 带上 OCR 结果
+    if why := unclear_reason(files):
+        mark_contract_unclear(fields, files, why, _CONTRACT_KEYS)
+        return {"extracted_fields": fields}
     quoted_keys = reread_keys(fields)  # 开头定下来：主合同补上原文后，同组还缺的位置照样不从战略合同补
-    ambiguous = quote_ambiguous(state.get("files", []))
-    reread = set() if ambiguous else quoted_keys
-    blocked = quoted_keys if ambiguous else set()  # 哪份合同都不许补的字段
+    picked = pick_case_contract(files)
+    reread = set() if picked.why else quoted_keys
+    blocked = quoted_keys if picked.why else set()  # 分不清引述的是哪一份：哪份合同都不许补的字段
     missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key) and key not in blocked}
-    need_signature = _needs_signature_page(fields, state.get("files", []))
+    need_signature = _needs_signature_page(fields, files)
     # 欠款是质保金、违约金可能按日计时，起算日要用质保期推算：质保期还没读到也要 OCR 找
     need_warranty = "warranty_period" not in blocked and needs_warranty_period(fields)
-    has_reread = bool(reread and _text_contracts_to_reread(state.get("files", [])))
-    if not has_reread and not (
-        (missing or need_signature or need_warranty) and _clause_ocr_targets(state.get("files", []))
-    ):
-        return {}
-
-    fields = copy.deepcopy(fields)
-    files = copy.deepcopy(state.get("files", []))
-    # 对深拷贝后的同名文件对象操作（保证返回的 files 带上 OCR 结果）
     contracts = _clause_ocr_targets(files)
-    rereads = _text_contracts_to_reread(files) if reread else []
+    rereads = [f for f in _text_contracts_to_reread(files) if reread and f is picked.case]
+    if not rereads and not ((missing or need_signature or need_warranty) and contracts):
+        return _unknown_marked_only(state)
 
-    budget = AGENT_MAX_OCR_PAGES
-    strategic_budget = AGENT_MAX_STRATEGIC_OCR_PAGES  # 战略合同单独计，不被主合同用完
-    used = state.get("ocr_pages_used") or 0  # 两者都还受全案总上限约束
+    used = state.get("ocr_pages_used") or 0
+    # 认本案合同时识别过的开头几页，占本案合同这一份的页数；另一份的只计入全案总数
+    budget = AGENT_MAX_OCR_PAGES - sum(len(f.get("head_pages") or []) for f in contracts)
+    strategic_budget = AGENT_MAX_STRATEGIC_OCR_PAGES  # 战略合同单独计，不被主合同用完；两者都还受全案总上限约束
     did_ocr = False
     hit_limit = False  # 有扫描合同因页数上限没读完
     stopped_early: set[str] = set()  # 因找到目标条款而提前停的扫描主合同 file_id
@@ -691,7 +741,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
                 wanted, need_signature and not strategic, find_warranty,
                 breach_quoted="breach" in wanted and any(is_quoted(fields.get(k)) for k in BREACH_KEYS),
             )
-            if pdf is None or cap <= 0:
+            if pdf is None or (cap <= 0 and not f.get("head_pages")):
                 # 字节已淘汰 / 丢失，或页数已用完：一页都不识别；有扫描文字层就只用它抽条款，否则跳过（条款保持缺失）
                 if pdf is not None:
                     hit_limit = hit_limit or bool(_unread_pages(f, pdf))
@@ -762,16 +812,16 @@ async def ocr_augment_node(state: GraphState) -> dict:
         enrich_provenance(fields, files)
         apply_strategic_guards(fields, files)  # 按锚定后的实际来源再把关
         apply_registry_source_guard(fields, files)
-        mark_unknown_materials(fields, files, reread)
     if hit_limit:
         _mark_ocr_budget_hit(fields, missing, need_warranty, _all_main_clause_sections_read(contracts))
     # 合同都读完了、或因找到目标条款提前停，仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
     breach_absent = mark_breach_absent(fields, files, stopped_early)
     if not did_ocr and not hit_limit and not breach_absent:
-        return {}
+        return _unknown_marked_only(state)
+    mark_unknown_materials(fields, files, reread)
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used}
     if did_ocr:
-        update["files"] = files
+        update["files"] = all_files
     return update
 
 
@@ -946,6 +996,7 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
     """
     要复核的扫描签署页 (合同文件, 页码)：签约日期出自扫描合同某页（OCR）时取那一页；签约日期缺失或还是
     审批表的（普通 OCR 因遮挡没读出），从已识别的扫描合同页里找签章页（#172 评审）。律师改过的不复核。
+    files 是 `case_files` 给的：有几份合同时只看本案那一份，认不准就找不到（#369）。
     """
     sign = fields.get("contract_sign_date")
     sign = sign if isinstance(sign, dict) else {}
@@ -994,7 +1045,7 @@ async def signature_ocr_node(state: GraphState) -> dict:
     （确认单（七）第 7 题选 B），双方都清楚取最晚日期（（六）第 4 题）。没复核成时出处写明原因，不影响流程。
     """
     fields = state.get("extracted_fields", {})
-    files = state.get("files", [])
+    files = case_files(state.get("files", []))
     target = _signature_target(fields, files)
     used = state.get("ocr_pages_used") or 0
     if target is None:
@@ -1018,6 +1069,7 @@ async def signature_ocr_node(state: GraphState) -> dict:
         return {"ocr_pages_used": used + 1}
     fields = copy.deepcopy(fields)
     fields["contract_sign_date"] = node
+    mark_unknown_materials(fields, files)
     return {"extracted_fields": fields, "ocr_pages_used": used + 1}
 
 
@@ -1285,7 +1337,8 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
 async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bool, int]:
     """
     把扫描合同尚未 OCR 的页补读完（受 AGENT_MAX_OCR_PAGES 与全案剩余总页数 total_left 约束），
-    就地更新 files；返回（是否读到新页，送 OCR 的页数）。
+    就地更新 files；返回（files 是否有更新，送 OCR 的页数）。认本案合同时识别过、还没并进 pages 的开头几页一起并进去，
+    分批与整批失败的判断同只上传本案合同时一样：当作在这里识别成功。
     """
     did = False
     spent = 0
@@ -1297,15 +1350,20 @@ async def _ocr_rest_of_contracts(files: list[dict], total_left: int) -> tuple[bo
         if pdf is None:
             continue
         # 退回去用的扫描文字层页不算读过：照样补读，读到就替换（#202）
-        done = {p.get("page") for p in f.get("pages") or [] if not p.get("scan_layer")}
+        have = {p.get("page") for p in f.get("pages") or [] if not p.get("scan_layer")}
+        head = {p["page"]: p for p in f.get("head_pages") or [] if p["page"] not in have}
+        done = have | set(head)
         budget -= len(done)
         total = f.get("page_count") or pdf_page_count(pdf)
         todo = [n for n in range(1, total + 1) if n not in done][
             : max(min(budget, total_left - spent), 0)
         ]
         by_page = {p.get("page"): p for p in f.get("pages") or []}
-        for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
-            got = await _ocr_batch(pdf, todo[start : start + OCR_MAX_CONCURRENCY])
+        order = sorted([*head, *todo])
+        for start in range(0, len(order), OCR_MAX_CONCURRENCY):
+            chunk = order[start : start + OCR_MAX_CONCURRENCY]
+            to_ocr = [n for n in chunk if n not in head]
+            got = [head[n] for n in chunk if n in head] + (await _ocr_batch(pdf, to_ocr) if to_ocr else [])
             if not got:
                 break
             by_page.update({p["page"]: p for p in got})
@@ -1330,17 +1388,22 @@ async def contract_scan_node(state: GraphState) -> dict:
     （清单怎么认见 services/equipment_list.py）。出现过 VGE 但台数数不准时只记「出现过」、台数留空，
     由 qty_check 在问题里提醒律师核对。
     与断点分成两个节点：断点恢复时节点会从头重跑，OCR 不能放在断点节点里。
+    有几份合同时只读、只数本案那一份；认不准的不补读，出现过 VGE 也只提醒核对、不写台数（#369）。
     """
     fields = state.get("extracted_fields", {})
     if _qty_mismatch(fields) is None:
         return {}
     files = copy.deepcopy(state.get("files", []))
     used = state.get("ocr_pages_used") or 0
-    did_ocr, spent = await _ocr_rest_of_contracts(files, _total_left(used))
+    seen_files = case_files(files)
+    unclear = unclear_reason(files)
+    did_ocr, spent = (False, 0) if unclear else await _ocr_rest_of_contracts(seen_files, _total_left(used))
     text = "\n".join(
-        f.get("text") or "" for f in files if f.get("identified_type") == "合同"
+        f.get("text") or "" for f in seen_files if f.get("identified_type") == "合同"
     )
     vge, seen = count_vge_units(text)
+    if unclear:
+        vge = 0
     fields = copy.deepcopy(fields)
     if seen:
         fields["elevator_qty_vge"] = {

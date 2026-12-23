@@ -43,13 +43,14 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
-# generated_version 为空即还没生成过起诉状
+# generated_version 为空即还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392）
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
     "edits": "TEXT",
     "generated_version": "INTEGER",
     "generated_at": "REAL",
+    "first_generated_at": "REAL",
 }
 
 
@@ -63,6 +64,13 @@ class RunRecord:
     version: int
     edits: dict[str, str]  # 律师的修改：字段 key → 改后的值
     generated_version: int | None
+    first_generated_at: float | None = None
+
+    def shown(self, fields: dict, key: str) -> str | None:
+        """列表上显示的字段值：律师改过的优先，空白算没有。fields 是 checkpoint 里的 extracted_fields。"""
+        node = fields.get(key)
+        value = self.edits.get(key, node.get("value") if isinstance(node, dict) else None)
+        return str(value or "").strip() or None
 
     @property
     def expires_at(self) -> float:
@@ -210,13 +218,15 @@ async def accessible(run_id: str, user: str | None) -> bool:
     )
 
 
-_RECORD_COLUMNS = "thread_id, created_at, owner, version, edits, generated_version"
+_RECORD_COLUMNS = (
+    "thread_id, created_at, owner, version, edits, generated_version, first_generated_at"
+)
 
 
 def _record(row: tuple) -> RunRecord:
-    run_id, created_at, owner, version, edits, generated_version = row
+    run_id, created_at, owner, version, edits, *generated = row
     return RunRecord(
-        run_id, created_at, owner, version, json.loads(edits) if edits else {}, generated_version
+        run_id, created_at, owner, version, json.loads(edits) if edits else {}, *generated
     )
 
 
@@ -243,6 +253,14 @@ async def list_runs(user: str | None) -> list[RunRecord]:
         "WHERE created_at >= ? AND (? IS NULL OR owner = ?) ORDER BY created_at DESC",
         (_cutoff(None), user, user),
     ) as cur:
+        return [_record(row) async for row in cur]
+
+
+async def all_runs() -> list[RunRecord]:
+    """登记过的全部案件，含已到期、还没清除的（起诉登记表在清除前抄下最后的状态，见 register_sync）。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(f"SELECT {_RECORD_COLUMNS} FROM run_meta") as cur:
         return [_record(row) async for row in cur]
 
 
@@ -284,9 +302,15 @@ async def mark_generated(run_id: str, user: str | None, version: int | None) -> 
     已有修改时记成早一个版本，让案件显示「之后又改过」，提醒律师用最新内容重新生成。
     """
     generated = "?" if version is not None else "CASE WHEN edits IS NULL THEN version ELSE version - 1 END"
-    args = (version, time.time()) if version is not None else (time.time(),)
+    now = time.time()
+    args = (version, now, now) if version is not None else (now, now)
     return await _update_run(
-        run_id, user, version, f"generated_version = {generated}, generated_at = ?", args
+        run_id,
+        user,
+        version,
+        f"generated_version = {generated}, generated_at = ?, "
+        "first_generated_at = COALESCE(first_generated_at, ?)",
+        args,
     )
 
 

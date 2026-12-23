@@ -1,4 +1,4 @@
-// 「账号管理」页（仅管理员）：邀请律师、待开通的邀请、账号列表。只管账号，看不到任何人的案件
+// 「账号管理」页（仅管理员）：邀请律师、待开通的邀请、账号列表。只管账号，打不开别人的案件
 import { useState } from 'react';
 import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -72,7 +72,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
   const toggleRole = (account: Account) => {
     const promote = account.role !== 'admin';
     const question = promote
-      ? `确定把「${nameOf(account)}」设为管理员吗？管理员可以邀请和停用账号、更新原告信息表。`
+      ? `确定把「${nameOf(account)}」设为管理员吗？管理员可以邀请和停用账号、更新原告信息表、维护起诉登记表。`
       : `确定取消「${nameOf(account)}」的管理员吗？`;
     if (!window.confirm(question)) return;
     void change(account, () => setAccountRole(account.username, promote ? 'admin' : 'lawyer'));
@@ -130,7 +130,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
         <CardHeader>
           <CardTitle className="text-base font-semibold">账号</CardTitle>
           <CardDescription>
-            律师忘记密码时，点「重设密码」生成链接发给本人。管理员看不到其他律师的案件。
+            律师忘记密码时，点「重设密码」生成链接发给本人。管理员打不开其他律师的案件，只能在「起诉登记表」看到合同编号、被告、项目、经办律师和开始、生成时间。
           </CardDescription>
           {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
           <CardAction>

@@ -39,9 +39,10 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
 - **Agent graph.** One case runs through a fixed set of nodes:
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
-  3. `extract`: the LLM extracts fields as structured output.
-  4. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
-  5. `qty_check`, `retention`, `validate`: lawyer breakpoints.
+  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract. If no single contract can be identified, nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
+  4. `extract`: the LLM extracts fields as structured output.
+  5. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
+  6. `qty_check`, `retention`, `validate`: lawyer breakpoints.
 
   Each breakpoint is a LangGraph `interrupt`. The case state is checkpointed to SQLite, so the lawyer can answer, refresh or come back later, and the agent resumes from the same point.
 - **Division of labour.** The LLM only reads values and clause text out of the materials. Deterministic Python code does everything else:
@@ -108,7 +109,8 @@ Details: [Evaluation](#evaluation).
 | Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
 | Complaint export | The preview shows how many blanks still need filling. The download is a native Word file (`.docx`), laid out like the lawyers' own complaints, with the yellow highlights kept for a final check. It arrives together with the preview, so downloading still works offline or after the login expires. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin role. |
-| Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts and update the plaintiff table, but cannot see other lawyers' cases. |
+| Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts, update the plaintiff table and maintain the filing register, but cannot open other lawyers' cases. |
+| Filing register (起诉登记表) | Admins record each filing request the firm receives (paste the attachment's file name, or import / export Excel). The system matches cases by contract number and shows who is working on it and when the complaint was generated; requests not started after 3 days are highlighted. It shows only the contract number, defendant, project, lawyer and times, never case contents. |
 | Operations | The run log records field keys, timings, tokens and account names, never case content. On top of it:<br>• usage per account, and a list of lawyer feedback (field feedback from the review page, and general feedback sent from the header button on any step)<br>• cost per case / node / model (from configured unit prices), fixed error categories, how long lawyers wait at breakpoints and how often they abandon<br>• a daily summary written on the server, with alerts when thresholds are crossed (failed analyses, OCR failure rate, model fallbacks, paid-key use, key connectivity); when a sending mailbox is configured, a daily feedback digest email to the maintainer (the summary, the previous day's general feedback, field feedback without the lawyers' comments, and 7-day field feedback counts)<br>• browser errors and API 5xx reported from the frontend (error type and step only, never the message text)<br>GitHub Actions deploys after approval. Health checks are split into liveness (`/healthz`) and readiness (`/readyz`: database read/write, free disk, keys configured), and a deploy that is not ready rolls back automatically. |
 | Production case snapshots | Each case keeps a snapshot: the uploaded originals, the recorded LLM / OCR responses, each breakpoint's question and the lawyer's answer, the fields and validation results handed to the lawyer, and the fields the lawyer finally confirmed. Kept for 180 days, directories 0700 and files 0600; a failed snapshot write never affects the lawyer's flow. Uses:<br>• export as eval cases and replay them strictly on a developer laptop at no cost, with the lawyer's final version as the expected answer<br>• extraction-quality statistics straight from the snapshots: which fields lawyers change most, silent errors, whether confidence tracks the edit rate, and whether a breakpoint always gets the same answer |
 
@@ -167,7 +169,7 @@ flowchart TB
             RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph state graph"]
-                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
+                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N1b["case_contract: pick the contract by its number"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
                 N3 --> N4["report_ocr: scanned reports"] --> N4b["signature_ocr: signature block"] --> N5["contract_scan: equipment list / VGE"]
                 N5 --> N6["qty_check: count breakpoint"] --> N7["retention: retention breakpoint"] --> N8["validate (conflict breakpoint)"]
             end
@@ -184,7 +186,7 @@ flowchart TB
                 BT["branch_table / branch_registry"]
             end
 
-            DB[("data/ volume: checkpoints.sqlite · uploads/ (scans + text PDFs, 7 days) · snapshots/ (180 days)<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
+            DB[("data/ volume: checkpoints.sqlite · uploads/ (scans + text PDFs, 7 days) · snapshots/ (180 days)<br/>auth.sqlite · register.sqlite · branch_info.json · run_log.jsonl")]
         end
     end
 
