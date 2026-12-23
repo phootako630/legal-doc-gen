@@ -558,7 +558,7 @@ def test_same_name_scans_numbered_and_each_located(monkeypatch):
 
 def test_legacy_same_name_session_not_located(monkeypatch):
     # 升级前的会话里两份材料仍同名：分不清字段出自哪一份，不给可跳的材料页，免得律师核对错材料
-    monkeypatch.setattr(runner, "unique_filenames", lambda names: (names, []))
+    monkeypatch.setattr(runner, "unique_filenames", lambda names: names)
     _client_, _run_id, body, _second = _same_name_case(monkeypatch, f"《{_SCAN}》第2页")
     loc = body["material_locations"].get("contract_no")
     assert loc is None or not loc.get("material")

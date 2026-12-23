@@ -218,7 +218,7 @@ def test_quoted_breach_clause_is_searched_for():
 ])
 def test_model_remark_moves_from_summary_to_source(value, kept, remark):
     fields = {"payment_clause_summary": _node(value, CONTRACT)}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     node = fields["payment_clause_summary"]
     assert node["value"] == kept
     assert (remark in node["src"]) if remark else "归纳时备注" not in node["src"]
@@ -667,3 +667,19 @@ def test_unknown_material_without_quotes_changes_nothing(monkeypatch):
     files = [*_files(), _file("虚构催款函.pdf", "未知", scanned=True)]
     out, _, _, _ = _run(monkeypatch, files, {}, {CONTRACT: _contract_nodes()}, {CONTRACT: [CLAUSES_TEXT]})
     assert out["payment_clause_text"]["value"] == FULL and "类型不明" not in out["payment_clause_text"]["src"]
+
+
+# ── 从合并文件拆出的材料：文件名沿用整案的名字，按类型认是不是引述，不看文件名 ────────────────────────
+@pytest.mark.parametrize("merged", ["虚构项目审批表、合同、检验报告", "案件材料", "虚构项目｜案件材料"])
+@pytest.mark.parametrize("typed", [True, False])
+@pytest.mark.parametrize("quote", [QUOTE, "验收合格后甲方给付二成"])  # 后一种在原文里找不到，按出处写的文件判断
+def test_split_pieces_are_judged_by_type(merged, typed, quote):
+    files = [_file(f"{merged}(原1页).pdf", "审批表", APPROVAL_TEXT), _file(f"{merged}(原2-3页).pdf", "合同", CLAUSES_TEXT)]
+    for f in files:
+        f["origin"] = {"filename": f"{merged}.pdf", "pages": [1]}
+    for f, quoted in zip(files, (True, False)):
+        cited = f["filename"] + (f"｜{f['identified_type']}" if typed else "")
+        fields = {k: {**n, "value": quote} if k == "payment_clause_text" else n for k, n in _payment(cited).items()}
+        fields = _guarded(fields, files)
+        assert [is_quoted(n) for n in fields.values()] == [quoted] * 3
+        assert (fields["payment_clause_text"]["value"] is None) is quoted

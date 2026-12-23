@@ -139,7 +139,7 @@ def test_party_from_acceptance_report_is_dropped():
         "contract_party_b": {"value": "某施工公司", "src": "《验收报告.pdf》施工单位"},
         "contract_party_a": {"value": "某使用单位", "src": "《电梯监督检验报告》使用单位名称"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["contract_party_b"]["value"] is None
     assert fields["contract_party_a"]["value"] is None
 
@@ -151,7 +151,7 @@ def test_party_a_from_approval_form_is_dropped_and_defendant_falls_back(src):
         "contract_party_a": {"value": "某某置业有限公司（一期）", "src": src},
         "defendant_name": {"value": "某某置业有限公司（一期）", "src": "《虚构诉讼审批表.pdf》合同买方名称"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["contract_party_a"]["value"] is None
     node = apply_derived_fields(fields)["defendant_name"]
     assert node["value"] == "某某置业有限公司（一期）" and "待核实" not in node["src"]
@@ -159,7 +159,7 @@ def test_party_a_from_approval_form_is_dropped_and_defendant_falls_back(src):
 
 def test_party_a_from_contract_is_kept():
     fields = {"contract_party_a": {"value": "某某置业有限公司", "src": "《虚构安装合同.pdf》第5页盖章页甲方"}}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["contract_party_a"]["value"] == "某某置业有限公司"
 
 
@@ -452,7 +452,7 @@ def test_retention_return_interest_is_not_payment_breach_clause():
         "breach_interest_rate_text": {"value": "按银行同期存款利率计算的存款利息", "src": "《合同》"},
         "breach_interest_clause_location": {"value": "附件1第4.3条", "src": "《合同》"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["breach_interest_rate_text"]["value"] is None
     assert apply_derived_fields(fields)["interest_term"]["value"] == "逾期付款利息"
 
@@ -464,7 +464,7 @@ def test_payment_breach_clause_mentioning_retention_is_kept():
             "src": "《合同》第10条",
         }
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["breach_clause_text"]["value"]
 
 
@@ -514,7 +514,7 @@ def test_retention_return_with_price_prefix_is_dropped(clause):
         "breach_clause_text": {"value": clause, "src": "《合同》"},
         "breach_interest_rate_text": {"value": "同期银行存款利率", "src": "《合同》"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["breach_interest_rate_text"]["value"] is None
 
 
@@ -531,7 +531,7 @@ def test_mixed_price_and_retention_clause_is_kept(clause):
         "breach_clause_text": {"value": clause, "src": "《合同》"},
         "breach_interest_rate_text": {"value": "每日万分之五的标准", "src": "《合同》"},
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["breach_clause_text"]["value"] == clause
     assert fields["breach_interest_rate_text"]["value"] == "每日万分之五的标准"
 

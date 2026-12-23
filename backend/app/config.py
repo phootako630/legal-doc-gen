@@ -140,8 +140,9 @@ SNAPSHOT_RETENTION_DAYS = int(os.getenv("SNAPSHOT_RETENTION_DAYS", "180"))
 # 代码版本（部署时的提交号，deploy.sh 构建镜像时写入）；本地开发没有时由快照现取 git 提交号
 APP_VERSION = os.getenv("APP_VERSION") or None
 # 就绪检查（/readyz）：数据目录所在磁盘剩余空间低于此值（MB）即未就绪。
-# 一次上传最多约 95MB，checkpoint 与日志另需余量，故默认 500MB
-READY_MIN_FREE_MB = int(os.getenv("READY_MIN_FREE_MB", "500"))
+# 一次上传最多约 200MB（nginx 与后端接收时各临时落盘一份，合并文件拆分时再写一遍），checkpoint 与日志
+# 另需余量，故默认 1000MB
+READY_MIN_FREE_MB = int(os.getenv("READY_MIN_FREE_MB", "1000"))
 # 前端错误上报（/api/client-error）：同一账号 / IP 每分钟最多记这么多条，超出返回 429、不记
 CLIENT_ERROR_RATE_PER_MIN = int(os.getenv("CLIENT_ERROR_RATE_PER_MIN", "20"))
 # 意见反馈（/api/general-feedback，#324）：同一账号每小时最多提交这么多条，超出返回 429、不保存。

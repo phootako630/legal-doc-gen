@@ -39,8 +39,8 @@ def _quoted_from(node: object, files: list[dict]) -> str | None:
     if not isinstance(node, dict) or node.get("value") in (None, ""):
         return None
     src = str(node.get("src") or "")
-    # 命中几份材料（source_file 为 None）时按出处写的那份算；模型有时照提示词的材料标题写成《文件名｜审批表》
-    name = (field_source_file(node) or field_source_file({"src": src}) or "").split("｜")[0]
+    # 命中几份材料（source_file 为 None）时按出处写的那份算；《文件名｜类型》里的类型在锚定时已去掉
+    name = field_source_file(node) or field_source_file({"src": src}) or ""
     cited = next((f for f in files if f.get("filename") == name), None)
     if cited is None:
         return "审批表" if _APPROVAL_FIRST_RE.match(src) else None  # 没写完整文件名：「审批表沟通说明引述合同第3.5条」

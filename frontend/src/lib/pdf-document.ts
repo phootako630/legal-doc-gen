@@ -1,14 +1,17 @@
 // 材料面板（#246）的 PDF.js 封装：打开上传材料、把一页画到 canvas 上、把后端给的高亮框（#252）换成页面上的位置。
 // 只用 PDF.js 渲染核心（pdfjs-dist），不用官方完整阅读器；只做翻页、缩放、高亮框，不做搜索、打印、下载。
 //
-// 本模块只由材料面板（MaterialPanel，审核页动态加载）引用，登录页、上传页的构建产物不含 PDF.js。
+// 本模块由材料面板（MaterialPanel）和拆分合并文件的弹窗（MaterialSplitDialog）引用，两处都是动态加载，
+// 登录页、上传页的首屏构建产物不含 PDF.js。
 // 用 legacy 构建：律所电脑上的浏览器内核可能较旧（如国产双核浏览器），legacy 构建兼容面更宽。
 // cMap、标准字体、wasm 解码器、ICC 配置随前端打包、自托管（vite.config.ts 的 pdfjsAssets 插件），
 // 不访问外部 CDN：扫描件里无嵌入字体的中文页要用 cMap 与标准字体才能正常显示。
 import {
   GlobalWorkerOptions,
+  PDFDataRangeTransport,
   getDocument,
   type PDFDocumentProxy,
+  type PDFPageProxy,
   type RenderTask,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -30,30 +33,82 @@ export interface PdfLoad {
   destroy: () => void;
 }
 
+const DOC_OPTIONS = {
+  cMapUrl: `${ASSETS}cmaps/`,
+  cMapPacked: true,
+  standardFontDataUrl: `${ASSETS}standard_fonts/`,
+  wasmUrl: `${ASSETS}wasm/`,
+  iccUrl: `${ASSETS}iccs/`,
+  disableAutoFetch: true,
+  disableStream: true,
+  isEvalSupported: false,
+  enableXfa: false,
+};
+
+/** 从浏览器里的 File 按需读一段，几十 MB 的合并文件不整份读进内存。读不到时 PDF.js 自己不会知道，经 onError 告诉打开的一方 */
+class LocalFileTransport extends PDFDataRangeTransport {
+  constructor(
+    private readonly file: File,
+    private readonly onError: (reason: unknown) => void,
+  ) {
+    super(file.size, null);
+  }
+
+  override requestDataRange(begin: number, end: number): void {
+    void this.file
+      .slice(begin, end)
+      .arrayBuffer()
+      .then((buf) => this.onDataRange(begin, new Uint8Array(buf)), this.onError);
+  }
+}
+
+/**
+ * 打开律师刚选的本地 PDF（拆分合并文件时看缩略图），不经服务器。文件选好后被移走、删除或改过，浏览器就读不到了：
+ * 还没打开时 promise 拒绝；打开后才读不到的，关掉文档，正在画和之后要画的页都报错（getPage 检查），已画好的不受影响
+ */
+export function openLocalPdf(file: File): PdfLoad {
+  let fail: (reason: unknown) => void = () => undefined;
+  const unreadable = new Promise<never>((_, reject) => {
+    fail = reject;
+  });
+  const range = new LocalFileTransport(file, (reason) => {
+    fail(reason);
+    void task.destroy();
+  });
+  const task = getDocument({ range, ...DOC_OPTIONS });
+  return { promise: Promise.race([task.promise, unreadable]), destroy: () => void task.destroy() };
+}
+
 /**
  * 打开材料下载接口给出的 PDF。按需分段读取（HTTP Range）：只取正在看的页，不预取整份；
  * 分段请求不计入「查看字段材料」事件（事件由选中字段时单独上报）。
  */
 export function openPdf(url: string): PdfLoad {
-  const task = getDocument({
-    url,
-    cMapUrl: `${ASSETS}cmaps/`,
-    cMapPacked: true,
-    standardFontDataUrl: `${ASSETS}standard_fonts/`,
-    wasmUrl: `${ASSETS}wasm/`,
-    iccUrl: `${ASSETS}iccs/`,
-    disableAutoFetch: true,
-    disableStream: true,
-    isEvalSupported: false,
-    enableXfa: false,
-  });
+  const task = getDocument({ url, ...DOC_OPTIONS });
   return { promise: task.promise, destroy: () => void task.destroy() };
+}
+
+/** 取一页；文档已关掉时直接报错——PDF.js 这时不会有回应，会一直等下去 */
+async function getPage(doc: PdfDocument, pageNumber: number): Promise<PDFPageProxy> {
+  if (doc.loadingTask.destroyed) throw new Error('PDF 已关闭');
+  return doc.getPage(pageNumber);
 }
 
 /** 页面在 1 倍缩放下的宽度（CSS px），用于按面板宽度适配 */
 export async function pageWidth(doc: PdfDocument, pageNumber: number): Promise<number> {
-  const page = await doc.getPage(pageNumber);
+  const page = await getPage(doc, pageNumber);
   return page.getViewport({ scale: 1 }).width;
+}
+
+/**
+ * 释放一页解码后的扫描图（300 dpi 的 A4 约 33 MB）：PDF.js 画完会一直留着，翻几百页就耗尽内存。画完、取消、画失败后
+ * 都要调用。同一页还有别处在画时，PDF.js 等那边画完再释放。不等结果、不报错：文档可能已经关掉。
+ */
+export function releasePage(doc: PdfDocument, pageNumber: number): void {
+  getPage(doc, pageNumber).then(
+    (page) => page.cleanup(),
+    () => undefined,
+  );
 }
 
 /** 把第 pageNumber 页按 scale（CSS px 倍数）画到 canvas；高分屏按 devicePixelRatio 提高清晰度 */
@@ -63,7 +118,7 @@ export async function renderPage(
   scale: number,
   canvas: HTMLCanvasElement,
 ): Promise<RenderTask> {
-  const page = await doc.getPage(pageNumber);
+  const page = await getPage(doc, pageNumber);
   const viewport = page.getViewport({ scale });
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.floor(viewport.width * ratio);
@@ -99,7 +154,7 @@ export async function boxesOnPage(
   scale: number,
   boxes: readonly HighlightBox[],
 ): Promise<ScreenRect[]> {
-  const viewport = (await doc.getPage(pageNumber)).getViewport({ scale });
+  const viewport = (await getPage(doc, pageNumber)).getViewport({ scale });
   return boxes.map(({ x0, y0, x1, y1 }) => {
     const [ax, ay, bx, by] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
     return {

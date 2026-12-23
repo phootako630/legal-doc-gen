@@ -3,7 +3,7 @@
 # 保留「原件」。出处文字改了措辞，审核页与 snapshot_quality 按出处文字还原的状态必须不变。
 from app.agent import nodes as nodes_mod
 from app.routers import material
-from app.routers.files import unread_pages_warning
+from app.routers.files import unread_pages_note
 from app.services import derived_fields
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import OCR_BUDGET_HINT
@@ -35,7 +35,7 @@ def _upload_wording_messages() -> dict[str, str]:
         "附录未读到": derived_fields._appendix_unresolved_note(""),
         "起诉状页数上限提醒": render_complaint(unread_fields),
         "没有验收报告台数": str(qty),
-        "上传页扫描文字层提醒": unread_pages_warning("虚构合同.pdf", [2, 3]),
+        "上传页扫描文字层提醒": unread_pages_note([2, 3], [5]),
         "上传页同名改称": renamed_notes([("安装合同.pdf", "安装合同(2).pdf")])[0],
         "材料面板：会话过期": material.NOT_FOUND,
         "战略合同未读到（出处）": derived_fields.STRATEGIC_UNRESOLVED_NOTE,

@@ -10,6 +10,25 @@ export interface PageText {
 /** 文件类型（上传页律师可改） */
 export type DocType = '审批表' | '合同' | '补充协议' | '验收报告' | '战略合同' | '未知';
 
+/** 合并文件里的一段：第 start–end 页（1 起、两端都含）是一份 type 类材料 */
+export interface Segment {
+  start: number;
+  end: number;
+  type: DocType;
+}
+
+/** 律师划出的一份材料：类型与它在合并文件里的页（可以是不相连的几段，错放的页归回所属材料） */
+export interface SplitPiece {
+  type: DocType;
+  ranges: { start: number; end: number }[];
+}
+
+/** 从合并文件拆出的材料：合并文件名，以及它的每一页是合并文件的第几页。原样带回分析接口 */
+export interface MergedOrigin {
+  filename: string;
+  pages: number[];
+}
+
 export interface ParsedFile {
   filename: string;
   identified_type: DocType;
@@ -21,6 +40,10 @@ export interface ParsedFile {
   scan_layer_pages?: PageText[]; // 扫描文字层页（#202）：按需 OCR 读不到时才退回去用
   file_id?: string | null; // 扫描件暂存字节引用，供 agent 按需 OCR；非扫描件为 null
   source_id?: string | null; // 线上案件快照（#157）存下的原件（内容 sha256）；原样带回分析接口
+  upload_index?: number | null; // 是本次上传的第几个文件（0 起），据此找回浏览器里的 File
+  suggested_segments?: Segment[]; // 看着像合并文件时系统建议的分段；看不出时为空
+  origin?: MergedOrigin | null; // 从合并文件拆出的材料才有
+  unread_note?: string | null; // 文字版材料里系统没有识别的页的提醒
 }
 
 /** POST /api/upload 的响应 */
@@ -29,8 +52,12 @@ export interface UploadResponse {
   can_proceed: boolean;
   missing_materials: string[];
   warnings: string[];
+  /** 每条 warnings 说的是第几个上传的文件（同 upload_index），移除那个文件时据此去掉提示 */
+  warning_indexes: number[];
   /** 同名材料自动编号的说明（#121），旧后端不返回 */
   renamed?: string[];
+  /** 每条 renamed 说的是第几个上传的文件，用法同 warning_indexes */
+  renamed_indexes?: number[];
 }
 
 /** GET /api/analyze/progress 的响应：三步 LLM 处理的实时阶段（前端轮询用） */
@@ -222,6 +249,16 @@ export interface CaseState {
     | SameHitLocation
     | DerivedLocation
   >;
+  /** 从合并文件拆出的材料：审核页在「材料第 N 页」旁注明是合并文件的第几页；旧后端不返回 */
+  merged_materials?: MergedMaterial[];
+}
+
+/** 从合并文件拆出的一份材料（后端 MergedMaterial） */
+export interface MergedMaterial {
+  name: string;
+  material: string | null; // 不透明材料引用；材料面板打不开时为 null
+  merged_name: string;
+  pages: number[]; // 每一页是合并文件的第几页
 }
 
 /**
@@ -432,6 +469,7 @@ export interface ReviewField {
   value: string | null;
   src: string;
   page?: number | null; // 值回原文命中的真实页码（供来源列展示，未命中为 null）
+  source_file?: string | null; // 命中所在的材料文件名（未命中、几份同等命中时为 null）
   channel?: SourceChannel; // 命中所在文件的来源通道
   status: FieldStatus;
   isEditing: boolean;

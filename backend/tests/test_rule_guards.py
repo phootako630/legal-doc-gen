@@ -494,7 +494,7 @@ def test_existing_reference_not_overwritten_and_idempotent():
 def test_rule_guards_leave_defendant_fields_to_anchored_check():
     # 锚定前的把关不再按模型自报的出处判断被告住址（出处会被锚定改写）
     fields = {"defendant_address": {"value": _ADDR, "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"}}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["defendant_address"]["value"] == _ADDR
 
 
@@ -548,8 +548,8 @@ def test_payment_summary_marked_ai():
             "src": "《合同.pdf》第二十八章",
         }
     }
-    apply_rule_guards(fields)
-    apply_rule_guards(fields)  # 幂等
+    apply_rule_guards(fields, [])
+    apply_rule_guards(fields, [])  # 幂等
     assert fields["payment_clause_summary"]["src"].count("AI 归纳，待核实") == 1
 
 
@@ -618,7 +618,7 @@ def test_acceptance_date_from_approval_marked_uncertain():
     fields = {
         "acceptance_latest_date": {"value": "2022年12月26日", "src": "《审批表.pdf》政府验收时间"}
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert "待核实" in fields["acceptance_latest_date"]["src"]
 
 
