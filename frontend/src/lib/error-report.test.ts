@@ -97,6 +97,7 @@ describe('上报内容', () => {
   });
 
   it('接口路径映射为固定枚举，不带查询参数', () => {
+    expect(apiName('/api/analyze/start')).toBe('analyze');
     expect(apiName('/api/analyze/result?key=abc')).toBe('analyze_result');
     expect(apiName('/api/case/abc123')).toBe('case');
     expect(apiName('/api/cases')).toBe('case');

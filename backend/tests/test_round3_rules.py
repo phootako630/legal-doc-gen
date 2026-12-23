@@ -102,6 +102,19 @@ def test_penalty_without_clause_text_asks_lawyer():
     assert missing == {"breach_clause_sentence"}
 
 
+@pytest.mark.parametrize("clause", ["。", "1.", "\u200b", "。\u200b"])
+def test_penalty_clause_without_any_word_asks_lawyer(clause):
+    # 条款原文只剩标点、编号或看不见的字符：等于没读到，不能写成「约定，。」
+    fields = _f(
+        breach_interest_clause_location="第11.4条",
+        breach_clause_text=clause,
+        breach_interest_rate_text="每日万分之五的违约金标准",
+    )
+    template = "{{breach_clause_sentence}}"
+    assert render_complaint(fields, template=template) == "⚠️ 待核实：依据合同第11.4条约定，【待补充】。"
+    assert fill_status(fields, template=template)[1] == {"breach_clause_sentence"}
+
+
 # ── 第 6 题：已付 / 欠款写比例或算式 ─────────────────────────────────────────
 
 _AMOUNT_TEMPLATE = "仅支付了¥{{paid_amount}}元{{paid_note}}，尚欠¥{{unpaid_amount}}元{{unpaid_note}}未付"

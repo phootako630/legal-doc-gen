@@ -60,7 +60,7 @@ export interface UploadResponse {
   renamed_indexes?: number[];
 }
 
-/** GET /api/analyze/progress 的响应：三步 LLM 处理的实时阶段（前端轮询用） */
+/** GET /api/case/{run_id}/progress 的响应：三步 LLM 处理的实时阶段。升级前发起的按请求编号查 /api/analyze/progress */
 export interface LlmProgress {
   active: boolean;
   stage: '材料清点' | '字段抽取' | '校验高亮' | '';
@@ -236,10 +236,12 @@ export interface CaseSummary {
   created_at: number;
   expires_at: number;
   changed_since_generated: boolean;
+  /** 分析失败、可以从中断处重新分析；失败而为 false 的只能重新上传 */
+  can_reanalyze: boolean;
 }
 
 /**
- * agent 会话状态：POST /api/analyze、/api/resume 的响应体。
+ * agent 会话状态：GET /api/case/{run_id}、POST /api/resume 的响应体；升级前发起的由 /api/analyze/result 取回。
  * 是 ExtractResponse 的超集，额外携带 run_id（供 resume 定位会话）、
  * readiness（起诉状就绪度 0–100）、pending（断点，null 表示无待决）。
  */
@@ -254,6 +256,10 @@ export interface CaseState {
   generated_version: number | null;
   /** 到期清除时间（秒级时间戳） */
   expires_at: number;
+  /** 同 CaseSummary.can_reanalyze */
+  can_reanalyze: boolean;
+  /** 分析失败的原因；服务重启打断的、说不清原因的为 null */
+  failure: string | null;
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
   validation_report: string;

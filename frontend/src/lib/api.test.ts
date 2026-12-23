@@ -1,13 +1,21 @@
 // 后端 API 客户端：请求体带上后端要的字段。数据全部虚构
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CaseChangedError, analyzeCase, generateComplaint, saveCaseEdits } from './api';
+import {
+  CaseChangedError,
+  LoginRequiredError,
+  RequestKeySpentError,
+  generateComplaint,
+  reanalyzeCase,
+  saveCaseEdits,
+  startAnalysis,
+} from './api';
 import type { ExtractedFields, ParsedFile } from './types';
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('analyzeCase', () => {
+describe('startAnalysis', () => {
   it('分析请求带上每份材料的总页数：缺了后端记成 0，材料面板按页数核对的跳页一律跳不了', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response('{"run_id":"run-1"}'));
     vi.stubGlobal('fetch', fetchMock);
     const file: ParsedFile = {
       filename: '虚构梧桐项目安装合同.pdf',
@@ -19,12 +27,29 @@ describe('analyzeCase', () => {
       file_id: 'f'.repeat(32),
     };
 
-    await analyzeCase([file], true, 'key-page-count-01');
+    expect(await startAnalysis([file], true, 'key-page-count-01')).toBe('run-1');
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/analyze');
+    expect(url).toBe('/api/analyze/start');
     const body = JSON.parse(String(init.body)) as { files: { page_count: number }[] };
     expect(body.files.map((f) => f.page_count)).toEqual([12]);
+  });
+
+  it('没受理：说明原因；登录过期、编号不能再用的分得开', async () => {
+    const refuse = async (status: number) => {
+      vi.stubGlobal('window', new EventTarget());
+      const body = JSON.stringify({ detail: '虚构的原因' });
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })));
+      return startAnalysis([], true, 'key-refused-01').catch((e: unknown) => e);
+    };
+    for (const status of [429, 503]) {
+      const err = await refuse(status);
+      expect(err).toEqual(new Error('虚构的原因'));
+      expect(err).not.toBeInstanceOf(RequestKeySpentError);
+    }
+    expect(await refuse(401)).toBeInstanceOf(LoginRequiredError);
+    expect(await refuse(409)).toBeInstanceOf(RequestKeySpentError);
+    expect(await refuse(422)).toBeInstanceOf(RequestKeySpentError);
   });
 });
 
@@ -49,6 +74,18 @@ describe('案件提交被拒绝', () => {
     }
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     expect(await save()).toEqual({ type: 'failed' });
+  });
+
+  it('重新分析：受理了、已经在分析都不用再管；已分析完的给出最新内容；不能的说明原因', async () => {
+    const again = () => reanalyzeCase('a'.repeat(32));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    expect(await again()).toBeNull();
+    reply(409, { detail: '已在分析', case: { status: 'analyzing' } });
+    expect(await again()).toBeNull();
+    reply(409, { detail: '已分析完', case: { status: 'review' } });
+    expect(await again()).toEqual({ status: 'review' });
+    reply(422);
+    await expect(again()).rejects.toThrow('虚构的说明');
   });
 
   it('生成时别处改过：抛出最新内容', async () => {

@@ -14,10 +14,10 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app import config
 from app.agent import checkpoint, runner
-from app.agent import nodes as nodes_mod
 from app.agent.graph import reset_graph
 from app.main import app
 from app.services import auth_store, case_snapshot, run_log
+from tests.conftest import Model
 
 FILE = "虚构梧桐公寓审批表.pdf"
 DEFENDANT = "虚构丁戊己置业有限公司"
@@ -25,6 +25,8 @@ SITE = "虚构省虚构市梧桐公寓项目"
 EDITED = "虚构庚辛壬置业有限公司"
 _BODY = {"files": [{"filename": FILE, "text": "虚构审批表"}], "internet_allowed": True}
 _PROSE = "无冲突\n---HIGHLIGHT---\n"
+
+pytestmark = pytest.mark.usefixtures("accounts")
 
 
 def _fields(total: float = 894934, **extra) -> dict:
@@ -51,47 +53,6 @@ def _retention(**extra) -> dict:
 def _qty_then_retention() -> dict:
     """先停在台数断点，答完再停在质保金断点。"""
     return _retention(elevator_qty_by_contract="10", elevator_qty_by_acceptance="8")
-
-
-class Model:
-    """假模型：按顺序给出回复，回复是异常就抛出；hold() 之后的调用停住，直到 release()。"""
-
-    def __init__(self):
-        self.replies: list = []
-        self._gate: asyncio.Event | None = None
-        self.waiting = 0
-
-    def hold(self):
-        self._gate = asyncio.Event()
-
-    def release(self):
-        self._gate.set()
-
-    async def __call__(self, *_a, **_k):
-        if self._gate is not None:
-            self.waiting += 1
-            await self._gate.wait()
-            self.waiting -= 1
-        reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-
-@pytest.fixture
-def model(monkeypatch) -> Model:
-    fake = Model()
-    monkeypatch.setattr(nodes_mod, "chat", fake)
-    return fake
-
-
-@pytest.fixture(autouse=True)
-def accounts(monkeypatch):
-    """两位律师和一位管理员，开启登录。"""
-    monkeypatch.setattr(config, "AUTH_ENABLED", True)
-    for name in ("jia", "yi", "boss"):
-        auth_store.create_user(name, "虚构的足够长密码123")
-    auth_store.set_role("boss", "admin")
 
 
 def _client(user: str | None = "jia") -> TestClient:
