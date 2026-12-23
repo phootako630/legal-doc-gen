@@ -74,8 +74,14 @@ def test_county_level_cities_by_bare_name(province, count):
 
 @pytest.mark.parametrize(("province", "city", "name"), _COUNTY_CITY_ROWS)
 def test_county_city_under_its_parent_city(province, city, name):
-    """县级市名前写了上级地级市（自治州）、所在省，省不省「市 / 州 / 省」字都推得出；写了别的省、市的不推（#370 评审）。"""
-    for prefix in (city, city[:2], province, province + city, province + city[:2], f"{province}省{city}"):
+    """
+    县级市名前写了上级地级市（自治州）、所在省，省不省「市 / 州 / 省」字都推得出；写了别的省、市的不推（#370 评审）。
+    漏写「省」字又连写地级市的，县级市须写「市」字（「湖南长沙市浏阳河畔」不是浏阳市，#386 评审）。
+    """
+    for prefix in (province + city, province + city[:2]):
+        assert derive_court_district(f"{prefix}{name}虚构项目") is None, prefix
+        assert derive_court_district(f"{prefix}{name}市虚构路1号") == f"{name}市", prefix
+    for prefix in (city, city[:2], province, f"{province}省{city}"):
         assert derive_court_district(f"{prefix}{name}虚构项目") == f"{name}市", prefix
         assert derive_court_district(f"{prefix}{name}市虚构路1号") == f"{name}市", prefix
     other_province = "山东" if province != "山东" else "江苏"
@@ -232,10 +238,12 @@ def test_irregular_district_names(address, court):
 @pytest.mark.parametrize(
     ("address", "court"),
     [
-        # 省名漏写「省」字，与写了一样推；市辖区须写了地级市的「市」字（县级市按名单认，不受此限）
+        # 省名漏写「省」字，与写了一样推；市辖区须写了地级市的「市」字；县级市连写地级市的，也须写「市」字
         ("江苏苏州吴江区虚构路1号", None),
-        ("江苏苏州昆山开发区虚构路1号", "昆山市"),
-        ("江苏苏州市昆山开发区虚构路1号", "昆山市"),
+        ("江苏苏州昆山开发区虚构路1号", None),
+        ("江苏苏州市昆山开发区虚构路1号", None),
+        ("江苏苏州昆山市虚构路1号", "昆山市"),
+        ("江苏昆山开发区虚构路1号", "昆山市"),
         ("江苏苏州市昆山市虚构镇", "昆山市"),
         ("湖南常德市津市市虚构路1号", "津市市"),
         ("湖南省湘西土家族苗族自治州吉首市虚构路1号", "吉首市"),
@@ -335,6 +343,7 @@ def test_every_province_without_sheng(address, court):
         ("江苏南京玄武区城市花园南区", None),
         ("江苏徐州丰县虚构市场南区", None),
         ("内蒙古虚构旗城市花园南区", None),
+        ("内蒙古虚构区城市花园南区", None),
         ("于黑龙江虚县城市花园南区", None),
         # 地级市（没写「市」）+ 县级市，不当成一个市名
         ("江苏苏州张家港市城区虚构路1号", "张家港市"),
@@ -348,6 +357,17 @@ def test_every_province_without_sheng(address, court):
         ("于江苏南京市雨花台区虚构路1号", "南京市雨花台区"),
         ("于昆山市虚构路1号", "昆山市"),
         ("于昆山虚构项目", None),
+        ("于昆山虚构超市项目", None),  # 后面的「市」字不是县级市的
+        ("于栖霞迈皋桥城市广场", None),  # 南京市栖霞区
+        ("于湖南浏阳河虚构城市广场", None),
+        # 漏写「省」字又连写地级市、县级市没写「市」字的：可能是同名的河、湖、海湾
+        ("湖南长沙市浏阳河畔虚构项目", None),
+        ("湖南长沙市浏阳河小区", None),
+        ("湖南长沙浏阳河虚构项目", None),
+        ("湖南岳阳市汨罗江畔虚构项目", None),
+        ("湖南怀化市洪江古商城虚构项目", None),
+        ("山东青岛市胶州湾虚构项目", None),
+        ("江苏扬州市高邮湖虚构项目", None),
         ("于南京新城区虚构路1号", None),
         ("于田县新城区虚构路1号", None),
         ("于洪区新城区虚构路1号", None),
@@ -411,7 +431,8 @@ def test_generic_urban_area_is_not_inferred(address):
         ("昆山老城区虚构路1号", "昆山市"),
         ("苏州市昆山老城区虚构路1号", "昆山市"),
         ("苏州市昆山市区虚构路1号", "昆山市"),
-        ("江苏苏州昆山老城区虚构路1号", "昆山市"),
+        ("江苏昆山老城区虚构路1号", "昆山市"),
+        ("江苏苏州昆山老城区虚构路1号", None),
         ("金华市义乌市区虚构路1号", "义乌市"),
         ("徐州市沛县老城区虚构路1号", "沛县"),
         ("苏州市吴江区老城区虚构路1号", "苏州市吴江区"),
@@ -529,6 +550,21 @@ def test_irregular_district_and_zone_in_every_seat(clause, place_key, label, bas
         node = _court_note(clause, **{place_key: zone})
         assert node["value"] is None
         assert node["src"].endswith(f"{label}「{zone}」在开发区、园区等功能区，未能认出所属区县，请律师确定管辖法院")
+
+
+@pytest.mark.parametrize(
+    ("site", "install", "court"),
+    [
+        ("湖南长沙市浏阳河畔虚构项目", "湖南省长沙市开福区虚构路1号", "长沙市开福区"),
+        ("山东青岛市胶州湾虚构项目", "山东省青岛市黄岛区虚构路1号", "青岛市黄岛区"),
+        ("湖南岳阳市汨罗江畔虚构项目", "湖南省岳阳市平江县虚构路1号", "平江县"),
+    ],
+)
+def test_river_or_bay_name_does_not_block_install_address(site, install, court):
+    """工程所在地写的是与县级市同名的江河、海湾：不推成县级市，照常按验收报告安装地点推断。"""
+    node = _court_note("向工程所在地人民法院起诉。", project_site=site, install_address=install)
+    assert node["value"] == court
+    assert node["src"] == f"工程所在地「{site}」未能认出所属区县，系统按验收报告安装地点「{install}」推断，待核实管辖"
 
 
 def test_site_in_function_zone_inferred_from_install_address_says_so():
