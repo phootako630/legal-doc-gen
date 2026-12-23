@@ -64,7 +64,7 @@ export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) 
             <CardTitle className="text-base font-semibold">我的案件</CardTitle>
             <CardDescription>
               只列出您自己发起的案件，别人看不到。审核页的修改会自动保存。案件从发起起保留 7
-              天，到期连同材料一起清除，请在此之前下载起诉状。
+              天，到期后不能再打开，请在此之前下载起诉状。
             </CardDescription>
           </div>
           <Button variant="outline" size="sm" onClick={reload} disabled={loading} className="gap-1.5">
