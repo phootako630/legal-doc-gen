@@ -162,14 +162,25 @@ async def probe() -> None:
         raise RuntimeError("写入后读不回")
 
 
-async def record_run(run_id: str, owner: str | None = None) -> None:
-    """登记会话创建时间（过期清理的依据）与发起分析的登录账号（按账号隔离案件）。"""
+async def record_run(
+    run_id: str, owner: str | None = None, request: tuple[str, str] | None = None
+) -> None:
+    """
+    登记会话创建时间（过期清理的依据）与发起分析的登录账号（按账号隔离案件）。登记过的不改，发起时间不变。
+    request 是（请求编号，请求摘要），同一次提交里记下：不会出现案件有了、编号没记上，重试时多出一个案件。
+    """
     await get_saver()
     assert _conn is not None
     await _conn.execute(
         "INSERT OR IGNORE INTO run_meta (thread_id, created_at, owner) VALUES (?, ?, ?)",
         (run_id, time.time(), owner),
     )
+    if request is not None:
+        await _conn.execute(
+            "INSERT OR REPLACE INTO analyze_keys (key, fingerprint, run_id, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (*request, run_id, time.time()),
+        )
     await _conn.commit()
 
 
@@ -323,7 +334,7 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
     # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
-    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._run_analyze）
+    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._first_analysis）
     async with _conn.execute(
         "SELECT thread_id FROM checkpoints UNION SELECT thread_id FROM writes "
         "EXCEPT SELECT thread_id FROM run_meta"
@@ -348,18 +359,6 @@ async def find_analyze_key(key: str) -> tuple[str, str] | None:
     ) as cur:
         row = await cur.fetchone()
     return (row[0], row[1]) if row else None
-
-
-async def save_analyze_key(key: str, fingerprint: str, run_id: str) -> None:
-    """分析成功后记下「请求编号 → 会话」。"""
-    await get_saver()
-    assert _conn is not None
-    await _conn.execute(
-        "INSERT OR REPLACE INTO analyze_keys (key, fingerprint, run_id, created_at) "
-        "VALUES (?, ?, ?, ?)",
-        (key, fingerprint, run_id, time.time()),
-    )
-    await _conn.commit()
 
 
 async def forget_analyze_key(key: str) -> None:
