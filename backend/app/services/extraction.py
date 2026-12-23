@@ -1344,6 +1344,13 @@ def _is_anchored(key: str | None, node: dict) -> bool:
     return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
+# 字段节点上的标记（#354）：src 里的文件名是锚定改写或补上的（模型写的文件没命中、没写文件），不是模型写的。
+# 同等命中几份材料时，这份是按上传顺序挑的，审核页不标「系统所选」（material_location._same_hit_candidates）。
+# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以标记一经写上就留着；
+# 节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
+SRC_FILE_BY_SYSTEM = "src_file_by_system"
+
+
 def _with_verified_source(src: str, prov) -> str:
     """
     让 src 与实际命中的出处一致，并按是否命中加 / 去「原文未找到」标记。
@@ -1394,6 +1401,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
       confidence —— 由确定性软信号加权得出的 0-100 分（仅供 UI 排序/默认展开）
       src     —— 改为实际命中的文件（模型没写文件名时补上）；原文找不到时追加「原文未找到，待核实」
       source_file / verified —— 实际命中的文件名（未命中为 None）与是否命中，供规则直接读取（#60）
+      src_file_by_system —— src 的文件名由这里改写 / 补上时为 True（见 SRC_FILE_BY_SYSTEM，#354）
 
     值保守保留（不因未命中而硬删，避免误删有效值），但未命中一定标「待核实」：
     审核页与起诉状据此提醒律师，不会把模型编造的值当作「正常」写进文书。
@@ -1417,6 +1425,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 isinstance(value, str) and value.strip() == ""
             )
             if has_value and _is_anchored(key, data):
+                cited = _src_filename(str(data.get("src") or ""))
                 data["src"] = _with_verified_source(str(data.get("src") or ""), prov)
                 # 结构化出处（#60）：规则读这几项，不解析 src 文字；src 仍是给律师看的说明。
                 # 同一个值同等质量地命中几份文件时，来源说不清（选哪份只是按模型的 src 打破平局），
@@ -1424,8 +1433,10 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 data["source_candidates"] = list(prov.candidates)
                 data["source_file"] = prov.filename if len(prov.candidates) <= 1 else None
                 data["verified"] = prov.filename is not None
+                if prov.filename is not None and cited != prov.filename:
+                    data[SRC_FILE_BY_SYSTEM] = True
             else:
-                for k in ("source_file", "source_candidates", "verified"):
+                for k in ("source_file", "source_candidates", "verified", SRC_FILE_BY_SYSTEM):
                     data.pop(k, None)
             return
         for k, v in data.items():

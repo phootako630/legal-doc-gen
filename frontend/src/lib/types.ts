@@ -360,7 +360,9 @@ export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
 export interface SameHitMaterial {
   /** 上传材料的文件名，小标签上显示 */
   name: string;
-  /** 系统所选的那份（出处文字写的）；出处里认不出是哪一份时都为 false */
+  /**
+   * 系统所选的那份（出处文字写的）；出处里认不出是哪一份、或出处里的文件是系统按上传顺序挑的（#354）时都为 false
+   */
   chosen: boolean;
   /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
   material: string | null;
@@ -379,6 +381,11 @@ export interface SameHitMaterial {
 export interface SameHitLocation {
   reason: 'same_hit';
   candidates: SameHitMaterial[];
+  /**
+   * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的，值从哪来同 DerivedLocation.source；
+   * 上游字段自己、旧后端不给
+   */
+  source?: DerivedSource;
 }
 
 /**

@@ -134,7 +134,8 @@ class SameHitMaterial(BaseModel):
     """
 
     name: str  # 上传材料的文件名，材料面板的小标签上显示；不进 URL
-    # 系统所选的那份：出处文字写的、锚定按它打破平局选中的。出处里认不出是哪一份时，没有一份为 True
+    # 系统所选的那份：出处文字写的、锚定按它打破平局选中的。出处里认不出是哪一份、或出处里的文件是锚定按上传顺序
+    # 改写 / 补上的（模型写的文件不在候选里、没写文件，#354）时，没有一份为 True
     chosen: bool = False
     material: str | None = None
     page: int | None = None  # 值在这份材料命中的页（1 起）；材料打不开或这份材料没分页时为 None
@@ -153,10 +154,20 @@ class SameHitLocation(BaseModel):
     """
     值同等质量地命中几份上传材料的字段（#256）：系统按模型标注的出处选了一份，不是原文核实出的来源。
     系统所选的那份（chosen，出处文字写的）排第一，其余按上传顺序；律师在材料面板逐份切换查看。
+    派生字段沿用的上游字段同等命中时（#354），派生字段也给这一种，候选是上游的，另带 source（同 DerivedLocation），
+    材料面板注明值是推出来的；上游字段自己的不输出 source。
     """
 
     reason: Literal["same_hit"] = "same_hit"
     candidates: list[SameHitMaterial] = []
+    source: DerivedSource | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("source") is None:
+            data.pop("source", None)
+        return data
 
 
 class DerivedLocation(BaseModel):

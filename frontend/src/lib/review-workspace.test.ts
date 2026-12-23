@@ -9,6 +9,7 @@ import {
   DERIVED_BLANK_PAGE_NOTICE,
   DERIVED_NOTES,
   DERIVED_PAGE_NOTICES,
+  DERIVED_SAME_HIT_NOTES,
   FIELD_NOT_FOUND,
   MATERIAL_CANNOT_OPEN,
   NO_BOX_NOTES,
@@ -1065,6 +1066,69 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
       '虚构甲 第 1 页',
       '虚构乙 第 1 页',
     ]);
+  });
+});
+
+describe('materialPanelView：派生字段沿用的上游字段同等命中（#354）', () => {
+  const cand = (name: string, page: number) => ({
+    name,
+    chosen: false,
+    material: MATERIAL,
+    page,
+    boxes: [],
+    hits: 1,
+    no_box: null,
+  });
+  const loc = {
+    reason: 'same_hit' as const,
+    candidates: [cand('虚构买卖合同.pdf', 1), cand('虚构安装合同.pdf', 3)],
+    source: 'rule' as const,
+  };
+
+  it('后端给 same_hit 带 source → 按上游候选分小标签，不跳到某一份；上方注明值是按规则推出的', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ defendant_name: loc }),
+      edits: {},
+      selectedKey: 'defendant_name',
+    });
+    expect(view.kind).toBe('same_hit');
+    if (view.kind !== 'same_hit') return;
+    expect(view.message).toBe(sameHitMessage(1));
+    expect(view.tabs.map((t) => t.label)).toEqual(['虚构买卖合同 第 1 页', '虚构安装合同 第 3 页']);
+    expect(view.notes).toEqual([DERIVED_SAME_HIT_NOTES.rule]);
+  });
+
+  it('律师改过派生字段 → 「已修改为 ××」排在推出说明前面', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ defendant_name: loc }),
+      edits: { defendant_name: '虚构律师改过公司' },
+      selectedKey: 'defendant_name',
+    });
+    expect(view.notes).toEqual([editedNote('虚构律师改过公司'), DERIVED_SAME_HIT_NOTES.rule]);
+  });
+
+  it('派生值是空的 → 换成请律师对照原文填写', () => {
+    const caseState = caseWith({ defendant_name: loc });
+    const view = materialPanelView({
+      caseState: {
+        ...caseState,
+        extracted_fields: {
+          defendant_name: { value: null, src: '《虚构买卖合同.pdf》；虚构出处' },
+        } as unknown as ExtractedFields,
+      },
+      edits: {},
+      selectedKey: 'defendant_name',
+    });
+    expect(view.notes).toEqual([DERIVED_BLANK_PAGE_NOTICE]);
+  });
+
+  it('上游字段自己（不带 source）→ 不加推出说明', () => {
+    const view = materialPanelView({
+      caseState: caseWith({ contract_party_a: { reason: 'same_hit', candidates: loc.candidates } }),
+      edits: {},
+      selectedKey: 'contract_party_a',
+    });
+    expect(view.kind === 'same_hit' && view.notes).toBeUndefined();
   });
 });
 

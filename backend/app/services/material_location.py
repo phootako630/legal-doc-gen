@@ -38,8 +38,9 @@ from typing import Any
 from app import config
 from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
-from app.services.derived_fields import derived_source
+from app.services.derived_fields import CITE_FIELD, derived_source
 from app.services.conflict_options import source_fields_of
+from app.services.extraction import SRC_FILE_BY_SYSTEM
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
@@ -308,10 +309,14 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     """
     同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
     片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    出处里的文件名是锚定改写或补上的（模型写的文件不在候选里、或没写文件，节点带 SRC_FILE_BY_SYSTEM，#354）时，
+    那份只是按上传顺序挑的，同样没有 chosen。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
     """
     names = list(dict.fromkeys(node["source_candidates"]))
     chosen, _ = cited_file_page(str(node.get("src") or ""))
+    if node.get(SRC_FILE_BY_SYSTEM):
+        chosen = None
     if chosen in names:
         names.remove(chosen)
         names.insert(0, chosen)
@@ -372,6 +377,7 @@ def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     给空（照旧只提示在预览页核对）：出处没写材料（如律师在断点改过上游值）、没有锚定页、页码与出处不一致、超出页数、
     材料打不开、同名材料有几份分不清、Word（没有分页）。
     只跳页不画框：派生值不一定与原文逐字相同。
+    上游值同等命中几份材料时不走这里，按上游列出全部候选（见 locate_noted_fields）。
     """
     page = node.get("page")
     name, cited = cited_file_page(str(node.get("src") or ""))
@@ -407,22 +413,28 @@ def locate_noted_fields(
                   律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
+                  派生字段沿用出处的上游字段（derived_fields.CITE_FIELD）在这里列为 same_hit 时，派生字段同样列上游的
+                  候选，另带 source（#354）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
     """
     conflicts = _conflict_keys(validations)
+
+    def same_hit(key: object) -> dict | None:
+        node = fields.get(key) if isinstance(key, str) else None
+        if key in located or key in conflicts or not _is_same_hit(node):
+            return None
+        return {"reason": "same_hit", "candidates": _same_hit_candidates(run_id, key, node, files)}
+
     out: dict[str, dict] = {}
     for key, node in fields.items():
         if key in located or key in conflicts or not isinstance(node, dict):
             continue
         if node.get("derived") and not is_lawyer_confirmed(node):
-            out[key] = {
-                "reason": "derived",
-                "source": derived_source(key),
-                **_derived_page(run_id, node, files),
-            }
-        elif _is_same_hit(node):
-            out[key] = {
-                "reason": "same_hit",
-                "candidates": _same_hit_candidates(run_id, key, node, files),
-            }
+            source = derived_source(key)
+            if upstream := same_hit(node.get(CITE_FIELD)):
+                out[key] = {**upstream, "source": source}
+            else:
+                out[key] = {"reason": "derived", "source": source, **_derived_page(run_id, node, files)}
+        elif loc := same_hit(key):
+            out[key] = loc
     return out
