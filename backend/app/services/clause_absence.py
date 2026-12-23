@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from app.services.derived_fields import (
     CLAUSE_QUOTED_HINT,
+    CONTRACT_UNCLEAR_HINT,
     DISPUTE_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
@@ -27,13 +28,13 @@ def mark_dispute_absent(fields: dict, files: list[dict]) -> None:
     争议条款为空、且每份主合同都全文读到了（文字版；扫描件每一页都有文字）时，在争议条款出处写明
     「合同已全文读完，未见争议解决条款」：派生规则只凭这个标记按「未约定」处理。没有主合同、有一页没读到、
     已标页数上限 / 未识别的，都不写（#176 评审：出处为空不能证明合同读完了）。审批表引述了争议条款的也不写：
-    合同里多半有、只是没抽到，交律师核对（#366）。
+    合同里多半有、只是没抽到，交律师核对（#366）。分不清哪份是本案合同的同样不写（#369）；认准了的，files 里只有本案合同。
     """
     node = fields.get("dispute_clause_text")
     if not is_missing(fields, "dispute_clause_text"):
         return
     src = str(node.get("src") or "") if isinstance(node, dict) else ""
-    told = (DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT, CLAUSE_QUOTED_HINT)
+    told = (DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT, CLAUSE_QUOTED_HINT, CONTRACT_UNCLEAR_HINT)
     if any(note in src for note in told) or (isinstance(node, dict) and node.get("strategic_ref")):
         return
     main = main_contracts_read(files)

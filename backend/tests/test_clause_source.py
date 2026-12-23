@@ -10,11 +10,13 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.services import derived_fields, file_store
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
+from app.services.case_contract import case_files
 from app.services.clause_source import drop_quoted_clauses, is_quoted
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import CLAUSE_QUOTED_HINT, OCR_BUDGET_HINT, apply_derived_fields
 from app.services.extraction import apply_rule_guards, enrich_provenance
 
+UNCLEAR = "材料里有多份合同，分不清哪一份是本案合同"
 APPROVAL, CONTRACT = "虚构诉讼审批表.pdf", "虚构安装合同.pdf"
 QUOTE = "验收合格后１５日内，甲方支付合同总价的２０％"
 APPROVAL_TEXT = f"诉讼审批表\n沟通说明：根据合同条款３.４：“{QUOTE}。”，甲方至今未付。\n质保期二年"
@@ -259,10 +261,12 @@ def _run(monkeypatch, files: list[dict], fields: dict, nodes: dict[str, dict], p
 
     monkeypatch.setattr(nodes_mod, "_extract_clauses", extract)
     monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
-    state = {"files": files, "extracted_fields": _guarded(copy.deepcopy(fields), files)}
+    state = {"files": files}
+    state |= asyncio.run(nodes_mod.case_contract_node(state))
+    state["extracted_fields"] = _guarded(copy.deepcopy(fields), case_files(state["files"]))
     state |= asyncio.run(nodes_mod.ocr_augment_node(state))
     out = state["extracted_fields"]
-    mark_dispute_absent(out, state["files"])
+    mark_dispute_absent(out, case_files(state["files"]))
     apply_derived_fields(out)
     return out, render_complaint(out), extracted, ocred
 
@@ -283,7 +287,9 @@ def test_two_contracts_leave_quoted_payment_to_the_lawyer(monkeypatch, layout):
     )
     assert all(out[k]["value"] is None for k in _payment())
     assert "多份合同" in out["payment_clause_text"]["src"] and QUOTE in out["payment_clause_text"]["src"]
-    assert "设备款" not in text and "依据合同【待补充】（未取得该条款的合同原文" in text
+    # 有扫描合同的，两份的编号都认不出来（审批表没写），写明分不清哪份是本案合同（#369）
+    why = UNCLEAR if layout[0] else "未取得该条款的合同原文"
+    assert "设备款" not in text and f"依据合同【待补充】（{why}" in text
     assert out["warranty_period"]["value"] == "二年" and "待核实" in out["warranty_period"]["src"]
 
 
@@ -297,13 +303,13 @@ def test_two_contracts_leave_quoted_dispute_to_the_lawyer(monkeypatch):
 
 
 def test_two_contracts_do_not_fill_the_strategic_reference(monkeypatch):
-    """另一份合同写着争议按战略合同执行：代码补转引句时同样不补进取自引述的争议条款。"""
+    """另一份合同写着争议按战略合同执行：认不准本案合同时不去读，转引句不补进取自引述的争议条款。"""
     files = _two_contracts(True, True, True, "诉讼审批表　沟通说明：合同约定向工程所在地人民法院起诉")
     sale = "第二条　本合同争议按战略合同执行。（以下无正文）"
     out, _, _, ocred = _run(
         monkeypatch, files, {"dispute_clause_text": _node("向工程所在地人民法院起诉")}, {}, {SALE: [sale], CONTRACT: [_BLANK]}
     )
-    assert ocred and out["dispute_clause_text"]["value"] is None and "多份合同" in out["dispute_clause_text"]["src"]
+    assert not ocred and out["dispute_clause_text"]["value"] is None and "多份合同" in out["dispute_clause_text"]["src"]
 
 
 @pytest.mark.parametrize("key, value", [("dispute_clause_location", "第八条"), ("breach_interest_clause_location", "第七条")])
@@ -344,19 +350,20 @@ def _long_scan(name: str) -> dict:
     return {**_file(name, "合同", scanned=True), "page_count": len(_PAGES)}
 
 
-def test_two_contracts_do_not_ocr_more_pages_for_quoted_fields(monkeypatch):
+def test_two_contracts_without_a_number_to_check_are_not_ocred(monkeypatch):
+    """审批表没写合同编号：识别哪一份的开头几页都没有可对照的，一页也不识别。"""
     files = [_file(APPROVAL, "审批表", APPROVAL_TEXT), _long_scan(SALE), _long_scan(CONTRACT)]
     fields = {**_payment(), **_RETENTION_DEBT, "warranty_period": _node("二年")}
     _, _, extracted, ocred = _run(monkeypatch, files, fields, {SALE: _REST}, {SALE: _PAGES, CONTRACT: _PAGES})
-    assert extracted == [SALE] and sorted(ocred) == [1, 2, 3, 4, 5]
+    assert extracted == [] and ocred == []
 
 
-def test_two_contracts_without_quotes_are_read_as_before(monkeypatch):
+def test_two_contracts_without_quotes_are_not_filled_from_the_scan(monkeypatch):
     out, _, _, _ = _run(
         monkeypatch, _two_contracts(True, False, False), {}, {CONTRACT: _contract_nodes(), SALE: SALE_NODES},
         {CONTRACT: [CLAUSES_TEXT]},
     )
-    assert out["payment_clause_text"]["value"] == FULL
+    assert out["payment_clause_text"]["value"] is None and UNCLEAR in out["payment_clause_text"]["src"]
 
 
 # ── 其余条款齐全、只有个别字段取自引述 ────────────────────────────────────────────
@@ -663,10 +670,13 @@ def test_unknown_material_note_skips_fields_still_quoted(monkeypatch):
     assert is_quoted(out["warranty_period"]) and "类型不明" not in out["warranty_period"]["src"]
 
 
-def test_unknown_material_without_quotes_changes_nothing(monkeypatch):
+def test_unknown_material_marks_everything_read_from_the_scan(monkeypatch):
+    """没有引述时从扫描合同补到的字段同样提醒（#369 评论）；没有类型不明的材料时不提醒。"""
     files = [*_files(), _file("虚构催款函.pdf", "未知", scanned=True)]
     out, _, _, _ = _run(monkeypatch, files, {}, {CONTRACT: _contract_nodes()}, {CONTRACT: [CLAUSES_TEXT]})
-    assert out["payment_clause_text"]["value"] == FULL and "类型不明" not in out["payment_clause_text"]["src"]
+    assert out["payment_clause_text"]["value"] == FULL and "类型不明" in out["payment_clause_text"]["src"]
+    alone, _, _, _ = _run(monkeypatch, _files(), {}, {CONTRACT: _contract_nodes()}, {CONTRACT: [CLAUSES_TEXT]})
+    assert "类型不明" not in alone["payment_clause_text"]["src"]
 
 
 # ── 从合并文件拆出的材料：文件名沿用整案的名字，按类型认是不是引述，不看文件名 ────────────────────────

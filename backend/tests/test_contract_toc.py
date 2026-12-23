@@ -218,9 +218,9 @@ def test_budget_hit_without_toc_still_leaves_interest_to_lawyer(monkeypatch):
     assert interest_term_field(f)["value"] is None
 
 
-def test_other_main_contract_unread_keeps_budget_hint(monkeypatch):
-    # 两份扫描主合同：A 按目录读完条款部分，B 没目录、没读完；不能替 B 断定「未约定」，仍写页数上限提示（#175 评审）
-    from app.services.derived_fields import OCR_BUDGET_HINT, interest_term_field
+def test_two_main_contracts_are_not_taken_as_not_agreed(monkeypatch):
+    # 两份扫描主合同、分不清哪份是本案的：就算有一份能按目录读完条款部分，也不断定「未约定」（#175 评审、#369）
+    from app.services.derived_fields import CONTRACT_UNCLEAR_HINT, interest_term_field
 
     fid = file_store.put(b"%PDF-fake-bytes")
     other = {"filename": "补充安装合同.pdf", "identified_type": "合同", "is_scanned": True, "text": "",
@@ -229,9 +229,10 @@ def test_other_main_contract_unread_keeps_budget_hint(monkeypatch):
     state["files"].append(other)
     monkeypatch.setattr(nodes_mod, "ocr_page", _long_contract_ocr())
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_CLAUSES))
+    state |= asyncio.run(nodes_mod.case_contract_node(state))
     out = asyncio.run(nodes_mod.ocr_augment_node(state))
     f = out["extracted_fields"]
-    assert OCR_BUDGET_HINT in f["breach_interest_rate_text"]["src"]
+    assert CONTRACT_UNCLEAR_HINT in f["breach_interest_rate_text"]["src"]
     assert interest_term_field(f)["value"] is None
 
 
