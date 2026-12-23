@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 from app import config
 from app.agent import checkpoint, runner
 from app.main import app
-from app.services import auth_store, register_store, run_log
+from app.services import auth_store, register_excel, register_store, run_log
 from app.services.register_match import CN_TZ
 # ruff: noqa: F811 — 夹具 model、accounts 从 test_my_cases 导入，用作参数名时会被当成重复定义
 from tests.test_my_cases import (  # noqa: F401
@@ -173,6 +173,12 @@ def test_number_matches_whatever_the_width_case_and_spaces(model):
     assert (e["status"], e["contract_no"]) == ("in_progress", "ａｈ 9000001")  # 登记的原文不改
 
 
+def test_invisible_characters_in_the_case_number_do_not_matter(model):
+    _add()
+    _case(model, "AH90\u200b00001\ufeff")
+    assert _entries()[0]["status"] == "in_progress"
+
+
 def test_edited_number_moves_the_case(model):
     _add(defendant="虚构壬癸置业有限公司")
     _add(OTHER_NO, defendant="虚构壬癸置业有限公司")
@@ -320,6 +326,44 @@ def test_bad_input_is_refused_in_chinese(change, reason):
     assert _entries() == []
 
 
+# 垂直制表符、控制字符、零宽空格、不成对的代理字符：从网页、PDF 里粘贴时会带进来，人看不到
+INVISIBLE = ["\x0b", "\x02", "\u200b", "\ud800"]
+
+
+def _post_ascii(path: str, body: dict):
+    """请求体按 JSON 转义写：不成对的代理字符编不成 UTF-8，浏览器也是这样发的。"""
+    return _boss().post(path, content=json.dumps(body), headers={"Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("ch", INVISIBLE)
+def test_invisible_characters_are_dropped(ch):
+    values = {
+        "defendant": f"{ch}虚构{ch}丁置业有限公司",
+        "contract_no": f"AH9{ch}000001",
+        "received_on": _day(),
+        "note": f"虚构第一行\n虚构{ch}　第二行{ch}",
+    }
+    clean = {
+        "defendant": "虚构丁置业有限公司", "contract_no": NO, "received_on": _day(), "note": "虚构第一行\n虚构　第二行",
+    }
+    assert _post_ascii("/api/register/entries", values).status_code == 204
+    [e] = _entries()
+    assert {k: e[k] for k in clean} == clean
+    res = _boss().post("/api/register/export", json={"ids": [e["id"]]})
+    assert res.status_code == 200
+    assert [r["kind"] for r in _preview(res.content)["rows"]] == ["same"]
+
+    _act(e, "delete")
+    res = _post_ascii("/api/register/import", {"items": [{"values": values}]})
+    assert (res.status_code, res.json()) == (200, {"added": 1, "updated": 0})
+    [e] = _entries()
+    assert {k: e[k] for k in clean} == clean
+
+
+def test_number_of_only_invisible_characters_is_missing():
+    assert "请填写合同编号" in _add("\u200b\x02", status=400)["detail"]
+
+
 def test_edit_and_delete_respect_other_admins():
     _add()
     [e] = _entries()
@@ -411,6 +455,16 @@ def test_import_previews_then_adds_and_updates_but_never_deletes():
     assert len(_entries()) == 3
 
 
+def test_import_drops_invisible_characters_in_cells():
+    # xlsx 里控制字符写成 _x000B_ 这样的转义，读出来是控制字符
+    rows = [["虚构丁_x000B_置业有限公司", "AH90\u200b00001", _day(), "虚构_x0002_备注"]]
+    [row] = _preview(_xlsx(rows))["rows"]
+    assert row["kind"] == "add"
+    _import([{"values": row["values"]}])
+    [e] = _entries()
+    assert (e["defendant"], e["contract_no"], e["note"]) == ("虚构丁置业有限公司", NO, "虚构备注")
+
+
 def test_import_without_header_or_bad_file_is_refused():
     assert "未找到表头" in _preview(_xlsx([], header=("名称", "电话")), status=400)["detail"]
     assert "无法读取" in _preview(b"not excel", status=400)["detail"]
@@ -429,6 +483,13 @@ def test_export_has_the_chosen_rows_and_can_be_imported_again(model):
     assert rows[2][3:5] == ("已生成起诉状", "虚构甲律师")
     assert sheet["H3"].data_type == "s"  # 不当公式
     assert {r["kind"] for r in _preview(res.content)["rows"]} == {"same"}
+
+
+def test_export_never_fails_on_control_characters():
+    """旧数据或别处来的文字里有控制字符也导得出：openpyxl 的异常信息带着原文，会进容器日志。"""
+    content = register_excel.to_xlsx([["虚构\x0b丁\ud800公司\ufffe", "AH\x021"] + [""] * 5 + ["一\n二"]])
+    [_, row] = load_workbook(io.BytesIO(content)).active.iter_rows(values_only=True)
+    assert (row[0], row[1], row[7]) == ("虚构丁公司", "AH1", "一\n二")
 
 
 # ── 保留期与出错 ────────────────────────────────────────────────────────────────

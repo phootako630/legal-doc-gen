@@ -10,7 +10,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from app.services.excel_rows import cell_text, read_rows
-from app.services.register_match import Entry, normalize_key
+from app.services.register_match import Entry, normalize_key, strip_invisible
 from app.services.register_store import EntryInput, RegisterError, clean_input
 
 MAX_IMPORT_ROWS = 2000
@@ -40,6 +40,9 @@ _HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 _DATE_RE = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?")
 
+# .xlsx 里的控制字符写成 _x000B_ 这样，读出来仍是这串文字
+_ESCAPED_CONTROL_RE = re.compile(r"_x00([01][0-9A-Fa-f])_")
+
 RowKind = Literal["add", "update", "choose", "same", "error"]
 
 
@@ -66,6 +69,11 @@ class ImportRow:
     values: EntryInput | None = None
     targets: list[ImportTarget] = field(default_factory=list)
     message: str = ""
+
+
+def _text(value: object) -> str:
+    """单元格文字；转义的控制字符还原成原字符，交给 clean_input 一并去掉。"""
+    return _ESCAPED_CONTROL_RE.sub(lambda m: chr(int(m[1], 16)), cell_text(value))
 
 
 def _parse_date(value: object) -> date:
@@ -142,10 +150,10 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
         try:
             values = clean_input(
                 EntryInput(
-                    cell_text(cells["defendant"]),
-                    cell_text(cells["contract_no"]),
+                    _text(cells["defendant"]),
+                    _text(cells["contract_no"]),
                     _parse_date(cells["received_on"]),
-                    cell_text(cells.get("note")),
+                    _text(cells.get("note")),
                 )
             )
         except RegisterError as exc:
@@ -164,8 +172,12 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
 
 
 def to_xlsx(rows: list[list[str]]) -> bytes:
-    """导出为 .xlsx；rows 的各列与 EXPORT_COLUMNS 对应。"""
+    """
+    导出为 .xlsx；rows 的各列与 EXPORT_COLUMNS 对应。单元格里写不进的字符先去掉：openpyxl 遇到会抛异常，
+    异常信息带着原文，会随堆栈进容器日志。
+    """
     from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     book = Workbook()
     sheet = book.active
@@ -173,7 +185,8 @@ def to_xlsx(rows: list[list[str]]) -> bytes:
     sheet.append([label for label, _ in EXPORT_COLUMNS])
     for r, row in enumerate(rows, start=2):
         for c, text in enumerate(row, start=1):
-            cell = sheet.cell(row=r, column=c, value=text)
+            safe = ILLEGAL_CHARACTERS_RE.sub("", strip_invisible(text, keep="\n\t"))
+            cell = sheet.cell(row=r, column=c, value=safe)
             cell.data_type = "s"  # 一律按文字写：以 = 开头的内容不当公式执行
     for col, (_, width) in zip("ABCDEFGH", EXPORT_COLUMNS):
         sheet.column_dimensions[col].width = width

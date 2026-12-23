@@ -7,7 +7,12 @@
 #   1. 管理员人工对上的优先，自动规则不覆盖；
 #   2. 合同编号一致（不计空格、大小写、全角半角），且收到日期不晚于案件开始的那一天；
 #   3. 同一编号有多条登记（先诉到期款，以后再诉质保金）：算到案件开始时还没完成的登记里收到日期最近的一条；
-#      都已完成的算重做，归到最近的一条，不改它的生成时间。
+#      都已完成的算重做，归到最近的一条，不改它的生成时间；
+#   4. 登记上人工对上的案件还没做完（没生成、没到期）时开始的案件，不自动算到这条：没有别的未完成的登记（第 5 条
+#      说的标记过的也不算）就算没对上，生成后列进「登记表里没有的」，由管理员决定。人工对上的案件做完或到期
+#      之后开始的，照第 3 条；
+#   5. 登记被标为「系统外完成」「不用处理」时案件还没生成的，这个案件改算到别的未完成的登记，没有才留在原处。
+# 只看案件开始、生成、到期和标记的时间，不看现在几点，也不看传入的先后。
 from __future__ import annotations
 
 import re
@@ -75,9 +80,20 @@ class RegisterView:
     unmatched: list[CaseBrief]  # 没对上任何登记的案件
 
 
+def strip_invisible(text: str, keep: str = "") -> str:
+    """
+    去掉看不见的字符：控制字符、零宽空格等格式字符、不成对的代理字符、\\ufffe 与 \\uffff。它们从网页、PDF 或
+    别的软件里带出来，人看不到，却会让编号对不上、表格导不出。keep 里的保留；普通空格与全角空格不在此列。
+    """
+    return "".join(
+        ch for ch in text
+        if ch in keep or (unicodedata.category(ch) not in {"Cc", "Cf", "Cs"} and ch not in "\ufffe\uffff")
+    )
+
+
 def normalize_key(text: str) -> str:
-    """比对用的写法：全角转半角，去空白，不计大小写。只用来比，不改登记里的原文。"""
-    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or "")).upper()
+    """比对用的写法：全角转半角，去空白与看不见的字符，不计大小写。只用来比，不改登记里的原文。"""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", strip_invisible(text or ""))).upper()
 
 
 def cn_date(ts: float) -> date:
@@ -90,6 +106,28 @@ def completed_at(entry: Entry, cases: list[CaseBrief]) -> float | None:
     if entry.mark and entry.marked_at is not None:
         times.append(entry.marked_at)
     return min(times, default=None)
+
+
+def _waits_for_linked(entry: Entry, cases: list[CaseBrief], c: CaseBrief) -> bool:
+    """
+    案件 c 开始时，这条登记上人工对上的案件还没做完。例：甲的案件人工对到这条、还在做，乙又做了编号一致的：
+    仍以甲的为准。甲的到期都没生成，之后重做的不算在内，否则这条会一直停在「到期未完成」。
+    """
+    return any(
+        x.linked_entry == entry.id
+        and (x.expires_at if x.generated_at is None else x.generated_at) > c.started_at
+        for x in cases
+    )
+
+
+def _marked_before_generated(entry: Entry, c: CaseBrief) -> bool:
+    """
+    标记登记时案件 c 还没生成。例：重复登记了两条，案件算在后一条；管理员把后一条标为「不用处理」，案件就该算到
+    前一条。先生成、后标记的不算：案件做的就是这一条，挪走会让另一条误显示已生成。
+    """
+    if not entry.mark or entry.marked_at is None:
+        return False
+    return c.generated_at is None or c.generated_at > entry.marked_at
 
 
 def _assign(entries: list[Entry], cases: list[CaseBrief]) -> tuple[dict[str, list[CaseBrief]], list[CaseBrief]]:
@@ -113,23 +151,36 @@ def _assign(entries: list[Entry], cases: list[CaseBrief]) -> tuple[dict[str, lis
         if not same:
             loose.append(c)
             continue
+        waiting = [e for e in same if _waits_for_linked(e, assigned[e.id], c)]
         unfinished = [
             e for e in same
-            if (done := completed_at(e, assigned[e.id])) is None or done > c.started_at
+            if e not in waiting
+            and ((done := completed_at(e, assigned[e.id])) is None or done > c.started_at)
         ]
-        target = max(unfinished or same, key=lambda e: (e.received_on, e.created_at, e.id))
+        suitable = [e for e in unfinished if not _marked_before_generated(e, c)]
+        if waiting and not suitable:
+            loose.append(c)
+            continue
+        target = max(suitable or unfinished or same, key=lambda e: (e.received_on, e.created_at, e.id))
         assigned[target.id].append(c)
     return assigned, loose
 
 
-def _candidates(entry: Entry, loose: list[CaseBrief], dismissed: set[tuple[str, str]]) -> list[CaseBrief]:
-    """可能是同一件、要管理员核对的：被告名称相同，或编号相同但在收到日期之前就开始了（日期可能登错）。"""
+def _candidates(
+    entry: Entry, loose: list[CaseBrief], dismissed: set[tuple[str, str]], numbers: set[str]
+) -> list[CaseBrief]:
+    """
+    可能是同一件、要管理员核对的：编号相同但在收到日期之前就开始了（日期可能登错）；或被告名称相同、编号不是任何
+    一条登记的（可能登错或认错）。numbers 是全部登记的编号：同一被告常有几份合同，案件的编号对得上另一条登记，
+    就不是这一条的。
+    """
     name, no = normalize_key(entry.defendant), normalize_key(entry.contract_no)
-    return [
-        c for c in loose
-        if (entry.id, c.ref) not in dismissed
-        and (normalize_key(c.defendant) == name or normalize_key(c.contract_no) == no)
-    ]
+
+    def similar(c: CaseBrief) -> bool:
+        key = normalize_key(c.contract_no)
+        return key == no or (key not in numbers and normalize_key(c.defendant) == name)
+
+    return [c for c in loose if (entry.id, c.ref) not in dismissed and similar(c)]
 
 
 def _view(entry: Entry, cases: list[CaseBrief], candidates: list[CaseBrief], now: float) -> EntryView:
@@ -153,12 +204,13 @@ def build_view(
 ) -> RegisterView:
     """整张表当前的样子，收到日期最近的在前。dismissed 是管理员确认过「不是同一件」的（登记, 案件）。"""
     assigned, loose = _assign(entries, cases)
-    ordered = sorted(entries, key=lambda e: (e.received_on, e.created_at), reverse=True)
+    numbers = {normalize_key(e.contract_no) for e in entries}
+    ordered = sorted(entries, key=lambda e: (e.received_on, e.created_at, e.id), reverse=True)
     views = [
         _view(
             e,
-            sorted(assigned.get(e.id, []), key=lambda c: c.started_at),
-            _candidates(e, loose, dismissed),
+            sorted(assigned.get(e.id, []), key=lambda c: (c.started_at, c.ref)),
+            _candidates(e, loose, dismissed, numbers),
             now,
         )
         for e in ordered

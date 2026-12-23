@@ -25,6 +25,7 @@ from app.services.register_match import (
     cn_date,
     completed_at,
     normalize_key,
+    strip_invisible,
 )
 
 DEFENDANT_MAX, CONTRACT_NO_MAX, NOTE_MAX = 200, 100, 1000
@@ -190,12 +191,16 @@ def list_entries() -> list[Entry]:
 
 
 def clean_input(values: EntryInput) -> EntryInput:
-    """去掉首尾空白并检查必填、长度与日期；原文写法（全角、大小写）不改。"""
+    """去掉看不见的字符（换行、制表符保留）和首尾空白，再检查必填、长度与日期；原文写法（全角、大小写）不改。"""
+
+    def clean(text: str) -> str:
+        return strip_invisible(text, keep="\n\t").strip()
+
     cleaned = replace(
         values,
-        defendant=values.defendant.strip(),
-        contract_no=values.contract_no.strip(),
-        note=values.note.strip(),
+        defendant=clean(values.defendant),
+        contract_no=clean(values.contract_no),
+        note=clean(values.note),
     )
     for text, label, limit in (
         (cleaned.defendant, "被告名称", DEFENDANT_MAX),

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { parseAttachmentName, type EntryValues } from '@/lib/register';
+import { fillFromAttachment, type AttachmentName, type EntryValues } from '@/lib/register';
 import { isDuplicate } from '@/lib/register-api';
 import { messageOf } from '@/lib/request';
 
@@ -28,19 +28,22 @@ interface EntryDialogProps {
   onClose: () => void;
 }
 
-function pasteHint(name: string): string | null {
+const NOTHING: AttachmentName = { contract_no: '', defendant: '' };
+
+/** filled 是从文件名填进去的内容；没填的，可能没认出，也可能管理员自己填过 */
+function pasteHint(name: string, filled: AttachmentName): string | null {
   if (!name.trim()) return null;
-  const { contract_no, defendant } = parseAttachmentName(name);
-  if (contract_no && defendant) return '已填入合同编号和被告名称，请核对。';
-  if (contract_no) return '只认出合同编号，被告名称请自己填。';
-  if (defendant) return '只认出被告名称，合同编号请自己填。';
-  return '没认出合同编号和被告名称，请自己填。';
+  if (filled.contract_no && filled.defendant) return '已填入合同编号和被告名称，请核对。';
+  if (filled.contract_no) return '只填入了合同编号，请核对；被告名称请自己填或核对。';
+  if (filled.defendant) return '只填入了被告名称，请核对；合同编号请自己填或核对。';
+  return '没有从文件名填入内容，合同编号和被告名称请自己填或核对。';
 }
 
 export function EntryDialog(props: EntryDialogProps) {
   const { title, description, initial, canPaste, today, onSave, onClose } = props;
   const [values, setValues] = useState(initial);
   const [pasted, setPasted] = useState('');
+  const [filled, setFilled] = useState(NOTHING);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState(false);
@@ -51,9 +54,10 @@ export function EntryDialog(props: EntryDialogProps) {
     if (change.contract_no !== undefined) setDuplicate(false);
   };
   const paste = (name: string) => {
+    const next = fillFromAttachment(values, filled, name);
     setPasted(name);
-    const { contract_no, defendant } = parseAttachmentName(name);
-    set({ ...(contract_no && { contract_no }), ...(defendant && { defendant }) });
+    setFilled(next.filled);
+    set(next.values);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -70,7 +74,7 @@ export function EntryDialog(props: EntryDialogProps) {
     }
   };
 
-  const hint = pasteHint(pasted);
+  const hint = pasteHint(pasted, filled);
   const ready = values.defendant.trim() && values.contract_no.trim() && values.received_on;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>

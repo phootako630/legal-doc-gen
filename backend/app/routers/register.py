@@ -13,12 +13,12 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.agent import register_sync
 from app.routers.auth import current_user, require_admin
 from app.services import auth_store, register_excel, register_store
-from app.services.register_match import CN_TZ, CaseBrief, EntryView, RegisterView, cn_date
+from app.services.register_match import CN_TZ, CaseBrief, EntryView, RegisterView, cn_date, strip_invisible
 from app.services.register_store import EntryInput, ImportItem
 
 router = APIRouter(prefix="/register", dependencies=[Depends(require_admin)])
@@ -82,6 +82,12 @@ class EntryValues(BaseModel):
     contract_no: str = Field(max_length=1000)
     received_on: date
     note: str = Field(default="", max_length=5000)
+
+    @field_validator("defendant", "contract_no", "note", mode="before")
+    @classmethod
+    def _drop_invisible(cls, value: object) -> object:
+        """先去掉看不见的字符再校验：不成对的代理字符过不了长度校验，报错时响应也编不成 UTF-8，只会返回 500。"""
+        return strip_invisible(value, keep="\n\t") if isinstance(value, str) else value
 
     def to_input(self) -> EntryInput:
         return EntryInput(self.defendant, self.contract_no, self.received_on, self.note)

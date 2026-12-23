@@ -139,7 +139,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
               系统里有、登记表里没有的（{unregistered.length} 件）
             </CardTitle>
             <CardDescription>
-              这些案件生成过起诉状，但合同编号对不上任何一条登记。可以补登，或对到已有的登记；不处理的，生成 180
+              这些案件生成过起诉状，但没有对上任何一条登记。可以补登，或对到已有的登记；不处理的，生成 180
               天后自动删除。
             </CardDescription>
           </CardHeader>

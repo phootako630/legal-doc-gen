@@ -4,6 +4,7 @@ import {
   beforeThisMonth,
   defaultChoice,
   earlierUnfinished,
+  fillFromAttachment,
   formatDateTime,
   importItems,
   inRange,
@@ -22,6 +23,8 @@ describe('附件文件名拆分', () => {
     ['南京虚构置业有限公司AH9000001诉讼审批表.PDF', 'AH9000001', '南京虚构置业有限公司'],
     ['ＡＨ９０００００１ 虚构市第一人民医院起诉审批表.pdf', 'AH9000001', '虚构市第一人民医院'],
     ['C:\\下载\\AH9000001虚构置业有限公司审批表.pdf', 'AH9000001', '虚构置业有限公司'],
+    ['/Users/x/2026/AH9000001虚构置业有限公司审批表.pdf', 'AH9000001', '虚构置业有限公司'],
+    ['\u202aAH9000001\u200b虚构置业有限公司上海分公司审批表.pdf', 'AH9000001', '虚构置业有限公司上海分公司'],
   ])('%s', (name, contract_no, defendant) => {
     expect(parseAttachmentName(name)).toEqual({ contract_no, defendant });
   });
@@ -34,8 +37,81 @@ describe('附件文件名拆分', () => {
     ['AH9000001张某诉讼审批表.pdf', 'AH9000001', ''],
     ['AH9000001、AH9000002南京虚构置业有限公司诉讼审批表.pdf', '', ''],
     ['AH9000001南京虚构置业有限公司.pdf', 'AH9000001', ''],
+    ['AH9000001.pdf', 'AH9000001', ''],
+    ['AH9000001.docx.pdf', 'AH9000001', ''],
   ])('拆不出的留空，不猜：%s', (name, contract_no, defendant) => {
     expect(parseAttachmentName(name)).toEqual({ contract_no, defendant });
+  });
+
+  it.each([
+    'AH9000001-02南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001－02南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001_2南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001/2南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001.2南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001 - 2南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001（1）南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001A南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001A公司与B公司诉讼审批表.pdf',
+    'AH9000001补1南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001等三份合同南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001和02南京虚构置业有限公司诉讼审批表.pdf',
+    '2025AZ0012南京虚构置业有限公司诉讼审批表.pdf',
+    '2025-AZ0012南京虚构置业有限公司诉讼审批表.pdf',
+    '2025/AZ0012南京虚构置业有限公司诉讼审批表.pdf',
+    'AH 9000001南京虚构置业有限公司诉讼审批表.pdf',
+    '合同AH 9000001南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001-02.pdf',
+  ])('编号可能只认出一截的，编号和名称都留空：%s', (name) => {
+    expect(parseAttachmentName(name)).toEqual({ contract_no: '', defendant: '' });
+  });
+
+  it.each([
+    '张三AH9000001南京虚构置业有限公司诉讼审批表.pdf',
+    '转发AH9000001南京虚构置业有限公司诉讼审批表.pdf',
+    '转发南京虚构置业有限公司AH9000001诉讼审批表.pdf',
+    'AH9000001起诉南京虚构置业有限公司审批表.pdf',
+    'AH9000001关于南京虚构置业有限公司诉讼审批表.pdf',
+    'AH9000001（南京虚构置业有限公司）诉讼审批表.pdf',
+    'AH9000001虚构甲公司与虚构乙公司诉讼审批表.pdf',
+    'AH9000001虚构甲公司诉虚构乙公司审批表.pdf',
+    'AH9000001张三诉虚构乙公司审批表.pdf',
+    'AH9000001江苏分公司南京虚构置业有限公司诉讼审批表.pdf',
+  ])('名称拿不准的只填编号：%s', (name) => {
+    expect(parseAttachmentName(name)).toEqual({ contract_no: 'AH9000001', defendant: '' });
+  });
+});
+
+describe('粘贴附件文件名后填入', () => {
+  const NOTHING = { contract_no: '', defendant: '' };
+  const FIRST = 'AH9000001南京虚构置业有限公司诉讼审批表.pdf';
+
+  it('改贴另一个拆不出的，清掉上一个文件填进去的', () => {
+    const first = fillFromAttachment(NOTHING, NOTHING, FIRST);
+    expect(first.values).toEqual({ contract_no: 'AH9000001', defendant: '南京虚构置业有限公司' });
+    expect(fillFromAttachment(first.values, first.filled, '审批表.pdf')).toEqual({
+      values: NOTHING,
+      filled: NOTHING,
+    });
+  });
+
+  it('管理员手改过的保留，没改过的照常换', () => {
+    const first = fillFromAttachment(NOTHING, NOTHING, FIRST);
+    const edited = { ...first.values, defendant: '南京虚构改名有限公司' };
+    const second = fillFromAttachment(edited, first.filled, 'AH9000002虚构乙有限公司审批表.pdf');
+    expect(second.values).toEqual({ contract_no: 'AH9000002', defendant: '南京虚构改名有限公司' });
+    // 再改贴一次，手改过的仍然不算自动填入的
+    const third = fillFromAttachment(second.values, second.filled, '审批表.pdf');
+    expect(third.values).toEqual({ contract_no: '', defendant: '南京虚构改名有限公司' });
+  });
+
+  it('逐字输入与一次粘贴结果相同', () => {
+    for (const name of [FIRST, 'AH9000001-02南京虚构置业有限公司诉讼审批表.pdf', 'AH9000001.pdf']) {
+      let state = { values: NOTHING, filled: NOTHING };
+      for (let n = 1; n <= name.length; n++)
+        state = fillFromAttachment(state.values, state.filled, name.slice(0, n));
+      expect(state.values).toEqual(parseAttachmentName(name));
+    }
   });
 });
 
@@ -43,6 +119,7 @@ describe('筛选', () => {
   it('文字不计空格、大小写、全角半角', () => {
     expect(textMatches('ＡＨ 9000001', 'ah9000')).toBe(true);
     expect(textMatches('虚构（集团）', '虚构(集')).toBe(true);
+    expect(textMatches('AH90\u200b00001', 'AH9000001')).toBe(true);
     expect(textMatches('虚构甲', '乙')).toBe(false);
   });
 
