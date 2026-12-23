@@ -237,6 +237,7 @@ def test_docx_party_name_with_line_break_is_one_bold_paragraph():
         "南京市雨花台区人民法院 ",
         "南京市雨花台区人民法院\n",
         "⟦南京市雨花台区人民法院 ⟧",
+        "\u202a南京市雨花台区人民法院\u202c",
     ],
 )
 def test_docx_addressee_with_stray_whitespace(value):

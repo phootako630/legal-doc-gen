@@ -234,6 +234,9 @@ def test_render_clause_item_no_after_any_line_break_dropped(line_break):
         ("defendant_name", "⟦⟧", "律师填写", "\n被告：⟦【待补充】⟧\n"),
         ("defendant_name", "\x00", "律师填写", "\n被告：⟦【待补充】⟧\n"),
         ("defendant_name", "\u200b", "律师填写", "\n被告：⟦【待补充】⟧\n"),
+        # 方向控制符：从网页或 PDF 复制时会带上，看不见
+        ("defendant_name", "\u202c", "律师填写", "\n被告：⟦【待补充】⟧\n"),
+        ("defendant_name", "\u2066\u2069", "律师填写", "\n被告：⟦【待补充】⟧\n"),
         ("defendant_name", "⟦⟧", "《合同》（扫描件）OCR", "\n被告：⟦【待补充】⟧\n"),
         ("dispute_clause_text", "。", "《合同》", "约定，⟦【待补充】⟧。"),
     ],

@@ -153,9 +153,11 @@ _SPACE_NEAR_CJK_RE = re.compile(f"(?<=[{_CJK}])\\s+|\\s+(?=[{_CJK}])")
 _LINE_BREAK_RE = re.compile(rf"\s*[{_BREAKS}]\s*")
 # 换行挨着这些字符时直接接上；_CJK 不含破折号、省略号和引号，另补
 _NO_SPACE_BESIDE_RE = re.compile(f"[{_CJK}—…“”‘’]")
-# 填写值里不该有的字符，判空之前就去掉：⟦⟧ 是本模块的填空标记；控制字符 Word 写不进去；零宽字符看不见，
-# 只剩它们时应算缺失。\x0b、\x0c 是换行（见 _BREAKS），不在这里删
-_DROP_RE = re.compile("[⟦⟧\x00-\x08\x0e-\x1f\u200b-\u200f\u2060\ufeff\ud800-\udfff\ufffe\uffff]")
+# 填写值里不该有的字符，判空之前就去掉：⟦⟧ 是本模块的填空标记；控制字符 Word 写不进去；软连字符、零宽字符、
+# 方向控制符看不见，只剩它们时应算缺失。\x0b、\x0c 是换行（见 _BREAKS），不在这里删
+_DROP_RE = re.compile(
+    "[⟦⟧\x00-\x08\x0e-\x1f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ud800-\udfff\ufffe\uffff]"
+)
 
 
 def _one_line(text: str) -> str:
@@ -335,7 +337,7 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     else:
         value, src = node, ""
 
-    # 按整理后的文字判缺失：值里只有空白、标点或看不见的字符时，正文不能留空
+    # 按整理后的文字判缺失，正文不能留空：值里只有空白或看不见的字符；条款摘录另会去掉编号和末尾标点，只剩这些也算
     base = "" if value is None else _base_display(key, value)
     if not base:
         if key in _OPTIONAL_KEYS:
