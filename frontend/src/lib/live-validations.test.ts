@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HighlightList } from '@/components/review/HighlightList';
 import { ValidationReport } from '@/components/review/ValidationReport';
 import { recheckValidations } from './api';
-import { applyEdits, buildReviewFields, withValidations } from './build-review-fields';
+import { applyEditMap, buildReviewFields, withValidations } from './build-review-fields';
 import {
   HIGHLIGHT_OUTDATED_NOTE,
   RECHECK_DELAY_MS,
@@ -99,11 +99,8 @@ describe('改字段后重算', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(recheck).toHaveBeenCalledTimes(1);
 
-    const rows = buildReviewFields(FIELDS, BASE).map((r) =>
-      r.key in edits ? { ...r, editedValue: edits.total_amount } : r,
-    );
     const sent = (recheck.mock.calls[0] as unknown as [ExtractedFields])[0];
-    expect(sent).toEqual(applyEdits(FIELDS, rows)); // 即「生成起诉状」提交的 getEditedFields()
+    expect(sent).toEqual(applyEditMap(FIELDS, edits)); // 「生成起诉状」提交的也是它
     expect(sent.total_amount).toMatchObject({ value: '894934', src: '律师人工确认修改' });
     expect(onDone).toHaveBeenCalledWith([AMOUNT_OK]);
   });

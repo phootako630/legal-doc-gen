@@ -1300,7 +1300,7 @@ def test_weekday_guard_tells_amount_from_weekday(text, periodic):
 # ── 按期计付的写法与同一分句（#293）────────────────────────────────────────────
 # 「每 + 任意数量 + 日 / 周 / 月 / 年」、动词「逾期 / 延误 / 拖欠 / 满 / 超过」都是计算周期；费率与周期须在同一分句
 # （「每逾期一日，按欠款的……」这种周期领起、费率在下一分句的也算）；写着「每……日 / 周 / 月 / 年」却认不出的，
-# 不按一次性违约金算金额，费率留【待补充】交律师。虚构条款
+# 不按一次性违约金算金额：写的是比率的先按一年期 LPR 写、标待核实，固定金额留【待补充】交律师。虚构条款
 def _period_case(clause: str, rate: str | None = None) -> dict:
     fields = _f(
         breach_clause_text=clause,
@@ -1420,12 +1420,42 @@ def test_issue_293_unrecognized_period_left_to_lawyer(clause):
     assert "违约金⚠️ 待核实：¥" not in text
 
 
+@pytest.mark.parametrize("rate", [None, "违约金为100元"])
+def test_daily_period_apart_from_fixed_amount_left_to_lawyer(rate):
+    # 「每逾期一日」与金额隔着一个分句：认不准是每日 100 元，不按日累计、也不当一次性 100 元，留【待补充】
+    clause = "甲方逾期付款的，每逾期一日，甲方应支付违约金，违约金为100元。"
+    derived = apply_derived_fields(_period_case(clause, rate))
+    assert derived["interest_rate_basis"]["value"] is None
+    assert "识别不出" in derived["interest_rate_basis"]["src"]
+    assert "penalty_amount" not in derived
+
+
 def test_issue_293_unrecognized_period_rate_keeps_cap():
     # 认不出周期、先按 LPR 写时，条款约定的上限照写（确认单（八）第 3 题），不当成未约定上限丢掉（#330）
     clause = "甲方逾期付款的，每迟付一日，按欠款的1%支付违约金，最高不超过合同总价的10%。"
     derived = apply_derived_fields(_period_case(clause, rate="欠款的1%"))
     assert derived["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
     assert derived["penalty_cap"]["value"] == "，最高不超过合同总价的10%"
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每迟付一日按欠款的1%支付违约金，最高不超过合同总价的10%。", "每迟付一日按欠款的1%"),
+        ("甲方逾期付款的，违约金为每年度欠款的6%，最高不超过合同总价的10%。", "每年度欠款的6%"),
+        ("甲方逾期付款的，违约金为欠款的万分之五/期，最高不超过合同总价的10%。", "欠款的万分之五/期"),
+        # 周期认得出、比率写法认不出
+        ("甲方逾期付款的，每日按欠款的1/1000支付违约金，最高不超过合同总价的10%。", "每日按欠款的1/1000"),
+    ],
+)
+def test_rate_with_unrecognized_period_or_ratio_uses_lpr(clause, rate):
+    # 抽出的费率自己带着周期和比率、但系统认不出其中一样：同样先写一年期 LPR、标待核实，上限照写（确认单（九）第 4 题），不照抄费率
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    basis = derived["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "待核实" in basis["src"] and "确认单（九）第 4 题" in basis["src"]
+    assert "最高不超过合同总价的10%" in derived["penalty_cap"]["value"]
+    assert "penalty_amount" not in derived
 
 
 def test_issue_293_daily_amount_needs_same_clause():

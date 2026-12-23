@@ -1,17 +1,20 @@
 // 登录状态：启动时向后端查询是否已登录；任一接口报「需要登录」时切回登录页。
 // 启动时查不到（后端正在重启等）先自动重试，仍不行停在「连不上服务器」：不知道是谁登录就不进系统，
-// 否则「继续上次的案件」认不出是谁的，新做的案件也没有归属账号。
+// 否则认不出本标签页记着的案件是谁的，新做的案件也没有归属账号。
+// 登录状态全浏览器共用：切回本标签页时核对当前账号（#365），已换成别人就按换人处理并说明原因。
 //
 // 后端未开启登录（本地开发）时直接进入系统，不显示登录页和账号菜单。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  LOGIN_REQUIRED_EVENT,
   fetchAuthStatus,
   login as apiLogin,
   logout as apiLogout,
   type AuthStatus,
 } from '@/lib/auth-api';
+import { accountChange, switchedNotice } from '@/lib/account-switch';
 import { nextCaseOwner } from '@/lib/case-session';
+import { commitDraft } from '@/lib/draft';
+import { ACCOUNT_CHANGED_EVENT, LOGIN_REQUIRED_EVENT, setPageAccount } from '@/lib/page-account';
 import { AUTH_STATUS_RETRY_DELAYS, withRetries } from '@/lib/retry';
 
 /** offline：启动时重试后仍查不到登录状态；查到之后不会再回到 loading / offline */
@@ -30,6 +33,9 @@ export interface AuthState {
   isAdmin: boolean;
   /** 登录页顶部的提示（如「登录已过期」） */
   notice: string | null;
+  /** 在别的标签页换人登录后，工作台顶部的说明；律师可关掉 */
+  switched: string | null;
+  dismissSwitched: () => void;
   /** 「连不上服务器」时点重试：重新查询登录状态 */
   reconnect: () => void;
   login: (username: string, password: string) => Promise<void>;
@@ -53,9 +59,14 @@ export function useAuth(): AuthState {
   const [status, setStatus] = useState<AuthStatus>({ ...SIGNED_OUT, auth_enabled: false });
   const [caseOwner, setCaseOwner] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [switched, setSwitched] = useState<string | null>(null);
+  // 登录状态每变一次加一：核对请求返回时已经变过，说明结果是旧的，丢弃
+  const changes = useRef(0);
 
   // 后端返回登录状态的地方（启动查询、登录 / 开通、刷新资料）都走这里，不漏掉换人
   const accept = useCallback((s: AuthStatus) => {
+    changes.current += 1;
+    setPageAccount(s.username);
     setStatus(s);
     setCaseOwner((prev) => nextCaseOwner(prev, s.username));
     setPhase(s.auth_enabled && !s.username ? 'login' : 'ready');
@@ -78,20 +89,55 @@ export function useAuth(): AuthState {
     setStartup((n) => n + 1);
   }, []);
 
+  const signOut = useCallback(
+    (reason: string | null) => {
+      commitDraft(); // 换成登录页后输入框就没了；收下的留在页面上，本人重新登录后接着存，换人则一起清空
+      accept(SIGNED_OUT);
+      setNotice(reason);
+    },
+    [accept],
+  );
   useEffect(() => {
-    const onRequired = () => {
-      setStatus(SIGNED_OUT);
-      setNotice('登录已过期，请重新登录');
-      setPhase('login');
-    };
+    const onRequired = () => signOut('登录已过期，请重新登录');
     window.addEventListener(LOGIN_REQUIRED_EVENT, onRequired);
     return () => window.removeEventListener(LOGIN_REQUIRED_EVENT, onRequired);
-  }, []);
+  }, [signOut]);
+
+  // 切回本标签页、或后端说浏览器已换账号时核对。查不到（断网）就当没变
+  const watching = status.auth_enabled && (phase === 'ready' || phase === 'login');
+  useEffect(() => {
+    if (!watching) return;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState === 'hidden') return;
+      checking = true;
+      const before = changes.current;
+      const current = await fetchAuthStatus().catch(() => null);
+      checking = false;
+      if (!current || before !== changes.current) return;
+      const change = accountChange(caseOwner, status, current);
+      if (change === 'none') return;
+      if (change === 'signed_out') return signOut('登录已退出或过期，请重新登录');
+      accept(current);
+      setNotice(null);
+      if (change === 'switched') setSwitched(switchedNotice(current.display_name));
+    };
+    const onCheck = () => void check();
+    window.addEventListener('focus', onCheck);
+    window.addEventListener(ACCOUNT_CHANGED_EVENT, onCheck);
+    document.addEventListener('visibilitychange', onCheck);
+    return () => {
+      window.removeEventListener('focus', onCheck);
+      window.removeEventListener(ACCOUNT_CHANGED_EVENT, onCheck);
+      document.removeEventListener('visibilitychange', onCheck);
+    };
+  }, [watching, caseOwner, status, accept, signOut]);
 
   const enter = useCallback(
     (s: AuthStatus) => {
       accept(s);
       setNotice(null);
+      setSwitched(null);
     },
     [accept],
   );
@@ -105,10 +151,9 @@ export function useAuth(): AuthState {
 
   const logout = useCallback(async () => {
     await apiLogout();
-    setStatus(SIGNED_OUT);
-    setNotice(null);
-    setPhase('login');
-  }, []);
+    signOut(null);
+  }, [signOut]);
+  const dismissSwitched = useCallback(() => setSwitched(null), []);
 
   return {
     phase,
@@ -118,6 +163,8 @@ export function useAuth(): AuthState {
     displayName: status.display_name,
     isAdmin: status.role === 'admin',
     notice,
+    switched,
+    dismissSwitched,
     reconnect,
     login,
     logout,

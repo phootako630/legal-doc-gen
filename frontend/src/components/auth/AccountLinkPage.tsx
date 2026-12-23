@@ -16,7 +16,7 @@ interface AccountLinkPageProps {
   token: string;
   /** 浏览器里已登录账号显示的名字；未登录为 null */
   signedInAs: string | null;
-  /** 页面上有没处理完的案件：退出前提醒 */
+  /** 页面上开着案件：退出前说明它会关闭，之后到哪里找 */
   hasOpenCase: boolean;
   onSignOut: () => Promise<void>;
   onDone: (status: AuthStatus) => void;
@@ -125,7 +125,7 @@ function SwitchAccount({
       <h2 className="text-base font-semibold">当前已登录「{signedInAs}」</h2>
       <p className="text-sm leading-relaxed text-muted-foreground">
         这个链接是给「{info.display_name}」{purpose}用的。继续的话会先退出当前账号
-        {hasOpenCase ? '，页面上没处理完的案件也会关闭' : ''}。
+        {hasOpenCase ? '，页面上打开的案件会关闭，之后可在「我的案件」里接着做' : ''}。
       </p>
       <div className="space-y-2">
         <Button onClick={onLeave} className="h-10 w-full">
@@ -137,7 +137,7 @@ function SwitchAccount({
           className="h-10 w-full gap-2"
           onClick={() => {
             setLeaving(true);
-            void onSignOut();
+            void onSignOut().finally(() => setLeaving(false));
           }}
         >
           {leaving && <Loader2 className="h-4 w-4 animate-spin" />}

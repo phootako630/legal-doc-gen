@@ -1479,7 +1479,7 @@ async def retention_node(state: GraphState) -> dict:
     # 正常图里 retention 在 validate（派生字段）之前，这里当场匹配，不能等派生结果（#54 评审）
     matched = payable_ratio_field(fields)
     from_stages = bool(matched) and str(matched.get("src") or "").startswith(PAYABLE_FROM_STAGES)
-    # 只是银行质保保函、合同款里没有扣留质保金：不问律师，按支付至 100%（payable_ratio_field）
+    # 只是银行质保保函、合同款里没有扣留质保金：不问律师，比例由 payable_ratio_field 定（节点拆不出写 100%，对不上留空）
     if not ratio or lawyer_set or from_stages or retention_is_guarantee(fields):
         return {}
     clause = _str_value(fields, "retention_clause_text")

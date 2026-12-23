@@ -1,4 +1,4 @@
-// 工作台顶栏的案件标题：「原告 与 被告」与合同编号；律师在审核页改过的值优先（口径同 applyEdits：改过就用改后的值）
+// 工作台顶栏的案件标题：「原告 与 被告」与合同编号；律师在审核页改过的值优先（口径同 applyEditMap：改过就用改后的值）
 import type { ExtractedFields } from './types';
 
 export interface CaseTitle {
