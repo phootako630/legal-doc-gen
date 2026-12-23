@@ -17,7 +17,12 @@ import { useMaterialViewReporter } from '@/hooks/useMaterialViewReporter';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { mergedPageOfField } from '@/lib/merged-page';
 import type { SelectVia } from '@/lib/material-view-report';
-import { materialPanelView, panelFieldValue, selectField } from '@/lib/review-workspace';
+import {
+  materialPanelView,
+  panelFieldStatus,
+  panelFieldValue,
+  selectField,
+} from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
 
 /** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
@@ -161,6 +166,13 @@ export function ReviewStep({
     onTabChange: setSidebarTab,
     material: materialPanelView({ caseState: current, edits, selectedKey }),
     fieldValue: panelFieldValue({ caseState: current, edits, selectedKey }),
+    // 与字段表同一份校验结论（live.validations），状态小标与左侧这一行一致
+    fieldStatus: panelFieldStatus({
+      caseState: current,
+      edits,
+      selectedKey,
+      validations: live.validations,
+    }),
   };
 
   return (

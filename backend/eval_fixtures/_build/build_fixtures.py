@@ -1524,11 +1524,13 @@ def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
     breach: str, dispute: str, extra_pages: list[str] | None = None,
     contract_name: str | None = None, watermark: list[str] | None = None,
+    approve_dates: tuple[str, str] | None = None,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
     contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
+    approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BB）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -1568,11 +1570,12 @@ def _sales_case(
 签订日期：{dates["sign_cn"]}""",
         *(extra_pages or []),
     ], watermark)
+    approve_dates = approve_dates or (dates["accept_cn"], dates["accept_cn"])
     for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
             "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
             "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": dates["inspect_cn"], "approve_date": dates["accept_cn"],
+            "inspect_date": dates["inspect_cn"], "approve_date": approve_dates[i - 1],
             "site": site, "model": "HGP",
         })
 
@@ -2710,6 +2713,106 @@ def case_wrapped_party_name() -> None:
         })
 
 
+def case_split_day_date() -> None:
+    """验收报告批准日期的「日」断在两行（#394）：一份写「2024年9月2⏎6日」→ 接成 9 月 26 日；另一份写
+    「2024年9月3⏎1日」→ 9 月没有 31 日，读不出。验收日期取 9 月 26 日，出处提醒有一份没读出、可能不是最晚，标待核实。
+    断行只读第一位时取成 9 月 3 日、审核页显示正常；不提醒时显示正常：门槛都失败。"""
+    _sales_case(
+        "虚构断行日期案BB", "54", "徐州虚构云台实业有限公司", "云龙区", "徐州市", "虚构台", "虚构午",
+        {"buyer_address": "徐州市泉山区虚构路54号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-26", "accept_cn": "2024年9月26日", "inspect_cn": "2024年9月13日", "last_pay": "2024-10-15"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        approve_dates=("2024年9月2\n6日", "2024年9月3\n1日"),
+    )
+
+
+def case_two_scanned_contracts() -> None:
+    """买卖、安装两份扫描合同一起上传，审批表只写安装合同的编号（#369）→ 付款 / 违约 / 争议条款、签约日期、甲方、台数都取自
+    安装合同。两份正文互相引用对方的编号；买卖合同排在前面，改动前先读它、各项都取自买卖合同，门槛失败。买卖合同只识别
+    开头几页，缓存里没有后面的页：以后改动若让它多读，严格回放缓存未命中。"""
+    case = "虚构两份合同案BD"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, seller = "南京虚构澜湾置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
+    site = "南京市浦口区虚构澜湾路54号"
+    _approval(case, f"AH9000054{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000154", "title": f"AH9000054{buyer}虚构澜湾项目",
+        "contract_no": "AH9000054", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构午", "contact_phone": "13800000054",
+        "buyer_address": "南京市秦淮区虚构路54号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-04-18", "qty": "2", "qty_actual": "2",
+        "total": "300,000.00", "paid": "240,000.00", "unpaid": "60,000.00",
+        "gov_accept": "2024-11-21", "last_pay_date": "2024-09-12",
+        "reason": "电梯已于2024年11月检验合格，付款条件已成就，甲方至今未支付剩余款项，多次催收未果。",
+    })
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "虚构澜湾项目电梯买卖合同.pdf"), [
+        """电梯买卖合同
+
+合同编号：AH9000055
+项目名称：虚构澜湾项目
+买方（甲方）：南京虚构澜湾物资有限公司
+卖方（乙方）：日立电梯（中国）有限公司
+
+本合同与合同编号：AH9000054的安装合同配套执行。""",
+        """第一条 标的
+1.1 甲方向乙方购买电梯共3台，交货地点为虚构澜湾项目工地。
+
+第二条 合同价款
+2.1 本合同设备总价为人民币900,000元（大写：玖拾万元整），含税。""",
+        """第三条 付款方式
+3.1 本合同签订后10个日历日内，甲方支付设备总价的30%作为定金。
+3.2 发货前10个日历日内，甲方支付设备总价的70%。
+
+第四条 违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之五向乙方支付违约金。""",
+        """第五条 争议解决
+因本合同引起的争议，双方应协商解决；协商不成的，提交南京仲裁委员会仲裁。
+（以下无正文）
+
+甲方（盖章）：南京虚构澜湾物资有限公司
+乙方（盖章）：日立电梯（中国）有限公司
+签订日期：2024年3月8日""",
+    ])
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "虚构澜湾项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000054
+项目名称：虚构澜湾项目
+甲方（发包方）：{buyer}
+乙方（安装方）：{seller}
+
+本合同与合同编号：AH9000055的买卖合同配套执行。""",
+        f"""第一条 工程概况
+1.1 工程地点：{site}。
+1.2 乙方负责安装电梯共2台。
+
+第二条 合同价款
+2.1 本合同安装总价为人民币300,000元（大写：叁拾万元整），含税。""",
+        """第三条 付款方式
+3.1 本合同签订后15个日历日内，甲方支付合同总价的40%作为预付款。
+3.2 电梯安装完毕后15个日历日内，甲方支付合同总价的40%。
+3.3 电梯经特种设备检验机构检验合格后15个日历日内，甲方支付合同总价的20%。
+
+第四条 违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。""",
+        f"""第五条 争议解决
+因本合同引起的争议，双方应协商解决；协商不成的，任何一方均可向工程所在地人民法院提起诉讼。
+（以下无正文）
+
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年4月18日""",
+    ])
+    for n in (1, 2):
+        _report(case, f"电梯监督检验报告{n}.pdf", {
+            "report_no": f"XG-DTJ-2024-905{n + 3}", "user": buyer,
+            "installer": seller, "device_code": f"3110320120240000005{n + 3}",
+            "inspect_date": "2024年11月14日", "approve_date": "2024年11月21日",
+            "site": f"{site}{n}栋", "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2763,4 +2866,6 @@ if __name__ == "__main__":
     case_site_in_function_zone()
     case_province_without_sheng()
     case_wrapped_party_name()
+    case_split_day_date()
+    case_two_scanned_contracts()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

@@ -9,6 +9,7 @@ from langgraph.graph import END, StateGraph
 from app.agent import checkpoint
 from app.agent.nodes import (
     approval_ocr_node,
+    case_contract_node,
     checklist_node,
     contract_scan_node,
     extract_node,
@@ -35,6 +36,9 @@ async def get_graph():
         # 节点名不能与状态 key 同名（LangGraph 限制），故清点节点取名 intake
         builder.add_node("approval_ocr", traced_node("approval_ocr", approval_ocr_node))
         builder.add_node("intake", traced_node("intake", checklist_node))
+        # 有几份合同、其中有扫描件：识别开头几页，按合同编号认本案合同（#369），抽取和之后各步只看它；
+        # 认不准时不取扫描合同的内容，留空请律师核对
+        builder.add_node("case_contract", traced_node("case_contract", case_contract_node))
         builder.add_node("extract", traced_node("extract", extract_node))
         # 按需 OCR：缺条款且有扫描合同时，逐页 OCR 定向补齐（命中即停）
         builder.add_node("ocr_augment", traced_node("ocr_augment", ocr_augment_node))
@@ -52,7 +56,8 @@ async def get_graph():
         builder.set_entry_point("approval_ocr")
         builder.add_edge("approval_ocr", "intake")
         # 缺材料不终止：律师在上传页已选择「仍然分析」（#70）
-        builder.add_edge("intake", "extract")
+        builder.add_edge("intake", "case_contract")
+        builder.add_edge("case_contract", "extract")
         builder.add_edge("extract", "ocr_augment")
         builder.add_edge("ocr_augment", "report_ocr")
         # 签署栏复核排在验收报告 OCR 之后：不抢报告首页的页数（#172 评审）

@@ -2,8 +2,11 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.agent import nodes as nodes_mod
 from app.services import file_store
+from app.services.complaint_renderer import render_complaint
 
 
 def _report(no: int, code: str, date: str) -> str:
@@ -52,6 +55,25 @@ def test_llm_date_kept_when_reports_have_no_approval_date(monkeypatch):
     files = [_text_file("监检报告.pdf", "电梯监督检验报告\n设备代码：31104401002024000009\n检验日期：2024年5月1日")]
     f = _extract(monkeypatch, {"acceptance_latest_date": {"value": "2024年5月1日", "src": "《监检报告.pdf》"}}, files)
     assert f["acceptance_latest_date"]["value"] == "2024年5月1日"
+    # 模型给的是有效日期：不加「不是有效日期」的提醒
+    assert "不是有效日期" not in f["acceptance_latest_date"]["src"]
+
+
+@pytest.mark.parametrize("value", ["2024年9月31日", "2024年9月3 1日"])
+@pytest.mark.parametrize("cited", ["1号梯监检报告.pdf", "虚构审批表.pdf"])
+def test_invalid_llm_date_flagged_when_no_report_date_readable(monkeypatch, value, cited):
+    # 唯一一份报告的批准日期断行、没有这一天，模型照抄：原文里找得到这个值，仍要标待核实。
+    # 模型把出处写成另一份材料时，回原文核对会换掉整句出处，提醒不能跟着丢
+    approval = {"filename": "虚构审批表.pdf", "identified_type": "审批表", "is_scanned": False, "file_id": None,
+                "text": "合同类型 安装合同", "pages": [{"page": 1, "text": "合同类型 安装合同"}]}
+    report = _text_file("1号梯监检报告.pdf", _report(1, "31104401002024000001", "2024年9月3\n1日"))
+    llm = {"acceptance_latest_date": {"value": value, "src": f"《{cited}》批准日期"}}
+    f = _extract(monkeypatch, llm, [approval, report])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == value
+    assert node["verified"] is True and node["src"].startswith("《1号梯监检报告.pdf》")
+    assert "不是有效日期，待核实" in node["src"]
+    assert f"⚠️ 待核实：{value}" in render_complaint(f)
 
 
 def test_text_and_scanned_reports_combined(monkeypatch):
@@ -251,3 +273,47 @@ def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
         assert node["value"] == value
         assert node["src"] == head + tail
         assert node["src"].count("待核实") == 1
+
+
+def test_text_report_without_readable_date_flags_may_not_be_latest(monkeypatch):
+    # 一份的批准日期断行、接上后没有这一天（读不出），另一份读得出：值照取，提醒可能不是最晚
+    f = _extract(monkeypatch, {}, [
+        _text_file("1号梯监检报告.pdf", _report(1, "31104401002024000001", "2024年2月3 1日")),
+        _text_file("2号梯监检报告.pdf", _report(2, "31104401002024000002", "2024年1月20日")),
+    ])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2024年1月20日"
+    assert "1 份文字版报告未读出批准日期，可能不是最晚，待核实" in node["src"]
+    # 出处经过回原文核对仍留着提醒：值核对得上，起诉状仍标待核实
+    assert node["verified"] is True
+    assert "⚠️ 待核实：2024年1月20日" in render_complaint(f)
+
+
+@pytest.mark.parametrize("kind, code", [
+    ("设 备 品 种", "设备代码"),
+    ("设备\n品种", "设备代码"),
+    ("设备类别", "设备代码"),
+    ("设 备 品 种", "设 备 代 码"),
+])
+def test_undated_text_report_flagged_when_labels_are_spaced_or_renamed(monkeypatch, kind, code):
+    # 文字层的栏目名字间夹空格、换行，或「设备品种」栏换了叫法：仍认得出是报告，照样提醒
+    undated = _report(1, "31104401002024000001", "2024年2月3 1日").replace("设备品种", kind).replace("设备代码", code)
+    f = _extract(monkeypatch, {}, [
+        _text_file("1号梯监检报告.pdf", undated),
+        _text_file("2号梯监检报告.pdf", _report(2, "31104401002024000002", "2024年1月20日")),
+    ])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2024年1月20日"
+    assert "1 份文字版报告未读出批准日期，可能不是最晚，待核实" in node["src"]
+
+
+def test_no_undated_flag_for_split_pages_attachment_or_scanned_report(monkeypatch):
+    # 首页表格与批准日期分在两页的正常报告，「设备品种」「设备代码」栏都没有的附表（只带报告编号），都不算没读出；
+    # 部分扫描的报告由 report_ocr 补读后提醒，抽取阶段不提醒
+    split = _text_file("1号梯监检报告.pdf", "电梯监督检验报告\n设备品种：曳引驱动乘客电梯", "批准：王某某 日期：2024年1月20日")
+    attachment = _text_file("附表.pdf", "监督检验报告附表\n报告编号：JD2024-001\n检验项目：层门间隙 合格")
+    scanned = {**_text_file("2号梯监检报告.pdf", "电梯监督检验报告\n设备品种：曳引驱动乘客电梯"), "is_scanned": True}
+    f = _extract(monkeypatch, {}, [split, attachment, scanned])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2024年1月20日"
+    assert "可能不是最晚" not in node["src"] and "待核实" not in node["src"]

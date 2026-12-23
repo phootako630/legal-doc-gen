@@ -68,7 +68,14 @@ def parse_qty(raw: object) -> int | None:
     return int(round(num))
 
 
-_DATE_RE = re.compile(r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*[日号]?")
+# 日期写法：从材料文字里读日期都用这一份，匹配结果交 date_from_match 转成数值。
+# 「日」的两位数字被换行或空格隔开时，只有写成「X月X X日」才按同一个数读（「2024年2月2\n6日」是 26 日，#394），
+# 其余只取前一位，后一个数字多半是别的内容：后面是「号」的常是楼栋、梯号（「2024年2月2 6号楼」）；用 - / . 分隔的
+# 日期到数字就写完了（「2024-2-2 6日内付清」）；后面什么都没有的分不清（「2024年2月2 6:30」的 6 是时间）
+DATE_PATTERN = (
+    r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*(?:月\s*(\d\s+\d)(?=\s*日)|[月\-/.]\s*(\d{1,2}))\s*[日号]?"
+)
+_DATE_RE = re.compile(DATE_PATTERN)
 _DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
 
@@ -77,9 +84,15 @@ def parse_date(raw: object) -> tuple[int, int, int] | None:
     if raw is None:
         return None
     m = _DATE_RE.search(unicodedata.normalize("NFKC", str(raw)))
-    if not m:
-        return None
-    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return date_from_match(m) if m else None
+
+
+def date_from_match(m: re.Match[str]) -> tuple[int, int, int] | None:
+    """
+    DATE_PATTERN 的匹配结果 → (年,月,日)；没有这一天（2 月 31 日）返回 None。
+    1、2 组是年、月；两位数字被隔开的「日」在第 3 组，其余在第 4 组。
+    """
+    year, month, day = int(m.group(1)), int(m.group(2)), int(re.sub(r"\s", "", m.group(3) or m.group(4)))
     if not (1 <= month <= 12):
         return None
     max_day = _DAYS_IN_MONTH[month - 1]

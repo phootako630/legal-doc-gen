@@ -6,6 +6,7 @@
 # 没读的页、下「合同已全文读完」的结论时，known_pages 用更严的口径（至少 SCANNED_PAGE_TEXT_THRESHOLD 个字）：
 # OCR 只回来页码、残句的页不能证明那页没有条款。按目录判「条款部分读完」（nodes._toc_clause_sections_read）
 # 仍用本口径：分隔页 OCR 只有几个字，改严会让这条规则不再成立，规则本身待律师确认，不随口径改。
+# 有几份合同时，认本案合同识别的开头几页另存在 head_pages（services/case_contract.py，#369），也算已有文字的页。
 # 没读过的常见原因：扫描页因 OCR 页数上限没识别、识别失败，文字版材料里零星的扫描页 / 乱码文字层页（上传解析时已清空）。
 # 另有页码列表写进出处时的写法（format_page_ranges）。
 from __future__ import annotations
@@ -18,9 +19,19 @@ def is_read(page: dict) -> bool:
     return bool((page.get("text") or "").strip()) and not page.get("scan_layer")
 
 
+def text_pages(f: dict) -> list[dict]:
+    """pages 加上认本案合同时识别、还没并进去的开头几页；同一页已有原文的用原文，只有扫描文字层的换成识别的。"""
+    pages = f.get("pages") or []
+    if not f.get("head_pages"):
+        return pages
+    read = {p["page"]: p for p in pages if is_read(p)}
+    merged = {**{p["page"]: p for p in pages}, **{p["page"]: p for p in f["head_pages"]}, **read}
+    return [merged[n] for n in sorted(merged)]
+
+
 def read_and_unread(file: dict) -> tuple[list[int], list[int]]:
     """一份上传材料读过的页码与没读过的页码（各自升序）。页数没记时按 pages 里最大的页码算。"""
-    pages = [p for p in file.get("pages") or [] if isinstance(p, dict) and isinstance(p.get("page"), int)]
+    pages = [p for p in text_pages(file) if isinstance(p, dict) and isinstance(p.get("page"), int)]
     total = file.get("page_count") or max((p["page"] for p in pages), default=0)
     read = {p["page"] for p in pages if is_read(p)}
     return (
@@ -44,7 +55,7 @@ def known_pages(f: dict) -> dict[int, dict]:
     """已有文字（文字层或已 OCR）的页：页码 → 页。退回去用的扫描文字层页不算，仍要 OCR。"""
     return {
         p["page"]: p
-        for p in f.get("pages") or []
+        for p in text_pages(f)
         if len((p.get("text") or "").strip()) >= SCANNED_PAGE_TEXT_THRESHOLD and not p.get("scan_layer")
     }
 
