@@ -1530,7 +1530,7 @@ def _sales_case(
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
     contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
-    approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BA）。
+    approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BB）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -2659,12 +2659,66 @@ def case_province_without_sheng() -> None:
     )
 
 
+def case_wrapped_party_name() -> None:
+    """合同甲方名称在文字版合同里断成两行、审批表里是多写了括号备注的完整名称，又上传了战略合同（#374）→ 被告名称照合同
+    写、不带「（一期）」，出处是合同，审核页显示「正常」。回原文时合同那处只算宽松命中、输给审批表的完整命中，主合同
+    没有违约条款、去战略合同里找过之后再把关，就把合同甲方清空，被告名称悄悄换成审批表的写法，门槛失败。"""
+    case = "虚构断行甲方案BA"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "芜湖虚构江畔置业发展有限公司", "芜湖市镜湖区虚构路53号虚构湾"
+    wrapped = "芜湖虚构江畔置业发展有\n限公司"
+    _approval(case, f"AH9000053{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000153", "title": f"AH9000053{buyer}虚构湾项目",
+        "contract_no": "AH9000053", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": f"{buyer}（一期）", "contact": "虚构巳", "contact_phone": "13800000053",
+        "buyer_address": "芜湖市弋江区虚构路53号", "site": site,
+        "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": "2024-04-08", "qty": "2", "qty_actual": "2",
+        "total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00",
+        "gov_accept": "2024-10-18", "last_pay_date": "2024-11-05", "reason": "电梯已验收，买方未付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "芜湖虚构湾项目电梯买卖合同.pdf"), [
+        f"""电梯买卖合同
+
+合同编号：AH9000053
+买方（甲方）：{wrapped}
+卖方（乙方）：日立电梯（中国）有限公司
+
+第一条 乙方向甲方供应电梯2台，工程地点：{site}。
+第二条 合同总价为人民币260,000元（大写：贰拾陆万元整）。
+第三条 付款方式：
+3.1 电梯到货后15日内，甲方支付合同总价的90%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同总价的100%。
+第四条 因本合同引起的争议，任何一方可向工程所在地人民法院提起诉讼。
+
+买方（盖章）：{wrapped}
+卖方（盖章）：日立电梯（中国）有限公司
+签订日期：2024年4月8日""",
+    ])
+    _text_pdf(os.path.join(ROOT, case, "materials", "芜湖虚构集团电梯采购战略合同.pdf"), [
+        """电梯采购战略合同
+
+甲方：芜湖虚构集团有限公司（含其下属项目公司）
+乙方：日立电梯（中国）有限公司
+
+第一条 合作范围：甲方及其下属项目公司在合作期内采购电梯，按本合同约定的条件与乙方签订具体合同。
+第二条 价格：各型号电梯按双方确认的价格表执行，合作期内不作调整。
+第三条 本合同有效期三年，自双方盖章之日起生效。""",
+    ])
+    for i, code in enumerate(["31103402202400000531", "31103402202400000532"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-953{i}", "user": buyer,
+            "installer": "虚构电梯工程有限公司", "device_code": code,
+            "inspect_date": "2024年10月11日", "approve_date": "2024年10月18日",
+            "site": site, "model": "HGP",
+        })
+
+
 def case_split_day_date() -> None:
     """验收报告批准日期的「日」断在两行（#394）：一份写「2024年9月2⏎6日」→ 接成 9 月 26 日；另一份写
     「2024年9月3⏎1日」→ 9 月没有 31 日，读不出。验收日期取 9 月 26 日，出处提醒有一份没读出、可能不是最晚，标待核实。
     断行只读第一位时取成 9 月 3 日、审核页显示正常；不提醒时显示正常：门槛都失败。"""
     _sales_case(
-        "虚构断行日期案BA", "54", "徐州虚构云台实业有限公司", "云龙区", "徐州市", "虚构台", "虚构午",
+        "虚构断行日期案BB", "54", "徐州虚构云台实业有限公司", "云龙区", "徐州市", "虚构台", "虚构午",
         {"buyer_address": "徐州市泉山区虚构路54号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
          "accept_iso": "2024-09-26", "accept_cn": "2024年9月26日", "inspect_cn": "2024年9月13日", "last_pay": "2024-10-15"},
         {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
@@ -2726,5 +2780,6 @@ if __name__ == "__main__":
     case_clause_quoted_in_approval()
     case_site_in_function_zone()
     case_province_without_sheng()
+    case_wrapped_party_name()
     case_split_day_date()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
