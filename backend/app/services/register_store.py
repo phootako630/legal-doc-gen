@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS case_briefs (
     generated_at REAL,
     case_version INTEGER NOT NULL,
     settled INTEGER NOT NULL,
-    linked_entry TEXT
+    linked_entry TEXT,
+    linked_at REAL
 );
 CREATE TABLE IF NOT EXISTS dismissed (
     entry_id TEXT NOT NULL,
@@ -118,20 +119,6 @@ class SyncedCase:
     settled: bool
 
 
-def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    """case_briefs 后加的列：旧库打开时就地补上，新库建表后走同一条路。"""
-
-    def missing() -> bool:
-        return "linked_at" not in {row[1] for row in conn.execute("PRAGMA table_info(case_briefs)")}
-
-    if not missing():
-        return
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if missing():  # 拿到写锁后重查：另一个连接可能刚补完
-            conn.execute("ALTER TABLE case_briefs ADD COLUMN linked_at REAL")
-
-
 def _connect() -> sqlite3.Connection:
     path = config.REGISTER_DB_PATH
     if not os.path.exists(path):
@@ -142,7 +129,6 @@ def _connect() -> sqlite3.Connection:
     # 删除时把内容一并抹掉：否则留在空闲页里，还能从库文件里找到
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
-    _add_missing_columns(conn)
     return conn
 
 
@@ -330,7 +316,7 @@ def import_entries(items: list[ImportItem], user: str | None) -> tuple[int, int]
     added = updated = 0
     targets = [i.entry_id for i in items if i.entry_id is not None]
     if len(targets) != len(set(targets)):
-        raise RegisterError("有两行要更新同一条登记，请把其中一行改为新增")
+        raise RegisterError("有两行要更新同一条登记，请把其中一行改选另一条，或改为不导入")
     with _write() as conn:
         taken = {(normalize_key(e.contract_no), e.received_on) for e in _entries(conn)}
         for item in items:
@@ -423,7 +409,9 @@ def purge(now: float | None = None) -> tuple[int, int]:
     """
     清除到期的记录，返回 (登记, 案件信息) 条数：
     - 登记：完成（生成、系统外完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
-      对上的案件信息：留下后一种，登记没了它们会自己算到别的登记上，让没人做过的显示已生成。没完成的一直留着；
+      对上的案件信息：留下后一种，登记没了它们会自己算到别的登记上，让没人做过的显示已生成。这些案件里还有没到期的
+      （最近几天又重做过），等都到期了再一起清，最多晚 CASE_RETENTION_DAYS 天：案件还在时清掉，下次同步又会抄回来。
+      没完成的一直留着；
     - 没对上登记的案件信息：没生成的随案件到期，生成过的从生成算起同样的天数。
     """
     now = time.time() if now is None else now
@@ -434,9 +422,10 @@ def purge(now: float | None = None) -> tuple[int, int]:
         for v in view.entries:
             cases = view.assigned.get(v.entry.id, [])
             done = completed_at(v.entry, cases)
-            if done is not None and done < cutoff:
+            tied = cases + view.held.get(v.entry.id, [])
+            if done is not None and done < cutoff and all(c.expires_at <= now for c in tied):
                 _delete(conn, v.entry.id)
-                refs |= {c.ref for c in cases + view.held.get(v.entry.id, [])}
+                refs |= {c.ref for c in tied}
                 entries += 1
         refs |= {
             c.ref for c in view.unmatched

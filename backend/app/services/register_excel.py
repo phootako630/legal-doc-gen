@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import itertools
 import re
 from collections import defaultdict
 from collections.abc import Callable
@@ -71,8 +70,9 @@ class ImportTarget:
 @dataclass
 class ImportRow:
     """
-    表格里的一行。add：没登记过；update：同一编号同一天登记过、内容不同；choose：编号登记过但收到日期不同，
-    可能是日期写错，也可能是再次要求起诉，由管理员选；same：一模一样，不用动；error：不能导入。
+    表格里的一行。add：没登记过；update：同一编号同一天登记过一条、内容不同；same：一模一样，不用动；error：不能导入。
+    choose：由管理员选。编号登记过但收到日期不同，可能是日期写错，也可能是再次要求起诉；或同一天登记过几条，
+    看不出改的是哪一条。
     can_add：可以选「新增一条」；同一编号同一天已有登记的不行，保存时会被拒绝。
     """
 
@@ -138,31 +138,18 @@ def _target(entry: Entry, values: EntryInput) -> ImportTarget:
     return ImportTarget(entry.id, entry.version, entry.received_on, merged, _changes(entry, merged))
 
 
-def _compare(
-    row: int, values: EntryInput, registered: list[Entry], taken: frozenset[str] = frozenset()
-) -> ImportRow:
-    """registered 是编号相同的已有登记；taken 是表格里另有一模一样的行的那些，同一天的不再让这一行更新。"""
+def _compare(row: int, values: EntryInput, registered: list[Entry]) -> ImportRow:
+    """registered 是编号相同的已有登记。"""
     targets = [_target(e, values) for e in registered]
     if not targets:
         return ImportRow(row, "add", values, can_add=True)
     same_day = [t for t in targets if t.received_on == values.received_on]
     if any(not t.changes for t in same_day):
         return ImportRow(row, "same", values)
-    free = [t for t in same_day if t.entry_id not in taken]
-    if len(free) == 1:
-        return ImportRow(row, "update", values, free)
-    options = [t for t in targets if t in free or t not in same_day]
-    return ImportRow(row, "choose", values, options, can_add=not same_day)
-
-
-def _taken(same: list[ImportRow], by_no: dict[str, list[Entry]]) -> frozenset[str]:
-    """表格里已有一模一样的行的登记：一行认一条，两条内容相同的登记要有两行才都算。"""
-    taken: set[str] = set()
-    for r in same:
-        entries = by_no[normalize_key(r.values.contract_no)]
-        free = (e.id for e in entries if e.id not in taken and not _target(e, r.values).changes)
-        taken |= set(itertools.islice(free, 1))
-    return frozenset(taken)
+    if len(same_day) == 1:
+        return ImportRow(row, "update", values, same_day)
+    # 同一天有几条时不按其余的行去猜：备注留空的行对哪条都算没改，猜错了就改到另一条上
+    return ImportRow(row, "choose", values, targets, can_add=not same_day)
 
 
 def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[ImportRow]:
@@ -201,32 +188,21 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
         by_no[normalize_key(e.contract_no)].append(e)
     keys = {n: (normalize_key(v.contract_no), v.received_on) for n, v in parsed}
     compared = [_compare(n, v, by_no.get(keys[n][0], [])) for n, v in parsed]
-    # 与已有登记一模一样的先认出来：同一编号同一天可以有几条登记，导出后改了几行再导回，改过的只对剩下的登记
-    result += (same := [r for r in compared if r.kind == "same"])
-    taken = _taken(same, by_no)
-    first: dict[tuple[str, date], int] = {}
-    for r in same:
-        first.setdefault(keys[r.row], r.row)
-    changed: dict[tuple[str, date], list[EntryInput]] = defaultdict(list)
-    for r in compared:
-        key = keys[r.row]
-        if r.kind == "same" or r.values in changed[key]:
-            continue
-        first.setdefault(key, r.row)
-        registered = by_no.get(key[0], [])
-        same_day = [e for e in registered if e.received_on == key[1]]
-        # 每条登记只更新一次；没登记过的只新增一条
-        room = sum(e.id not in taken for e in same_day) if same_day else 1
-        if len(changed[key]) < room:
-            changed[key].append(r.values)
-            result.append(_compare(r.row, r.values, registered, taken))
-            continue
-        message = (
-            f"合同编号、收到日期相同的登记只有 {len(same_day)} 条，表格里内容不同的行更多，请删去多余的"
-            if len(same_day) > 1
-            else f"与第 {first[key]} 行的合同编号、收到日期相同，但内容不同，请只留一行"
-        )
-        result.append(ImportRow(r.row, "error", message=message))
+    # 同一编号同一天可以有几条登记，表格里的行（含没改的）不能比登记多；没登记过的只新增一条。没改的先算
+    used: dict[tuple[str, date], list[ImportRow]] = defaultdict(list)
+    for r in sorted(compared, key=lambda r: r.kind != "same"):
+        rows_before = used[keys[r.row]]
+        same_day = sum(e.received_on == r.values.received_on for e in by_no.get(keys[r.row][0], []))
+        if r.kind == "same" or len(rows_before) < max(same_day, 1):
+            rows_before.append(r)
+            result.append(r)
+        elif r.values not in [b.values for b in rows_before]:
+            message = (
+                f"合同编号、收到日期相同的登记只有 {same_day} 条，表格里的行更多，请删去多余的"
+                if same_day > 1
+                else f"与第 {rows_before[0].row} 行的合同编号、收到日期相同，但内容不同，请只留一行"
+            )
+            result.append(ImportRow(r.row, "error", message=message))
     return sorted(result, key=lambda r: r.row)
 
 

@@ -6,6 +6,7 @@ import {
   earlierUnfinished,
   formatDateTime,
   importItems,
+  targetLabel,
   inRange,
   monthOf,
   monthRange,
@@ -80,6 +81,15 @@ describe('导入时的选择', () => {
       { values },
       { values, entry_id: 'e1', version: 3 },
     ]);
+  });
+
+  it('同一天登记过几条的，下拉框里按原来的备注分清', () => {
+    const changes = [{ label: '备注', old: '到期款', new: '到期款，已催' }];
+    const noted = { ...target, changes, values: { ...values, note: '到期款，已催' } };
+    expect(targetLabel(noted)).toBe('更新 2026-11-01 收到的那条（备注：到期款）');
+    const kept = { ...target, values: { ...values, note: '质保金' } }; // 表格里备注留空，保留原来的
+    expect(targetLabel(kept)).toBe('更新 2026-11-01 收到的那条（备注：质保金）');
+    expect(targetLabel(target)).toBe('更新 2026-11-01 收到的那条（没有备注）');
   });
 
   it('按管理员改过的选择提交', () => {

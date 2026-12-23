@@ -1,4 +1,5 @@
-// 导入 Excel 后的比对结果：新增、内容不同、编号登记过但日期不同的逐行列出，管理员确认后才保存；不删除已有登记
+// 导入 Excel 后的比对结果：新增、内容不同、要管理员选的（编号登记过但日期不同，或同一天登记过几条）逐行列出，
+// 管理员确认后才保存；不删除已有登记
 import { useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -6,6 +7,7 @@ import {
   chosenTarget,
   defaultChoice,
   importItems,
+  targetLabel,
   type ImportChoice,
   type ImportItem,
   type ImportPreview as Preview,
@@ -52,7 +54,7 @@ function ChoiceSelect({ row, choice, onChange }: {
       {row.can_add && <option value="add">新增一条</option>}
       {row.targets.map((t) => (
         <option key={t.entry_id} value={t.entry_id}>
-          更新 {t.received_on} 收到的那条
+          {targetLabel(t)}
         </option>
       ))}
       <option value="skip">不导入</option>

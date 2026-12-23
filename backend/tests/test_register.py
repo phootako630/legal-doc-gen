@@ -485,17 +485,23 @@ def _target_notes(row: dict) -> set[str]:
     return {by_id[t["entry_id"]] for t in row["targets"]}
 
 
-def test_import_updates_the_one_entry_left_when_the_others_are_unchanged():
-    """同一天登记过两条，导出后改了一行：没改的那行对原来的，改过的只能是另一条。"""
+@pytest.mark.parametrize("notes", [("虚构甲", "虚构乙"), ("虚构甲", ""), ("", "虚构甲")])
+def test_import_asks_which_to_update_when_registered_twice_the_same_day(notes):
+    """同一天登记过两条，导出后改了一行：不替管理员猜是哪一条，登记先后、备注空着都一样。"""
+    for note in notes:
+        _add(note=note, allow_duplicate=True)
+    other = next(n for n in notes if n != "虚构甲")
+    for table in (("虚构甲，已催", other), (other, "虚构甲，已催")):
+        rows = {r["values"]["note"]: r for r in _import_same_day(*table)}
+        assert (rows[other]["kind"], rows["虚构甲，已催"]["kind"]) == ("same", "choose")
+        assert _target_notes(rows["虚构甲，已催"]) == set(notes)
+
+
+def test_import_keeps_both_rows_changed_to_the_same_content():
+    """两条都改成一样的内容（被告名称都登错了）：两行都列出来，不当成表格里重复。"""
     _add(note="虚构甲")
     _add(note="虚构乙", allow_duplicate=True)
-    for notes in (("虚构丙", "虚构甲"), ("虚构甲", "虚构丙")):
-        rows = {r["values"]["note"]: r for r in _import_same_day(*notes)}
-        assert (rows["虚构甲"]["kind"], rows["虚构丙"]["kind"]) == ("same", "update")
-        assert _target_notes(rows["虚构丙"]) == {"虚构乙"}
-    target = {k: rows["虚构丙"]["targets"][0][k] for k in ("values", "entry_id", "version")}
-    assert _import([target]) == {"added": 0, "updated": 1}
-    assert {e["note"] for e in _entries()} == {"虚构甲", "虚构丙"}
+    assert [r["kind"] for r in _import_same_day("虚构丙", "虚构丙")] == ["choose", "choose"]
 
 
 def test_import_asks_which_to_update_when_several_same_day_rows_changed():
@@ -514,20 +520,35 @@ def test_import_asks_which_to_update_when_several_same_day_rows_changed():
     assert {e["note"] for e in _entries()} == {"虚构丙", "虚构丁", "虚构另一天"}
 
 
+def test_import_refuses_two_rows_for_the_same_entry():
+    """同一天已登记过的行没有「新增」可选，提示里不能叫人改为新增。"""
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    rows = _import_same_day("虚构丙", "虚构丁")
+    entry_id = rows[0]["targets"][0]["entry_id"]
+    chosen = [
+        {k: next(t for t in r["targets"] if t["entry_id"] == entry_id)[k] for k in ("values", "entry_id", "version")}
+        for r in rows
+    ]
+    message = _import(chosen, status=400)["detail"]
+    assert "改选另一条" in message and "新增" not in message
+    assert {e["note"] for e in _entries()} == {"虚构甲", "虚构乙"}
+
+
 def test_import_refuses_more_changed_rows_than_entries():
     _add(note="虚构甲")
     _add(note="虚构乙", allow_duplicate=True)
     kept, changed, extra = _import_same_day("虚构甲", "虚构丙", "虚构丁")
-    assert [r["kind"] for r in (kept, changed, extra)] == ["same", "update", "error"]
+    assert [r["kind"] for r in (kept, changed, extra)] == ["same", "choose", "error"]
     assert "登记只有 2 条" in extra["message"]
     assert [r["kind"] for r in _import_same_day("虚构丙", "虚构丁", "虚构戊")] == ["choose", "choose", "error"]
 
 
 def test_import_counts_two_identical_entries_separately():
-    """两条登记内容完全一样：改了一行的更新另一条；两行都没改，多出来的一行就没有可更新的。"""
+    """两条登记内容完全一样：改了一行的由管理员选；两行都没改，多出来的一行就没有可更新的。"""
     _add(note="虚构甲")
     _add(note="虚构甲", allow_duplicate=True)
-    assert [r["kind"] for r in _import_same_day("虚构甲", "虚构丙")] == ["same", "update"]
+    assert [r["kind"] for r in _import_same_day("虚构甲", "虚构丙")] == ["same", "choose"]
     assert [r["kind"] for r in _import_same_day("虚构甲", "虚构甲", "虚构丙")] == ["same", "same", "error"]
 
 

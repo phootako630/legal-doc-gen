@@ -1,5 +1,6 @@
 # 起诉登记表（#392）对应规则的不变量：随机造小规模的登记、案件与管理员操作（固定种子），比较操作前后的整张表。
-# 要守住的是：管理员对一条登记的操作，不能让另一条没人做过的登记自己变成「已生成」，或不再提醒。
+# 要守住的是：管理员对应、补登、标记一条登记，以及到期清除，不能让另一条没人做过的登记自己变成「已生成」，或不再提醒。
+# 不含编辑：改合同编号、收到日期就是要按编号重新对，别的登记跟着变是预期的（撤销、删除同理，见 REVERTS）。
 # 名称、编号均为虚构。
 import random
 from dataclasses import dataclass, replace
@@ -239,4 +240,46 @@ def test_purge_removes_only_finished_entries_and_changes_no_other(monkeypatch, t
                 found.setdefault("清除的不是完成满 180 天的", note)
             if any(s == "generated" and status[i] != "generated" for i, s in left.items()):
                 found.setdefault("清除后留下的自己变已生成", note)
+    assert not found, _worst(found)
+
+
+def _add_missing(world: World, now: float) -> None:
+    """模拟下一次同步：会话登记里还在的案件（没到期），登记库里没有的抄回来；人工对应不在会话登记里，带不回来。"""
+    with register_store._write() as conn:
+        have = {row[0] for row in conn.execute("SELECT run_id FROM case_briefs")}
+    register_store.save_cases([
+        register_store.SyncedCase(
+            c.ref, c.owner, c.contract_no, c.defendant, "", c.started_at, c.expires_at, c.generated_at, 1, True
+        )
+        for c in world.seen(now) if c.ref not in have and c.expires_at > now
+    ])
+
+
+def test_cases_synced_again_after_purge_change_no_entry(monkeypatch, tmp_path):
+    """快满 180 天时同一合同又做了一件、管理员才做对应：清除、再同步之后，留下的登记不变「已生成」，标红的仍标红。"""
+    monkeypatch.setattr(config, "REGISTER_DB_PATH", str(tmp_path / "register.sqlite"))
+    keep = config.REGISTER_RETENTION_DAYS * DAY
+    found: dict[str, str] = {}
+    rnd = random.Random(4)
+    for _, world, _, _, at in _histories(seed=4, count=600):
+        ends = [c.generated_at for c in world.cases if c.generated_at is not None]
+        if len(world.entries) < 2 or not ends:
+            continue
+        near = min(ends) + keep - rnd.randrange(1, 7 * 24) * HOUR  # 离最早清除还有几天
+        late = CaseBrief("戊", "jia", NO, NAME, "", near, near + 7 * DAY, near + rnd.randrange(1, 48) * HOUR)
+        world = World(world.entries, [*world.cases, late])
+        now = near + rnd.randrange(1, 72) * HOUR
+        done = _operate(world, rnd.choice(("link", "ignored", "external")), now, rnd)
+        world = done[0] if done else world
+        _store(world, now)
+        for when in range(int(now), int(now) + 16 * DAY, 2 * DAY):
+            before = {v.entry.id: v for v in register_store.load_view(when).entries}
+            register_store.purge(when)
+            _add_missing(world, when)
+            for v in register_store.load_view(when).entries:
+                old, note = before[v.entry.id], _describe(world, when)
+                if v.status == "generated" and old.status != "generated":
+                    found.setdefault("清除后再同步，留下的变已生成", note)
+                if old.overdue and not v.overdue:
+                    found.setdefault("清除后再同步，标红的不再提醒", note)
     assert not found, _worst(found)

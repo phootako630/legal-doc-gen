@@ -1,15 +1,12 @@
 # 起诉登记表（#392）的对应规则：人工对上的不被盖掉、标记后案件留在原处还是交管理员核对、请核对的候选、不受传入先后影响。
 # 前面的经 HTTP 接口走真实流程，最后几条直接测 register_match 的纯函数。账号、名称、编号均为虚构。
 import itertools
-import sqlite3
-from contextlib import closing
 from datetime import date, datetime
 
 import pytest
 
-from app import config
 from app.services import register_store
-from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, unregistered
+from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, cn_date, unregistered
 # ruff: noqa: F811 — 夹具从别的测试文件导入，用作参数名时会被当成重复定义
 from tests.test_my_cases import _age, _client, _generate, accounts, model  # noqa: F401
 from tests.test_register import (  # noqa: F401
@@ -380,11 +377,66 @@ def test_assignment_does_not_depend_on_the_current_time():
     assert all(v.assigned == views[0].assigned and v.unmatched == views[0].unmatched for v in views)
 
 
-def test_older_database_gets_the_missing_column(monkeypatch, tmp_path):
-    path = str(tmp_path / "older.sqlite")
-    monkeypatch.setattr(config, "REGISTER_DB_PATH", path)
-    with closing(sqlite3.connect(path)) as conn:
-        conn.executescript(register_store._SCHEMA)
-    register_store.load_view()
-    with closing(sqlite3.connect(path)) as conn:
-        assert "linked_at" in {row[1] for row in conn.execute("PRAGMA table_info(case_briefs)")}
+# ── 满 180 天清除，与随后的同步 ─────────────────────────────────────────────────
+
+
+def _put_entry(entry_id: str, contract_no: str, day: float) -> None:
+    received = cn_date(_ts(1) + day * 86400).isoformat()
+    created = _ts(1) + day * 86400
+    with register_store._write() as conn:
+        conn.execute(
+            "INSERT INTO entries VALUES (?, '虚构甲公司', ?, ?, '', NULL, NULL, ?, ?, NULL, 1)",
+            (entry_id, contract_no, received, created, created),
+        )
+
+
+def _sync_then_purge(cases: list[tuple[str, str, float, float]], day: float) -> dict[str, str]:
+    """第 day 天：抄一遍还没到期的案件（编号, 合同编号, 哪天开始, 哪天生成）、清除、再抄一遍，返回整张表。"""
+    now = _ts(1) + day * 86400
+
+    def sync() -> None:
+        register_store.save_cases([
+            register_store.SyncedCase(
+                ref, "jia", no, "虚构甲公司", "", _ts(1) + start * 86400, _ts(1) + (start + 7) * 86400,
+                _ts(1) + generated * 86400 if generated <= day else None, 1, True,
+            )
+            for ref, no, start, generated in cases
+            if start <= day < start + 7
+        ])
+
+    sync()
+    register_store.purge(now)
+    sync()
+    view = register_store.load_view(now)
+    rows = {v.entry.id: v.status + ("!" if v.overdue else "") for v in view.entries}
+    return rows | {"没有的": str(len(unregistered(view)))}
+
+
+def test_redone_case_does_not_come_back_after_its_entry_is_purged():
+    """快满 180 天时重做：等重做的案件到期再清，不再单独冒出来，也不让同一被告的另一条从标红变成请核对。"""
+    _put_entry("E1", NO, 0)
+    cases = [("甲", NO, 1, 2), ("乙", NO, 177, 178)]
+    assert _sync_then_purge(cases, 2) == {"E1": "generated", "没有的": "0"}
+    _put_entry("另一份合同", OTHER_NO, 170)
+    waiting = {"E1": "generated", "另一份合同": "not_started!", "没有的": "0"}
+    for day in (178, 181, 182, 183.9):  # 第 2 天生成，满 180 天是第 182 天；乙第 184 天到期
+        assert _sync_then_purge(cases, day) == waiting
+    for day in (184, 185, 190, 400):
+        assert _sync_then_purge(cases, day) == {"另一份合同": "not_started!", "没有的": "0"}
+
+
+def test_entry_without_recent_cases_is_purged_on_time():
+    _put_entry("E1", NO, 0)
+    cases = [("甲", NO, 1, 2)]
+    for day, left in ((2, 1), (181.9, 1), (182.1, 0)):
+        _sync_then_purge(cases, day)
+        assert len(register_store.list_entries()) == left
+
+
+def test_entry_redone_again_and_again_is_purged_once_it_stops():
+    """每 6 天重做一次，最后一次第 200 天开始：第 207 天案件到期就清，不再拖。"""
+    _put_entry("E1", NO, 0)
+    cases = [("甲", NO, 1, 2)] + [(f"重做{day}", NO, day, day + 1) for day in range(176, 201, 6)]
+    for day in (2, 182.1, 188, 194, 200, 206.9):
+        assert _sync_then_purge(cases, day)["E1"] == "generated"
+    assert _sync_then_purge(cases, 207) == {"没有的": "0"}

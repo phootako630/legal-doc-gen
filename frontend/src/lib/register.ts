@@ -177,11 +177,18 @@ export type ImportChoice =
   | { kind: 'update'; entryId: string }
   | null;
 
-/** 没登记过的默认新增，内容不同的默认更新（管理员可以改成不导入）；编号相同但日期不同的必须自己选 */
+/** 没登记过的默认新增，内容不同的默认更新（管理员可以改成不导入）；日期不同、或同一天登记过几条的必须自己选 */
 export function defaultChoice(row: ImportRow): ImportChoice {
   if (row.kind === 'add') return { kind: 'add' };
   if (row.kind === 'update') return { kind: 'update', entryId: row.targets[0].entry_id };
   return row.kind === 'choose' ? null : { kind: 'skip' };
+}
+
+/** 下拉框里怎么称呼一条已有登记：同一天可能登记过几条，带上它原来的备注才分得清 */
+export function targetLabel(target: ImportTarget): string {
+  const note = target.changes.find((c) => c.label === '备注')?.old ?? target.values.note;
+  const short = note.length > 20 ? `${note.slice(0, 20)}…` : note;
+  return `更新 ${target.received_on} 收到的那条（${short ? `备注：${short}` : '没有备注'}）`;
 }
 
 /** 选了更新的那条登记；不是更新时为空 */
