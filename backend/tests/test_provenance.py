@@ -226,6 +226,7 @@ _PARTY_A = "虚构梧桐电梯工程有限公司"
 # issue 复现：名称在封面（第 1 页）和盖章页（第 3 页）都出现
 _COVER_SEAL = {
     "filename": "虚构安装合同.pdf",
+    "identified_type": "合同",
     "is_scanned": True,
     "pages": _pages(f"甲方：{_PARTY_A} 乙方：虚构乙方", "第一条 ……", f"甲方（盖章）：{_PARTY_A}"),
 }
@@ -309,7 +310,8 @@ def test_seal_page_flows_to_upstream_and_derived_fields():
         "contract_party_a": {"value": _PARTY_A, "src": "《虚构安装合同.pdf》签章页"},
         "contract_party_b": {"value": party_b, "src": "《虚构安装合同.pdf》盖章页乙方"},
     }
-    approval = {"filename": "虚构审批表.pdf", "is_scanned": False, "pages": _pages("合同类型：安装合同")}
+    approval = {"filename": "虚构审批表.pdf", "identified_type": "审批表", "is_scanned": False,
+                "pages": _pages(f"合同类型：安装合同\n合同买方名称：{_PARTY_A}")}
     files = [approval, contract]
     for key, node in fields.items():
         enrich_provenance(node, files, key)
