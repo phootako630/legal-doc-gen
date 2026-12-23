@@ -1,0 +1,246 @@
+# 起诉状排版单测：全文 → 带类型的段落 → 原生 docx（版式见 #379，依据律师写好的诉状）
+import io
+import re
+import zipfile
+from datetime import datetime, timezone
+
+import docx
+import pytest
+from docx.enum.text import WD_COLOR_INDEX
+from docx.oxml.ns import qn
+
+from app.services.complaint_docx import build_complaint_docx
+from app.services.complaint_layout import split_paragraphs
+from app.services.complaint_renderer import render_complaint
+
+_NOW = datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
+
+
+def _fields(**overrides) -> dict:
+    def f(value, src="律师填写"):
+        return {"value": value, "src": src}
+
+    base = {
+        "plaintiff_name_final": f("虚构电梯（中国）有限公司江苏分公司"),
+        "plaintiff_credit_code": f("91320100000000000X"),
+        "plaintiff_person_in_charge": f("张三，总经理"),
+        "plaintiff_address": f("江苏省南京市鼓楼区虚构路1号101室"),
+        "plaintiff_phone": f("025-00000000"),
+        "defendant_name": f("南京虚构置业有限公司"),
+        "defendant_credit_code": f("91320114MA0000000H"),
+        "defendant_legal_rep": f("王五"),
+        "defendant_address": f("南京市雨花台区虚构大街1号"),
+        "contacts": [{"name": f("李四"), "phone": f("13800000000")}],
+        "contract_sign_date": f("2024-02-26"),
+        "contract_title": f("虚构花园二期电梯安装工程合同"),
+        "contract_no": f("XG0000001"),
+        "elevator_qty": f(14),
+        "elevator_qty_by_contract": f(14, "《合同》协议书"),
+        "elevator_qty_by_acceptance": f(14, "《验收报告》按设备代码计数"),
+        "total_amount": f(894934),
+        "paid_amount": f(638667.2),
+        "unpaid_amount": f(256266.8),
+        "retention_unpaid_amount": f("0.00元"),
+        "acceptance_latest_date": f("2024年10月25日"),
+        "payment_clause_location": f("第二十八章"),
+        "payment_clause_text": f("电梯验收合格、移交并办理结算手续后支付至合同总价的100%"),
+        "dispute_clause_location": f("第二十章第1.1条"),
+        "dispute_clause_text": f("协商不成的，双方向工程所在地的当地法院提起诉讼。"),
+        "project_site": f("江苏省南京市雨花台区虚构花园二期项目"),
+    }
+    return base | overrides
+
+
+def _arbitration_fields() -> dict:
+    return _fields(dispute_clause_text={"value": "提交南京仲裁委员会仲裁", "src": "《合同》"})
+
+
+def _build(fields: dict):
+    data = build_complaint_docx(split_paragraphs(render_complaint(fields, mark_fills=True)), _NOW)
+    return docx.Document(io.BytesIO(data)), data
+
+
+def _para(document, start: str):
+    return next(p for p in document.paragraphs if p.text.startswith(start))
+
+
+def _ind(p) -> dict:
+    node = p._p.pPr.find(qn("w:ind"))
+    return {} if node is None else {k.split("}")[1]: v for k, v in node.attrib.items()}
+
+
+def _bold(p) -> bool:
+    return bool(p.runs) and all(r.bold for r in p.runs)
+
+
+def _highlighted(p) -> str:
+    return "".join(r.text for r in p.runs if r.font.highlight_color == WD_COLOR_INDEX.YELLOW)
+
+
+def _underlined(p) -> str:
+    return "".join(r.text for r in p.runs if r.underline)
+
+
+# ── 分段 ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("fields", "names"),
+    [(_fields(), ("原告", "被告", "诉讼请求")), (_arbitration_fields(), ("申请人", "被申请人", "仲裁请求"))],
+)
+def test_split_paragraphs_kinds_and_blank_lines(fields, names):
+    paras = split_paragraphs(render_complaint(fields, mark_fills=True))
+    assert [p.kind for p in paras] == [
+        "title", "blank",
+        "party", *["party_detail"] * 4, "blank",
+        "party", *["party_detail"] * 4, "blank",
+        "heading", *["claim"] * 3, "blank",
+        "heading", *["body"] * 6,
+        "salutation", "addressee", "blank", "signature", "date",
+    ]  # fmt: skip
+    plain = [re.sub("[⟦⟧]", "", p.text) for p in paras]
+    assert plain[2].startswith(f"{names[0]}：") and plain[8].startswith(f"{names[1]}：")
+    assert plain[14] == f"{names[2]}："
+
+
+def test_split_paragraphs_keeps_every_line_of_text():
+    text = render_complaint(_fields(), mark_fills=True)
+    expected = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    assert [p.text for p in split_paragraphs(text) if p.kind != "blank"] == expected
+
+
+def test_split_paragraphs_fill_spanning_lines_stays_marked():
+    # 填写值里带换行（律师在审核页粘贴、识别结果断行）：拆成两段后每段各自成对，高亮不漏
+    text = render_complaint(_fields(defendant_address={"value": "虚构大街\n1号", "src": "律师填写"}), mark_fills=True)
+    details = [p.text for p in split_paragraphs(text) if p.kind == "party_detail"]
+    assert "住址：⟦虚构大街⟧" in details and "⟦1号⟧" in details
+
+
+def test_split_paragraphs_value_that_looks_like_heading_is_not_heading():
+    # 填写值恰好写成「此致」「诉讼请求：」也只是当事人明细，不会打乱后面的分段
+    text = render_complaint(_fields(defendant_address={"value": "甲\n诉讼请求：\n此致", "src": "律师填写"}), mark_fills=True)
+    kinds = [p.kind for p in split_paragraphs(text)]
+    assert kinds.count("heading") == 2 and kinds.count("salutation") == 1
+
+
+# ── 版式 ──────────────────────────────────────────────────────────────────
+
+
+def test_docx_page_and_footer():
+    document, _ = _build(_fields())
+    s = document.sections[0]
+    assert [round(x.cm, 2) for x in (s.page_width, s.page_height)] == [21.0, 29.7]
+    assert [round(x.cm, 2) for x in (s.top_margin, s.bottom_margin, s.left_margin, s.right_margin)] == [
+        2.5, 2.2, 2.54, 1.95,
+    ]  # fmt: skip
+    assert s.header.is_linked_to_previous  # 没有页眉
+    footer = s.footer.paragraphs[0]
+    assert re.fullmatch(r"第 \d+ 页 共 \d+ 页", footer.text)
+    assert [n.text.strip() for n in footer._p.iter(qn("w:instrText"))] == ["PAGE", "NUMPAGES"]
+    assert footer.alignment == 1
+
+
+def test_docx_paragraph_layout():
+    document, _ = _build(_fields())
+    title = document.paragraphs[0]
+    assert title.text == "民 事 起 诉 状" and title.alignment == 1
+    assert title.runs[0].font.size.pt == 24 and not title.runs[0].bold
+
+    for start in ("原告：", "被告："):
+        assert _bold(_para(document, start)) and _ind(_para(document, start)) == {}
+    detail = _para(document, "法定代表人：")
+    assert not _bold(detail)
+    assert _ind(detail) == {"firstLineChars": "300", "firstLine": "840"}
+    for start in ("诉讼请求：", "事实和理由："):
+        assert _bold(_para(document, start)) and _ind(_para(document, start)) == {}
+    for start in ("1、判令", "上述合同签订后", "此致"):
+        assert _ind(_para(document, start)) == {"firstLineChars": "200", "firstLine": "560"}
+    assert _para(document, "上述合同签订后").alignment == 3
+    signature, date = document.paragraphs[-2:]
+    assert signature.text == "虚构电梯（中国）有限公司江苏分公司" and signature.alignment == 2
+    assert date.text == "年    月    日" and date.alignment == 2
+    for p in document.paragraphs:
+        assert p.paragraph_format.line_spacing.pt == 26
+
+
+def test_docx_fonts_on_every_run():
+    document, _ = _build(_fields())
+    for p in document.paragraphs:
+        for r in p.runs:
+            fonts = r._r.rPr.find(qn("w:rFonts"))
+            assert fonts.get(qn("w:eastAsia")) == "仿宋"
+            assert fonts.get(qn("w:ascii")) == fonts.get(qn("w:hAnsi")) == "Times New Roman"
+            # 中文引号等按中文字体显示，不落到 Times New Roman 的半角引号
+            assert fonts.get(qn("w:hint")) == "eastAsia"
+
+
+def test_docx_highlights_fills_without_review_markers():
+    fields = _fields(
+        defendant_legal_rep={"value": None, "src": ""},
+        defendant_name={"value": "南京虚构置业有限公司", "src": "《合同》（扫描件）OCR"},
+        paid_amount={"value": 600000, "src": "《审批表》"},  # 已付 + 欠款 ≠ 总价 → 金额冲突
+    )
+    raw = render_complaint(fields, mark_fills=True)
+    assert "⚠️ 待核实" in raw and "【高亮冲突" in raw
+    document, _ = _build(fields)
+    text = "\n".join(p.text for p in document.paragraphs)
+    for marker in ("⟦", "⟧", "待核实", "高亮", "⚠"):
+        assert marker not in text
+    assert _highlighted(_para(document, "法定代表人：")) == "【待补充】"
+    assert _highlighted(_para(document, "被告：")) == "南京虚构置业有限公司"
+    assert _highlighted(_para(document, "原告认为")) == ""
+    assert _highlighted(_para(document, "1、判令")) == "256266.8"
+
+
+@pytest.mark.parametrize(
+    ("fields", "text", "underlined"),
+    [
+        (_fields(), "南京市雨花台区人民法院", "南京市雨花台区"),
+        (_arbitration_fields(), "南京仲裁委员会", "南京仲裁委员会"),
+    ],
+)
+def test_docx_addressee_underlined(fields, text, underlined):
+    # 律师写法：法院只在地名下划线，仲裁机构整个名称下划线
+    document, _ = _build(fields)
+    paras = document.paragraphs
+    p = paras[next(i for i, x in enumerate(paras) if x.text == "此致") + 1]
+    assert p.text == text and _underlined(p) == underlined
+    assert _highlighted(p) == text and _ind(p) == {}
+
+
+def test_docx_addressee_missing():
+    fields = _fields(
+        project_site={"value": None, "src": ""},
+        dispute_clause_text={"value": None, "src": ""},
+        dispute_clause_location={"value": None, "src": ""},
+    )
+    document, _ = _build(fields)
+    paras = document.paragraphs
+    p = paras[next(i for i, x in enumerate(paras) if x.text == "此致") + 1]
+    assert "【待补充】" in p.text and "【待补充】" in _underlined(p)
+
+
+# ── 不可信的填写值、文件属性 ────────────────────────────────────────────────
+
+
+def test_docx_drops_stray_fill_marks_in_values():
+    document, _ = _build(_fields(defendant_name={"value": "南京⟧虚构⟦置业", "src": "律师填写"}))
+    assert _para(document, "被告：").text == "被告：南京虚构置业"
+
+
+def test_docx_survives_control_and_xml_special_characters():
+    # 识别结果可能带 Word 不允许的控制字符，直接写会生成失败
+    fields = _fields(defendant_name={"value": "南京\x00虚\x0b构\x1f<A&B>\ufffe“置业”有限公司", "src": "律师填写"})
+    document, _ = _build(fields)
+    assert _para(document, "被告：").text == "被告：南京虚构<A&B>“置业”有限公司"
+
+
+@pytest.mark.parametrize(("fields", "title"), [(_fields(), "民事起诉状"), (_arbitration_fields(), "仲裁申请书")])
+def test_docx_properties_do_not_leak_tool_name(fields, title):
+    document, data = _build(fields)
+    core = document.core_properties
+    assert core.title == title and core.author == "" and core.comments == ""
+    assert core.created.replace(tzinfo=timezone.utc) == _NOW
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert not any("thumbnail" in n for n in z.namelist())
+        assert b"python-docx" not in b"".join(z.read(n) for n in z.namelist())
