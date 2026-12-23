@@ -96,7 +96,7 @@ def replace_src_page(src: str, page: int) -> str:
     return "".join(parts)
 
 
-def cites_seal_spot(src: str | None) -> bool:
+def _cites_seal_spot(src: str | None) -> bool:
     """
     src 的位置描述是不是签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）。只看第一个《文件名》前后那两段
     （与 cited_file_page 同口径，「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页），文件名里的字样不算。
@@ -133,7 +133,7 @@ def resolve_provenance(
     那一页（值在封面和盖章页都出现时，模型说第 5 页就取第 5 页，#120），
     再按文件出现顺序、页码升序。src 没写文件名时，只有值仅出现在一份文件里（文件能唯一确定）
     才按 src 写的页优先；否则「第 5 页」说不清是哪份文件的，不据此挑页。
-    src 没写页码、位置写的是「签章页」「盖章页」这类签章类位置时（cites_seal_spot，#353），文件照上面选，
+    src 没写页码、位置写的是「签章页」「盖章页」这类签章类位置时（_cites_seal_spot，#353），文件照上面选，
     页改按 _seal_page_hit 挑：有盖章字样的页优先，都没有取命中的最后一页，不取名称第一次出现的封面。
     kind 是值的种类（`anchoring.field_value_kind`，台数传 "qty"、条款位置传 "clause_no"），原样交给
     `anchor_value`；条款位置另把同一份文件的全文一并传过去。
@@ -190,7 +190,7 @@ def resolve_provenance(
 
     # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序
     best = max(hits, key=lambda h: (h.quality, h.is_preferred, on_cited(h)))
-    if cited_page is None and cites_seal_spot(src):
+    if cited_page is None and _cites_seal_spot(src):
         best = _seal_page_hit(hits, best)
     tied = tuple(dict.fromkeys(h.prov.filename for h in hits if h.quality == best.quality and h.prov.filename))
     return replace(best.prov, candidates=tied)
