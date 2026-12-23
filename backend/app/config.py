@@ -137,6 +137,10 @@ TEXT_PDF_STAGING_ENABLED = os.getenv("TEXT_PDF_STAGING_ENABLED", "0") == "1"
 SNAPSHOT_ENABLED = os.getenv("SNAPSHOT_ENABLED", "0") == "1"
 SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", os.path.join(_DATA_DIR, "snapshots"))
 SNAPSHOT_RETENTION_DAYS = int(os.getenv("SNAPSHOT_RETENTION_DAYS", "180"))
+# 起诉登记表（#392）：管理员登记的起诉要求，与每个案件留下的几项信息（合同编号、被告、经办账号、时间，不含案件内容）。
+# 单独一个库：登记要随每日备份保存，案件内容不备份。完成的登记保留天数由律所同意（见 docs/adr/0002），没完成的一直留着
+REGISTER_DB_PATH = os.getenv("REGISTER_DB_PATH", os.path.join(_DATA_DIR, "register.sqlite"))
+REGISTER_RETENTION_DAYS = int(os.getenv("REGISTER_RETENTION_DAYS", "180"))
 # 代码版本（部署时的提交号，deploy.sh 构建镜像时写入）；本地开发没有时由快照现取 git 提交号
 APP_VERSION = os.getenv("APP_VERSION") or None
 # 就绪检查（/readyz）：数据目录所在磁盘剩余空间低于此值（MB）即未就绪。

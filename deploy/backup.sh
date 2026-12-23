@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# 关键数据备份：原告信息表（当前版 + 历史版本）与账号库，存到服务器本机目录，按保留期自动清理。
+# 关键数据备份：原告信息表（当前版 + 历史版本）、账号库与起诉登记库，存到服务器本机目录，按保留期自动清理。
 #
 # 用法（在仓库根目录）：
 #   deploy/backup.sh                 # 备份一次，并删除超过保留期的旧备份
 #   deploy/backup.sh verify <文件>   # 恢复演练：解压到临时目录逐项检查，不碰线上数据
 # 定时执行见 deploy/README.md「备份与恢复」。
 #
-# 只备份 branch_info.json、branch_history/、auth.sqlite。案件数据（checkpoints.sqlite、uploads/）
+# 只备份 branch_info.json、branch_history/、auth.sqlite、register.sqlite。案件数据（checkpoints.sqlite、uploads/）
 # 按约定保留 CASE_RETENTION_DAYS（默认 7 天）后清除，备份会让它们留得更久，故不备份；运行日志
 # 不含案件内容、丢了不影响使用，也不备份。账号库保留账号（姓名、手机号、角色、密码哈希）和邀请链接
 # （只有令牌摘要）；登录会话和重设链接一律不带走：恢复后需要重新登录，备份之后用过的重设链接也不会复活。
+# 起诉登记库是手工录入的，丢了补不回来；其中案件只有合同编号、被告、经办账号和时间，不含案件内容（docs/adr/0002）。
+# 登记表上已删除的行，最多还在备份里留 BACKUP_RETENTION_DAYS 天。
 #
 # 可调：BACKUP_DIR（默认 /srv/legal-doc-backups，目录 0700、文件 0600）、BACKUP_RETENTION_DAYS（默认 30）
 set -euo pipefail
@@ -25,6 +27,13 @@ PACK_PY='
 import os, sqlite3, sys, tarfile, tempfile
 from app import config
 
+def copy_db(path, copy):
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    dst = sqlite3.connect(copy)
+    src.backup(dst)
+    src.close()
+    return dst
+
 with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as tar:
     if os.path.isfile(config.BRANCH_INFO_PATH):
         tar.add(config.BRANCH_INFO_PATH, arcname="branch_info.json")
@@ -32,10 +41,7 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=sys.stdout.buffe
         tar.add(config.BRANCH_HISTORY_DIR, arcname="branch_history")
     if os.path.isfile(config.AUTH_DB_PATH):
         copy = os.path.join(tmp, "auth.sqlite")
-        src = sqlite3.connect(f"file:{config.AUTH_DB_PATH}?mode=ro", uri=True)
-        dst = sqlite3.connect(copy)
-        src.backup(dst)
-        src.close()
+        dst = copy_db(config.AUTH_DB_PATH, copy)
         dst.execute("DELETE FROM sessions")
         if dst.execute("SELECT 1 FROM sqlite_master WHERE name = ?", ("account_links",)).fetchone():
             dst.execute("DELETE FROM account_links WHERE kind = ?", ("reset",))
@@ -43,9 +49,13 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=sys.stdout.buffe
         dst.execute("VACUUM")
         dst.close()
         tar.add(copy, arcname="auth.sqlite")
+    if os.path.isfile(config.REGISTER_DB_PATH):
+        copy = os.path.join(tmp, "register.sqlite")
+        copy_db(config.REGISTER_DB_PATH, copy).close()
+        tar.add(copy, arcname="register.sqlite")
 '
 
-# 恢复演练：解压到临时目录，检查原告信息表可读、账号库完整且有账号。只打印数量，不打印名称与内容
+# 恢复演练：解压到临时目录，检查原告信息表可读、账号库完整且有账号、起诉登记库完整。只打印数量，不打印名称与内容
 VERIFY_PY='
 import json, os, sqlite3, sys, tarfile, tempfile
 
@@ -98,6 +108,17 @@ with tempfile.TemporaryDirectory() as tmp:
             problems.append("账号库完整性检查未通过")
     else:
         problems.append("缺少账号库 auth.sqlite")
+    register = os.path.join(tmp, "register.sqlite")
+    if os.path.isfile(register):
+        con = sqlite3.connect(register)
+        ok = con.execute("PRAGMA integrity_check").fetchone()[0]
+        entries = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+        con.close()
+        print(f"起诉登记库：完整性 {ok}，{entries} 条登记")
+        if ok != "ok":
+            problems.append("起诉登记库完整性检查未通过")
+    else:
+        print("没有起诉登记库（上线起诉登记表之前的备份）")
     if problems:
         sys.exit("恢复演练未通过：" + "；".join(problems))
     print("恢复演练通过（只在临时目录检查，未改动线上数据，临时文件已删除）")

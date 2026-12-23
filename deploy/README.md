@@ -191,8 +191,10 @@ docker compose exec backend python scripts/manage_users.py disable lawyer01  # �
 | `branch_info.json`、`branch_history/` | 原告信息表（管理员维护，**需要备份**） |
 | `run_log.jsonl`、`run_log-YYYY-MM-DD.jsonl` | 运行日志：只记字段名、耗时、token 数、登录账号名，不含案件内容；按天切分 |
 | `auth.sqlite` | 登录账号（姓名、手机号、角色，密码只存哈希）、邀请 / 重设链接与会话（只存摘要），不随案件过期清除，**需要备份** |
+| `register.sqlite` | 起诉登记表：管理员登记的起诉要求（手工录入，**需要备份**），以及每个案件的合同编号、被告、项目、经办账号、开始与生成时间。不含金额、材料和起诉状内容 |
 
 - 案件会话与暂存的材料（扫描件、文字版 PDF）超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，律师的修改和反馈随会话一并清除（开启案件快照时，快照里的材料与最终字段另按 180 天清除，见文首「线上案件快照」）；从发起分析算起，之后的修改不延长。律师在「我的案件」里能看到每个案件几天后清除；没有会话号的意见反馈提交满 `CASE_RETENTION_DAYS` 天清除。
+- 起诉登记表：已生成起诉状、标为系统外完成或不用处理的登记，完成满 `REGISTER_RETENTION_DAYS`（默认 180 天，律所同意的期限，见 [ADR 0002](../docs/adr/0002-admins-see-progress-not-cases.md)）后连同案件的上述几项自动清除，没完成的一直留着；没对上登记的案件，生成过起诉状的从生成算起同样天数，没生成的随案件清除。只记本功能上线后开始的案件。
 - 运行日志按天切分（UTC 日期），切分出的旧日志保留 `RUN_LOG_RETENTION_DAYS`（默认 90 天）后自动删除。它不含案件内容，用于统计使用量与律师改动率，所以比案件数据保留得久；案件清除后日志里的会话 ID 就对不上任何案件。
 - 容器自身的 stdout 日志（`docker compose logs`）每个服务最多保留 5 个 10MB 文件。
 - 备份与恢复：见下方「6.2 备份与恢复」。
@@ -310,7 +312,7 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 
 ### 6.2 备份与恢复
 
-**备份什么**：`deploy/backup.sh` 备份原告信息表（当前版 + 全部历史版本）和账号库（账号的姓名、手机号、角色、密码哈希，以及还没使用的邀请；不带登录会话和重设链接，恢复后要重新登录）。备份里有律师的姓名和手机号，拷到别处时同样要限制访问。
+**备份什么**：`deploy/backup.sh` 备份原告信息表（当前版 + 全部历史版本）和账号库（账号的姓名、手机号、角色、密码哈希，以及还没使用的邀请；不带登录会话和重设链接，恢复后要重新登录），以及起诉登记库。备份里有律师的姓名和手机号、案件的被告名称和合同编号，拷到别处时同样要限制访问。
 
 **不备份什么**：
 - 案件会话和暂存的上传材料（扫描件、文字版 PDF；`checkpoints.sqlite`、`uploads/`）。按约定 7 天后清除，备份会让它们留得更久，所以不备份。代价是数据卷一旦损坏，还没清除的案件连同律师在审核页的修改都找不回来，要重新上传、重新修改；已下载的起诉状不受影响。
@@ -323,7 +325,7 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 ```
 
 - 备份存到 `/srv/legal-doc-backups`（`BACKUP_DIR` 可改）：目录 0700、文件 0600，只有执行备份的用户能读；第一次需要 `sudo mkdir -p /srv/legal-doc-backups && sudo chown $USER /srv/legal-doc-backups`。
-- 默认保留 30 天（`BACKUP_RETENTION_DAYS`），每次备份时自动删除更早的。
+- 默认保留 30 天（`BACKUP_RETENTION_DAYS`），每次备份时自动删除更早的。登记表上已删除或到期清除的登记，最多还在备份里留这么久。
 - 每份备份写完先自动做一遍恢复检查，通过了才保存；失败时脚本报错退出，不留半截文件，日志里能看到。
 - 备份在同一台服务器上，服务器整个坏了就一起没了。建议另外开云盘快照（见下），或定期把最新一份拷到别处（拷贝的位置同样要限制访问）。
 
@@ -333,16 +335,17 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 deploy/backup.sh verify /srv/legal-doc-backups/legal-doc-<日期>.tar.gz
 ```
 
-解压到临时目录逐项检查后删除，只打印数量，例如「原告信息表：可读，N 行」「历史版本：N 份」「账号库：完整性 ok，N 个账号」「有姓名 N 个，有手机号 N 个，启用中的管理员 N 位，未使用的邀请 N 条」「恢复演练通过」。
+解压到临时目录逐项检查后删除，只打印数量，例如「原告信息表：可读，N 行」「历史版本：N 份」「账号库：完整性 ok，N 个账号」「有姓名 N 个，有手机号 N 个，启用中的管理员 N 位，未使用的邀请 N 条」「起诉登记库：完整性 ok，N 条登记」「恢复演练通过」。
 
-**真的需要恢复时**（会覆盖线上的原告信息表 / 账号，先确认要恢复哪一份）：
+**真的需要恢复时**（会覆盖线上的原告信息表 / 账号 / 起诉登记表，先确认要恢复哪一份）：
 
 ```bash
 mkdir -m 700 /tmp/restore && tar -xzf /srv/legal-doc-backups/legal-doc-<日期>.tar.gz -C /tmp/restore
 docker compose cp /tmp/restore/branch_info.json backend:/srv/backend/data/branch_info.json
 docker compose cp /tmp/restore/branch_history backend:/srv/backend/data/       # 需要历史版本时
-docker compose stop backend                                                     # 换账号库前先停后端
+docker compose stop backend                                                     # 换账号库、登记库前先停后端
 docker compose cp /tmp/restore/auth.sqlite backend:/srv/backend/data/auth.sqlite
+docker compose cp /tmp/restore/register.sqlite backend:/srv/backend/data/register.sqlite   # 起诉登记表上线前的旧备份没有这个文件，跳过
 docker compose start backend
 docker compose exec -u root backend chown -R app:app /srv/backend/data         # cp 进去的文件属主改回 app
 rm -rf /tmp/restore

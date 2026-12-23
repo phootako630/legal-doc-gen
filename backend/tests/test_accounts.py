@@ -227,7 +227,7 @@ def test_link_purge_and_case_purge_do_not_block_each_other(broken, monkeypatch):
     monkeypatch.setattr(module, name, fail)
     events = {e["event"]: e for e in _purge_events()}
     expected = {"purge", "purge_links_error"} if broken == "链接" else {"purge_error", "purge_links"}
-    assert set(events) == expected and PHONE not in str(events)
+    assert set(events) == expected | {"purge_register"} and PHONE not in str(events)
 
 
 def test_purging_cases_alone_leaves_links_to_the_loop():
@@ -241,7 +241,7 @@ def test_purging_cases_alone_leaves_links_to_the_loop():
 def test_purge_does_not_create_account_db_when_login_is_off(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "AUTH_ENABLED", False)
     monkeypatch.setattr(config, "AUTH_DB_PATH", str(tmp_path / "none" / "auth.sqlite"))
-    assert [e["event"] for e in _purge_events()] == ["purge"]
+    assert [e["event"] for e in _purge_events()] == ["purge", "purge_register"]
     assert not os.path.exists(tmp_path / "none")
 
 
@@ -658,6 +658,8 @@ def _admin_routes() -> list[tuple[str, str]]:
 
 def test_every_admin_route_rejects_lawyers_and_strangers():
     routes = _admin_routes()
+    # 起诉登记表的接口逐个列在 test_register.py 里检查
+    routes = [(m, p) for m, p in routes if not p.startswith("/api/register")]
     assert {path for _, path in routes} == {
         BASE, f"{BASE}/invites", f"{BASE}/invites/renew", f"{BASE}/invites/revoke",
         f"{BASE}/reset-link", f"{BASE}/profile", f"{BASE}/active", f"{BASE}/role",

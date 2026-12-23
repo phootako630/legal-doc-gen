@@ -9,13 +9,6 @@ from app.agent.state import CaseSummary
 from app.services import run_log
 
 
-def _name(record: checkpoint.RunRecord, fields: dict, key: str) -> str | None:
-    """列表上显示的名称：律师改过的优先，空白算没有。"""
-    node = fields.get(key)
-    value = record.edits.get(key, node.get("value") if isinstance(node, dict) else None)
-    return str(value or "").strip() or None
-
-
 async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
     summary = CaseSummary(
         run_id=record.run_id,
@@ -31,8 +24,8 @@ async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
         return summary
     fields = snapshot.values.get("extracted_fields") or {}
     files = snapshot.values.get("files") or []
-    summary.defendant_name = _name(record, fields, "defendant_name")
-    summary.project_site = _name(record, fields, "project_site")
+    summary.defendant_name = record.shown(fields, "defendant_name")
+    summary.project_site = record.shown(fields, "project_site")
     summary.first_file = files[0].get("filename") if files else None
     return summary
 

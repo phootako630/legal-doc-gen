@@ -17,6 +17,7 @@ export type ClientApi =
   | 'extract'
   | 'progress'
   | 'branches'
+  | 'register'
   | 'auth'
   | 'other';
 
@@ -47,6 +48,7 @@ export function apiName(url: string): ClientApi {
   if (path === 'analyze/result') return 'analyze_result';
   if (path.endsWith('/progress')) return 'progress';
   if (path === 'branches' || path.startsWith('branches/')) return 'branches';
+  if (path === 'register' || path.startsWith('register/')) return 'register';
   if (path.startsWith('auth/')) return 'auth';
   if (path === 'cases' || path.startsWith('case/')) return 'case';
   if (path === 'general-feedback') return 'general_feedback';

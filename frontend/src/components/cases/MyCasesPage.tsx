@@ -63,7 +63,7 @@ export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) 
           <div className="space-y-1.5">
             <CardTitle className="text-base font-semibold">我的案件</CardTitle>
             <CardDescription>
-              只列出您自己发起的案件，别人看不到。审核页的修改会自动保存。案件从发起起保留 7
+              只列出您自己发起的案件，别人打不开。审核页的修改会自动保存。案件从发起起保留 7
               天，到期后不能再打开，请在此之前下载起诉状。
             </CardDescription>
           </div>

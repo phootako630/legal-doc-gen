@@ -45,6 +45,7 @@ from app.routers import (  # noqa: E402
     general_feedback,
     generate,
     material,
+    register,
     resume,
     validate,
 )
@@ -104,6 +105,7 @@ app.include_router(feedback.router, prefix="/api")
 app.include_router(general_feedback.router, prefix="/api")
 app.include_router(client_errors.router, prefix="/api")
 app.include_router(material.router, prefix="/api")
+app.include_router(register.router, prefix="/api")
 
 
 
