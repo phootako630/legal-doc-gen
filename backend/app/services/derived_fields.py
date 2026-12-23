@@ -37,7 +37,7 @@ from app.services.cn_numerals import cn_int as _cn_int
 # 争议条款选项识别在 dispute_choice（#184 拆出）
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
-from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
+from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.payment_nodes import (
@@ -62,42 +62,71 @@ _CJK = "\\u4e00-\\u9fa5"  # 常用汉字区间（正则转义形式）
 # 地址前常见的方位词（「位于南京市…」），不去掉会被误当成市名的一部分
 _LEADING_WORDS_RE = re.compile(r"^(?:项目|工程)?(?:位于|坐落于|地处|地址为|地址：|在)")
 _PROVINCE_RE = re.compile(f"^[{_CJK}]{{2,7}}?(?:省|自治区)")
+# 省名本身不当市名（「山东市中区」「江苏吴江区」只写了省和区），只有吉林省另有同名的吉林市
+_NOT_CITY = (
+    "河北|山西|辽宁|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|"
+    "内蒙古|广西|西藏|宁夏|新疆"
+)
+# 省名漏写「省」字（「江苏南京市……」）、开头多了「于」（「于上海市……」）：后面紧接着写明「某某市」才去掉。没写「市」字的
+# 分不清边界（「江苏睢宁县城区」会拆成「睢宁市县城区」），于洪区、于田县、于都县本身以「于」开头，都不去。地级市去掉
+# 「市」字是两三个字，四个字的只在黑龙江、内蒙古、新疆；别的省放宽到四个字，会把「苏州太仓市」当成一个市
+_LEAD = (
+    f"(?:于?(?:(?:吉林|{_NOT_CITY})(?=[^市]{{2,3}}市)|(?:黑龙江|内蒙古|新疆)(?=[^市]{{4}}市))?"
+    "(?=[^市县区旗]{2,4}市))?"
+)
 # 市 + 区/县/县级市/旗；从串首匹配，匹配不上宁可不推定（不猜）
 _CITY_DISTRICT_RE = re.compile(
-    f"^([{_CJK}]{{2,6}}?市)([{_CJK}]{{1,6}}?(?:新区|区|县|市|旗))"
+    f"^(?!于?(?:{_NOT_CITY})市){_LEAD}([{_CJK}]{{2,6}}?市)([{_CJK}]{{1,6}}?(?:新区|区|县|市|旗))"
 )
 # 合同常把地级市的「市」字省掉（「苏州吴江区某某路以北……」）：两字城市名 + 市辖区。
 # 只认以「区」结尾的市辖区，不认开发区 / 园区等功能区（它们未必设法院）；结果照常标待核实
 # 只认「两字城市 + 两字区名 + 区」（「苏州吴江区」）：三四字城市（乌鲁木齐、呼和浩特、石家庄）
 # 和三字区名分不清边界，宁可不推、交律师填（#43 复审：不能凭长度拆分拼造辖区）
-_CITY_NO_SHI_RE = re.compile(f"^([{_CJK}]{{2}})([{_CJK}]{{2}}区)")
+# 按「两字 + 两字 + 区」拆会拆错的：省名（吉林市只有这三个两字区和 _IRREGULAR_DISTRICTS 里的船营区）、三字的市和地区、
+# 四字的区名。只对正式区县名核对过；三字的市后面跟「城区」「地区」等（「连云港城区」）仍会拆错。县名也不拆（「睢宁县城区」）
+_NOT_CITY_NO_SHI = _NOT_CITY + (
+    "|吉林(?!昌邑|龙潭|丰满)|佳木斯|攀枝花|阿克苏|阿勒泰|扎赉诺尔|富拉尔基|加格达奇|管城回族|顺河回族|瀍河回族|"
+    "神农架林|堆龙德庆|沙依巴克|克拉玛依"
+)
+_CITY_NO_SHI_RE = re.compile(f"^(?!{_NOT_CITY_NO_SHI})([{_CJK}]{{2}})(?<![县区旗])(?![县区旗])([{_CJK}]{{2}}区)")
 # 功能区不是行政区，未必设法院：写没写「市」字都不推，交律师确定。只收常见的几类，没有收全：
 # 「经开」是经济技术开发区的简称；「新」兼管「高新区」「XX新区」；「度假」「示范」取自「旅游度假区」「自主创新示范区」；
 # 「管理」取自湖南等地由派出机构管理的「XX管理区」；「集中」「集聚」「试验」「加工」「商务」「合作」取自「工业集中区」
-# 「产业集聚区」「自贸试验区」「出口加工区」「商务区」「特别合作区」。补词前先对照正式市辖区名单：「站区」「港区」有正式的
-# 市辖区（焦作市中站区、秦皇岛市海港区），不能直接加
+# 「产业集聚区」「自贸试验区」「出口加工区」「商务区」「特别合作区」；「实验」「航空港」取自「航空港经济综合实验区」，
+# 「新站」是合肥的新站高新区。补词前先对照正式市辖区名单：「站区」「港区」有正式的市辖区（焦作市中站区、秦皇岛市海港区），
+# 只能连前面的字一起收
 _FUNCTION_ZONE_RE = re.compile(
-    r"(?:开发|经开|园|新|保税|工业|度假|示范|管理|集中|集聚|试验|加工|商务|合作)区$"
+    r"(?:开发|经开|园|新|保税|工业|度假|示范|管理|集中|集聚|试验|实验|加工|商务|合作|航空港|新站)区$"
 )
-# 名称恰好以上面这些字结尾的正式市辖区，照常推。2026-12-22 用全国区县名单（公开整理的 2023 年版）逐个比对只有前七个，
-# 两江新区是 2025-11 新设的重庆市辖区；区划调整后按民政部门最新公布更新
-_FORMAL_ZONE_LIKE_DISTRICTS = (
+# 按上下两条正则会推错或推不出的正式区县，先逐个认。2026-12-23 用全国区县名单（npm 包 cn-division 2026.0.1，整理自
+# 民政部国家地名信息库）逐个拼地址比对得出。自治州、地区、盟下面的县市，省直辖县级市，以及名称太长的（如达茂旗、
+# 梅里斯达斡尔族区）仍推不出，留给律师填；区划调整后按民政部门最新公布更新
+_IRREGULAR_DISTRICTS = (
+    # 名称像功能区
     "上海市浦东新区", "天津市滨海新区", "沈阳市沈北新区", "清远市清新区", "长春市绿园区", "商丘市梁园区",
     "张家口市下花园区", "重庆市两江新区",
+    # 名称像营区、街区
+    "东营市东营区", "吉林市船营区", "郑州市上街区",
+    # 名称像泛称（「市区」结尾的沙市区、新市区、西市区见下一类）
+    "洛阳市老城区",
+    # 名称里另含「市 / 县 / 旗」字（津市市见 _county_city）
+    "荆州市沙市区", "乌鲁木齐市新市区", "营口市西市区", "三明市沙县区", "赣州市赣县区", "梅州市梅县区",
+    "新乡市红旗区", "新乡市辉县市", "南阳市社旗县",
+    # 名称以「市」开头，常省掉一个「市」字（「青岛市南区」）
+    "青岛市市南区", "青岛市市北区", "济南市市中区", "枣庄市市中区", "内江市市中区", "乐山市市中区",
 )
-# 区名以「市」开头的（市南区、市北区、市中区，全国只有这六个），地址省一个「市」字时补回；只认地址开头
-_SHI_IN_NAME_DISTRICTS = {
-    "青岛市南区": "青岛市市南区",
-    "青岛市北区": "青岛市市北区",
-    "济南市中区": "济南市市中区",
-    "枣庄市中区": "枣庄市市中区",
-    "内江市中区": "内江市市中区",
-    "乐山市中区": "乐山市市中区",
-}
+# 「两字市名 + 两字区名」的可省「市」字，与 _CITY_NO_SHI_RE 口径一致；第几个分组对应上面第几个
+_IRREGULAR_DISTRICT_RE = re.compile(
+    f"^{_LEAD}(?:"
+    + "|".join(f"({d.replace('市', '市?', 1) if re.fullmatch('..市..区', d) else d})" for d in _IRREGULAR_DISTRICTS)
+    + ")"
+)
 # 以「区」结尾却不是行政区的地名：「XX市某某小区工地」不能推成「XX市某某小区」法院
 # （律师校准时 LLM 裁判发现：管辖句写成「XX市某某小区人民法院」）
 # 只收确知不是行政区的后缀；「矿区」「林区」有真实的市辖区 / 县级区（石家庄市井陉矿区、邯郸市峰峰矿区，#167 评审），不收
-_NON_ADMIN_AREA_RE = re.compile(r"(?:小|社|校|厂|景|片|街|营)区$")
+# 「市区」「老城区」「主城区」「中心城区」是泛称（「无锡市市区」）；「城区」有正式的市辖区（晋城市城区、苏州市相城区），不能直接加；
+# 其他泛称（「城区」「新城区」「中心区」等）暂照写的推（#391）
+_NON_ADMIN_AREA_RE = re.compile(r"(?:小|社|校|厂|景|片|街|营|市|老城|主城|中心城)区$")
 # 县级市法院不分区，地点只写「昆山」「常熟……项目」也能直接推定「昆山市」（确认单（六）B）。
 # 名单只收江苏、湖南、山东（本所案件所在省份）的县级市，别省的仍需连地级市写全（「金华市义乌市」）；新增省份时补进来。
 # 2026-12-22 按搜索到的官网内容逐省核对（官网原表没能直接打开）：江苏 21 个（省政府网站，截至 2025-12-31）、
@@ -127,10 +156,12 @@ _COUNTY_CITY_PARENTS = {
     for city, names in cities.items()
     for name in names.split()
 }
-# 可带两个字的前缀（「苏州昆山」「苏州市昆山」「江苏昆山」），是不是它的上级地级市 / 省由 _county_city 核对。
+# 前面可带省名、上级地级市（自治州）（「江苏苏州昆山市」「苏州昆山」「江苏昆山」「湘西州吉首」），写得对不对由 _county_city 核对。
+# 开头多了「于」，或漏写「省」字又连写地级市的，县级市须写「市」字：「湖南长沙市浏阳河畔」「于栖霞迈皋桥」不是县级市（#386 评审）。
 # 名字后紧跟「区 / 县」是同名的区县（「怀化市洪江区」），不当县级市（#65 评审）；「怀化市洪江管理区」也不是洪江市
 _COUNTY_CITY_RE = re.compile(
-    f"^(?:([{_CJK}]{{2}})市?)??({'|'.join(sorted(_COUNTY_CITY_PARENTS, key=len, reverse=True))})"
+    f"^(于)?({'|'.join(_COUNTY_CITIES_BY_PARENT)})?(?:([{_CJK}]{{2}})(?:市|(?:土家族苗族自治|自治)?州)?)??"
+    f"({'|'.join(sorted(_COUNTY_CITY_PARENTS, key=len, reverse=True))})"
     r"(市)?(?![区县]|管理区)"
 )
 # 县级市名后面到第一个路名字之前，须出现区 / 镇 / 项目等地名单位，才算地址以县级市开头；否则多半是路名
@@ -220,14 +251,18 @@ def _address_body(address: str) -> str:
 def _county_city(s: str) -> str | None:
     """
     地址以县级市名开头（「昆山……项目」「苏州昆山开发区……」）→「昆山市」；路名等推不出返回 None。
-    名字前写了两个字的，须是它的上级地级市或省名：「南京市栖霞……」不是烟台的栖霞市，
+    名字前写了省名、城市的，须是它所在的省、上级地级市：「南京市栖霞……」不是烟台的栖霞市，
     「于天津市……」「长沙津市小区」里的「津市」不是津市市（#370 评审）。
     """
     m = _COUNTY_CITY_RE.match(s)
     if not m:
         return None
-    prefix, name, shi = m.groups()
-    if prefix and prefix not in _COUNTY_CITY_PARENTS[name]:
+    yu, province, city, name, shi = m.groups()
+    parent_city, parent_province = _COUNTY_CITY_PARENTS[name]
+    if (city or parent_city) != parent_city or (province or parent_province) != parent_province:
+        return None
+    # 「于栖霞市政工程」「于栖霞市场」「于栖霞市民广场」的「市」不算写了「市」字；「市中心」「市郊」说的就是该市，照推
+    if (yu or (province and city)) and (not shi or s.startswith(("政", "场", "民"), m.end())):
         return None
     if not shi:
         rest = s[m.end() :]
@@ -237,9 +272,9 @@ def _county_city(s: str) -> str | None:
     return f"{name}市"
 
 
-def _is_function_zone(district: str) -> bool:
-    """「苏州市工业园区」这类功能区 → True；名称相近的正式市辖区（「上海市浦东新区」）→ False。"""
-    return bool(_FUNCTION_ZONE_RE.search(district)) and not district.endswith(_FORMAL_ZONE_LIKE_DISTRICTS)
+def _court_name(city: str, name: str) -> str:
+    """市、区县名 → 法院名里的写法：县级市、县只写自己（「辉县市」），市辖区连市名写。"""
+    return name if name.endswith(("市", "县")) else city + name
 
 
 def derive_court_district(address: str | None) -> str | None:
@@ -250,45 +285,46 @@ def derive_court_district(address: str | None) -> str | None:
     地址省了「市」字的「苏州吴江区……」按「苏州市吴江区」推定；只写县级市名的「昆山某某项目」
     按「昆山市」推定（县级市法院不分区，确认单（六）B）。
     推不出返回 None。省「市」字只认两字城市 + 两字区名（#43 复审）；同名区县与路名不当县级市（#65 评审）；
-    小区、校区等不是行政区（律师校准时 LLM 裁判发现）、「矿区」照常推（#167 评审）；开发区、园区等功能区
+    省名漏写「省」字、但地级市写了「市」字的（「江苏南京市……」）与写了一样推；只写省和区（「江苏吴江区」）、
+    「省」「市」都没写的市辖区（「江苏苏州吴江区」）、连写地级市而没写「市」字的县级市（「江苏苏州市昆山开发区」）
+    不推（#371、#386 评审）。
+    小区、校区等不是行政区（律师校准时 LLM 裁判发现），「市区」「老城区」等泛称也不推（#371）、「矿区」照常推（#167 评审）；开发区、园区等功能区
     写没写「市」字都不推，挂在县级市名下的按县级市（「苏州市昆山开发区」→ 昆山市）（#364）——见上方各常量注释。
     """
     if not address:
         return None
     s = _address_body(address)
-    for written, district in _SHI_IN_NAME_DISTRICTS.items():
-        if s.startswith(written):
-            return district
+    m = _IRREGULAR_DISTRICT_RE.match(s)
+    if m:
+        return _court_name(*re.split("(?<=市)", _IRREGULAR_DISTRICTS[m.lastindex - 1], maxsplit=1))
     m = _CITY_DISTRICT_RE.match(s)
     if (
         m
-        and m.group(2) != "津市"  # 「常德市津市市」只拆到「津市」，不是完整的市名，交 _county_city 判断
+        and not re.fullmatch(".市", m.group(2))  # 「津市市」「新市区」只拆到「津市」「新市」，不是完整的市名
         and not _NON_ADMIN_AREA_RE.search(m.group(2))
-        and not _is_function_zone(m.group(0))
+        and not _FUNCTION_ZONE_RE.search(m.group(2))
     ):
-        return m.group(2) if m.group(2).endswith(("市", "县")) else m.group(0)
+        return _court_name(m.group(1), m.group(2))
     # 没写到区县，或写的是小区、开发区等：看是不是以县级市名开头（「苏州市昆山开发区」→ 昆山市）
     county = _county_city(s)
     if county or m:
         return county
     m = _CITY_NO_SHI_RE.match(s)
-    if not m:
+    if not m or _NON_ADMIN_AREA_RE.search(m.group(2)) or _FUNCTION_ZONE_RE.search(m.group(2)):
         return None
-    district = f"{m.group(1)}市{m.group(2)}"
-    return None if _is_function_zone(district) else district
+    return f"{m.group(1)}市{m.group(2)}"
 
 
 def _in_function_zone(address: str) -> bool:
     """
-    推不出辖区的地址是不是写在功能区里（只用于出处措辞）：看第一个「区」。省了「市」字或市名的正式市辖区
-    （「上海浦东新区」「浦东新区」）推不出，但不能说成功能区。
+    推不出辖区的地址是不是写在功能区里（只用于出处措辞）：看第一个「区」。没写城市、省了「市」字或与城市隔开的
+    正式市辖区（「广东清新区」「上海浦东新区」）推不出，但不能说成功能区；「滨海新区」各地都有，只有天津的是市辖区。
     """
     m = re.match(r"[^区]+区", _address_body(address))
     if not m or not _FUNCTION_ZONE_RE.search(m.group(0)):
         return False
-    name = m.group(0).replace("市", "")
-    formal = [d.replace("市", "") for d in _FORMAL_ZONE_LIKE_DISTRICTS]
-    return not any(name.endswith(d) or d.endswith(name) for d in formal)
+    formal = tuple(d.partition("市")[2] for d in _IRREGULAR_DISTRICTS if d != "天津市滨海新区")
+    return not (m.group(0).endswith(formal) or re.search("^于?滨海新区$|天津.*滨海新区$", m.group(0)))
 
 
 def _no_district_note(label: str, address: str) -> str:
@@ -376,6 +412,12 @@ def _source_risk_note(fields: dict, key: str, label: str) -> str:
     return f"（{'；'.join(notes)}）" if notes else ""
 
 
+def _party_unconfirmed(fields: dict, key: str) -> bool:
+    """合同甲方 / 乙方抽到过名称，但没能从合同里证实（可能随后被清空）。本来就没读到的不算。"""
+    src = str(_node(fields, key).get("src") or "")
+    return PARTY_UNCONFIRMED_NOTE in src or UNANCHORED_NOTE in src
+
+
 # 上游字段出处里的「《文件名》」及紧随的「第N页」
 _CITE_RE = re.compile(r"《[^》]+》(?:第\s*\d+\s*页)?")
 
@@ -422,7 +464,8 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     合同乙方读不到或不像原告（`_plausible_plaintiff`）时，才按审批表推出（`derive_plaintiff_name`），
     一律标待核实。
     买卖合同：总公司（`PLAINTIFF_HQ_NAME`）；合同盖章页乙方像原告（总公司的分公司、或原告信息表里
-    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司。
+    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司；
+    抽取到的乙方没能从合同里证实时，照写的总公司也标待核实。
     """
     kind = contract_kind(fields)
     branch_raw = _str_value(fields, "plaintiff_branch_raw")
@@ -480,7 +523,10 @@ def plaintiff_name_field(fields: dict) -> dict | None:
             + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")
-    if party_b:
+    if kind == "买卖" and _party_unconfirmed(fields, "contract_party_b"):
+        # 合同乙方可能是分公司（以乙方为准）：不能从合同里证实时，不能悄悄写总公司。安装合同走到这里已标待核实
+        src += "；抽取到的合同乙方在合同里没核对到，待核实"
+    elif party_b:
         src += "；与合同盖章页乙方一致"
     return {"value": name, "src": src, "channel": "text"}
 
@@ -517,7 +563,8 @@ def defendant_name_field(fields: dict) -> dict | None:
     被告名称：以合同盖章页甲方 / 买方 / 需方 / 发包方（`contract_party_a`）为准（律师反馈：审批表「合同买方名称」
     有时多写了括号备注）。审批表名称去掉末尾括号备注后与甲方相同的，出处注明「括号内为备注」、不标待核实；
     其余不一致标待核实。合同甲方读不到时沿用抽取到的审批表名称（不另标待核实）；出处指向验收报告 / 审批表的
-    `contract_party_a` 已由 `extraction.apply_rule_guards` 清空，同样走这条退回路径。
+    `contract_party_a` 已由 `extraction.apply_rule_guards` 清空，同样走这条退回路径；其中出处原写合同、合同里却没找到的
+    （`PARTY_UNCONFIRMED_NOTE`），被告名称标待核实。
     甲方（或退回的审批表名称）是项目部时起诉所属公司，标待核实（见 `_project_dept_owner`）；`contract_party_a` 原文不改。
     被告是分公司时照写分公司名、不补总公司、不暂停（首份《起诉状规则确认单》第 16 题，见 tests/test_company_lookup.py）。
     """
@@ -529,6 +576,8 @@ def defendant_name_field(fields: dict) -> dict | None:
         if not approval:
             return None
         owner, note = _project_dept_owner(_compact(str(approval)), "审批表买方名称")
+        if _party_unconfirmed(fields, "contract_party_a"):
+            note += "（合同甲方抽取到的名称在合同里没找到，暂按审批表买方名称写，待核实）"
         if not note and not node.get("derived"):
             return None  # 保留抽取值
         return {"value": owner or approval, "src": (approval_src or "") + note, "approval_value": approval,
@@ -2877,7 +2926,8 @@ def _sign_place(fields: dict) -> tuple[str | None, str | None]:
         if court != derive_court_district(cover):
             return stamp, f"合同盖章页签订地「{stamp}」与封面订立地点「{cover}」不一致，请律师判断管辖法院"
         if court is None:
-            return stamp, f"合同盖章页签订地「{stamp}」、封面订立地点「{cover}」都未能认出所属区县，请律师确定管辖法院"
+            notes = f"{_no_district_note('合同盖章页签订地', stamp)}；{_no_district_note('封面订立地点', cover)}"
+            return stamp, f"{notes}，请律师确定管辖法院"
     return stamp or cover, None
 
 

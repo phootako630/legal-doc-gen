@@ -9,24 +9,32 @@ from app.services.extraction import SRC_FILE_BY_SYSTEM, enrich_provenance
 from app.services.material_location import locate_noted_fields
 
 _NAME = "虚构梧桐电梯工程有限公司"
+_NO = "WTAZ20260815"
 _SALE = "虚构买卖合同.pdf"
 _INSTALL = "虚构安装合同.pdf"
 _NOTICE = "虚构工程联系单.pdf"
 _RUN = "r" * 32
 
 
-def _scan(name: str, texts: list[str]) -> dict:
+def _scan(name: str, kind: str, texts: list[str]) -> dict:
     # 暂存了的扫描件：材料面板能查看，派生字段能跳页、候选带材料引用与页码（定位不读暂存的文件本身）
     pages = [{"page": i, "text": t} for i, t in enumerate(texts, start=1)]
-    return {"filename": name, "is_scanned": True, "file_id": f"id-{name}", "page_count": len(pages), "pages": pages}
+    return {
+        "filename": name,
+        "identified_type": kind,
+        "is_scanned": True,
+        "file_id": f"id-{name}",
+        "page_count": len(pages),
+        "pages": pages,
+    }
 
 
 def _files() -> list[dict]:
-    """上传顺序：买卖合同（第 1 页写着甲方名称）、安装合同（第 2 页写着）、工程联系单（不含名称）。"""
+    """上传顺序：买卖合同（第 1 页写着甲方名称与合同编号）、安装合同（第 2 页写着）、工程联系单（都不含）。"""
     return [
-        _scan(_SALE, [f"买方：{_NAME}"]),
-        _scan(_INSTALL, ["封面", f"甲方：{_NAME}"]),
-        _scan(_NOTICE, ["工程联系单 无名称"]),
+        _scan(_SALE, "合同", [f"买方：{_NAME}\n合同编号：{_NO}"]),
+        _scan(_INSTALL, "合同", ["封面", f"甲方：{_NAME}\n合同编号：{_NO}"]),
+        _scan(_NOTICE, "未知", ["工程联系单 无名称"]),
     ]
 
 
@@ -51,11 +59,19 @@ def test_src_without_file_is_marked_as_picked_by_system():
     assert node[SRC_FILE_BY_SYSTEM] is True
 
 
+def _contract_no(src: str) -> dict:
+    # 合同当事人只在出处写的那份合同里找（extraction._resolve_party），写对了合同就不会同等命中；
+    # 「模型写的文件在候选里」用合同编号测
+    fields = {"contract_no": {"value": _NO, "src": src}}
+    enrich_provenance(fields, _files())
+    return fields
+
+
 def test_cited_file_among_candidates_is_not_marked():
     # 模型写的就是安装合同：锚定按它打破平局，出处里的文件是模型写的，不加标记
-    node = _party_a(f"《{_INSTALL}》第2页")
+    node = _contract_no(f"《{_INSTALL}》第2页")["contract_no"]
     assert node["src"].startswith(f"《{_INSTALL}》第2页")
-    assert set(node["source_candidates"]) == {_SALE, _INSTALL}
+    assert set(node["source_candidates"]) == {_SALE, _INSTALL} and node["source_file"] is None
     assert SRC_FILE_BY_SYSTEM not in node
 
 
@@ -90,8 +106,9 @@ def test_same_hit_picked_by_upload_order_marks_none_as_chosen():
 
 
 def test_same_hit_cited_by_model_keeps_chosen_first():
-    _, out = _locations(f"《{_INSTALL}》第2页")
-    assert [(c["name"], c["chosen"]) for c in out["contract_party_a"]["candidates"]] == [
+    fields = _contract_no(f"《{_INSTALL}》第2页")
+    out = locate_noted_fields(_RUN, fields, _files(), [], set())
+    assert [(c["name"], c["chosen"]) for c in out["contract_no"]["candidates"]] == [
         (_INSTALL, True),
         (_SALE, False),
     ]
@@ -105,13 +122,6 @@ def test_derived_field_lists_upstream_candidates_instead_of_jumping():
     assert node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
     assert node[CITE_FIELD] == "contract_party_a"
     assert out["defendant_name"] == {**out["contract_party_a"], "source": "rule"}
-
-
-def test_derived_field_keeps_model_choice_of_upstream():
-    _, out = _locations(f"《{_INSTALL}》第2页")
-    loc = out["defendant_name"]
-    assert loc["reason"] == "same_hit" and loc["source"] == "rule"
-    assert [(c["name"], c["chosen"]) for c in loc["candidates"]] == [(_INSTALL, True), (_SALE, False)]
 
 
 def test_same_hit_candidates_carry_material_and_page():

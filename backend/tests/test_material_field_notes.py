@@ -438,14 +438,3 @@ def test_derived_field_lists_candidates_when_upstream_picked_by_upload_order(mon
     assert node["derived"] and node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
     assert body["material_locations"]["defendant_name"] == {**loc, "source": "rule"}
     assert _PARTY_A not in json.dumps(body["material_locations"]["defendant_name"], ensure_ascii=False)
-
-
-def test_derived_field_lists_candidates_with_model_cited_upstream_first(monkeypatch):
-    # 模型写的就是安装合同：锚定按它打破平局，安装合同排第一、标「系统所选」；被告名称同样列出两份候选
-    body = _party_a_same_hit_case(monkeypatch, f"《{_INSTALL}》第3页")
-    loc = body["material_locations"]["contract_party_a"]
-    assert [(c["name"], c["chosen"], c["page"]) for c in loc["candidates"]] == [
-        (_INSTALL, True, 3),
-        (_SALE, False, 1),
-    ]
-    assert body["material_locations"]["defendant_name"] == {**loc, "source": "rule"}
