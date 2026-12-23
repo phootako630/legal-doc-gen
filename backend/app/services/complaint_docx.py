@@ -20,7 +20,13 @@ from docx.text.paragraph import Paragraph as DocxParagraph
 from docx.text.run import Run
 
 from app.services.complaint_layout import Paragraph, ParagraphKind
-from app.services.complaint_renderer import FILL_CLOSE, FILL_OPEN
+from app.services.complaint_renderer import (
+    CONFLICT_CLOSE,
+    CONFLICT_OPEN,
+    FILL_CLOSE,
+    FILL_OPEN,
+    UNCERTAIN_MARK,
+)
 
 _CJK_FONT = "仿宋"
 _LATIN_FONT = "Times New Roman"
@@ -51,9 +57,10 @@ _STYLES: dict[ParagraphKind, _Style] = {
     "blank": _Style(),
 }
 
-# 审核阶段的提示字样只给预览页看，不写进 Word；【待补充】保留，留给律师手填
-_REVIEW_MARK_RE = re.compile(r"【高亮(?:缺失|冲突)：([^】]*)】")
-_UNCERTAIN_RE = re.compile(r"⚠️?\s*待核实[：:]?\s*")
+# 冲突标记总是占满整个填空值：连同 ⟦⟧ 一起匹配，值里自带的「】」不会被当成标记的结尾
+_CONFLICT_RE = re.compile(
+    f"{FILL_OPEN}{CONFLICT_OPEN}([^{FILL_CLOSE}]*){CONFLICT_CLOSE}{FILL_CLOSE}"
+)
 # XML 1.0 不允许的字符：填写值来自材料识别，混进一个就会让整份文件写不出来
 _ILLEGAL_XML_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _FILL_RE = re.compile(f"{FILL_OPEN}([^{FILL_CLOSE}]*){FILL_CLOSE}")
@@ -61,15 +68,15 @@ _COURT_SUFFIX = "人民法院"
 
 
 def _clean(text: str) -> str:
-    text = _REVIEW_MARK_RE.sub(r"\1", text)
-    return _ILLEGAL_XML_RE.sub("", _UNCERTAIN_RE.sub("", text))
+    """去掉审核阶段的提示字样（只给预览页看）和写不进 XML 的字符；【待补充】保留，留给律师手填。"""
+    text = _CONFLICT_RE.sub(rf"{FILL_OPEN}\1{FILL_CLOSE}", text)
+    # 待核实标记不一定在填空值开头，也可能一句里有几处（质保期句），全文替换
+    return _ILLEGAL_XML_RE.sub("", text.replace(UNCERTAIN_MARK, ""))
 
 
 def _segments(text: str) -> list[tuple[str, bool]]:
     """拆成（文字，是否填写值）的片段。"""
     parts = _FILL_RE.split(_clean(text))  # 奇数位是 ⟦…⟧ 里的填写值
-    # 材料原文里碰巧带的 ⟦⟧ 会落单，去掉
-    parts = [part.replace(FILL_OPEN, "").replace(FILL_CLOSE, "") for part in parts]
     return [(part, i % 2 == 1) for i, part in enumerate(parts) if part]
 
 
@@ -157,13 +164,14 @@ def _setup_defaults(document: Document) -> None:
 
 
 def _setup_properties(document: Document, title: str, now: datetime) -> None:
-    """清掉 python-docx 自带模板里的作者、说明和缩略图，文件会直接对外提交。"""
+    """清掉 python-docx 自带模板里的作者、说明、缩略图和软件信息（app.xml），文件会直接对外提交。"""
     core = document.core_properties
     core.title = title
     core.author = core.comments = core.last_modified_by = ""
     core.created = core.modified = now
     rels = document.part.package.rels
-    for rel_id in [k for k, r in rels.items() if r.reltype == RELATIONSHIP_TYPE.THUMBNAIL]:
+    unwanted = (RELATIONSHIP_TYPE.THUMBNAIL, RELATIONSHIP_TYPE.EXTENDED_PROPERTIES)
+    for rel_id in [k for k, r in rels.items() if r.reltype in unwanted]:
         del rels[rel_id]
 
 

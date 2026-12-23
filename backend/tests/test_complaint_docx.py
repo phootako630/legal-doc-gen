@@ -110,17 +110,17 @@ def test_split_paragraphs_keeps_every_line_of_text():
 
 
 def test_split_paragraphs_fill_spanning_lines_stays_marked():
-    # 填写值里带换行（律师在审核页粘贴、识别结果断行）：拆成两段后每段各自成对，高亮不漏
+    # 填写值里带换行（律师在审核页粘贴、识别结果断行）：仍是一段，整个值都在标记里
     text = render_complaint(_fields(defendant_address={"value": "虚构大街\n1号", "src": "律师填写"}), mark_fills=True)
     details = [p.text for p in split_paragraphs(text) if p.kind == "party_detail"]
-    assert "住址：⟦虚构大街⟧" in details and "⟦1号⟧" in details
+    assert "住址：⟦虚构大街1号⟧" in details and len(details) == 8
 
 
 def test_split_paragraphs_value_that_looks_like_heading_is_not_heading():
-    # 填写值恰好写成「此致」「诉讼请求：」也只是当事人明细，不会打乱后面的分段
+    # 填写值里带着「诉讼请求：」「此致」这些行（粘贴时多选了几行）也只是当事人明细，不会打乱分段
     text = render_complaint(_fields(defendant_address={"value": "甲\n诉讼请求：\n此致", "src": "律师填写"}), mark_fills=True)
-    kinds = [p.kind for p in split_paragraphs(text)]
-    assert kinds.count("heading") == 2 and kinds.count("salutation") == 1
+    expected = split_paragraphs(render_complaint(_fields(), mark_fills=True))
+    assert [p.kind for p in split_paragraphs(text)] == [p.kind for p in expected]
 
 
 # ── 版式 ──────────────────────────────────────────────────────────────────
@@ -193,6 +193,54 @@ def test_docx_highlights_fills_without_review_markers():
 
 
 @pytest.mark.parametrize(
+    ("key", "value", "text"),
+    [
+        # 值带换行、又判冲突（代码位数不对）
+        ("defendant_credit_code", "9132\n", "9132"),
+        ("defendant_credit_code", "91320114MA\n0000000H", "91320114MA 0000000H"),
+        # 值里自带「】」：不能当成标记的结尾
+        ("defendant_credit_code", "91320114】MA", "91320114】MA"),
+        ("contract_sign_date", "【2024】年【2】月【26】日", "【2024】年【2】月【26】日"),
+    ],
+)
+def test_docx_conflict_marker_removed_and_value_kept(key, value, text):
+    fields = _fields(**{key: {"value": value, "src": "律师填写"}})
+    assert "【高亮冲突" in render_complaint(fields, mark_fills=True)
+    document, _ = _build(fields)
+    # 整个值都标黄（签约日期所在的段落后面还有别的填空值）
+    assert any(_highlighted(p).startswith(text) for p in document.paragraphs)
+    assert "高亮" not in "\n".join(x.text for x in document.paragraphs)
+    # 没有多出只剩半个标记的段落
+    assert len(document.paragraphs) == len(_build(_fields())[0].paragraphs)
+
+
+def test_docx_uncertain_markers_inside_sentence_removed():
+    # 质保期句：待核实标记在「，」之后、一句里有多处，又带【待补充】；只去标记，文字不变
+    fields = _fields(retention_unpaid_amount={"value": None, "src": ""})
+    assert "⟦，⚠️ 待核实：根据合同【待补充】⚠️ 待核实：约定" in render_complaint(fields, mark_fills=True)
+    p = _para(_build(fields)[0], "案涉合同项下")
+    sentence = "，根据合同【待补充】约定，案涉电梯质保期【待补充】"
+    assert sentence + "，被告应按合同约定" in p.text and sentence in _highlighted(p)
+    assert "待核实" not in p.text and "⚠" not in p.text
+
+
+def test_docx_party_name_with_line_break_is_one_bold_paragraph():
+    document, _ = _build(_fields(defendant_name={"value": "南京虚构\n置业有限公司", "src": "律师填写"}))
+    p = _para(document, "被告：")
+    assert p.text == "被告：南京虚构置业有限公司" and _bold(p)
+
+
+@pytest.mark.parametrize("value", ["南京市雨花台区\n人民法院", "南京市雨花台区人民法院 ", "南京市雨花台区人民法院\n"])
+def test_docx_addressee_with_stray_whitespace(value):
+    document, _ = _build(_fields(addressee={"value": value, "src": "律师填写"}))
+    paras = document.paragraphs
+    i = next(i for i, x in enumerate(paras) if x.text == "此致")
+    assert paras[i + 1].text == "南京市雨花台区人民法院" and _underlined(paras[i + 1]) == "南京市雨花台区"
+    # 后面只有空行、落款、日期
+    assert [x.text for x in paras[i + 2 :]] == ["", "虚构电梯（中国）有限公司江苏分公司", "年    月    日"]
+
+
+@pytest.mark.parametrize(
     ("fields", "text", "underlined"),
     [
         (_fields(), "南京市雨花台区人民法院", "南京市雨花台区"),
@@ -225,7 +273,8 @@ def test_docx_addressee_missing():
 
 def test_docx_drops_stray_fill_marks_in_values():
     document, _ = _build(_fields(defendant_name={"value": "南京⟧虚构⟦置业", "src": "律师填写"}))
-    assert _para(document, "被告：").text == "被告：南京虚构置业"
+    p = _para(document, "被告：")
+    assert p.text == "被告：南京虚构置业" and _highlighted(p) == "南京虚构置业"
 
 
 def test_docx_survives_control_and_xml_special_characters():
@@ -243,4 +292,5 @@ def test_docx_properties_do_not_leak_tool_name(fields, title):
     assert core.created.replace(tzinfo=timezone.utc) == _NOW
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         assert not any("thumbnail" in n for n in z.namelist())
+        assert "docProps/app.xml" not in z.namelist()  # 库自带的软件名、模板名、字数
         assert b"python-docx" not in b"".join(z.read(n) for n in z.namelist())

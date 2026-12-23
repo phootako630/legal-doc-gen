@@ -1,4 +1,6 @@
 # complaint_renderer 单测：人民币大写 + 模板填槽 + 代码按状态贴标注
+import pytest
+
 from app.services.complaint_renderer import (
     amount_to_chinese_rmb,
     render_complaint,
@@ -187,6 +189,52 @@ def test_render_clause_text_trailing_punct_not_doubled():
     )
     assert "条款验收后30日内付清。" in out
     assert "。。" not in out
+
+
+# ── 填写值里的换行、首尾空白、自带的 ⟦⟧（审核页粘贴、识别断行）────────────────────
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("defendant_address", "虚构大街 \r\n 1号", "\n住址：⟦虚构大街1号⟧\n"),
+        ("defendant_address", "虚构大街1号\u2028A座", "\n住址：⟦虚构大街1号A座⟧\n"),
+        ("defendant_address", "虚构大厦—\x0b“A”座…\x851楼", "\n住址：⟦虚构大厦—“A”座…1楼⟧\n"),
+        # 两侧都不是中文：补空格，两个号码不拼成一个
+        ("plaintiff_phone", "025-00000000\n025-11111111", "\n电话：⟦025-00000000 025-11111111⟧\n"),
+        ("defendant_name", "Fictional\r\nElevator Ltd", "\n被告：⟦Fictional Elevator Ltd⟧\n"),
+        # 值在句子中间，末尾或前面带换行
+        ("contract_no", "XG0000001\n", "（合同编号：⟦XG0000001⟧），约定"),
+        ("plaintiff_name_final", "\n虚构电梯有限公司", "\n原告：⟦虚构电梯有限公司⟧\n"),
+        # 措辞字段不包 ⟦⟧，同样不能断段
+        ("debt_term", "剩余\n合同款", "支付剩余合同款¥⟦256266.8⟧元；"),
+        ("payment_clause_text", "验收后付至100%\r30日内付清", "验收后付至100%30日内付清"),
+        ("defendant_credit_code", "9132\n", "\n统一社会信用代码：⟦【高亮冲突：9132】⟧\n"),
+        ("defendant_name", " \n ", "\n被告：⟦【待补充】⟧\n"),
+    ],
+)
+def test_render_fill_values_stay_on_one_line(key, value, expected):
+    out = render_complaint({**_SAMPLE, key: {"value": value, "src": "律师填写"}}, mark_fills=True)
+    assert expected in out
+    # 模板每行就是一段：值里带换行，全文行数也不变（splitlines 认得各种换行符）
+    assert len(out.splitlines()) == len(render_complaint(_SAMPLE).splitlines())
+
+
+def test_render_contact_values_stay_on_one_line():
+    contacts = [
+        {"name": {"value": "李\n四\n", "src": "律师填写"}, "phone": {"value": "13800000000\n", "src": "律师填写"}},
+        {"name": {"value": "\n", "src": "律师填写"}, "phone": {"value": None, "src": ""}},
+    ]
+    out = render_complaint(_fields(contacts=contacts), TEMPLATE)
+    assert "联系人李四 13800000000；条款" in out
+
+
+def test_render_mark_fills_drops_stray_fill_marks_in_values():
+    fields = {
+        **_SAMPLE,
+        "defendant_name": {"value": "南京⟧虚构⟦置业", "src": "律师填写"},
+        "debt_term": {"value": "剩余⟦合同款", "src": "律师填写"},
+    }
+    out = render_complaint(fields, mark_fills=True)
+    assert "被告：⟦南京虚构置业⟧\n" in out and "支付剩余合同款¥⟦" in out
 
 
 # ── 律师样例全文回归：以律师诉状模板（样例案件，已脱敏）的真实取值渲染 ─────────────
