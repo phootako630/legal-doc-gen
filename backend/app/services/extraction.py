@@ -522,6 +522,10 @@ def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
     fields["elevator_qty_by_acceptance"] = {"value": qty, "src": src}
 
 
+# 模型给的验收日期不是一个有效日期（「2024年9月31日」）时附在出处里
+INVALID_DATE_NOTE = "不是有效日期，待核实"
+
+
 def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     """
     文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：批准 / 盖章日期，多份取最晚一批，
@@ -531,6 +535,8 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     有的报告读出、有的没读出时，取到的可能不是最晚：值不变，出处注明没读出的份数、标待核实。按份判断，
     不按页（文字版报告的首页表格与批准日期常不在同一页）；是不是报告见 acceptance_report.has_report_label；
     扫描件不在这里算，由 report_ocr 补读后提醒。
+    都没读出、保留的 LLM 值又不是有效日期（照抄断行的「2024年9月3 1日」，原文里找得到，回原文核对拦不住）时，
+    值不变，出处注明 INVALID_DATE_NOTE。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
     undated = 0
@@ -546,6 +552,9 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
         if found and ymd and (best is None or ymd > best[0]):
             best = (ymd, found[0], f.get("filename", "验收报告"), found[1])
     if best is None:
+        node = fields.get("acceptance_latest_date")
+        if _has_value(fields, "acceptance_latest_date") and parse_date(node["value"]) is None:
+            fields["acceptance_latest_date"] = {**node, "src": f"{node.get('src') or ''}；{INVALID_DATE_NOTE}"}
         return
     _, value, filename, page = best
     where = f"第{page}页" if page else ""
@@ -1352,7 +1361,7 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
 # 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
+_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
