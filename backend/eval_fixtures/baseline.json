@@ -3233,6 +3233,11 @@
         "source_ok": null,
         "verdict": "正确"
       },
+      "breach_clause_sentence": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
       "contract_sign_date": {
         "silent": false,
         "source_ok": null,
@@ -3249,6 +3254,11 @@
         "verdict": "正确"
       },
       "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "handover_text": {
         "silent": false,
         "source_ok": null,
         "verdict": "正确"

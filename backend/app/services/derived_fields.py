@@ -57,6 +57,7 @@ LPR_INTEREST_BASIS = "全国银行间同业拆借中心公布的一年期贷款�
 # 未约定管辖地点时的依据（补充确认单第 6 题：第24条，不引条文原文；第三轮第 16 题：写法律全称）
 _GENERAL_JURISDICTION_BASIS = "依据《中华人民共和国民事诉讼法》第二十四条"
 _MISSING = "【待补充】"
+_ARBITRATION_KIND = "仲裁申请书"
 
 _CJK = "\\u4e00-\\u9fa5"  # 常用汉字区间（正则转义形式）
 # 地址前常见的方位词（「位于南京市…」），不去掉会被误当成市名的一部分
@@ -295,6 +296,17 @@ def _no_district_note(label: str, address: str) -> str:
     """地址推不出辖区时的出处文字（工程所在地、交货地点、签订地、原告 / 被告住址共用），后面接请律师确定或推断依据。"""
     zone = "在开发区、园区等功能区，" if _in_function_zone(address) else ""
     return f"{label}「{address}」{zone}未能认出所属区县"
+
+
+# ── 文书类型与当事人称谓 ──────────────────────────────────────────────────────
+def is_arbitration_document(fields: dict) -> bool:
+    """文书是否为仲裁申请书：只看 document_kind 的当前值（律师改过的以律师为准），派生句子与模板换措辞共用。"""
+    return _node(fields, "document_kind").get("value") == _ARBITRATION_KIND
+
+
+def _party_terms(fields: dict) -> tuple[str, str]:
+    """系统拼句子时用的（原告侧, 被告侧）称谓：仲裁申请书写申请人 / 被申请人（补充确认单第 6 题）。"""
+    return ("申请人", "被申请人") if is_arbitration_document(fields) else ("原告", "被告")
 
 
 # ── 合同类型与原告 ────────────────────────────────────────────────────────────
@@ -766,7 +778,7 @@ def _unverified_note(fields: dict, key: str, label: str) -> str:
 def handover_text_field(fields: dict) -> dict:
     """
     「案涉电梯___，被告应按合同约定支付至…」：
-    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」
+    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」，仲裁申请书写「被申请人」
     （确认单（五）第 6 题；移交条款、付款条款都没读到时按移交被告写，标待核实）；合同付款条件提到「结算」
     才加「并办理结算」（补充确认单第 5 题；付款条款没读到时不加，标待核实）。「结算」只看字面，
     不区分是否为本次欠款对应节点的付款条件。
@@ -774,9 +786,10 @@ def handover_text_field(fields: dict) -> dict:
     clause = _str_value(fields, "payment_clause_text") or ""
     handover = _str_value(fields, "handover_clause_text") or ""
     to_property = any(_handover_to_property(t) for t in (handover, clause))
-    target = "物业" if to_property else "被告"
+    defendant = _party_terms(fields)[1]
+    target = "物业" if to_property else defendant
     basis = "合同约定移交物业" if to_property else (
-        "合同未约定移交物业" if handover or clause else "未识别到移交条款，按移交被告写，待核实"
+        "合同未约定移交物业" if handover or clause else f"未识别到移交条款，按移交{defendant}写，待核实"
     )
     basis += _unverified_note(fields, "handover_clause_text", "移交条款")
     basis += _unverified_note(fields, "payment_clause_text", "付款条款")
@@ -1110,12 +1123,13 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     raw = (_str_value(fields, "breach_clause_text") or _MISSING).rstrip("。；;，, ")
     text, dropped = _strip_repeated_clause_no(raw, location)
-    src = "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实"
+    plaintiff, defendant = _party_terms(fields)
+    src = f"按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成{defendant} / {plaintiff}），待核实"
     if dropped:
         # 引用的原文与条款原文不完全一致：出处写明去掉了什么（归一化与原文区分开）
         src += f"（原文开头「{dropped}」与引用条款号重复，未重复写）"
     return {
-        "value": f"依据合同{location}约定，{_to_litigant_terms(text)}。",
+        "value": f"依据合同{location}约定，{_to_litigant_terms(text, plaintiff, defendant)}。",
         "src": src,
         "channel": "text",
     }
@@ -1173,9 +1187,12 @@ def finest_clause_no(location: str | None) -> str | None:
     return f"第{found[-1]}条"
 
 
-def _to_litigant_terms(text: str) -> str:
-    """引用违约条款时把合同当事人称谓换成诉讼称谓：甲方 → 被告、乙方 → 原告（第 13 题）。"""
-    return text.replace("甲方", "被告").replace("乙方", "原告")
+def _to_litigant_terms(text: str, plaintiff: str, defendant: str) -> str:
+    """
+    引用违约条款时把合同当事人称谓换成文书称谓（见 `_party_terms`）：甲方 → 被告 / 被申请人、乙方 → 原告 / 申请人
+    （第 13 题）。只换甲方 / 乙方，条款原文自己写的「原告」「被告」照抄。
+    """
+    return text.replace("甲方", defendant).replace("乙方", plaintiff)
 
 
 # 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
@@ -2729,8 +2746,14 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     unread。
     争议条款列了诉讼、仲裁两种方式却明确没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）；
     写了选择却定位不到选中项、或判断不了是否已选的，按条款全文判断，同样提示核对（见 dispute_choice.classify_choice）。
+    律师改过文书类型、与条款判定不同时以律师为准，管辖句与致送才不会和文书类型对不上；仲裁机构 / 法院不猜，交律师填。
     """
     mode, court, note = _jurisdiction_core(fields)
+    kind = fields.get("document_kind")
+    if is_lawyer_confirmed(kind) and mode != "strategic" and is_arbitration_document(fields) != (mode == "arbitration"):
+        if mode == "arbitration":
+            return "named", None, "律师已修改文书类型（现不是仲裁申请书），而争议条款约定仲裁：请律师填写受理法院，待核实"
+        return "arbitration", None, "律师已将文书类型改为仲裁申请书，请律师核对仲裁机构，待核实"
     note_text = dispute_choice_note(fields)
     if note_text and mode != "strategic":
         note = f"{note}（{note_text}）"
@@ -2930,7 +2953,7 @@ def dispute_not_agreed(fields: dict) -> bool:
     合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句
     （新案件核对：系统原来按工程所在地推成了别的法院；只认 DISPUTE_ABSENT_NOTE 标记，#176 评审）。
     """
-    return not _str_value(fields, "dispute_clause_text") and _jurisdiction(fields)[0] == "general"
+    return not _str_value(fields, "dispute_clause_text") and _jurisdiction_core(fields)[0] == "general"
 
 
 def court_district_field(fields: dict) -> dict:
@@ -2982,7 +3005,7 @@ def document_kind_field(fields: dict) -> dict:
     mode, _, note = _jurisdiction(fields)
     note_text = dispute_choice_note(fields)
     if mode == "arbitration":
-        return {"value": "仲裁申请书", "src": f"{note_text or '争议条款约定仲裁'}，待核实"}
+        return {"value": _ARBITRATION_KIND, "src": f"{note_text or '争议条款约定仲裁'}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
     if mode == "appendix":
@@ -3391,7 +3414,7 @@ def payment_cite_text_field(fields: dict) -> dict | None:
 # ── 统一入口 ──────────────────────────────────────────────────────────────────
 # (字段, 派生函数, 是否覆盖抽取值)。覆盖=True：规则比 LLM 抽取更可靠，派生得出就替换；
 # 覆盖=False：只在缺失或上次也是派生值时填。顺序有依赖：原告名称在信息表查询之前，
-# 管辖辖区在管辖句之前，台数在前。
+# 管辖辖区在管辖句之前，台数在前；文书类型在移交句、违约条款引用、管辖句之前（决定写原告 / 被告还是申请人 / 被申请人）。
 _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("plaintiff_name_final", plaintiff_name_field, True),
     ("defendant_name", defendant_name_field, True),
@@ -3404,6 +3427,7 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("price_term", price_term_field, True),
     ("elevator_qty_contract", elevator_qty_contract_field, True),
     ("elevator_qty", elevator_qty_field, True),
+    ("document_kind", document_kind_field, False),
     ("handover_text", handover_text_field, False),
     # 诉请金额依赖支付至比例；违约金、措辞、算式、应付金额又依赖诉请金额（#138）
     ("payable_ratio", payable_ratio_field, False),
@@ -3423,7 +3447,6 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("supplement_sentence", supplement_sentence_field, True),
     ("paid_note", paid_note_field, True),
     ("unpaid_note", unpaid_note_field, True),
-    ("document_kind", document_kind_field, False),
     ("court_district", court_district_field, False),
     ("jurisdiction_text", jurisdiction_text_field, False),
     ("addressee", addressee_field, False),
