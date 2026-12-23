@@ -194,3 +194,76 @@ it('文案：完成、等您选择、失败不同；失败的说明能不能重�
   expect(text('failed', true)).toBe('分析失败，打开后可以重新分析');
   expect(text('failed')).toBe('分析失败，请重新上传材料');
 });
+
+it('刷新后第一次没取到列表：隔一会儿再取，直到取到，分析结束照样提醒', async () => {
+  const t = setup({ a: 'analyzing' });
+  t.server.down = true;
+  t.watch.start();
+  await tick(WATCH_MS * 3);
+  expect(t.fetchCases).toHaveBeenCalledTimes(4); // 每 WATCH_MS 一次，不更频繁
+  t.server.down = false;
+  await tick();
+  t.server.cases.a = 'review';
+  await tick();
+  expect(t.notices()).toEqual(['a:review']);
+  t.fetchCases.mockClear();
+  await tick(RETRY_MS * 3);
+  expect(t.fetchCases).not.toHaveBeenCalled();
+});
+
+it('取到过列表、后来没取到：没有案件在分析也接着重试，间隔久一点；取到就停', async () => {
+  const t = setup({ a: 'review' });
+  t.watch.start();
+  await tick(0);
+  t.server.down = true;
+  await t.watch.reload();
+  t.fetchCases.mockClear();
+  await tick(RETRY_MS - 1);
+  expect(t.fetchCases).not.toHaveBeenCalled();
+  t.server.down = false;
+  await tick(RETRY_MS * 4);
+  expect(t.fetchCases).toHaveBeenCalledTimes(1);
+  expect(t.state.error).toBeNull();
+});
+
+it('没取到列表时退出、登录过期：不再重试', async () => {
+  const t = setup();
+  t.server.down = true;
+  t.watch.start();
+  await tick(0);
+  t.watch.stop();
+  await tick(RETRY_MS * 3);
+  expect(t.fetchCases).toHaveBeenCalledTimes(1);
+});
+
+it('作答没送到：正看着报错的不提醒；已经离开、之后才失败的照样提醒', async () => {
+  const t = setup({ a: 'pending', b: 'pending' });
+  t.watch.start();
+  await tick(0);
+  t.watch.show('a', true);
+  t.watch.track('a');
+  t.watch.recheck('a');
+  await tick(0);
+  t.watch.show(null, false);
+  t.watch.track('b');
+  t.watch.recheck('b');
+  await tick(WATCH_MS * 3);
+  expect(t.notices()).toEqual(['b:pending']);
+});
+
+it('答复丢了、后端其实在分析：以列表为准接着盯，离开后结束照样提醒', async () => {
+  const t = setup({ a: 'failed', b: 'pending' });
+  t.watch.start();
+  await tick(0);
+  t.server.cases.a = 'analyzing'; // 重新分析的答复丢了
+  t.watch.recheck();
+  t.watch.show('b', true); // 断点作答的答复丢了，律师还在这一页
+  t.watch.track('b');
+  t.server.cases.b = 'analyzing';
+  t.watch.recheck('b');
+  await tick(0);
+  t.watch.show(null, false);
+  Object.assign(t.server.cases, { a: 'review', b: 'review' });
+  await tick();
+  expect(t.notices().sort()).toEqual(['a:review', 'b:review']);
+});

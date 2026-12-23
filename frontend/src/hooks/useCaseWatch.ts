@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { fetchCaseProgress, fetchCases } from '@/lib/api';
 import { createCaseWatch, EMPTY_WATCH, type CaseWatch, type CaseWatchState } from '@/lib/case-watch';
 
-export type CaseWatching = CaseWatchState & Pick<CaseWatch, 'reload' | 'track' | 'show' | 'dismiss'>;
+export type CaseWatching = CaseWatchState &
+  Pick<CaseWatch, 'reload' | 'track' | 'recheck' | 'show' | 'dismiss'>;
 
 /** signedIn 变为 false 时（退出、登录过期）提醒与案件名称立即清掉；换人时整个工作台重新挂载，不会带过去 */
 export function useCaseWatch(signedIn: boolean): CaseWatching {
@@ -16,6 +17,6 @@ export function useCaseWatch(signedIn: boolean): CaseWatching {
     watch.start();
     return watch.stop;
   }, [watch, signedIn]);
-  const { reload, track, show, dismiss } = watch;
-  return { ...state, reload, track, show, dismiss };
+  const { reload, track, recheck, show, dismiss } = watch;
+  return { ...state, reload, track, recheck, show, dismiss };
 }

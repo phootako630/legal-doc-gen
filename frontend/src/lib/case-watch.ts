@@ -1,11 +1,11 @@
 // 盯着本人的案件（#373）：保存「我的案件」列表，分析结束时提醒律师。页面上只有一份，各页共用。
 // 列表接口要读每个案件的进度，案件多时要一两秒：平时只查分析中的那几个跑完没有，有跑完的才重新取一次列表；
-// 没有案件在分析就什么都不查。
+// 没有案件在分析就什么都不查。列表没取到时隔一会儿再取，直到取到：没有列表就不知道有没有案件在分析。
 import type { CaseSummary, LlmProgress } from './types';
 
 /** 查分析中的案件跑完没有的间隔（毫秒） */
 export const WATCH_MS = 3000;
-/** 跑完了、列表却没取到：隔久一点再取 */
+/** 列表没取到：隔久一点再取。一次都没取到过的按 WATCH_MS，那时还不知道有哪些在分析 */
 export const RETRY_MS = 15_000;
 
 export interface CaseWatchState {
@@ -35,6 +35,11 @@ export interface CaseWatch {
   reload: () => Promise<void>;
   /** 有案件开始分析：首次、重新分析、答完断点 */
   track: (runId: string) => void;
+  /**
+   * 提交没成功、或没收到答复（断网、出错）：不知道分析开始了没有，重新取列表，以服务器为准。
+   * runId 是作答没成功的案件：律师还在它那一页，已经看到报错，没在分析就不再提醒；离开了的照样提醒
+   */
+  recheck: (runId?: string) => void;
   /** 律师正看着哪个案件（没有为 null）：不提醒它；finished 是已经分析完、内容就在眼前，不用再提醒 */
   show: (runId: string | null, finished: boolean) => void;
   dismiss: (runId: string) => void;
@@ -59,12 +64,14 @@ export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
 
   const schedule = (delay = WATCH_MS) => {
     clearTimeout(timer);
-    if (session && waiting().length > 0) timer = setTimeout(() => void poll(), delay);
+    const due = state.error !== null || waiting().length > 0;
+    if (session && due) timer = setTimeout(() => void poll(), delay);
   };
 
   const poll = async () => {
     const signal = session?.signal;
     if (!signal) return;
+    if (state.error !== null) return reload();
     const progress = await Promise.all(waiting().map((id) => options.fetchProgress(id, signal)));
     if (signal.aborted) return;
     if (progress.some((p) => p?.active === false)) await reload();
@@ -102,7 +109,7 @@ export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
     } catch (err) {
       if (signal.aborted || seq !== latest) return;
       set({ loading: false, error: err instanceof Error ? err.message : '读取案件列表失败' });
-      schedule(RETRY_MS);
+      schedule(state.cases === null ? WATCH_MS : RETRY_MS);
     }
   };
 
@@ -124,6 +131,10 @@ export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
       tracked.add(runId);
       set({ notices: state.notices.filter((n) => n.run_id !== runId) });
       schedule();
+    },
+    recheck: (runId) => {
+      if (runId && runId === shown) tracked.delete(runId);
+      void reload();
     },
     show: (runId, finished) => {
       const moved = shown !== runId;
