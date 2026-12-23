@@ -130,6 +130,17 @@ def test_unmatched_ratio_with_retention_still_asks_lawyer():
     assert asked and asked[0]["pending"]["field_keys"] == ["payable_ratio"]
 
 
+def test_unmatched_ratio_with_guarantee_only_left_blank_without_asking():
+    # 合同的 5% 只是乙方另开的银行质保保函、比例又对不上节点：不暂停问质保金，也不写 100%，留空并说明原因
+    clause = "1、支付合同总价的70%；2、验收后支付至95%；3、结算后支付至100%。"
+    guarantee = "乙方向甲方开具合同总价5%的银行质保保函"
+    raw = _case(clause, 1000000, 600000, 250000, retention_ratio="5%", retention_clause_text=guarantee)
+    assert _retention_asks(raw) == []
+    node = apply_derived_fields(raw)["payable_ratio"]
+    assert node["value"] is None
+    assert "手动核对" in node["src"]
+
+
 def test_guarantee_under_retention_heading_is_not_a_payment():
     clause = "1、验收后支付至合同总价的95%；2、质保金：乙方向甲方开具合同总价5%的银行质保保函。"
     assert parse_payment_stages(clause) == []  # 保函不算付款，累计到不了 100%，不拿来匹配

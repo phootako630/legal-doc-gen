@@ -95,7 +95,7 @@ def _finest_segments(raw: str) -> str:
     只写最细一级（确认单（五）第 13 题）。逐段替换，组合位置「第十四条第14.1条及第六条第6.3条」、
     战略合同转引「第二条第2.1条及战略合同第十条第10.1条」各段分别处理；两级对不上（「第十四条第13.1条」）、
     写成款 / 项（「第二条第2.2款」）的不改。违约句用的 finest_clause_no 不要求上下级同号、款 / 项也改成条，
-    比这里宽，两处口径的统一另开 issue。
+    比这里宽，两处口径的统一见 #292。
     """
 
     def repl(m: re.Match[str]) -> str:
@@ -136,6 +136,12 @@ def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
 
 
 def refine_clause_locations(fields: dict, files: list[dict]) -> None:
+    """
+    争议条款、付款条款的位置按文件头的规则统一写法（complaint-rules「条款号写法兜底」），改了的在出处写原值、不标待核实。
+    细化到子项和中文数字改阿拉伯数字，只对整个位置就是一个「第X条」的做：「第六条及第七条」「第六条（付款方式）」
+    「第六条第（一）款」照旧（多处的只逐段做「只写最细一级」）；是否用阿拉伯数字编号只看这一条自己（`_uses_arabic`），
+    别的条写「7.1」不影响「第六条」。条款原文没读到、出处对不上上传文件时也不改。
+    """
     for loc_key, text_key, label in CLAUSE_PAIRS:
         loc = fields.get(loc_key)
         if not isinstance(loc, dict) or is_lawyer_confirmed(loc):
