@@ -297,6 +297,15 @@ def test_seal_spot_of_a_later_file_does_not_apply_to_the_cited_one():
     assert prov.page == 1
 
 
+def test_page_of_a_later_file_does_not_block_the_seal_page():
+    # 「《合同》签章页；《审批表》第1页」：第 1 页说的是审批表，合同没写页码，照样取合同的盖章页（Codex 评审）
+    approval = {"filename": "虚构审批表.pdf", "is_scanned": False, "pages": _pages(f"合同买方名称：{_PARTY_A}")}
+    prov = resolve_provenance(
+        _PARTY_A, "《虚构安装合同.pdf》签章页；《虚构审批表.pdf》第1页", [approval, _COVER_SEAL]
+    )
+    assert (prov.filename, prov.page) == ("虚构安装合同.pdf", 3)
+
+
 def test_seal_page_flows_to_upstream_and_derived_fields():
     # issue 复现整条链：抽取锚定后合同甲方、乙方取第 3 页，沿用它们的被告名称、原告名称也是第 3 页
     from app.services.derived_fields import apply_derived_fields

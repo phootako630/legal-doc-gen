@@ -98,12 +98,13 @@ def replace_src_page(src: str, page: int) -> str:
 
 def _cites_seal_spot(src: str | None) -> bool:
     """
-    src 的位置描述是不是签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）。只看第一个《文件名》前后那两段
-    （与 cited_file_page 同口径，「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页），文件名里的字样不算。
+    src 的位置描述是不是没写页码的签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）。只看第一个《文件名》
+    前后那两段（与 cited_file_page 同口径，「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页），文件名里的字样不算；
+    页码也只在这两段里找，「《合同.pdf》签章页；《审批表.pdf》第1页」的第 1 页说的是审批表，不算合同写了页码。
     """
     parts = _SRC_SPLIT_RE.split(src or "")
     spots = parts[0] + (parts[2] if len(parts) >= 3 else "")
-    return bool(_SEAL_SPOT_RE.search(spots))
+    return bool(_SEAL_SPOT_RE.search(spots)) and not SRC_PAGE_RE.search(spots)
 
 
 def _has_seal_words(text: str) -> bool:
@@ -190,7 +191,7 @@ def resolve_provenance(
 
     # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序
     best = max(hits, key=lambda h: (h.quality, h.is_preferred, on_cited(h)))
-    if cited_page is None and _cites_seal_spot(src):
+    if _cites_seal_spot(src):
         best = _seal_page_hit(hits, best)
     tied = tuple(dict.fromkeys(h.prov.filename for h in hits if h.quality == best.quality and h.prov.filename))
     return replace(best.prov, candidates=tied)
