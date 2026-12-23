@@ -184,16 +184,22 @@ export async function fetchAnalyzeProgress(requestKey: string): Promise<LlmProgr
   }
 }
 
+/** 登录已失效，请求没有执行：本人重新登录后可以原样再来 */
+export class LoginRequiredError extends Error {}
+
+/** 请求编号不能再用（编号对应的案件接不下去、或对应别的材料）：再试要换一个新的 */
+export class RequestKeySpentError extends Error {}
+
 /**
- * 启动 agent 分析（清点→抽取→代码校验）；命中断点时返回带 pending 的 CaseState。
- * requestKey：同一批材料的请求编号。重试时传同一个，后端不会重复分析（只返回已有结果）。
+ * 发起分析（清点→抽取→代码校验），后端受理后立即返回案件编号，不等结果。
+ * requestKey：同一批材料的请求编号。没送到、响应丢了时用同一个再试，后端不会重复分析。
  */
-export async function analyzeCase(
+export async function startAnalysis(
   files: ParsedFile[],
   internetAllowed: boolean,
   requestKey: string,
-): Promise<CaseState> {
-  const res = await safeFetch(`${BASE}/analyze`, {
+): Promise<string> {
+  const res = await safeFetch(`${BASE}/analyze/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
     body: JSON.stringify({
@@ -214,13 +220,29 @@ export async function analyzeCase(
       internet_allowed: internetAllowed,
     }),
   });
-  if (!res.ok) throw await extractError(res, '分析失败');
-  return res.json() as Promise<CaseState>;
+  if (res.ok) return ((await res.json()) as { run_id: string }).run_id;
+  const err = await extractError(res, '没能开始分析');
+  if (res.status === 401) throw new LoginRequiredError(err.message);
+  if (res.status === 409 || res.status === 422) throw new RequestKeySpentError(err.message);
+  throw err;
 }
 
 /**
- * 处理页刷新后接回同一次分析：后端还在跑就等它跑完（可能几分钟），已跑完直接返回；
- * 找不到（失败 / 服务重启 / 过期）时抛中文错误。
+ * 分析失败的案件从中断处接着分析。已受理、或已经在分析（连点、在别处点过）返回 null；
+ * 别处已经分析完的返回最新的案件；不能重新分析时抛中文原因。
+ */
+export async function reanalyzeCase(runId: string): Promise<CaseState | null> {
+  const url = `${BASE}/case/${encodeURIComponent(runId)}/reanalyze`;
+  const res = await safeFetch(url, { method: 'POST' });
+  if (res.ok) return null;
+  const err = await caseError(res, '没能重新分析');
+  if (!(err instanceof CaseChangedError)) throw err;
+  return err.latest.status === 'analyzing' ? null : err.latest;
+}
+
+/**
+ * 升级前发起的分析，只记着请求编号：刷新后接回同一次分析。后端还在跑就等它跑完（可能几分钟），
+ * 已跑完直接返回；找不到（失败 / 服务重启 / 过期）时抛中文错误。
  */
 export async function fetchAnalyzeResult(requestKey: string, signal?: AbortSignal): Promise<CaseState> {
   const res = await safeFetch(`${BASE}/analyze/result?key=${encodeURIComponent(requestKey)}`, { signal });
@@ -229,8 +251,8 @@ export async function fetchAnalyzeResult(requestKey: string, signal?: AbortSigna
 }
 
 /** 本人发起、还没到期的案件，最新的在前 */
-export async function fetchCases(): Promise<CaseSummary[]> {
-  const res = await safeFetch(`${BASE}/cases`);
+export async function fetchCases(signal?: AbortSignal): Promise<CaseSummary[]> {
+  const res = await safeFetch(`${BASE}/cases`, { signal });
   if (!res.ok) throw await extractError(res, '读取案件列表失败');
   return res.json() as Promise<CaseSummary[]>;
 }
@@ -244,13 +266,16 @@ const NOT_RUNNING: LlmProgress = {
 };
 
 /**
- * 查询分析中的案件跑到哪一步（从「我的案件」打开时轮询）；active 为 false 表示已经跑完或中断。
+ * 查询分析中的案件跑到哪一步（进度页、等分析结束时轮询）；active 为 false 表示已经跑完或中断。
  * 失败静默返回 null，下次再查；案件打不开了按跑完处理，由随后取案件时说明原因。
  */
-export async function fetchCaseProgress(runId: string): Promise<LlmProgress | null> {
+export async function fetchCaseProgress(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<LlmProgress | null> {
   try {
     const url = `${BASE}/case/${encodeURIComponent(runId)}/progress`;
-    const res = await safeFetch(url);
+    const res = await safeFetch(url, { signal });
     if (res.status === 404) return NOT_RUNNING;
     return res.ok ? ((await res.json()) as LlmProgress) : null;
   } catch {

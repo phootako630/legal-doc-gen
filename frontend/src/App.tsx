@@ -3,10 +3,11 @@
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, UserRoundCheck } from 'lucide-react';
 import type { LeaveRisk } from '@/lib/opened-case';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
+import { useCaseWatch } from '@/hooks/useCaseWatch';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { useAccountLink } from '@/hooks/useAccountLink';
@@ -21,6 +22,7 @@ import { AppTopBar } from '@/components/layout/AppTopBar';
 import { LeaveDialog } from '@/components/layout/LeaveDialog';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { AnalysisNotices } from '@/components/cases/AnalysisNotices';
 import { CaseNotices } from '@/components/cases/CaseNotices';
 import { ConflictNotices } from '@/components/cases/ConflictNotices';
 import { FailedCase } from '@/components/cases/FailedCase';
@@ -50,7 +52,9 @@ export default function App() {
 }
 
 function Workspace({ auth }: { auth: AuthState }) {
-  const flow = useComplaintFlow(auth.caseOwner, auth.phase === 'ready');
+  const signedIn = auth.phase === 'ready';
+  const watch = useCaseWatch(signedIn);
+  const flow = useComplaintFlow(auth.caseOwner, signedIn, watch.track);
   const tier = useLayoutTier();
   const link = useAccountLink();
   const [chosenView, setView] = useState<AppView>('flow');
@@ -59,6 +63,13 @@ function Workspace({ auth }: { auth: AuthState }) {
   const [uploadBusy, setUploadBusy] = useState(false); // 有材料选好了、还没开始分析
   const guard = useLeaveGuard();
   useLeaveWarning(() => flow.hasUnsaved() || uploadBusy);
+  // 正看着的案件不用提醒；caseState 换了（如断点作答后又跑完一次）也要重新告诉它
+  const { show } = watch;
+  const shownCase = view === 'flow' && !link.token ? (flow.runId ?? null) : null;
+  const caseState = flow.caseState;
+  useEffect(() => {
+    show(shownCase, caseState !== null && caseState.status !== 'analyzing');
+  }, [show, shownCase, caseState]);
 
   /** 案件有内容会丢时问律师，返回是否仍要离开；选留下就回到案件页，说明和保存状态都在那里 */
   const confirmDiscard = async (risk: LeaveRisk) => {
@@ -78,8 +89,16 @@ function Workspace({ auth }: { auth: AuthState }) {
   // 切换页面不关案件，只有选好未分析的材料会丢
   const navigate = async (next: AppView) => {
     if (next !== view && uploadBusy && !(await guard.ask({ reason: 'upload' }))) return;
-    if (next !== 'cases') flow.cancelOpen();
+    flow.cancelOpen();
     setView(next);
+  };
+  const openCase = async (runId: string) => {
+    if (await flow.openCase(runId, confirmDiscard)) setView('flow');
+  };
+  /** 点开提醒：可能正在上传页选材料，那些材料离开就没了 */
+  const openFromNotice = async (runId: string) => {
+    if (uploadBusy && !(await guard.ask({ reason: 'upload' }))) return;
+    await openCase(runId);
   };
   const leaveCase = async () => {
     if (await canLeave()) flow.reset();
@@ -176,10 +195,10 @@ function Workspace({ auth }: { auth: AuthState }) {
       {view === 'cases' ? (
         <main className="w-full max-w-6xl px-6 py-6">
           <MyCasesPage
+            list={watch}
             savedVersion={flow.save?.version}
-            onOpen={async (runId) => {
-              if (await flow.openCase(runId, confirmDiscard)) setView('flow');
-            }}
+            onOpen={openCase}
+            onReanalyze={flow.reanalyze}
             onBack={() => void navigate('flow')}
           />
         </main>
@@ -217,10 +236,14 @@ function Workspace({ auth }: { auth: AuthState }) {
 
         {flow.step === 'upload' && !flow.restoring && (
           <>
-          <UnfinishedCasesNotice onOpen={() => void navigate('cases')} />
+          <UnfinishedCasesNotice
+            cases={watch.cases}
+            reload={watch.reload}
+            onOpen={() => void navigate('cases')}
+          />
           <div className="grid items-start gap-5 lg:grid-cols-[1fr_300px]">
           <UploadStep
-            onDone={flow.startAnalysis}
+            onStart={flow.startAnalysis}
             onOpenBranches={() => void navigate('branches')}
             onBusyChange={setUploadBusy}
           />
@@ -236,11 +259,16 @@ function Workspace({ auth }: { auth: AuthState }) {
           <ProcessingStep
             source={flow.source}
             onDone={flow.loadCase}
-            onReupload={() => void leaveCase()}
+            onNewCase={() => void leaveCase()}
+            onOpenCases={() => void navigate('cases')}
           />
         )}
-        {flow.step === 'processing' && flow.caseState?.status === 'failed' && (
-          <FailedCase onReupload={() => void leaveCase()} />
+        {flow.step === 'processing' && caseState?.status === 'failed' && (
+          <FailedCase
+            caseState={caseState}
+            onReanalyze={() => flow.reanalyze(caseState.run_id)}
+            onReupload={() => void leaveCase()}
+          />
         )}
 
         {inCase && flow.caseState && <CaseNotices caseState={flow.caseState} save={flow.save} />}
@@ -267,6 +295,7 @@ function Workspace({ auth }: { auth: AuthState }) {
       )}
       </div>
     </div>
+    <AnalysisNotices notices={watch.notices} onOpen={openFromNotice} onDismiss={watch.dismiss} />
     {leaveDialog}
     </TooltipProvider>
   );

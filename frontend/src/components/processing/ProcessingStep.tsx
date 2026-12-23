@@ -1,5 +1,5 @@
-// 第二步：智能分析——启动或接回一次分析，轮询后端真实阶段驱动进度展示。
-// 离开本页后回来（切换页面、重新登录、刷新）都会重新挂载：同一请求编号后端只分析一次，接着等即可
+// 第二步：智能分析——轮询后端真实阶段驱动进度展示。分析在后台跑，离开本页不影响；
+// 回来时（切换页面、重新登录、刷新、从「我的案件」打开）重新挂载，按案件编号接着等即可
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,9 +10,11 @@ import type { CaseState, LlmProgress } from '@/lib/types';
 
 interface ProcessingStepProps {
   source: AnalysisSource;
+  /** 分析结束：完成、停在断点或失败 */
   onDone: (result: CaseState) => void;
-  /** 分析失败、重试也不行时，回上传页重新开始 */
-  onReupload: () => void;
+  /** 离开本页去上传下一个案件 */
+  onNewCase: () => void;
+  onOpenCases: () => void;
 }
 
 /** 后端三个 LLM 阶段（与 /api/analyze/progress 返回的 stage 名一一对应） */
@@ -80,7 +82,7 @@ function buildSteps(
   ];
 }
 
-export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepProps) {
+export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: ProcessingStepProps) {
   const [phase, setPhase] = useState<Phase>('running');
   const [activeStage, setActiveStage] = useState<StageKey>('checklist');
   const [elapsed, setElapsed] = useState(0);
@@ -104,7 +106,8 @@ export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepPro
     waitForCase(source, ctrl.signal, showProgress).then(
       (result) => {
         // 已离开本页（可能正在看另一个案件）：迟到的结果不能替换页面上的内容
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || !result) return;
+        if (result.status === 'failed') return onDoneRef.current(result);
         setPhase('done');
         // 稍停片刻让律师看到全部完成的绿勾，再推进到审核页（命中断点则由审核页处理 pending）
         setTimeout(() => {
@@ -120,8 +123,8 @@ export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepPro
     return () => ctrl.abort();
   }, [source, attempt, showProgress]);
 
-  // 等分析请求返回期间，每秒按请求编号查一次后端真实阶段
-  const analyzeKey = source.kind === 'case' ? null : source.analyzeKey;
+  // 只记着请求编号的（升级前发起）：等结果期间每秒按编号查一次后端真实阶段
+  const analyzeKey = source.kind === 'key' ? source.analyzeKey : null;
   useEffect(() => {
     if (phase !== 'running' || !analyzeKey) return;
     const timer = setInterval(
@@ -132,12 +135,14 @@ export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepPro
   }, [phase, analyzeKey, showProgress]);
 
   const steps = buildSteps(phase, activeStage, elapsed, errorMsg);
+  // 还没受理的，材料只在这一页，离开会丢
+  const canLeave = source.kind !== 'start';
 
   return (
     <Card className="shadow-sm">
       <CardHeader className="border-b border-border pb-5">
         <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
-        <CardDescription>请稍候，系统正在清点材料、抽取字段并交叉校验…</CardDescription>
+        <CardDescription>系统正在清点材料、抽取字段并交叉校验，通常需要几分钟</CardDescription>
       </CardHeader>
       <CardContent className="px-10 py-10">
         <StepProgress
@@ -145,9 +150,25 @@ export function ProcessingStep({ source, onDone, onReupload }: ProcessingStepPro
           onRetry={phase === 'error' ? () => setAttempt((n) => n + 1) : undefined}
         />
         {phase === 'error' && (
-          <Button variant="outline" onClick={onReupload} className="mt-6">
+          <Button variant="outline" onClick={onNewCase} className="mt-6">
             重新上传材料
           </Button>
+        )}
+        {phase !== 'error' && canLeave && (
+          <div className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-primary/30 bg-primary/5 px-5 py-4">
+            <p className="text-sm">
+              <span className="font-medium">不用在这里等。</span>
+              离开后分析照常进行，结束时右下角会提醒您。
+            </p>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={onOpenCases}>
+                查看我的案件
+              </Button>
+              <Button size="sm" onClick={onNewCase}>
+                上传下一个案件
+              </Button>
+            </div>
+          </div>
         )}
       </CardContent>
     </Card>

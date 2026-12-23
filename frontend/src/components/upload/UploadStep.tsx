@@ -13,20 +13,21 @@ import { useMaterialSplit } from '@/hooks/useMaterialSplit';
 import { useMaterialUpload } from '@/hooks/useMaterialUpload';
 import { materialStatus } from '@/lib/materials';
 import { ACCEPTED_FORMATS_LABEL, formatMB } from '@/lib/upload-limits';
-import type { DocType, UploadResponse } from '@/lib/types';
+import type { DocType, ParsedFile } from '@/lib/types';
 import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
 
 // PDF.js 只在律师点「拆分」后才下载
 const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
 
 interface UploadStepProps {
-  onDone: (result: UploadResponse, internetAllowed: boolean) => void;
+  /** 开始分析：受理后页面转到进度页，没受理抛中文原因 */
+  onStart: (files: ParsedFile[], internetAllowed: boolean) => Promise<void>;
   onOpenBranches: () => void;
   /** 有材料选好了、还没开始分析：离开页面会丢 */
   onBusyChange: (busy: boolean) => void;
 }
 
-export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepProps) {
+export function UploadStep({ onStart, onOpenBranches, onBusyChange }: UploadStepProps) {
   const upload = useMaterialUpload();
   const { files, pending, session, loading, updateMaterials } = upload;
   const uploadResult = session?.result ?? null;
@@ -45,16 +46,19 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
 
   // 按律师确认后的类型重算材料是否齐全，再进入分析
   const status = uploadResult ? materialStatus(uploadResult.files) : null;
-  const confirm = () => {
-    if (!uploadResult || !status) return;
-    onDone(
-      {
-        ...uploadResult,
-        can_proceed: status.canProceed,
-        missing_materials: status.missing,
-      },
-      internetAllowed,
-    );
+  const [starting, setStarting] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const confirm = async () => {
+    if (!uploadResult) return;
+    setStarting(true);
+    setRefusal(null);
+    try {
+      await onStart(uploadResult.files, internetAllowed);
+    } catch (err) {
+      setRefusal(err instanceof Error ? err.message : '没能开始分析，请重试');
+    } finally {
+      setStarting(false);
+    }
   };
 
   return (
@@ -137,6 +141,16 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
           </Alert>
         )}
 
+        {refusal && (
+          <Alert role="alert" className="border-amber-300 bg-amber-50 text-amber-900">
+            <TriangleAlert className="h-4 w-4 text-amber-600" />
+            <AlertDescription className="text-amber-900">
+              <p className="font-semibold">{refusal}</p>
+              <p>材料都还在，稍后直接再点一次「开始分析」即可，不用重新上传。</p>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* 提交 */}
         <div className="flex items-center justify-between border-t border-border pt-4">
           <p className="text-xs text-muted-foreground">
@@ -146,13 +160,13 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
           </p>
           <Button
             onClick={uploadResult && pending.length === 0 ? confirm : upload.submit}
-            disabled={loading || files.length === 0}
+            disabled={loading || starting || files.length === 0}
             className="min-w-32 gap-2"
           >
-            {loading ? (
+            {loading || starting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                上传中…
+                {loading ? '上传中…' : '正在提交…'}
               </>
             ) : (
               <>

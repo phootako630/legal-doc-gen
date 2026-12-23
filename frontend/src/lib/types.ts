@@ -236,6 +236,8 @@ export interface CaseSummary {
   created_at: number;
   expires_at: number;
   changed_since_generated: boolean;
+  /** 分析失败、可以从中断处重新分析；失败而为 false 的只能重新上传 */
+  can_reanalyze: boolean;
 }
 
 /**
@@ -254,6 +256,10 @@ export interface CaseState {
   generated_version: number | null;
   /** 到期清除时间（秒级时间戳） */
   expires_at: number;
+  /** 同 CaseSummary.can_reanalyze */
+  can_reanalyze: boolean;
+  /** 分析失败的原因；服务重启打断的、说不清原因的为 null */
+  failure: string | null;
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
   validation_report: string;

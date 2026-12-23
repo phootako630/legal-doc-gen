@@ -2,12 +2,15 @@
 // 案件和律师的修改都在后端：打开时取最新的，改了自动存；本标签页只记着正在做哪个案件，刷新后直接回来。
 import { useEffect, useRef, useState } from 'react';
 import type { AnalysisSource } from '@/lib/analysis-source';
-import type { CaseState, FlowStep, UploadResponse } from '@/lib/types';
+import { createAnalysisStarter } from '@/lib/analysis-starter';
+import type { CaseState, FlowStep, ParsedFile } from '@/lib/types';
 import {
   CaseChangedError,
   CaseGoneError,
   fetchCase,
   generateComplaint,
+  LoginRequiredError,
+  reanalyzeCase,
   resumeCase,
   saveCaseEdits,
 } from '@/lib/api';
@@ -39,7 +42,6 @@ import {
   type OpenedCase,
 } from '@/lib/opened-case';
 import { pageAccount } from '@/lib/page-account';
-import { newRequestKey } from '@/lib/request-key';
 
 interface FlowState {
   step: FlowStep;
@@ -79,8 +81,15 @@ interface LoadOptions {
 const stepFor = (cs: CaseState): FlowStep =>
   cs.status === 'analyzing' || cs.status === 'failed' ? 'processing' : 'review';
 
-/** owner：案件所属账号，换人时由 App 整个重新挂载；signedIn：当前能不能发请求（登录过期时为 false） */
-export function useComplaintFlow(owner: string | null, signedIn: boolean) {
+/**
+ * owner：案件所属账号，换人时由 App 整个重新挂载；signedIn：当前能不能发请求（登录过期时为 false）；
+ * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），律师离开了也要在结束时提醒
+ */
+export function useComplaintFlow(
+  owner: string | null,
+  signedIn: boolean,
+  onAnalyzing: (runId: string) => void,
+) {
   // 页面打开时读一次：刷新前正在做的案件，直接回去
   const [saved] = useState(() => (signedIn ? loadCaseSession(owner) : null));
   const [state, setState] = useState<FlowState>(() =>
@@ -97,6 +106,8 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
     setState((s) => ({ ...s, conflicts: notices }));
   };
   const openSeq = useRef(0);
+  // 页面内容每换一次加一：等受理时换过了，就不再转到进度页
+  const pageSeq = useRef(0);
   // 升级前存在浏览器里、正在补存的修改：存上之前留在本标签页的记录里
   const migrating = useRef<Edits | null>(null);
 
@@ -126,6 +137,7 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
 
   /** 载入案件：换掉页面上原来的内容，按状态进入对应的步骤 */
   const loadCase = (cs: CaseState, options: LoadOptions = {}) => {
+    pageSeq.current++;
     opened.current?.saver.stop();
     migrating.current = options.migrate ?? null;
     const { run_id: runId } = cs;
@@ -192,7 +204,7 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
   // 记下正在做的案件。只在 effect 里写：换人后上一个人迟到的结果落在已卸载的组件上，写不进来
   const runId =
     state.caseState?.run_id ?? (state.source?.kind === 'case' ? state.source.runId : undefined);
-  const analyzeKey = state.source && 'analyzeKey' in state.source ? state.source.analyzeKey : null;
+  const analyzeKey = state.source?.kind === 'key' ? state.source.analyzeKey : null;
   const pendingMigration = state.save?.phase === 'saved' ? null : migrating.current;
   useEffect(() => {
     if (state.restoring || !signedIn) return;
@@ -238,12 +250,57 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
     return outcome.type !== 'left';
   };
 
+  const [starter] = useState(createAnalysisStarter);
+  const showProgress = (id: string) =>
+    setState((s) => ({
+      ...initialState,
+      caseSeq: s.caseSeq,
+      step: 'processing',
+      source: { kind: 'case', runId: id },
+    }));
+
+  /** 开始分析上传好的材料：受理了才进进度页，没受理抛中文原因，材料留在上传页 */
+  const startAnalysis = async (files: ParsedFile[], internetAllowed: boolean): Promise<void> => {
+    const seq = ++pageSeq.current;
+    try {
+      const id = await starter(files, internetAllowed);
+      onAnalyzing(id);
+      if (seq === pageSeq.current) showProgress(id);
+    } catch (err) {
+      // 登录过期后上传页会被登录页换掉：先记着这组材料，本人重新登录后由进度页接着发起
+      if (err instanceof LoginRequiredError && seq === pageSeq.current) {
+        const source: AnalysisSource = {
+          kind: 'start',
+          start: () => startAnalysis(files, internetAllowed),
+        };
+        setState((s) =>
+          s.source?.kind === 'start'
+            ? s
+            : { ...initialState, caseSeq: s.caseSeq, step: 'processing', source },
+        );
+      }
+      throw err;
+    }
+  };
+
+  /** 重新分析一个分析失败的案件，受理后返回；不能重新分析时抛中文原因 */
+  const reanalyze = async (id: string): Promise<void> => {
+    const finished = await reanalyzeCase(id);
+    if (!finished) onAnalyzing(id);
+    if (opened.current?.runId !== id) return;
+    if (finished) return loadCase(finished);
+    opened.current.saver.stop();
+    opened.current = null;
+    showProgress(id);
+  };
+
   /** 回答断点；没被接受（已经回答过、或上一次回答还在处理）时载入最新内容，说明这次的选择有没有生效 */
   const answer = async (decisions: Record<string, string | null>) => {
     const saver = opened.current?.saver;
     const cs = state.caseState;
     if (!cs || !saver) return;
     const { version } = saver.state();
+    onAnalyzing(cs.run_id); // 回答后接着分析：律师离开了，结束时也要提醒
     try {
       const next = await resumeCase(cs.run_id, decisions, version);
       if (opened.current?.saver !== saver) return;
@@ -296,16 +353,10 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
       saver.update(edits);
       setNotices(noticesAfterEdit(notices, before, edits));
     },
-    /** 新上传的材料：新的分析请求，换一个请求编号（联网开关也算在请求内容里） */
-    startAnalysis: (uploadResult: UploadResponse, internetAllowed: boolean) => {
-      const source: AnalysisSource = {
-        kind: 'upload',
-        analyzeKey: newRequestKey(),
-        uploadResult,
-        internetAllowed,
-      };
-      setState((s) => ({ ...initialState, caseSeq: s.caseSeq, step: 'processing', source }));
-    },
+    /** 页面上的案件；还没受理、没打开时为空 */
+    runId,
+    startAnalysis,
+    reanalyze,
     loadCase: (cs: CaseState) => loadCase(cs),
     openCase,
     /** 离开「我的案件」页：还没取回的案件不再打开，免得换掉律师正在看、正在改的内容 */
@@ -332,6 +383,7 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
     },
     /** 离开当前案件，回到上传页；案件仍在「我的案件」里 */
     reset: () => {
+      pageSeq.current++;
       opened.current?.saver.stop();
       opened.current = null;
       setState((s) => ({ ...initialState, caseSeq: s.caseSeq }));
