@@ -20,7 +20,7 @@ ClientStep = Literal["upload", "processing", "review", "preview", "other"]
 ClientApi = Literal[
     "upload", "analyze", "analyze_result", "resume", "case", "generate", "validate", "feedback",
     "general_feedback", "extract",
-    "progress", "branches", "auth", "other",
+    "progress", "branches", "register", "auth", "other",
 ]
 
 limiter = SlidingWindowLimiter(limit=config.CLIENT_ERROR_RATE_PER_MIN, window_s=60)

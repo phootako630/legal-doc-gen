@@ -1,5 +1,5 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
-// 左侧导航「我的案件」「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
+// 左侧导航「我的案件」「原告信息表」以及管理员的「起诉登记表」「账号管理」切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
@@ -10,6 +10,7 @@ import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useCaseWatch } from '@/hooks/useCaseWatch';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
+import { useOverdueCount } from '@/hooks/useOverdueCount';
 import { useUploadDraft } from '@/hooks/useUploadDraft';
 import { useAccountLink } from '@/hooks/useAccountLink';
 import { useAuth, type AuthState } from '@/hooks/useAuth';
@@ -34,7 +35,11 @@ import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import { PreviewStep } from '@/components/preview/PreviewStep';
 import { BranchTablePage } from '@/components/branches/BranchTablePage';
+import { RegisterPage } from '@/components/register/RegisterPage';
 import { UploadGuide } from '@/components/upload/UploadGuide';
+
+/** 只有管理员能进的页面 */
+const ADMIN_VIEWS: AppView[] = ['register', 'accounts'];
 
 export default function App() {
   const auth = useAuth();
@@ -59,8 +64,9 @@ function Workspace({ auth }: { auth: AuthState }) {
   const tier = useLayoutTier();
   const link = useAccountLink();
   const [chosenView, setView] = useState<AppView>('flow');
-  // 被取消管理员、或换成律师账号登录后，不停留在账号管理页
-  const view = chosenView === 'accounts' && !auth.isAdmin ? 'flow' : chosenView;
+  // 被取消管理员、或换成律师账号登录后，不停留在管理员的页面
+  const view = ADMIN_VIEWS.includes(chosenView) && !auth.isAdmin ? 'flow' : chosenView;
+  const overdue = useOverdueCount(signedIn && auth.isAdmin, view);
   const draft = useUploadDraft(signedIn, flow.startAnalysis);
   const guard = useLeaveGuard();
   useLeaveWarning(() => flow.hasUnsaved() || draft.busy);
@@ -145,6 +151,7 @@ function Workspace({ auth }: { auth: AuthState }) {
     flow: '起诉状生成',
     cases: '我的案件',
     branches: '原告信息表',
+    register: '起诉登记表',
     accounts: '账号管理',
   }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
@@ -168,6 +175,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         view={view}
         onNavigate={navigate}
         isAdmin={auth.isAdmin}
+        overdueCount={overdue.count}
         displayName={auth.authEnabled ? auth.displayName : null}
         onLogout={async () => {
           if (await signOut()) flow.discardLost();
@@ -212,6 +220,10 @@ function Workspace({ auth }: { auth: AuthState }) {
       ) : view === 'branches' ? (
         <main className="w-full max-w-6xl px-6 py-6">
           <BranchTablePage isAdmin={auth.isAdmin} onBack={() => setView('flow')} />
+        </main>
+      ) : view === 'register' ? (
+        <main className="w-full max-w-[1600px] px-6 py-6">
+          <RegisterPage onOverdue={overdue.setCount} />
         </main>
       ) : view === 'accounts' ? (
         <main className="w-full max-w-6xl px-6 py-6">

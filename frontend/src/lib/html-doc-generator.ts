@@ -1,4 +1,5 @@
 // Word 兼容 HTML 起诉状导出：生成符合 MSO（Microsoft Office HTML）规范的 .doc 文件，带跨页页眉与页脚页码，供 Word / WPS 直接打开
+import { downloadBlob } from './download';
 import type { ComplaintDocument, DocMeta } from './types';
 
 const FONT_FAMILY = "'仿宋_GB2312','仿宋',FangSong,serif";
@@ -226,13 +227,5 @@ export function downloadAsWord(html: string, filename: string): void {
   // 仍按系统默认编码（GBK）猜测文件编码，导致中文乱码。用 fromCharCode 构造
   // 而非在源码里写一个字面的不可见字符，避免源文件在不同编辑器/编码下被误处理。
   const BOM = String.fromCharCode(0xfeff);
-  const blob = new Blob([BOM + html], { type: 'application/msword' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([BOM + html], { type: 'application/msword' }), filename);
 }
