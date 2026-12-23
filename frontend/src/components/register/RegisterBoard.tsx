@@ -4,6 +4,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useRegisterTable } from '@/hooks/useRegisterTable';
 import {
   earlierUnfinished,
+  OVERDUE_DAYS,
+  REGISTER_RETENTION_DAYS,
   type EntryValues,
   type ImportItem,
   type ImportPreview as Preview,
@@ -70,6 +72,10 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
     void run(() => deleteEntry(e));
   };
   const finish = (action: () => Promise<void>) => void run(action).then(close);
+  const differ = (e: RegisterEntry, c: RegisterCase) => {
+    if (!window.confirm('确定不是同一件吗？确定后，这条登记不再提示核对这个案件，不能撤销。')) return;
+    finish(() => dismissCase(e, c.ref));
+  };
 
   const importFile = (file: File) => {
     setPreview(null);
@@ -89,8 +95,8 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
         <CardHeader>
           <CardTitle className="text-base font-semibold">起诉登记表</CardTitle>
           <CardDescription>
-            收到要求起诉的邮件后在这里登记。律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改；状态只说明系统里做没做过，不代表已经起诉或立案。收到超过
-            3 天还没开始的标红。完成 180 天后自动删除，需要长期保存请导出。
+            收到要求起诉的邮件后在这里登记。律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改；状态只说明系统里做没做过，不代表已经起诉或立案。收到超过{' '}
+            {OVERDUE_DAYS} 天还没开始的标红。完成 {REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存请导出。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -139,8 +145,8 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
               系统里有、登记表里没有的（{unregistered.length} 件）
             </CardTitle>
             <CardDescription>
-              这些案件生成过起诉状，但没有对上任何一条登记。可以补登，或对到已有的登记；不处理的，生成 180
-              天后自动删除。
+              这些案件生成过起诉状，但没有对上任何一条登记。可以补登，或对到已有的登记；不处理的，生成{' '}
+              {REGISTER_RETENTION_DAYS} 天后自动删除。
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -189,7 +195,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           entry={opened.entry}
           busy={busy}
           onSame={(c) => finish(() => linkCase(opened.entry, c.ref))}
-          onDifferent={(c) => finish(() => dismissCase(opened.entry, c.ref))}
+          onDifferent={(c) => differ(opened.entry, c)}
           onClose={close}
         />
       )}

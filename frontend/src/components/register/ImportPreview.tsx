@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  chosenTarget,
   defaultChoice,
   importItems,
   type ImportChoice,
@@ -25,6 +26,16 @@ const KIND: Record<'add' | 'update' | 'choose' | 'error', { label: string; class
   error: { label: '不能导入', className: 'bg-red-50 text-red-700 border-red-200' },
 };
 
+/** 下拉框的选项值：登记编号是 32 位十六进制，不会与 add、skip 相同 */
+const optionOf = (choice: ImportChoice): string =>
+  choice?.kind === 'update' ? choice.entryId : (choice?.kind ?? '');
+const choiceOf = (option: string): ImportChoice => {
+  if (!option) return null;
+  return option === 'add' || option === 'skip'
+    ? { kind: option }
+    : { kind: 'update', entryId: option };
+};
+
 function ChoiceSelect({ row, choice, onChange }: {
   row: ImportRow;
   choice: ImportChoice;
@@ -33,12 +44,12 @@ function ChoiceSelect({ row, choice, onChange }: {
   return (
     <select
       aria-label={`第 ${row.row} 行怎么处理`}
-      value={choice ?? ''}
-      onChange={(e) => onChange(e.target.value || null)}
+      value={optionOf(choice)}
+      onChange={(e) => onChange(choiceOf(e.target.value))}
       className="h-8 shrink-0 rounded-lg border border-input bg-background px-2 text-sm"
     >
       {row.kind === 'choose' && <option value="">请选择</option>}
-      {row.kind !== 'update' && <option value="add">新增一条</option>}
+      {row.can_add && <option value="add">新增一条</option>}
       {row.targets.map((t) => (
         <option key={t.entry_id} value={t.entry_id}>
           更新 {t.received_on} 收到的那条
@@ -50,7 +61,7 @@ function ChoiceSelect({ row, choice, onChange }: {
 }
 
 function RowDetail({ row, choice }: { row: ImportRow; choice: ImportChoice }) {
-  const target = row.targets.find((t) => t.entry_id === choice);
+  const target = chosenTarget(row, choice);
   return (
     <div className="min-w-0 flex-1">
       <p className="break-words font-medium">
@@ -112,7 +123,7 @@ export function ImportPreview({ preview, saving, onConfirm, onCancel }: ImportPr
       )}
       <div className="flex items-center justify-end gap-2">
         {undecided > 0 && (
-          <span className="text-destructive">还有 {undecided} 行请选择新增还是更新</span>
+          <span className="text-destructive">还有 {undecided} 行请选择怎么处理</span>
         )}
         <Button variant="outline" onClick={onCancel} disabled={saving} className="gap-1.5">
           <X className="h-4 w-4" />

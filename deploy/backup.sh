@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=sys.stdout.buffe
         tar.add(copy, arcname="auth.sqlite")
     if os.path.isfile(config.REGISTER_DB_PATH):
         copy = os.path.join(tmp, "register.sqlite")
-        copy_db(config.REGISTER_DB_PATH, copy).close()
+        dst = copy_db(config.REGISTER_DB_PATH, copy)
+        dst.execute("VACUUM")  # 已删除的登记不留在空闲页里
+        dst.close()
         tar.add(copy, arcname="register.sqlite")
 '
 

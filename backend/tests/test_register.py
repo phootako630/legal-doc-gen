@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import sqlite3
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -465,6 +466,86 @@ def test_import_drops_invisible_characters_in_cells():
     assert (e["defendant"], e["contract_no"], e["note"]) == ("虚构丁置业有限公司", NO, "虚构备注")
 
 
+def test_import_accepts_exported_rows_registered_twice_the_same_day():
+    """同一编号同一天登记过两条（管理员选过「仍然保存」）：原样导回都是「相同」，不算表格里重复。"""
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    ids = [e["id"] for e in _entries()]
+    exported = _boss().post("/api/register/export", json={"ids": ids}).content
+    assert [r["kind"] for r in _preview(exported)["rows"]] == ["same", "same"]
+    # 与原有的都不同、又与表格里另一行撞上的，仍要管理员只留一行
+    rows = [[DEFENDANT, NO, _day(), "虚构丙"], [DEFENDANT, NO, _day(), "虚构甲"]]
+    assert {r["row"]: r["kind"] for r in _preview(_xlsx(rows))["rows"]} == {3: "error", 4: "same"}
+
+
+def test_import_never_offers_an_add_that_would_be_refused():
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    rows = [[DEFENDANT, NO, _day(), "虚构丙"], [DEFENDANT, NO, _day(1), None], [DEFENDANT, OTHER_NO, _day(), None]]
+    same_day, other_day, new = _preview(_xlsx(rows))["rows"]
+    assert [(r["kind"], r["can_add"], len(r["targets"])) for r in (same_day, other_day, new)] == [
+        ("choose", False, 2), ("choose", True, 2), ("add", True, 0),
+    ]
+    _import([{"values": same_day["values"]}], status=409)
+    target = {k: same_day["targets"][0][k] for k in ("values", "entry_id", "version")}
+    assert _import([{"values": other_day["values"]}, target]) == {"added": 1, "updated": 1}
+
+
+def test_import_limit_counts_rows_with_content_only(monkeypatch):
+    monkeypatch.setattr(register_excel, "MAX_IMPORT_ROWS", 2)
+    rows = [[DEFENDANT, NO, _day(), None], [None] * 4, ["", " ", None, None], [DEFENDANT, OTHER_NO, _day(), None]]
+    assert len(_preview(_xlsx(rows))["rows"]) == 2
+    assert "最多导入 2 行" in _preview(_xlsx([*rows, [DEFENDANT, "", None, None]]), status=400)["detail"]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        ("原告公司名称", "被告", "合同编号", "收到邮件日期"),
+        ("原告公司名称", "公司名称", "合同号", "收件日期"),
+        ("被告地址", "被告名称", "合同编号", "收到邮件日期"),
+        ("被告地址", "被告", "合同编号", "收到邮件日期"),
+        ("原合同编号", "被告名称", "合同编号", "收到日期"),
+        ("原合同编号", "买方名称", "安装合同编号", "收到日期"),
+        ("是否收到原件", "被告名称", "合同编号", "收到邮件日期"),
+        ("是否收到原件", "被告名称", "合同编号", "收到日期"),
+        ("收件人", "客户名称", "合同编号", "收件日期"),
+    ],
+)
+def test_import_header_is_not_fooled_by_similar_columns(header):
+    [row] = _preview(_xlsx([["虚构左边一列", DEFENDANT, NO, _day()]], header=header))["rows"]
+    assert (row["kind"], row["values"]) == (
+        "add", {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day(), "note": ""},
+    )
+
+
+def test_import_update_needs_the_version_it_was_compared_with():
+    _add()
+    [e] = _entries()
+    values = {"defendant": "虚构改名有限公司", "contract_no": NO, "received_on": _day(), "note": ""}
+    _import([{"values": values, "entry_id": e["id"]}], status=422)
+    _import([{"values": values, "version": e["version"]}], status=422)
+    assert _entries() == [e]
+
+
+def test_import_compares_by_index_in_its_own_thread(monkeypatch):
+    """解析在专用线程里跑；每条已有登记的编号只规范化一次，不随表格行数翻倍。"""
+    for n in range(20):
+        _add(f"AH900{n:04}")
+    calls, threads = 0, set()
+    normalize = register_excel.normalize_key
+
+    def counted(text: str) -> str:
+        nonlocal calls
+        calls += 1
+        threads.add(threading.current_thread().name.rsplit("_", 1)[0])
+        return normalize(text)
+
+    monkeypatch.setattr(register_excel, "normalize_key", counted)
+    assert len(_preview(_xlsx([[DEFENDANT, f"AH800{n:04}", _day(), None] for n in range(20)]))["rows"]) == 20
+    assert calls <= 60 and threads == {"register-import"}
+
+
 def test_import_without_header_or_bad_file_is_refused():
     assert "未找到表头" in _preview(_xlsx([], header=("名称", "电话")), status=400)["detail"]
     assert "无法读取" in _preview(b"not excel", status=400)["detail"]
@@ -480,7 +561,12 @@ def test_export_has_the_chosen_rows_and_can_be_imported_again(model):
     sheet = load_workbook(io.BytesIO(res.content)).active
     rows = list(sheet.iter_rows(values_only=True))
     assert [r[1] for r in rows] == ["合同编号", OTHER_NO, NO]
-    assert rows[2][3:5] == ("已生成起诉状", "虚构甲律师")
+    entry = next(e for e in _entries() if e["contract_no"] == NO)
+    started, generated = (
+        datetime.fromtimestamp(entry[k], CN_TZ).strftime("%Y-%m-%d %H:%M") for k in ("started_at", "generated_at")
+    )
+    assert rows[2] == (DEFENDANT, NO, _day(), "已生成起诉状", "虚构甲律师", started, generated, "=1+1")
+    assert [c or "" for c in rows[1][3:]] == ["未开始", "", "", "", ""]
     assert sheet["H3"].data_type == "s"  # 不当公式
     assert {r["kind"] for r in _preview(res.content)["rows"]} == {"same"}
 
@@ -493,6 +579,17 @@ def test_export_never_fails_on_control_characters():
 
 
 # ── 保留期与出错 ────────────────────────────────────────────────────────────────
+
+
+def test_deleted_content_is_wiped_from_the_file():
+    _add(defendant="虚构已删除置业有限公司")
+    [e] = _entries()
+    secret = "虚构已删除".encode()
+    with open(config.REGISTER_DB_PATH, "rb") as f:
+        assert secret in f.read()
+    _act(e, "delete")
+    with open(config.REGISTER_DB_PATH, "rb") as f:
+        assert secret not in f.read()
 
 
 def _later(days: float) -> None:

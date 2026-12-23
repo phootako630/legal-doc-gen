@@ -1,4 +1,4 @@
-// 起诉登记表的表格：各列可排序、可筛选；超过 3 天没开始的整行标红，「请核对」的行给核对入口
+// 起诉登记表的表格：各列可排序、可筛选；超过 OVERDUE_DAYS 天没开始的整行标红，「请核对」的行给核对入口
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import {
   formatDateTime,
   STATUS_LABEL,
   STATUS_ORDER,
+  type DateRange,
   type RegisterEntry,
   type RegisterStatus,
 } from '@/lib/register';
@@ -43,6 +44,23 @@ const COLUMNS: { id: string; label: string; kind: FilterKind; className?: string
   { id: 'generated_at', label: '生成时间', kind: 'date' },
   { id: 'note', label: '备注', kind: 'text', className: 'min-w-32' },
 ];
+
+interface ColumnFilterProps {
+  column: NonNullable<ReturnType<RegisterTableModel['getColumn']>>;
+  label: string;
+  kind: FilterKind;
+  options: { value: string; label: string }[];
+}
+
+/** 表格库不记各列筛选条件的类型：在这里按列的筛选方式定下来，与 register-table.ts 各列的 filterFn 对应 */
+function ColumnFilter({ column, label, kind, options }: ColumnFilterProps) {
+  const value = column.getFilterValue();
+  const onChange = (next: string | string[] | DateRange | undefined) => column.setFilterValue(next);
+  const shared = { label, onChange };
+  if (kind === 'text') return <FilterPopover {...shared} kind={kind} value={value as string | undefined} />;
+  if (kind === 'date') return <FilterPopover {...shared} kind={kind} value={value as DateRange | undefined} />;
+  return <FilterPopover {...shared} kind={kind} value={value as string[] | undefined} options={options} />;
+}
 
 const STATUS_OPTIONS = STATUS_ORDER.map((s) => ({ value: s, label: STATUS_LABEL[s] }));
 
@@ -121,13 +139,7 @@ export function RegisterTable({ table, lawyers, today, busy, ...actions }: Regis
                       {sorted === 'asc' && <ArrowUp className="h-3.5 w-3.5" />}
                       {sorted === 'desc' && <ArrowDown className="h-3.5 w-3.5" />}
                     </button>
-                    <FilterPopover
-                      label={label}
-                      kind={kind}
-                      value={column.getFilterValue()}
-                      onChange={(v) => column.setFilterValue(v)}
-                      options={options[id]}
-                    />
+                    <ColumnFilter column={column} label={label} kind={kind} options={options[id] ?? []} />
                   </span>
                 </TableHead>
               );

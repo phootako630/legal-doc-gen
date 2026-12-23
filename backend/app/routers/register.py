@@ -7,33 +7,32 @@ import asyncio
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime
-from typing import Annotated, Literal
+from datetime import date
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.agent import register_sync
 from app.routers.auth import current_user, require_admin
 from app.services import auth_store, register_excel, register_store
-from app.services.register_match import CN_TZ, CaseBrief, EntryView, RegisterView, cn_date, strip_invisible
+from app.services.register_match import (
+    CaseBrief,
+    EntryView,
+    Mark,
+    RegisterView,
+    Status,
+    cn_date,
+    strip_invisible,
+    unregistered,
+)
 from app.services.register_store import EntryInput, ImportItem
 
 router = APIRouter(prefix="/register", dependencies=[Depends(require_admin)])
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
-Status = Literal["not_started", "in_progress", "generated", "expired", "check", "external", "ignored"]
-STATUS_LABELS: dict[str, str] = {  # 前端 lib/register.ts 的 STATUS_LABEL 与此一致
-    "not_started": "未开始",
-    "in_progress": "进行中",
-    "generated": "已生成起诉状",
-    "expired": "到期未完成",
-    "check": "请核对",
-    "external": "系统外完成",
-    "ignored": "不用处理",
-}
 User = Annotated[str | None, Depends(current_user)]
 
 
@@ -107,7 +106,7 @@ class UpdateRequest(EntryValues, VersionedRequest):
 
 
 class MarkRequest(VersionedRequest):
-    mark: Literal["external", "ignored"] | None
+    mark: Mark | None
 
 
 class CaseRefRequest(BaseModel):
@@ -134,6 +133,7 @@ class ImportRowItem(BaseModel):
     values: EntryValues | None
     targets: list[ImportTargetItem]
     message: str
+    can_add: bool  # 可以选「新增一条」
 
 
 class ImportPreview(BaseModel):
@@ -145,6 +145,12 @@ class ImportSaveItem(BaseModel):
     values: EntryValues
     entry_id: str | None = None
     version: int | None = None
+
+    @model_validator(mode="after")
+    def _version_with_entry(self) -> "ImportSaveItem":
+        if (self.entry_id is None) != (self.version is None):
+            raise ValueError("更新已有登记要同时给出 entry_id 和 version，否则会盖掉别人刚改的内容")
+        return self
 
 
 class ImportRequest(BaseModel):
@@ -224,15 +230,10 @@ def _entry_items(view: RegisterView, names: dict[str, str]) -> list[EntryItem]:
 def _load() -> RegisterResponse:
     now = time.time()
     view, names = register_store.load_view(now), _names()
-    generated = sorted(
-        (c for c in view.unmatched if c.generated_at is not None),
-        key=lambda c: c.generated_at or 0,
-        reverse=True,
-    )
     return RegisterResponse(
         today=cn_date(now),
         entries=_entry_items(view, names),
-        unregistered=[_case_item(c, names) for c in generated],
+        unregistered=[_case_item(c, names) for c in unregistered(view)],
         synced=True,
     )
 
@@ -254,7 +255,7 @@ async def get_summary() -> SummaryResponse:
     return SummaryResponse(overdue=sum(v.overdue for v in view.entries))
 
 
-# 以下是同步函数：SQLite 与 Excel 读写放到线程池里跑，不卡事件循环
+# 以下除导入比对外都是同步函数：SQLite 与 Excel 读写放到线程池里跑，不卡事件循环
 
 
 @router.post("/entries", status_code=204, response_model=None)
@@ -317,14 +318,14 @@ def _values(v: EntryInput) -> EntryValues:
 
 
 @router.post("/import/preview", response_model=ImportPreview)
-def preview_import(file: UploadFile = File(...)) -> ImportPreview:
+async def preview_import(file: UploadFile = File(...)) -> ImportPreview:
     """逐行与已有登记比对，此步不保存。"""
-    content = file.file.read(_MAX_FILE_BYTES + 1)
+    content = await file.read(_MAX_FILE_BYTES + 1)
     if len(content) > _MAX_FILE_BYTES:
         raise HTTPException(status_code=400, detail="表格文件过大（上限 5MB）")
     filename = file.filename or "起诉登记表"
     try:
-        rows = register_excel.compare_file(filename, content, register_store.list_entries())
+        rows = await register_excel.compare_upload(filename, content)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ImportPreview(
@@ -345,6 +346,7 @@ def preview_import(file: UploadFile = File(...)) -> ImportPreview:
                     for t in r.targets
                 ],
                 message=r.message,
+                can_add=r.can_add,
             )
             for r in rows
         ],
@@ -360,28 +362,10 @@ def save_import(req: ImportRequest, user: User) -> ImportResult:
     return ImportResult(added=added, updated=updated)
 
 
-def _time_text(ts: float | None) -> str:
-    return datetime.fromtimestamp(ts, CN_TZ).strftime("%Y-%m-%d %H:%M") if ts else ""
-
-
 @router.post("/export")
 def export_entries(req: ExportRequest) -> Response:
     """导出页面上筛选出的登记，按显示的顺序。"""
-    view = register_store.load_view()
-    items = {e.id: e for e in _entry_items(view, _names())}
-    rows = [
-        [
-            e.defendant,
-            e.contract_no,
-            e.received_on.isoformat(),
-            STATUS_LABELS[e.status],
-            e.lawyer or "",
-            _time_text(e.started_at),
-            _time_text(e.generated_at),
-            e.note,
-        ]
-        for e in (items[i] for i in req.ids if i in items)
-    ]
+    rows = register_excel.export_rows(register_store.load_view(), req.ids, _names())
     filename = f"起诉登记表_{cn_date(time.time()).isoformat()}.xlsx"
     return Response(
         content=register_excel.to_xlsx(rows),

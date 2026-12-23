@@ -5,7 +5,7 @@ import { useRegister } from '@/hooks/useRegister';
 import { RegisterBoard } from './RegisterBoard';
 
 interface RegisterPageProps {
-  /** 收到超过 3 天仍没开始的件数变了：左侧导航跟着更新 */
+  /** 收到超过 OVERDUE_DAYS 天仍没开始的件数变了：左侧导航跟着更新 */
   onOverdue: (count: number) => void;
 }
 

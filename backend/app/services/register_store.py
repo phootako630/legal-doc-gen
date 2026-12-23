@@ -125,6 +125,8 @@ def _connect() -> sqlite3.Connection:
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
     os.chmod(path, 0o600)
     conn = sqlite3.connect(path, timeout=10)
+    # 删除时把内容一并抹掉：否则留在空闲页里，还能从库文件里找到
+    conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
     return conn
 

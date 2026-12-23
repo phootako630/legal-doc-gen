@@ -9,7 +9,7 @@ export function fetchRegister(): Promise<Register> {
   return request<Register>(BASE, {}, '读取起诉登记表失败');
 }
 
-/** 收到超过 3 天仍没开始的件数，显示在左侧导航 */
+/** 收到超过 OVERDUE_DAYS 天仍没开始的件数，显示在左侧导航 */
 export async function fetchOverdueCount(): Promise<number> {
   return (await request<{ overdue: number }>(`${BASE}/summary`, {}, '读取待提醒件数失败')).overdue;
 }

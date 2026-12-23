@@ -8,7 +8,7 @@ export type RegisterStatus =
   | 'external'
   | 'ignored';
 
-/** 与后端 routers/register.py 的 STATUS_LABELS 一致；顺序是筛选列表与排序的顺序 */
+/** 与后端 services/register_match.py 的 STATUS_LABELS 一致；顺序是筛选列表与排序的顺序 */
 export const STATUS_LABEL: Record<RegisterStatus, string> = {
   not_started: '未开始',
   check: '请核对',
@@ -21,6 +21,12 @@ export const STATUS_LABEL: Record<RegisterStatus, string> = {
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as RegisterStatus[];
 /** 还要有人处理的状态 */
 export const UNFINISHED: RegisterStatus[] = ['not_started', 'check', 'in_progress', 'expired'];
+
+// 页面上写给管理员、律师看的天数只在这里改，须与后端一致
+/** 收到超过这么多天仍没开始的标红；= 后端 services/register_match.py 的 OVERDUE_DAYS */
+export const OVERDUE_DAYS = 3;
+/** 完成后保留的天数；= 后端 config.REGISTER_RETENTION_DAYS，部署时改了那边，这里要一起改 */
+export const REGISTER_RETENTION_DAYS = 180;
 
 export interface RegisterCase {
   ref: string;
@@ -47,7 +53,7 @@ export interface RegisterEntry extends EntryValues {
   project_site: string | null;
   started_at: number | null;
   generated_at: number | null;
-  /** 收到超过 3 天仍没开始 */
+  /** 收到超过 OVERDUE_DAYS 天仍没开始 */
   overdue: boolean;
   /** 有案件是管理员人工对上的 */
   linked: boolean;
@@ -234,6 +240,8 @@ export interface ImportRow {
   values: EntryValues | null;
   targets: ImportTarget[];
   message: string;
+  /** 可以选「新增一条」；同一编号同一天已有登记的不行，后端会拒绝 */
+  can_add: boolean;
 }
 
 export interface ImportPreview {
@@ -247,22 +255,32 @@ export interface ImportItem {
   version?: number;
 }
 
-/** 一行怎么处理：新增、不导入，或更新某条登记（登记编号）；没选为空 */
-export type ImportChoice = 'add' | 'skip' | string | null;
+/** 一行怎么处理：新增、不导入，或更新某条登记；没选为空 */
+export type ImportChoice =
+  | { kind: 'add' }
+  | { kind: 'skip' }
+  | { kind: 'update'; entryId: string }
+  | null;
 
 /** 没登记过的默认新增，内容不同的默认更新（管理员可以改成不导入）；编号相同但日期不同的必须自己选 */
 export function defaultChoice(row: ImportRow): ImportChoice {
-  if (row.kind === 'add') return 'add';
-  if (row.kind === 'update') return row.targets[0].entry_id;
-  return row.kind === 'choose' ? null : 'skip';
+  if (row.kind === 'add') return { kind: 'add' };
+  if (row.kind === 'update') return { kind: 'update', entryId: row.targets[0].entry_id };
+  return row.kind === 'choose' ? null : { kind: 'skip' };
+}
+
+/** 选了更新的那条登记；不是更新时为空 */
+export function chosenTarget(row: ImportRow, choice: ImportChoice): ImportTarget | undefined {
+  if (choice?.kind !== 'update') return undefined;
+  return row.targets.find((t) => t.entry_id === choice.entryId);
 }
 
 export function importItems(rows: ImportRow[], choices: Map<number, ImportChoice>): ImportItem[] {
   return rows.flatMap((row): ImportItem[] => {
     const choice = choices.get(row.row);
-    if (!row.values || !choice || choice === 'skip') return [];
-    if (choice === 'add') return [{ values: row.values }];
-    const target = row.targets.find((t) => t.entry_id === choice);
+    if (!row.values || !choice) return [];
+    if (choice.kind === 'add') return [{ values: row.values }];
+    const target = chosenTarget(row, choice);
     return target
       ? [{ values: target.values, entry_id: target.entry_id, version: target.version }]
       : [];

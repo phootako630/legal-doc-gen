@@ -2,6 +2,7 @@
 // 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
 import { Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
+import { OVERDUE_DAYS } from '@/lib/register';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
@@ -20,7 +21,7 @@ interface AppSidebarProps {
   view: AppView;
   onNavigate: (view: AppView) => void;
   isAdmin: boolean;
-  /** 起诉登记表里收到超过 3 天仍没开始的件数 */
+  /** 起诉登记表里收到超过 OVERDUE_DAYS 天仍没开始的件数 */
   overdueCount: number;
   /** 当前账号显示的名字；开启登录时才有账号区 */
   displayName?: string | null;
@@ -35,7 +36,7 @@ const DISCLAIMER =
 const navFor = (isAdmin: boolean) => NAV.filter((n) => isAdmin || !n.adminOnly);
 /** 入口旁的提醒：只有起诉登记表有 */
 const reminderOf = (key: AppView, count: number) =>
-  key === 'register' && count > 0 ? `${count} 件超过 3 天没开始` : null;
+  key === 'register' && count > 0 ? `${count} 件超过 ${OVERDUE_DAYS} 天没开始` : null;
 const COUNT = 'rounded-full bg-red-600 text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {

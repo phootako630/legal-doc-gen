@@ -23,11 +23,20 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 CN_TZ = timezone(timedelta(hours=8))
-# 收到超过这么多天（自然日）还没开始的要提醒
+# 收到超过这么多天（自然日）还没开始的要提醒；前端 lib/register.ts 的 OVERDUE_DAYS 与此一致
 OVERDUE_DAYS = 3
 
 Mark = Literal["external", "ignored"]
 Status = Literal["not_started", "in_progress", "generated", "expired", "check", "external", "ignored"]
+STATUS_LABELS: dict[Status, str] = {  # 前端 lib/register.ts 的 STATUS_LABEL 与此一致
+    "not_started": "未开始",
+    "in_progress": "进行中",
+    "generated": "已生成起诉状",
+    "expired": "到期未完成",
+    "check": "请核对",
+    "external": "系统外完成",
+    "ignored": "不用处理",
+}
 
 
 @dataclass
@@ -167,20 +176,32 @@ def _assign(entries: list[Entry], cases: list[CaseBrief]) -> tuple[dict[str, lis
 
 
 def _candidates(
-    entry: Entry, loose: list[CaseBrief], dismissed: set[tuple[str, str]], numbers: set[str]
-) -> list[CaseBrief]:
+    entries: list[Entry], loose: list[CaseBrief], dismissed: set[tuple[str, str]]
+) -> dict[str, list[CaseBrief]]:
     """
-    可能是同一件、要管理员核对的：编号相同但在收到日期之前就开始了（日期可能登错）；或被告名称相同、编号不是任何
-    一条登记的（可能登错或认错）。numbers 是全部登记的编号：同一被告常有几份合同，案件的编号对得上另一条登记，
-    就不是这一条的。
+    登记编号 → 可能是同一件、要管理员核对的案件：编号相同但在收到日期之前就开始了（日期可能登错）；或被告名称
+    相同、编号不是任何一条登记的（可能登错或认错）。同一被告常有几份合同，案件的编号对得上另一条登记，就不是
+    这一条的。
     """
-    name, no = normalize_key(entry.defendant), normalize_key(entry.contract_no)
-
-    def similar(c: CaseBrief) -> bool:
-        key = normalize_key(c.contract_no)
-        return key == no or (key not in numbers and normalize_key(c.defendant) == name)
-
-    return [c for c in loose if (entry.id, c.ref) not in dismissed and similar(c)]
+    numbers = {normalize_key(e.contract_no) for e in entries}
+    by_no: dict[str, list[CaseBrief]] = defaultdict(list)
+    by_name: dict[str, list[CaseBrief]] = defaultdict(list)
+    for c in loose:
+        no = normalize_key(c.contract_no)
+        if no in numbers:
+            by_no[no].append(c)
+        else:
+            by_name[normalize_key(c.defendant)].append(c)
+    return {
+        e.id: sorted(
+            (
+                c for c in by_no.get(normalize_key(e.contract_no), []) + by_name.get(normalize_key(e.defendant), [])
+                if (e.id, c.ref) not in dismissed
+            ),
+            key=lambda c: (c.started_at, c.ref),
+        )
+        for e in entries
+    }
 
 
 def _view(entry: Entry, cases: list[CaseBrief], candidates: list[CaseBrief], now: float) -> EntryView:
@@ -204,15 +225,21 @@ def build_view(
 ) -> RegisterView:
     """整张表当前的样子，收到日期最近的在前。dismissed 是管理员确认过「不是同一件」的（登记, 案件）。"""
     assigned, loose = _assign(entries, cases)
-    numbers = {normalize_key(e.contract_no) for e in entries}
+    candidates = _candidates(entries, loose, dismissed)
     ordered = sorted(entries, key=lambda e: (e.received_on, e.created_at, e.id), reverse=True)
     views = [
         _view(
             e,
             sorted(assigned.get(e.id, []), key=lambda c: (c.started_at, c.ref)),
-            _candidates(e, loose, dismissed, numbers),
+            candidates[e.id],
             now,
         )
         for e in ordered
     ]
     return RegisterView(views, assigned, loose)
+
+
+def unregistered(view: RegisterView) -> list[CaseBrief]:
+    """系统里生成过起诉状、登记表里没有的案件，最近生成的在前。"""
+    generated = [c for c in view.unmatched if c.generated_at is not None]
+    return sorted(generated, key=lambda c: c.generated_at or 0, reverse=True)

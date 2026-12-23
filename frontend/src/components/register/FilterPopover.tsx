@@ -6,19 +6,26 @@ import { Input } from '@/components/ui/input';
 import type { DateRange } from '@/lib/register';
 import { cn } from '@/lib/utils';
 
-export type FilterKind = 'text' | 'date' | 'set';
-
-interface FilterPopoverProps {
-  label: string;
-  kind: FilterKind;
+interface Filter<T> {
   /** 当前的筛选条件，没有筛选为 undefined */
-  value: unknown;
-  onChange: (value: unknown) => void;
-  /** 可勾选的项（kind 为 set 时） */
-  options?: { value: string; label: string }[];
+  value: T | undefined;
+  onChange: (value: T | undefined) => void;
 }
 
-function DateFields({ value, onChange }: { value?: DateRange; onChange: (v: unknown) => void }) {
+interface Option {
+  value: string;
+  label: string;
+}
+
+type FilterPopoverProps = { label: string } & (
+  | ({ kind: 'text' } & Filter<string>)
+  | ({ kind: 'date' } & Filter<DateRange>)
+  | ({ kind: 'set'; options: Option[] } & Filter<string[]>)
+);
+
+export type FilterKind = FilterPopoverProps['kind'];
+
+function DateFields({ value, onChange }: Filter<DateRange>) {
   const set = (change: DateRange) => {
     const next = { ...value, ...change };
     onChange(next.from || next.to ? next : undefined);
@@ -37,11 +44,7 @@ function DateFields({ value, onChange }: { value?: DateRange; onChange: (v: unkn
   );
 }
 
-function SetFields({ value = [], options = [], onChange }: {
-  value?: string[];
-  options?: FilterPopoverProps['options'];
-  onChange: (v: unknown) => void;
-}) {
+function SetFields({ value = [], options, onChange }: Filter<string[]> & { options: Option[] }) {
   const toggle = (item: string) => {
     const next = value.includes(item) ? value.filter((v) => v !== item) : [...value, item];
     onChange(next.length ? next : undefined);
@@ -63,8 +66,9 @@ function SetFields({ value = [], options = [], onChange }: {
   );
 }
 
-export function FilterPopover({ label, kind, value, onChange, options }: FilterPopoverProps) {
-  const active = value !== undefined;
+export function FilterPopover(props: FilterPopoverProps) {
+  const { label } = props;
+  const active = props.value !== undefined;
   return (
     <Popover.Root>
       <Popover.Trigger
@@ -82,23 +86,23 @@ export function FilterPopover({ label, kind, value, onChange, options }: FilterP
             <Popover.Title className="text-xs font-semibold text-muted-foreground">
               筛选{label}
             </Popover.Title>
-            {kind === 'text' && (
+            {props.kind === 'text' && (
               <Input
                 aria-label={`${label}包含`}
                 placeholder="包含的文字"
-                value={(value as string | undefined) ?? ''}
-                onChange={(e) => onChange(e.target.value || undefined)}
+                value={props.value ?? ''}
+                onChange={(e) => props.onChange(e.target.value || undefined)}
               />
             )}
-            {kind === 'date' && <DateFields value={value as DateRange | undefined} onChange={onChange} />}
-            {kind === 'set' && (
-              <SetFields value={value as string[] | undefined} options={options} onChange={onChange} />
+            {props.kind === 'date' && <DateFields value={props.value} onChange={props.onChange} />}
+            {props.kind === 'set' && (
+              <SetFields value={props.value} options={props.options} onChange={props.onChange} />
             )}
             <Button
               variant="outline"
               size="sm"
               disabled={!active}
-              onClick={() => onChange(undefined)}
+              onClick={() => props.onChange(undefined)}
               className="w-full"
             >
               清除筛选

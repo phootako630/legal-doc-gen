@@ -60,6 +60,16 @@ def _make_data(tmp_path: Path, monkeypatch) -> Path:
     register_store.add_entry(
         register_store.EntryInput("虚构丁置业有限公司", "AH9000001", date(2026, 12, 1)), "lawyer01"
     )
+    # 删除过的登记：用默认连接删，内容还留在库文件的空闲页里
+    con = sqlite3.connect(data / "register.sqlite")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE gone (name TEXT)")
+    con.executemany("INSERT INTO gone VALUES (?)", [("虚构已删除置业有限公司",)] * 500)
+    con.commit()
+    con.execute("DROP TABLE gone")
+    con.commit()
+    con.close()
+    assert "虚构已删除".encode() in (data / "register.sqlite").read_bytes()
     (data / "checkpoints.sqlite").write_bytes(b"case data must not be backed up")
     return data
 
@@ -118,6 +128,7 @@ def test_backup_and_restore_drill(tmp_path, monkeypatch):
     ]
     con.close()
 
+    assert "虚构已删除".encode() not in (tmp_path / "x" / "register.sqlite").read_bytes()
     con = sqlite3.connect(tmp_path / "x" / "register.sqlite")
     assert con.execute("SELECT contract_no FROM entries").fetchall() == [("AH9000001",)]
     con.close()

@@ -12,6 +12,7 @@ import {
   monthRange,
   parseAttachmentName,
   textMatches,
+  type ImportChoice,
   type ImportRow,
   type RegisterEntry,
 } from './register';
@@ -170,6 +171,7 @@ describe('导入时的选择', () => {
     values: kind === 'error' ? null : values,
     targets: kind === 'update' || kind === 'choose' ? [target] : [],
     message: '',
+    can_add: kind === 'add' || kind === 'choose',
   });
   const rows = [row(2, 'add'), row(3, 'update'), row(4, 'choose'), row(5, 'same'), row(6, 'error')];
 
@@ -180,7 +182,13 @@ describe('导入时的选择', () => {
   });
 
   it('按管理员改过的选择提交', () => {
-    const choices = new Map([[2, 'skip'], [3, 'skip'], [4, 'add']]);
+    const choices = new Map<number, ImportChoice>([
+      [2, { kind: 'skip' }],
+      [3, { kind: 'skip' }],
+      [4, { kind: 'add' }],
+    ]);
     expect(importItems(rows, choices)).toEqual([{ values }]);
+    choices.set(4, { kind: 'update', entryId: 'e1' });
+    expect(importItems(rows, choices)).toEqual([{ values, entry_id: 'e1', version: 3 }]);
   });
 });
