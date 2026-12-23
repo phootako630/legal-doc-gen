@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnalysisSource } from '@/lib/analysis-source';
 import { createAnalysisStarter } from '@/lib/analysis-starter';
-import type { CaseState, FlowStep, ParsedFile } from '@/lib/types';
+import type { CaseState, FlowStep, GeneratedComplaint, ParsedFile } from '@/lib/types';
 import {
   CaseChangedError,
   CaseGoneError,
@@ -50,7 +50,7 @@ interface FlowState {
   caseSeq: number;
   /** 律师的修改与保存情况；审核、预览阶段才有 */
   save: SaveState | null;
-  complaintText: string | null;
+  complaint: GeneratedComplaint | null;
   /** 载入最新内容后的说明，见 lib/conflict-notice.ts */
   conflicts: ConflictNotice[];
   /** 刷新后正在取回案件；failed 是网络等原因没取到，可以重试 */
@@ -64,7 +64,7 @@ const initialState: FlowState = {
   caseState: null,
   caseSeq: 0,
   save: null,
-  complaintText: null,
+  complaint: null,
   conflicts: [],
   restoring: null,
   error: null,
@@ -314,22 +314,20 @@ export function useComplaintFlow(
       saver,
       isCurrent: () => opened.current?.saver === saver,
       collectDraft: commitDraft,
-      request: async (edits, version) => {
-        const fields = applyEditMap(cs.extracted_fields, edits);
-        return (await generateComplaint(fields, cs.run_id, version)).complaint_text;
-      },
+      request: (edits, version) =>
+        generateComplaint(applyEditMap(cs.extracted_fields, edits), cs.run_id, version),
     });
     if (result.type === 'left') return;
     if (result.type === 'changed') {
       loadCase(result.latest, { conflict: { kind: 'edits', lost: {} } });
       return;
     }
-    const { complaintText, version } = result;
+    const { complaint, version } = result;
     commitDraft(); // 等待期间律师还能改：换到预览页之前，正在输入的先收下
     setState((s) => ({
       ...s,
       step: 'preview',
-      complaintText,
+      complaint,
       caseState: s.caseState && { ...s.caseState, status: 'generated', generated_version: version },
     }));
   };

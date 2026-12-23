@@ -5,6 +5,7 @@ import type {
   LlmProgress,
   ExtractResponse,
   GenerateResponse,
+  GeneratedComplaint,
   ValidateResponse,
   ValidationCheck,
   ExtractedFields,
@@ -15,6 +16,7 @@ import type {
   FeedbackRequest,
 } from './types';
 import type { SaveResult } from './auto-save';
+import { decodeDocx } from './complaint-docx';
 import { noteServerError } from './error-report';
 import type { GeneralFeedbackRequest } from './general-feedback';
 import { apiFetch, noteLoginRequired } from './page-account';
@@ -361,19 +363,24 @@ export async function reportMaterialView(runId: string, field: string): Promise<
   }
 }
 
-/** 按模板生成起诉状全文；version 是律师看到的版本，别处改过时抛 CaseChangedError */
+/** 按模板生成起诉状（全文和 Word 文件）；version 是律师看到的版本，别处改过时抛 CaseChangedError */
 export async function generateComplaint(
   validatedJson: ExtractedFields,
   runId: string,
   version: number,
-): Promise<GenerateResponse> {
+): Promise<GeneratedComplaint> {
   const res = await safeFetch(`${BASE}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ validated_json: validatedJson, run_id: runId, version }),
   });
   if (!res.ok) throw await caseError(res, '起诉状生成失败');
-  return res.json() as Promise<GenerateResponse>;
+  const body = (await res.json()) as GenerateResponse;
+  return {
+    text: body.complaint_text,
+    paragraphs: body.paragraphs,
+    docx: decodeDocx(body.docx_base64),
+  };
 }
 
 /**

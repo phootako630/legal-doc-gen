@@ -4,7 +4,7 @@
 
 ## 起诉状生成（④：模板填槽）
 
-- 用带占位符的模板（`complaint-template.md`，按律师提供的诉状模板逐句对齐）做**确定性渲染**：后端 `complaint_renderer.py` 填槽，前端导出 Word。
+- 用带占位符的模板（`complaint-template.md`，按律师提供的诉状模板逐句对齐）做**确定性渲染**：后端 `complaint_renderer.py` 填槽，`complaint_layout.py` 分段，`complaint_docx.py` 排成 Word 文件（`.docx`）；网页预览和 Word 用的是同一次渲染的全文。
 - 标注规则由**代码**按字段 status 贴，稳定可控：
   - `value=null` → 正文写 `【待补充】`
   - 冲突字段 → `【高亮冲突：<值>】`
@@ -12,7 +12,7 @@
   - 正常 → 直接写入
 - 格式对齐律师模板：金额只写阿拉伯数字（模板自带 `¥…元`），日期 `2024年2月26日`（不补零）；已付 / 欠款默认不写占合同款比例（需要时由律师自行添加），二者之和不等于总价时欠款后写算式（见下）。
 - 可选占位符（`complaint_renderer._OPTIONAL_KEYS`：违约条款引用、已付 / 欠款括注、违约金上限、质保期到期句、补充协议句）：规则判定不需要时值为空串，渲染为空、不算【待补充】、不计入就绪度。
-- 导出 Word 保留黄色高亮：`/api/generate` 把每个填空值包在 `⟦…⟧` 里（`render_complaint(mark_fills=True)`），前端预览标浅黄、Word 导出转为黄色突出显示，供律师最后复核。
+- Word 文件保留黄色高亮：`/api/generate` 把每个填空值包在 `⟦…⟧` 里（`render_complaint(mark_fills=True)`），前端预览标浅黄、Word 文件里转为黄色突出显示，供律师最后复核；「冲突」「待核实」的提示字样只在预览显示、不写进文件，【待补充】保留。
 
 ## 律师确认的填写规则
 
