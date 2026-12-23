@@ -6,13 +6,7 @@ import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
 import { MessageSquareWarning, Pencil } from 'lucide-react';
 import type { FieldRowHandle } from '@/hooks/useFieldKeyboard';
-
-const STATUS_CONFIG: Record<FieldStatus, { label: string; className: string }> = {
-  normal:        { label: '正常',   className: 'border-status-ok-border       bg-status-ok-bg       text-status-ok       hover:bg-status-ok-bg' },
-  missing:       { label: '缺失',   className: 'border-status-missing-border  bg-status-missing-bg  text-status-missing  hover:bg-status-missing-bg' },
-  conflict:      { label: '冲突',   className: 'border-status-conflict-border bg-status-conflict-bg text-status-conflict hover:bg-status-conflict-bg' },
-  ocr_uncertain: { label: '待核实', className: 'border-status-review-border   bg-status-review-bg   text-status-review   hover:bg-status-review-bg' },
-};
+import { FieldStatusBadge } from './FieldStatusBadge';
 
 // 按状态着色的行背景（斑马纹叠加状态色）
 const ROW_BG: Record<FieldStatus, { even: string; odd: string }> = {
@@ -21,6 +15,15 @@ const ROW_BG: Record<FieldStatus, { even: string; odd: string }> = {
   conflict:      { even: 'bg-status-conflict-bg/70', odd: 'bg-status-conflict-bg' },
   ocr_uncertain: { even: 'bg-status-review-bg/70',   odd: 'bg-status-review-bg' },
 };
+
+/**
+ * 选中行：左侧主题色竖条 + 主题色浅底（与标题条 bg-primary/5 同浓度），和材料面板顶部标题条一致。浅底不换掉 bg-*：
+ * 行底色承载状态（缺失红、待核实黄、冲突橙），浅底是一层铺满整行的内阴影（spread 取 100vmax），叠在状态底色之上、
+ * 文字之下，状态色仍透得出来；与竖条写在同一个 box-shadow 里（竖条在前，画在最上层），不加 DOM、不靠伪元素
+ * （tr 上定位伪元素不稳）。类名须是一整串（Tailwind 按源码字面量生成样式，拆开拼接扫不到），故超出行宽
+ */
+const SELECTED_SHADOW =
+  'shadow-[inset_3px_0_0_var(--color-primary),inset_0_0_0_100vmax_color-mix(in_oklab,var(--color-primary)_5%,transparent)]';
 
 interface FieldRowProps {
   field: ReviewField;
@@ -88,7 +91,6 @@ export function FieldRow({
     startEdit,
   }));
 
-  const cfg = STATUS_CONFIG[field.status];
   const bg  = ROW_BG[field.status];
   const isEdited = field.editedValue !== undefined;
 
@@ -101,8 +103,7 @@ export function FieldRow({
         'group border-b border-border/60 transition-colors last:border-0',
         isEven ? bg.even : bg.odd,
         'cursor-pointer scroll-mt-[4.5rem] scroll-mb-2',
-        selected &&
-          'shadow-[inset_3px_0_0_var(--color-primary)] outline outline-1 -outline-offset-1 outline-primary/40',
+        selected && [SELECTED_SHADOW, 'outline outline-1 -outline-offset-1 outline-primary/40'],
       )}
       onClick={() => onSelect(field.key)}
       aria-selected={selected}
@@ -185,9 +186,7 @@ export function FieldRow({
       <td className="py-2 pr-4 align-top">
         {/* 徽标与「反馈」上下排，状态列保持窄，把宽度留给值列 */}
         <div className="flex flex-col items-start gap-1">
-        <Badge variant="outline" className={cn('text-xs font-semibold px-1.5 py-0.5', cfg.className)}>
-          {cfg.label}
-        </Badge>
+        <FieldStatusBadge status={field.status} />
         {/* 常驻但低调：律师不熟悉“悬停才出现”的按钮，所以始终可见，悬停时加深 */}
         {onFeedback && (
           <button
