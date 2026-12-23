@@ -143,17 +143,42 @@ _CLAUSE_TEXT_KEYS = {
     "dispute_clause_text",
 }
 _TRAILING_PUNCT = "。；;，,.、 \n"
+# 各种换行（含 Word 软回车、分页符、Unicode 行 / 段分隔符）。去条目编号与去换行须认同一组：
+# 编号先去、换行后去，漏认一种就会把「100000↵2. 」拼成「1000002.」
+_BREAKS = "\r\n\x0b\x0c\x85\u2028\u2029"
 # 句中出现的条目编号（「1. 进度款：…；2. 验收款：…」）：起诉状里是连贯的一句话，去掉编号
-_ITEM_NO_RE = re.compile(r"(?:^|(?<=[。；;\n]))\s*\d{1,2}\s*[.、．]\s*(?!\d)")
+_ITEM_NO_RE = re.compile(rf"(?:^|(?<=[。；;{_BREAKS}]))\s*\d{{1,2}}\s*[.、．]\s*(?!\d)")
 _CJK = "\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef"
 # 与汉字/中文标点相邻的空白（OCR 常插入：「总价的 20%」「30 个工作日」）
 _SPACE_NEAR_CJK_RE = re.compile(f"(?<=[{_CJK}])\\s+|\\s+(?=[{_CJK}])")
+_LINE_BREAK_RE = re.compile(rf"\s*[{_BREAKS}]\s*")
+# 换行挨着这些字符时直接接上；_CJK 不含破折号、省略号和引号，另补
+_NO_SPACE_BESIDE_RE = re.compile(f"[{_CJK}—…“”‘’]")
+# 填写值里不该有的字符，判空之前就去掉：⟦⟧ 是本模块的填空标记；控制字符 Word 写不进去；软连字符、零宽字符、
+# 方向控制符看不见，只剩它们时应算缺失。\x0b、\x0c 是换行（见 _BREAKS），不在这里删
+_DROP_RE = re.compile(
+    "[⟦⟧\x00-\x08\x0e-\x1f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ud800-\udfff\ufffe\uffff]"
+)
+
+
+def _one_line(text: str) -> str:
+    """
+    填写值并成一行：模板每行就是一段，值里的换行（审核页粘贴、识别断行）不该多出一段。
+    换行两侧都不是中文时补一个空格，免得两个号码或单词拼成一个。
+    """
+    text = _DROP_RE.sub("", text).strip()
+
+    def _join(m: re.Match[str]) -> str:
+        beside = text[m.start() - 1] + text[m.end()]
+        return "" if _NO_SPACE_BESIDE_RE.search(beside) else " "
+
+    return _LINE_BREAK_RE.sub(_join, text)
 
 
 def _tidy_clause(text: str) -> str:
     """条款摘录整理为起诉状正文里的一句话：去换行、去条目编号、去 OCR 插入的空格。"""
-    text = _ITEM_NO_RE.sub("", text.strip())
-    text = re.sub(r"\s*\n\s*", "", text)
+    text = _ITEM_NO_RE.sub("", _DROP_RE.sub("", text).strip())
+    text = _LINE_BREAK_RE.sub("", text)
     text = _SPACE_NEAR_CJK_RE.sub("", text)
     return text.rstrip(_TRAILING_PUNCT)
 
@@ -171,7 +196,7 @@ def _base_display(key: str, value: object) -> str:
             return f"{d[0]}年{d[1]}月{d[2]}日"
     elif key in _CLAUSE_TEXT_KEYS:
         return _tidy_clause(str(value))
-    return str(value)
+    return _one_line(str(value))
 
 
 # ── 状态标注（代码按 status 贴，非 LLM）──────────────────────────────────────
@@ -217,14 +242,15 @@ def _contacts_display(contacts: object) -> str:
                     uncertain = uncertain or v is not None
             else:
                 v = node
-            if v is not None and str(v).strip():
-                vals.append(str(v).strip())
+            text = "" if v is None else _one_line(str(v))
+            if text:
+                vals.append(text)
         if vals:
             parts.append(" ".join(vals))
     if not parts:
-        return "【待补充】"
+        return _MISSING_MARK
     text = "；".join(parts)
-    return f"⚠️ 待核实：{text}" if uncertain else text
+    return f"{UNCERTAIN_MARK}{text}" if uncertain else text
 
 
 # 随合同类型切换的模板措辞（安装/供货、安装价格/产品价格、违约金/逾期付款利息）：
@@ -278,6 +304,9 @@ def to_arbitration_template(template: str) -> str:
 _FALLBACK_KEYS = {"payment_clause_summary": "payment_clause_text"}
 # 填空值的包裹标记（mark_fills=True 时）：前端据此把填空处标黄（律师确认单第 19 题）
 FILL_OPEN, FILL_CLOSE = "⟦", "⟧"
+# 审核阶段的提示字样：冲突标记包住整个填空值，待核实标记写在值前面；导出 Word 时去掉（complaint_docx）
+CONFLICT_OPEN, CONFLICT_CLOSE = "【高亮冲突：", "】"
+UNCERTAIN_MARK = "⚠️ 待核实："
 # 缺失字段在正文中的字面提示（预览页按此统计「N 处待补充」）
 _MISSING_MARK = "【待补充】"
 
@@ -289,10 +318,10 @@ _SEGMENT_MARKED_KEYS = {"warranty_expiry_sentence"}
 
 def _mark_uncertain(key: str, base: str) -> str:
     if key not in _SEGMENT_MARKED_KEYS:
-        return f"⚠️ 待核实：{base}"
+        return f"{UNCERTAIN_MARK}{base}"
     lead = "，" if base.startswith("，") else ""
     parts = base[len(lead) :].split(_MISSING_MARK)
-    return lead + _MISSING_MARK.join(f"⚠️ 待核实：{part}" if part else "" for part in parts)
+    return lead + _MISSING_MARK.join(f"{UNCERTAIN_MARK}{part}" if part else "" for part in parts)
 
 
 def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
@@ -309,7 +338,9 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     else:
         value, src = node, ""
 
-    if value is None or (isinstance(value, str) and value.strip() == ""):
+    # 按整理后的文字判缺失，正文不能留空：值里只有空白或看不见的字符；条款摘录另会去掉编号和末尾标点，只剩这些也算
+    base = "" if value is None else _base_display(key, value)
+    if not base:
         if key in _OPTIONAL_KEYS:
             return ""  # 规则判定此句不需要
         if CONTRACT_UNCLEAR_HINT in src:
@@ -322,9 +353,8 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
             return f"{_MISSING_MARK}（未取得该条款的合同原文，请查看合同）"
         return _MISSING_MARK  # 缺失：字面提示，留给律师手填
 
-    base = _base_display(key, value)
     if key in conflict_keys:
-        return f"【高亮冲突：{base}】"
+        return f"{CONFLICT_OPEN}{base}{CONFLICT_CLOSE}"
     if _uncertain_src(src):
         return _mark_uncertain(key, base)
     return base

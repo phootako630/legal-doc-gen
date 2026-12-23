@@ -277,6 +277,8 @@ class CaseSummary(BaseModel):
     created_at: float
     expires_at: float
     changed_since_generated: bool = False
+    # 分析失败、可以从中断处接着跑；失败而为 False 的只能重新上传
+    can_reanalyze: bool = False
 
 
 class CaseState(BaseModel):
@@ -292,6 +294,8 @@ class CaseState(BaseModel):
     version: int = 0
     generated_version: int | None = None  # 上次生成起诉状时的版本号；没生成过为 None
     expires_at: float | None = None  # 到期清除时间（秒级时间戳）
+    can_reanalyze: bool = False  # 同 CaseSummary.can_reanalyze
+    failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
     extracted_fields: dict[str, Any] = {}
     validations: list[dict[str, Any]] = []
     validation_report: str = ""

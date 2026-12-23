@@ -1,5 +1,5 @@
 // 材料确认页拆分合并文件的状态：打开哪份、提交中、报错；拆分、重新拆分、撤销都改已上传的材料列表
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { splitMaterial } from '@/lib/api';
 import {
   initialSections,
@@ -17,9 +17,12 @@ import type { UploadSession } from '@/lib/upload-session';
 export interface SplitTarget {
   file: File;
   material: ParsedFile;
+  /** 弹窗里当前的划分。放在这里而不是弹窗里：登录过期时弹窗会卸载，重新登录后还是律师划好的 */
   sections: Section[];
-  /** sections 是系统建议的分界（不是律师上次的划分） */
+  /** 打开时填的是系统建议的分界（不是律师上次的划分） */
   suggested: boolean;
+  /** 打开之后律师改过 */
+  edited: boolean;
 }
 
 export function useMaterialSplit(
@@ -31,6 +34,8 @@ export function useMaterialSplit(
   const [target, setTarget] = useState<SplitTarget | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 每次拆分、清空加一：清空之后才拆完的，不能换进后来上传的材料里（上传序号会重复）
+  const seq = useRef(0);
 
   /** 拆出来的一份 → 它的合并文件；没拆过的就是它自己 */
   const originalOf = (m: ParsedFile): ParsedFile | undefined =>
@@ -46,12 +51,17 @@ export function useMaterialSplit(
       material,
       sections: initialSections(material, parts),
       suggested: startsFromSuggestion(material, parts),
+      edited: false,
     });
   };
 
-  const confirm = async (sections: Section[]) => {
+  const edit = (update: (sections: Section[]) => Section[]) =>
+    setTarget((t) => t && { ...t, sections: update(t.sections), edited: true });
+
+  const confirm = async () => {
     if (!target || !session) return;
-    const { material, file } = target;
+    const { material, file, sections } = target;
+    const mine = ++seq.current;
     setSubmitting(true);
     setError(null);
     try {
@@ -61,13 +71,14 @@ export function useMaterialSplit(
       const parts = withDetectedTypes(
         await splitMaterial(material, file, toPieces(sections), names),
       );
+      if (mine !== seq.current) return;
       setOriginals((o) => ({ ...o, [material.upload_index as number]: material }));
       updateMaterials((files) => replaceMaterial(files, material, parts));
       setTarget(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '拆分失败，请重试');
+      if (mine === seq.current) setError(e instanceof Error ? e.message : '拆分失败，请重试');
     } finally {
-      setSubmitting(false);
+      if (mine === seq.current) setSubmitting(false);
     }
   };
 
@@ -76,5 +87,14 @@ export function useMaterialSplit(
     if (original) updateMaterials((files) => replaceMaterial(files, original, [original]));
   };
 
-  return { target, submitting, error, open, close: () => setTarget(null), confirm, undo };
+  const clear = () => {
+    seq.current++;
+    setOriginals({});
+    setTarget(null);
+    setSubmitting(false);
+    setError(null);
+  };
+
+  const close = () => setTarget(null);
+  return { target, submitting, error, open, edit, close, confirm, undo, clear };
 }
