@@ -3,7 +3,7 @@
 // 用法：node drive.cjs <输出目录> <文件1> [文件2 ...] [--resume]
 //   --resume：遇到断点（「提交并继续」）时按页面默认值提交并继续；不加则截图后停止，交给人判断。
 // 输出（输出目录下）：01-upload.png … 06-preview-full.png（02b-materials.png 为材料类型确认，05b-material-panel.png 为选中字段后的材料面板）、04-pending-N.png、
-//   analyze.json（/api/analyze 与 /api/resume 的最后一次响应）、complaint.txt（/api/generate 生成的全文）。
+//   analyze.json（分析结束后取回的案件，或 /api/resume 的最后一次响应）、complaint.txt（/api/generate 生成的全文）。
 // 文件名会影响材料类型识别：建议含「审批表」「合同」「检验报告 / 验收报告」等字样。
 const fs = require('fs');
 const path = require('path');
@@ -34,9 +34,10 @@ const ANALYSIS_TIMEOUT_MS = 15 * 60 * 1000;
   page.on('response', async (res) => {
     const u = res.url();
     try {
-      if (/\/api\/(analyze|resume)$/.test(u)) {
-        fs.writeFileSync(path.join(outDir, 'analyze.json'), await res.text());
-        if (res.status() >= 400) console.log('分析接口返回', res.status(), (await res.text()).slice(0, 300));
+      const body = /\/api\/(analyze\/start|resume|case\/[^/]+)$/.test(u) ? await res.text() : '';
+      if (body) {
+        if (!/\/analyze\/start$/.test(u)) fs.writeFileSync(path.join(outDir, 'analyze.json'), body);
+        if (res.status() >= 400) console.log('分析接口返回', res.status(), body.slice(0, 300));
       } else if (/\/api\/generate$/.test(u) && res.ok()) {
         const body = await res.json();
         // 去掉填空标记 ⟦⟧，便于与律师诉状逐句对比
@@ -87,6 +88,12 @@ const ANALYSIS_TIMEOUT_MS = 15 * 60 * 1000;
       await page.getByRole('button', { name: '提交并继续' }).click();
       await page.waitForTimeout(5000);
       continue;
+    }
+    if (await page.getByText('这个案件没有分析完').count()) {
+      await shot('failed');
+      console.log('分析失败，见 failed.png 与 analyze.json 的 failure');
+      await browser.close();
+      process.exit(1);
     }
     if (Date.now() - t0 > ANALYSIS_TIMEOUT_MS) {
       await shot('timeout');

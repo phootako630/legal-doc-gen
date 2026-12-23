@@ -55,7 +55,7 @@ description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playw
 - **中文路径要 UTF-8**：shell 默认 locale 下中文文件名会变成 `????`。命令前加 `export LC_ALL=C.UTF-8`。
 - **停服务按端口杀**：`pkill -f drive.cjs` 这类写法会匹配到发起命令的 shell 本身，把当前命令一起杀掉（exit 144）。用 `stop.sh`。
 - **改了后端代码要重启**：`start.sh` 不带 `--reload`，会先停旧进程再启动。
-- **分析失败（HTTP 500）**：路由把异常转成 `{"detail": "分析失败：…"}`，后端日志里没有 traceback。看 `analyze.json` 或直接 curl 接口拿 `detail`。
+- **分析失败**：分析在后台跑，失败后页面显示「这个案件没有分析完」和原因，后端日志里只有错误类型（`analyze_failed`）、没有 traceback。看 `analyze.json` 的 `failure`；修好后在页面点「重新分析」从中断处接着跑，重启过后端也可以。
 - **整页截图中间有一条页头**：页头是 sticky，`fullPage` 截图拼接时会出现在中间，属截图产物，不是页面问题。
 - **截图目录别传错**：`drive.cjs` 第一个参数就是输出目录，传成 scratchpad 根目录会把截图散落在根目录下。
 
