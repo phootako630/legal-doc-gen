@@ -6,12 +6,10 @@ from __future__ import annotations
 
 import re
 
-from app.services.validators import parse_date
+from app.services.validators import DATE_PATTERN, date_from_match
 
 # 「批  准：…  日期：2022年12月26日」；OCR 常把表格拆成「| 批准 | … | 日期：… |」
-_APPROVED_DATE_RE = re.compile(
-    r"批\s*准[\s\S]{0,40}?(\d{4})\s*[年\-./]\s*(\d{1,2})\s*[月\-./]\s*(\d{1,2})"
-)
+_APPROVED_DATE_RE = re.compile(r"批\s*准[\s\S]{0,40}?" + DATE_PATTERN)
 # 「| 安装地点 | 某某市某某路XX号1栋 | 使用登记证编号 | / |」或「安装地点：……」
 _INSTALL_ADDRESS_RE = re.compile(r"安装地点[\s|｜:：]*([^|｜\n]{4,60}?)\s*(?:[|｜\n]|使用登记|$)")
 
@@ -71,13 +69,18 @@ def report_first_page_ids(pages: list[dict]) -> list[frozenset[str]]:
     return ids
 
 
+def _approved_dates(page: dict) -> list[tuple[int, int, int]]:
+    """一页里「批准」后的各个日期；没有这一天的（2 月 31 日）算没读到。"""
+    found = (date_from_match(m) for m in _APPROVED_DATE_RE.finditer(_plain(page.get("text") or "")))
+    return [ymd for ymd in found if ymd]
+
+
 def latest_approved_date(pages: list[dict]) -> tuple[str, int | None] | None:
     """各页「批准」后的日期取最晚一个，返回 (「2022年12月26日」, 页码)；取不到返回 None。"""
     best: tuple[tuple[int, int, int], int | None] | None = None
     for page in pages:
-        for m in _APPROVED_DATE_RE.finditer(_plain(page.get("text") or "")):
-            ymd = parse_date(f"{m.group(1)}年{int(m.group(2))}月{int(m.group(3))}日")
-            if ymd and (best is None or ymd > best[0]):
+        for ymd in _approved_dates(page):
+            if best is None or ymd > best[0]:
                 best = (ymd, page.get("page"))
     if best is None:
         return None
@@ -102,5 +105,5 @@ def first_pages_without_date(pages: list[dict]) -> int:
         1
         for page in pages
         if _FIRST_PAGE_RE.search(_plain(page.get("text") or ""))
-        and not _APPROVED_DATE_RE.search(_plain(page.get("text") or ""))
+        and not _approved_dates(page)
     )

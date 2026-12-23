@@ -22,7 +22,7 @@ from app.services.provenance import (
     resolve_provenance,
     src_page,
 )
-from app.services.validators import ValidationCheck, parse_amount, parse_date
+from app.services.validators import DATE_PATTERN, ValidationCheck, date_from_match, parse_amount, parse_date
 
 
 def build_combined_text(files: list[dict]) -> str:
@@ -305,7 +305,7 @@ def approval_unpaid_total(files: list[dict], unpaid_node: object = None) -> tupl
 
 
 # 审批表「签约时间」栏（「签约时间* 2020-08-03」「签约时间\n2020-08-03」）
-_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*(\d{4})\s*[-./年]\s*(\d{1,2})\s*[-./月]\s*(\d{1,2})")
+_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*" + DATE_PATTERN)
 
 
 def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
@@ -320,10 +320,10 @@ def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
     name = f.get("filename", "审批表")
     for page in [*(f.get("pages") or []), {"page": None, "text": f.get("text") or ""}]:
         m = _APPROVAL_SIGN_RE.search(str(page.get("text") or ""))
-        if m:
-            y, mo, d = m.groups()
+        ymd = date_from_match(m) if m else None
+        if ymd:
             where = f"第{page['page']}页" if page.get("page") else ""
-            return f"{y}-{int(mo):02d}-{int(d):02d}", f"《{name}》{where}「签约时间」"
+            return "{:04d}-{:02d}-{:02d}".format(*ymd), f"《{name}》{where}「签约时间」"
     return None
 
 
