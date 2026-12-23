@@ -60,30 +60,35 @@ _MISSING = "【待补充】"
 
 _CJK = "\\u4e00-\\u9fa5"  # 常用汉字区间（正则转义形式）
 # 地址前常见的方位词（「位于南京市…」），不去掉会被误当成市名的一部分
-_LEADING_WORDS_RE = re.compile(r"^(?:项目|工程)?(?:位于|坐落于|地处|地址为|地址：|在|于)")
+_LEADING_WORDS_RE = re.compile(r"^(?:项目|工程)?(?:位于|坐落于|地处|地址为|地址：|在)")
 _PROVINCE_RE = re.compile(f"^[{_CJK}]{{2,7}}?(?:省|自治区)")
-# 省名漏写「省」字（「江苏南京市……」）：市名前允许多出省名。后面紧跟「市 / 区」的不是（吉林市、乌海市的「海南区」）；
 # 省名本身不当市名（「山东市中区」「江苏吴江区」只写了省和区），只有吉林省另有同名的吉林市
 _NOT_CITY = (
     "河北|山西|辽宁|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|"
     "内蒙古|广西|西藏|宁夏|新疆"
 )
-_BARE_PROVINCE = f"(?:(?:吉林|{_NOT_CITY})(?![市区]))?"
+# 省名漏写「省」字（「江苏南京市……」）、开头多了「于」（「于上海市……」）：后面紧接着写明「某某市」才去掉。没写「市」字的
+# 分不清边界（「江苏睢宁县城区」会拆成「睢宁市县城区」），于洪区、于田县、于都县本身以「于」开头，都不去。地级市去掉
+# 「市」字是两三个字，四个字的只在黑龙江、内蒙古、新疆；别的省放宽到四个字，会把「苏州太仓市」当成一个市
+_LEAD = (
+    f"(?:于?(?:(?:吉林|{_NOT_CITY})(?=[^市]{{2,3}}市)|(?:黑龙江|内蒙古|新疆)(?=[^市]{{4}}市))?"
+    "(?=[^市县区旗]{2,4}市))?"
+)
 # 市 + 区/县/县级市/旗；从串首匹配，匹配不上宁可不推定（不猜）
 _CITY_DISTRICT_RE = re.compile(
-    f"^{_BARE_PROVINCE}(?!(?:{_NOT_CITY})市)([{_CJK}]{{2,6}}?市)([{_CJK}]{{1,6}}?(?:新区|区|县|市|旗))"
+    f"^(?!于?(?:{_NOT_CITY})市){_LEAD}([{_CJK}]{{2,6}}?市)([{_CJK}]{{1,6}}?(?:新区|区|县|市|旗))"
 )
 # 合同常把地级市的「市」字省掉（「苏州吴江区某某路以北……」）：两字城市名 + 市辖区。
 # 只认以「区」结尾的市辖区，不认开发区 / 园区等功能区（它们未必设法院）；结果照常标待核实
 # 只认「两字城市 + 两字区名 + 区」（「苏州吴江区」）：三四字城市（乌鲁木齐、呼和浩特、石家庄）
 # 和三字区名分不清边界，宁可不推、交律师填（#43 复审：不能凭长度拆分拼造辖区）
-# 按「两字 + 两字 + 区」拆会拆错的：省名（吉林市只有这四个两字区）、三字的市和地区、四字的区名。对照全国区县名单
-# 得出，只有这些
+# 按「两字 + 两字 + 区」拆会拆错的：省名（吉林市只有这三个两字区和 _IRREGULAR_DISTRICTS 里的船营区）、三字的市和地区、
+# 四字的区名。只对正式区县名核对过；三字的市后面跟「城区」「地区」等（「连云港城区」）仍会拆错。县名也不拆（「睢宁县城区」）
 _NOT_CITY_NO_SHI = _NOT_CITY + (
-    "|吉林(?!昌邑|龙潭|船营|丰满)|佳木斯|攀枝花|阿克苏|阿勒泰|扎赉诺尔|富拉尔基|加格达奇|管城回族|顺河回族|瀍河回族|"
+    "|吉林(?!昌邑|龙潭|丰满)|佳木斯|攀枝花|阿克苏|阿勒泰|扎赉诺尔|富拉尔基|加格达奇|管城回族|顺河回族|瀍河回族|"
     "神农架林|堆龙德庆|沙依巴克|克拉玛依"
 )
-_CITY_NO_SHI_RE = re.compile(f"^{_BARE_PROVINCE}(?!{_NOT_CITY_NO_SHI})([{_CJK}]{{2}})([{_CJK}]{{2}}区)")
+_CITY_NO_SHI_RE = re.compile(f"^(?!{_NOT_CITY_NO_SHI})([{_CJK}]{{2}})(?<![县区旗])(?![县区旗])([{_CJK}]{{2}}区)")
 # 功能区不是行政区，未必设法院：写没写「市」字都不推，交律师确定。只收常见的几类，没有收全：
 # 「经开」是经济技术开发区的简称；「新」兼管「高新区」「XX新区」；「度假」「示范」取自「旅游度假区」「自主创新示范区」；
 # 「管理」取自湖南等地由派出机构管理的「XX管理区」；「集中」「集聚」「试验」「加工」「商务」「合作」取自「工业集中区」
@@ -94,8 +99,8 @@ _FUNCTION_ZONE_RE = re.compile(
     r"(?:开发|经开|园|新|保税|工业|度假|示范|管理|集中|集聚|试验|实验|加工|商务|合作|航空港|新站)区$"
 )
 # 按上下两条正则会推错或推不出的正式区县，先逐个认。2026-12-23 用全国区县名单（npm 包 cn-division 2026.0.1，整理自
-# 民政部国家地名信息库）逐个拼地址比对得出，只有这些（名称太长的自治县、自治旗推不出，留给律师填）；
-# 区划调整后按民政部门最新公布更新
+# 民政部国家地名信息库）逐个拼地址比对得出。自治州、地区、盟下面的县市，省直辖县级市，以及名称太长的（如达茂旗、
+# 梅里斯达斡尔族区）仍推不出，留给律师填；区划调整后按民政部门最新公布更新
 _IRREGULAR_DISTRICTS = (
     # 名称像功能区
     "上海市浦东新区", "天津市滨海新区", "沈阳市沈北新区", "清远市清新区", "长春市绿园区", "商丘市梁园区",
@@ -112,7 +117,7 @@ _IRREGULAR_DISTRICTS = (
 )
 # 「两字市名 + 两字区名」的可省「市」字，与 _CITY_NO_SHI_RE 口径一致；第几个分组对应上面第几个
 _IRREGULAR_DISTRICT_RE = re.compile(
-    f"^{_BARE_PROVINCE}(?:"
+    f"^{_LEAD}(?:"
     + "|".join(f"({d.replace('市', '市?', 1) if re.fullmatch('..市..区', d) else d})" for d in _IRREGULAR_DISTRICTS)
     + ")"
 )
@@ -150,10 +155,11 @@ _COUNTY_CITY_PARENTS = {
     for city, names in cities.items()
     for name in names.split()
 }
-# 前面可带省名、上级地级市（自治州）（「江苏苏州市昆山」「苏州昆山」「江苏昆山」「湘西州吉首」），写得对不对由 _county_city 核对。
+# 前面可带省名、上级地级市（自治州）（「江苏苏州市昆山」「苏州昆山」「江苏昆山」「湘西州吉首」），写得对不对由 _county_city 核对；
+# 「于」同 _LEAD，后面写了「市」字才去掉。
 # 名字后紧跟「区 / 县」是同名的区县（「怀化市洪江区」），不当县级市（#65 评审）；「怀化市洪江管理区」也不是洪江市
 _COUNTY_CITY_RE = re.compile(
-    f"^({'|'.join(_COUNTY_CITIES_BY_PARENT)})?(?:([{_CJK}]{{2}})(?:市|(?:土家族苗族自治|自治)?州)?)??"
+    f"^(?:于(?=[^市县区旗]{{2,}}市))?({'|'.join(_COUNTY_CITIES_BY_PARENT)})?(?:([{_CJK}]{{2}})(?:市|(?:土家族苗族自治|自治)?州)?)??"
     f"({'|'.join(sorted(_COUNTY_CITY_PARENTS, key=len, reverse=True))})"
     r"(市)?(?![区县]|管理区)"
 )
@@ -262,10 +268,9 @@ def _county_city(s: str) -> str | None:
     return f"{name}市"
 
 
-def _court_name(district: str) -> str:
-    """「市 + 区县」→ 法院名里的写法：县级市、县只写自己（「辉县市」），市辖区连市名写。"""
-    name = district.partition("市")[2]
-    return name if name.endswith(("市", "县")) else district
+def _court_name(city: str, name: str) -> str:
+    """市、区县名 → 法院名里的写法：县级市、县只写自己（「辉县市」），市辖区连市名写。"""
+    return name if name.endswith(("市", "县")) else city + name
 
 
 def derive_court_district(address: str | None) -> str | None:
@@ -276,7 +281,8 @@ def derive_court_district(address: str | None) -> str | None:
     地址省了「市」字的「苏州吴江区……」按「苏州市吴江区」推定；只写县级市名的「昆山某某项目」
     按「昆山市」推定（县级市法院不分区，确认单（六）B）。
     推不出返回 None。省「市」字只认两字城市 + 两字区名（#43 复审）；同名区县与路名不当县级市（#65 评审）；
-    省名漏写「省」字（「江苏南京市……」）与写了一样推，只写省和区（「江苏吴江区」）不推（#371）。
+    省名漏写「省」字、但地级市写了「市」字的（「江苏南京市……」）与写了一样推；只写省和区（「江苏吴江区」）、
+    「省」「市」都没写的市辖区（「江苏苏州吴江区」）不推（#371）。
     小区、校区等不是行政区（律师校准时 LLM 裁判发现），「市区」「老城区」等泛称也不推（#371）、「矿区」照常推（#167 评审）；开发区、园区等功能区
     写没写「市」字都不推，挂在县级市名下的按县级市（「苏州市昆山开发区」→ 昆山市）（#364）——见上方各常量注释。
     """
@@ -285,7 +291,7 @@ def derive_court_district(address: str | None) -> str | None:
     s = _address_body(address)
     m = _IRREGULAR_DISTRICT_RE.match(s)
     if m:
-        return _court_name(_IRREGULAR_DISTRICTS[m.lastindex - 1])
+        return _court_name(*re.split("(?<=市)", _IRREGULAR_DISTRICTS[m.lastindex - 1], maxsplit=1))
     m = _CITY_DISTRICT_RE.match(s)
     if (
         m
@@ -293,7 +299,7 @@ def derive_court_district(address: str | None) -> str | None:
         and not _NON_ADMIN_AREA_RE.search(m.group(2))
         and not _FUNCTION_ZONE_RE.search(m.group(2))
     ):
-        return _court_name(m.group(1) + m.group(2))
+        return _court_name(m.group(1), m.group(2))
     # 没写到区县，或写的是小区、开发区等：看是不是以县级市名开头（「苏州市昆山开发区」→ 昆山市）
     county = _county_city(s)
     if county or m:
@@ -313,7 +319,7 @@ def _in_function_zone(address: str) -> bool:
     if not m or not _FUNCTION_ZONE_RE.search(m.group(0)):
         return False
     formal = tuple(d.partition("市")[2] for d in _IRREGULAR_DISTRICTS if d != "天津市滨海新区")
-    return not (m.group(0).endswith(formal) or re.search("(?:^|天津市?)滨海新区$", m.group(0)))
+    return not (m.group(0).endswith(formal) or re.search("^于?滨海新区$|天津.*滨海新区$", m.group(0)))
 
 
 def _no_district_note(label: str, address: str) -> str:
