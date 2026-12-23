@@ -54,7 +54,7 @@ function ChoiceSelect({ row, choice, onChange }: {
       {row.can_add && <option value="add">新增一条</option>}
       {row.targets.map((t) => (
         <option key={t.entry_id} value={t.entry_id}>
-          {targetLabel(t)}
+          {targetLabel(t, row.targets)}
         </option>
       ))}
       <option value="skip">不导入</option>

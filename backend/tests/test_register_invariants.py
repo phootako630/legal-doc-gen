@@ -1,6 +1,6 @@
 # 起诉登记表（#392）对应规则的不变量：随机造小规模的登记、案件与管理员操作（固定种子），比较操作前后的整张表。
 # 要守住的是：管理员对应、补登、标记一条登记，以及到期清除，不能让另一条没人做过的登记自己变成「已生成」，或不再提醒；
-# 新增、补登、导入登记，不改变任何别的登记。
+# 新增、补登、导入登记，不改变任何别的登记；管理员确认过「不是同一件」的，之后怎么重新对都不自动算上。
 # 不含编辑：改合同编号、收到日期就是要按编号重新对，别的登记跟着变是预期的（撤销、删除同理，见 REVERTS）。
 # 名称、编号均为虚构。
 import random
@@ -208,6 +208,30 @@ def test_adding_an_entry_changes_no_other_entry():
                     found.setdefault("新登记拿走了已经算好的案件", f"{note} | {i}")
     assert not found, _worst(found)
     assert checked > 5000
+
+
+def test_denied_case_is_never_counted_automatically():
+    """确认过「不是同一件」的：之后删除、改收到日期、撤销人工对应、案件编号改对，都不自动算到那一条。否认本身不改变别的登记。"""
+    found: dict[str, str] = {}
+    checked = 0
+    for before, world, op, target, at in _histories(seed=6, count=4000):
+        if op == "dismiss":
+            old, new = before.rows(at), world.rows(at)
+            if any(new[i] != old[i] for i in old.keys() - {target}):
+                found.setdefault("否认一条，别的登记变了", f"{_describe(world, at)} | {target}")
+        if not world.dismissed:
+            continue
+        later = [replace(world, entries=[x for x in world.entries if x.id != e.id]) for e in world.entries]
+        later += [world.with_case(c.ref, contract_no=NO) for c in world.cases if c.contract_no != NO]
+        later += [world.with_entry(e, received_on=cn_date(START)) for e in world.entries]
+        later += [world.with_case(c.ref, linked_entry=None, linked_at=None) for c in world.cases if c.linked_entry]
+        for after in later:
+            checked += 1
+            for i, cases in after.view(at + 30 * DAY).assigned.items():
+                if any((i, c.ref) in world.dismissed and c.linked_entry != i for c in cases):
+                    found.setdefault("否认过的又自动算上", f"{_describe(after, at)} | {i}")
+    assert not found, _worst(found)
+    assert checked > 500
 
 
 def test_table_stays_consistent():

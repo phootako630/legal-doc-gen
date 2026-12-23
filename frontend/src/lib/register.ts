@@ -144,10 +144,11 @@ export function daysSince(day: string, today: string): number {
   return Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000);
 }
 
-/** 怎么称呼一条已有登记：同一天可能登记过几条，带上备注才分得清 */
-export function entryLabel(receivedOn: string, note: string): string {
+/** 怎么称呼一条已有登记：同一天可能登记过几条，带上备注才分得清；备注也一样的，再带上被告名称 */
+export function entryLabel(receivedOn: string, note: string, defendant?: string): string {
   const short = note.length > 20 ? `${note.slice(0, 20)}…` : note;
-  return `${receivedOn} 收到的那条（${short ? `备注：${short}` : '没有备注'}）`;
+  const name = defendant ? `，被告：${defendant}` : '';
+  return `${receivedOn} 收到的那条（${short ? `备注：${short}` : '没有备注'}${name}）`;
 }
 
 // ── 导入 ──────────────────────────────────────────────────────────────────────
@@ -195,10 +196,15 @@ export function defaultChoice(row: ImportRow): ImportChoice {
   return row.kind === 'choose' ? null : { kind: 'skip' };
 }
 
-/** 导入时下拉框里的一项；用的是原来的备注，不是表格里改过的 */
-export function targetLabel(target: ImportTarget): string {
-  const note = target.changes.find((c) => c.label === '备注')?.old ?? target.values.note;
-  return `更新 ${entryLabel(target.received_on, note)}`;
+/** 导入时下拉框里的一项，all 是全部选项；用的是原来的备注和被告名称，不是表格里改过的 */
+export function targetLabel(target: ImportTarget, all: ImportTarget[]): string {
+  const before = (t: ImportTarget, label: string) => t.changes.find((c) => c.label === label)?.old;
+  const byNote = (t: ImportTarget) =>
+    entryLabel(t.received_on, before(t, '备注') ?? t.values.note);
+  const alike = all.filter((t) => byNote(t) === byNote(target)).length > 1;
+  const defendant = before(target, '被告名称') ?? target.values.defendant;
+  const note = before(target, '备注') ?? target.values.note;
+  return `更新 ${entryLabel(target.received_on, note, alike ? defendant : undefined)}`;
 }
 
 /** 选了更新的那条登记；不是更新时为空 */

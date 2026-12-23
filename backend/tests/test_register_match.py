@@ -9,7 +9,7 @@ import pytest
 
 from app.services import register_store
 from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, cn_date, unregistered
-from tests.test_my_cases import _age, _client, _generate
+from tests.test_my_cases import _age, _client, _generate, _save
 from tests.test_register import (  # noqa: F401
     NO,
     OTHER_NO,
@@ -312,6 +312,31 @@ def test_deleting_the_earlier_entry_matches_by_number_again(model):
     _registered_after(model)
     _act(_rows()[_day(9)], "delete")
     assert _status() == {_day(): "generated"}
+
+
+def test_denied_case_is_not_taken_when_the_earlier_entry_goes(model):
+    """确认过不是同一件，之后删掉先登记的一条：不自动变「已生成」；案件列在「没有的」，还能人工对上。"""
+    _registered_after(model)
+    row = _rows()[_day()]
+    _act(row, "dismiss", case_ref=row["candidates"][0]["ref"])
+    _act(_rows()[_day(9)], "delete")
+    reg = _register()
+    [e], [c] = reg["entries"], reg["unregistered"]
+    assert (_short(e), e["candidates"]) == (NOT_STARTED, [])
+    _act(e, "link", case_ref=c["ref"])
+    assert _status() == {_day(): "generated"}
+
+
+def test_denied_case_is_not_taken_after_its_number_is_corrected(model):
+    """编号认错时确认过不是同一件，律师后来改成登记的编号：仍不自动算上，由管理员决定。"""
+    _add(days_ago=1)
+    case = _case(model, "虚构登错编号1")
+    [e] = _entries()
+    _act(e, "dismiss", case_ref=e["candidates"][0]["ref"])
+    assert _save(_client(), case["run_id"], 0, {"contract_no": NO}).status_code == 200
+    assert _generate(_client(), case, version=1).status_code == 200
+    reg = _register()
+    assert ([e["status"] for e in reg["entries"]], len(reg["unregistered"])) == (["not_started"], 1)
 
 
 def test_entries_imported_together_count_as_registered_at_once(model):

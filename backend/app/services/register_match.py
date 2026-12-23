@@ -5,7 +5,8 @@
 #
 # 案件对上登记：
 #   1. 管理员人工对上的优先，自动规则不覆盖；
-#   2. 合同编号一致（不计空格、大小写、全角半角），且收到日期不晚于案件开始的那一天；
+#   2. 合同编号一致（不计空格、大小写、全角半角），且收到日期不晚于案件开始的那一天；管理员确认过「不是同一件」的
+#      除外：之后删除、撤销、改编号引起重新对，也不自动算到那一条，要算只能人工对上；
 #   3. 同一编号有多条登记（先诉到期款，以后再诉质保金）：算到案件开始时还没完成的登记里收到日期最近的一条；
 #      都已完成的算重做，归到最近的一条，不改它的生成时间。
 #      只在案件开始时已经登记了的里面选；都是后来补登的，在最早补登的里面选（同一批导入的算同时登记）。
@@ -15,7 +16,8 @@
 #      - 那条在这个案件还没做完时标为「不用处理」，而且另有没完成的登记（多半是登重了）。
 #      标为「系统外完成」的不在此列：案件多半就是那一件，留在原处。
 # 管理员标记、对应一条登记，因此最多让别的登记变成「请核对」，不会让没人做过的变成「已生成」；新增一条登记，不改变
-# 别的登记（测试见 tests/test_register_invariants.py）。
+# 别的登记，只有一种例外：别的登记正列着「请核对」的案件（如只有被告相同），编号对得上新登记的这条，就不用再核对了
+# （测试见 tests/test_register_invariants.py）。
 # 只看案件开始、生成、到期和管理员操作的时间，不看现在几点，也不看传入的先后。
 from __future__ import annotations
 
@@ -175,7 +177,9 @@ class _Assignment:
     asked: dict[str, list[CaseBrief]] = field(default_factory=lambda: defaultdict(list))
 
 
-def _assign(entries: list[Entry], cases: list[CaseBrief]) -> _Assignment:
+def _assign(
+    entries: list[Entry], cases: list[CaseBrief], dismissed: set[tuple[str, str]]
+) -> _Assignment:
     """按开始时间先后把案件逐个分给登记，规则见文件头。"""
     ids = {e.id for e in entries}
     by_no: dict[str, list[Entry]] = defaultdict(list)
@@ -192,7 +196,8 @@ def _assign(entries: list[Entry], cases: list[CaseBrief]) -> _Assignment:
             auto.append(c)
     for c in auto:
         key = normalize_key(c.contract_no)
-        same = [e for e in by_no.get(key, []) if e.received_on <= cn_date(c.started_at)] if key else []
+        numbered = [e for e in by_no.get(key, []) if e.received_on <= cn_date(c.started_at)] if key else []
+        same = [e for e in numbered if (e.id, c.ref) not in dismissed]
         if not same:
             result.unmatched.append(c)
             continue
@@ -200,7 +205,12 @@ def _assign(entries: list[Entry], cases: list[CaseBrief]) -> _Assignment:
         early = [e for e in same if e.created_at <= registered_by]
         unfinished = [e for e in early if _done_at(e, assigned[e.id]) > c.started_at]
         target = max(unfinished or early, key=_rank)
-        if _decided_by_admin(target, assigned[target.id], c, others=len(unfinished) > 1):
+        # 确认过不是同一件的也数进去：否认了这一条，不等于案件就是标为「不用处理」的那一条
+        others = [
+            e for e in numbered
+            if e is not target and e.created_at <= registered_by and _done_at(e, assigned[e.id]) > c.started_at
+        ]
+        if _decided_by_admin(target, assigned[target.id], c, others=bool(others)):
             result.unmatched.append(c)
             result.held[target.id].append(c)
             continue
@@ -264,7 +274,7 @@ def build_view(
     entries: list[Entry], cases: list[CaseBrief], dismissed: set[tuple[str, str]], now: float
 ) -> RegisterView:
     """整张表当前的样子，收到日期最近的在前。dismissed 是管理员确认过「不是同一件」的（登记, 案件）。"""
-    found = _assign(entries, cases)
+    found = _assign(entries, cases, dismissed)
     candidates = _candidates(entries, found, dismissed)
     ordered = sorted(entries, key=_rank, reverse=True)
     views = [

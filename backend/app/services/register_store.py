@@ -361,7 +361,7 @@ def link_case(entry_id: str, case_ref: str, user: str | None) -> None:
 
 
 def unlink_cases(entry_id: str, user: str | None) -> None:
-    """撤销这条登记上的人工对应，回到按合同编号自动对。"""
+    """撤销这条登记上的人工对应，回到按规则自动对。"""
     with _write() as conn:
         _require(conn, entry_id)
         _unlink(conn, entry_id)
@@ -369,7 +369,7 @@ def unlink_cases(entry_id: str, user: str | None) -> None:
 
 
 def dismiss_case(entry_id: str, case_ref: str, user: str | None) -> None:
-    """管理员确认不是同一件：这条登记不再提示核对这个案件。"""
+    """管理员确认不是同一件：这条登记不再提示核对这个案件，也不自动算上它；仍可人工对上。"""
     with _write() as conn:
         _require(conn, entry_id)
         conn.execute("INSERT OR IGNORE INTO dismissed VALUES (?, ?)", (entry_id, case_ref))

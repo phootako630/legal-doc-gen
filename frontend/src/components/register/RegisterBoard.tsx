@@ -73,7 +73,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
   };
   const finish = (action: () => Promise<void>) => void run(action).then(close);
   const differ = (e: RegisterEntry, c: RegisterCase) => {
-    if (!window.confirm('确定不是同一件吗？确定后，这条登记不再提示核对这个案件，不能撤销。')) return;
+    if (!window.confirm('确定不是同一件吗？确定后，这条登记不再提示核对这个案件，也不会自动算上它，不能撤销。')) return;
     finish(() => dismissCase(e, c.ref));
   };
 
