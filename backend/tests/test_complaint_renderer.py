@@ -3,6 +3,7 @@ import pytest
 
 from app.services.complaint_renderer import (
     amount_to_chinese_rmb,
+    fill_status,
     render_complaint,
 )
 
@@ -209,6 +210,7 @@ def test_render_clause_text_trailing_punct_not_doubled():
         ("payment_clause_text", "验收后付至100%\r30日内付清", "验收后付至100%30日内付清"),
         ("defendant_credit_code", "9132\n", "\n统一社会信用代码：⟦【高亮冲突：9132】⟧\n"),
         ("defendant_name", " \n ", "\n被告：⟦【待补充】⟧\n"),
+        ("defendant_name", "南京虚构⟧\n⟦置业", "\n被告：⟦南京虚构置业⟧\n"),
     ],
 )
 def test_render_fill_values_stay_on_one_line(key, value, expected):
@@ -216,6 +218,35 @@ def test_render_fill_values_stay_on_one_line(key, value, expected):
     assert expected in out
     # 模板每行就是一段：值里带换行，全文行数也不变（splitlines 认得各种换行符）
     assert len(out.splitlines()) == len(render_complaint(_SAMPLE).splitlines())
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\x0b", "\u2028"])
+def test_render_clause_item_no_after_any_line_break_dropped(line_break):
+    # 编号没去掉就并行，会和前面的金额拼成「1000002.」
+    clause = {"value": f"验收后支付100000{line_break}2. 移交后付清", "src": "《合同》"}
+    out = render_complaint(_fields(payment_clause_text=clause), TEMPLATE)
+    assert "条款验收后支付100000移交后付清。" in out
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "src", "expected"),
+    [
+        ("defendant_name", "⟦⟧", "律师填写", "\n被告：⟦【待补充】⟧\n"),
+        ("defendant_name", "\x00", "律师填写", "\n被告：⟦【待补充】⟧\n"),
+        ("defendant_name", "\u200b", "律师填写", "\n被告：⟦【待补充】⟧\n"),
+        ("defendant_name", "⟦⟧", "《合同》（扫描件）OCR", "\n被告：⟦【待补充】⟧\n"),
+        ("dispute_clause_text", "。", "《合同》", "约定，⟦【待补充】⟧。"),
+    ],
+)
+def test_render_value_empty_after_cleanup_counts_as_missing(key, value, src, expected):
+    fields = {**_SAMPLE, key: {"value": value, "src": src}}
+    assert expected in render_complaint(fields, mark_fills=True)
+    assert key in fill_status(fields)[1]
+
+
+def test_render_contact_empty_after_cleanup_is_missing():
+    contacts = [{"name": {"value": "⟦⟧", "src": "律师填写"}, "phone": {"value": None, "src": ""}}]
+    assert "联系人【待补充】；" in render_complaint(_fields(contacts=contacts), TEMPLATE)
 
 
 def test_render_contact_values_stay_on_one_line():

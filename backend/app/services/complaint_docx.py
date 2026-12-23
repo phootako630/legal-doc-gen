@@ -61,17 +61,18 @@ _STYLES: dict[ParagraphKind, _Style] = {
 _CONFLICT_RE = re.compile(
     f"{FILL_OPEN}{CONFLICT_OPEN}([^{FILL_CLOSE}]*){CONFLICT_CLOSE}{FILL_CLOSE}"
 )
-# XML 1.0 不允许的字符：填写值来自材料识别，混进一个就会让整份文件写不出来
-_ILLEGAL_XML_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _FILL_RE = re.compile(f"{FILL_OPEN}([^{FILL_CLOSE}]*){FILL_CLOSE}")
 _COURT_SUFFIX = "人民法院"
 
 
 def _clean(text: str) -> str:
-    """去掉审核阶段的提示字样（只给预览页看）和写不进 XML 的字符；【待补充】保留，留给律师手填。"""
+    """
+    去掉审核阶段的提示字样（只给预览页看）；【待补充】保留，留给律师手填。
+    写不进 XML 的控制字符已由渲染器从填写值里去掉。
+    """
     text = _CONFLICT_RE.sub(rf"{FILL_OPEN}\1{FILL_CLOSE}", text)
     # 待核实标记不一定在填空值开头，也可能一句里有几处（质保期句），全文替换
-    return _ILLEGAL_XML_RE.sub("", text.replace(UNCERTAIN_MARK, ""))
+    return text.replace(UNCERTAIN_MARK, "")
 
 
 def _segments(text: str) -> list[tuple[str, bool]]:

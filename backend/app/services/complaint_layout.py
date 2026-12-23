@@ -26,7 +26,8 @@ ParagraphKind = Literal[
 @dataclass(frozen=True)
 class Paragraph:
     kind: ParagraphKind
-    # 保留填空标记 ⟦…⟧ 与缺失 / 冲突 / 待核实标记；填写值不含换行和自带的 ⟦⟧，由渲染器保证，每段内 ⟦⟧ 成对
+    # 保留填空标记 ⟦…⟧ 与缺失 / 冲突 / 待核实标记。填写值不含换行、控制字符和自带的 ⟦⟧，由渲染器保证，
+    # 所以每段内 ⟦⟧ 成对
     text: str
 
 

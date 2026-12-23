@@ -109,7 +109,7 @@ def test_split_paragraphs_keeps_every_line_of_text():
     assert [p.text for p in split_paragraphs(text) if p.kind != "blank"] == expected
 
 
-def test_split_paragraphs_fill_spanning_lines_stays_marked():
+def test_split_paragraphs_line_break_in_fill_keeps_one_paragraph():
     # 填写值里带换行（律师在审核页粘贴、识别结果断行）：仍是一段，整个值都在标记里
     text = render_complaint(_fields(defendant_address={"value": "虚构大街\n1号", "src": "律师填写"}), mark_fills=True)
     details = [p.text for p in split_paragraphs(text) if p.kind == "party_detail"]
@@ -230,7 +230,15 @@ def test_docx_party_name_with_line_break_is_one_bold_paragraph():
     assert p.text == "被告：南京虚构置业有限公司" and _bold(p)
 
 
-@pytest.mark.parametrize("value", ["南京市雨花台区\n人民法院", "南京市雨花台区人民法院 ", "南京市雨花台区人民法院\n"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "南京市雨花台区\n人民法院",
+        "南京市雨花台区人民法院 ",
+        "南京市雨花台区人民法院\n",
+        "⟦南京市雨花台区人民法院 ⟧",
+    ],
+)
 def test_docx_addressee_with_stray_whitespace(value):
     document, _ = _build(_fields(addressee={"value": value, "src": "律师填写"}))
     paras = document.paragraphs
@@ -269,6 +277,15 @@ def test_docx_addressee_missing():
 
 
 # ── 不可信的填写值、文件属性 ────────────────────────────────────────────────
+
+
+def test_docx_addressee_empty_after_cleanup_keeps_signature():
+    # 受理机构那一行不能消失，否则落款会被当成受理机构
+    document, _ = _build(_fields(addressee={"value": "⟧", "src": "律师填写"}))
+    texts = [p.text for p in document.paragraphs]
+    i = texts.index("此致")
+    assert texts[i + 1 :] == ["【待补充】", "", "虚构电梯（中国）有限公司江苏分公司", "年    月    日"]
+    assert _highlighted(document.paragraphs[i + 1]) == "【待补充】"
 
 
 def test_docx_drops_stray_fill_marks_in_values():

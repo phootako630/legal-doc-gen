@@ -142,15 +142,20 @@ _CLAUSE_TEXT_KEYS = {
     "dispute_clause_text",
 }
 _TRAILING_PUNCT = "。；;，,.、 \n"
+# 各种换行（含 Word 软回车、分页符、Unicode 行 / 段分隔符）。去条目编号与去换行须认同一组：
+# 编号先去、换行后去，漏认一种就会把「100000↵2. 」拼成「1000002.」
+_BREAKS = "\r\n\x0b\x0c\x85\u2028\u2029"
 # 句中出现的条目编号（「1. 进度款：…；2. 验收款：…」）：起诉状里是连贯的一句话，去掉编号
-_ITEM_NO_RE = re.compile(r"(?:^|(?<=[。；;\n]))\s*\d{1,2}\s*[.、．]\s*(?!\d)")
+_ITEM_NO_RE = re.compile(rf"(?:^|(?<=[。；;{_BREAKS}]))\s*\d{{1,2}}\s*[.、．]\s*(?!\d)")
 _CJK = "\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef"
 # 与汉字/中文标点相邻的空白（OCR 常插入：「总价的 20%」「30 个工作日」）
 _SPACE_NEAR_CJK_RE = re.compile(f"(?<=[{_CJK}])\\s+|\\s+(?=[{_CJK}])")
-# 各种换行（含 Word 软回车、分页符、Unicode 行 / 段分隔符），连同两侧空白
-_LINE_BREAK_RE = re.compile(r"\s*[\r\n\x0b\x0c\x85\u2028\u2029]\s*")
+_LINE_BREAK_RE = re.compile(rf"\s*[{_BREAKS}]\s*")
 # 换行挨着这些字符时直接接上；_CJK 不含破折号、省略号和引号，另补
-_CJK_CHAR_RE = re.compile(f"[{_CJK}—…“”‘’]")
+_NO_SPACE_BESIDE_RE = re.compile(f"[{_CJK}—…“”‘’]")
+# 填写值里不该有的字符，判空之前就去掉：⟦⟧ 是本模块的填空标记；控制字符 Word 写不进去；零宽字符看不见，
+# 只剩它们时应算缺失。\x0b、\x0c 是换行（见 _BREAKS），不在这里删
+_DROP_RE = re.compile("[⟦⟧\x00-\x08\x0e-\x1f\u200b-\u200f\u2060\ufeff\ud800-\udfff\ufffe\uffff]")
 
 
 def _one_line(text: str) -> str:
@@ -158,18 +163,18 @@ def _one_line(text: str) -> str:
     填写值并成一行：模板每行就是一段，值里的换行（审核页粘贴、识别断行）不该多出一段。
     换行两侧都不是中文时补一个空格，免得两个号码或单词拼成一个。
     """
-    text = text.strip()
+    text = _DROP_RE.sub("", text).strip()
 
     def _join(m: re.Match[str]) -> str:
         beside = text[m.start() - 1] + text[m.end()]
-        return "" if _CJK_CHAR_RE.search(beside) else " "
+        return "" if _NO_SPACE_BESIDE_RE.search(beside) else " "
 
     return _LINE_BREAK_RE.sub(_join, text)
 
 
 def _tidy_clause(text: str) -> str:
     """条款摘录整理为起诉状正文里的一句话：去换行、去条目编号、去 OCR 插入的空格。"""
-    text = _ITEM_NO_RE.sub("", text.strip())
+    text = _ITEM_NO_RE.sub("", _DROP_RE.sub("", text).strip())
     text = _LINE_BREAK_RE.sub("", text)
     text = _SPACE_NEAR_CJK_RE.sub("", text)
     return text.rstrip(_TRAILING_PUNCT)
@@ -234,12 +239,13 @@ def _contacts_display(contacts: object) -> str:
                     uncertain = uncertain or v is not None
             else:
                 v = node
-            if v is not None and str(v).strip():
-                vals.append(_one_line(str(v)))
+            text = "" if v is None else _one_line(str(v))
+            if text:
+                vals.append(text)
         if vals:
             parts.append(" ".join(vals))
     if not parts:
-        return "【待补充】"
+        return _MISSING_MARK
     text = "；".join(parts)
     return f"{UNCERTAIN_MARK}{text}" if uncertain else text
 
@@ -329,7 +335,9 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     else:
         value, src = node, ""
 
-    if value is None or (isinstance(value, str) and value.strip() == ""):
+    # 按整理后的文字判缺失：值里只有空白、标点或看不见的字符时，正文不能留空
+    base = "" if value is None else _base_display(key, value)
+    if not base:
         if key in _OPTIONAL_KEYS:
             return ""  # 规则判定此句不需要
         if OCR_BUDGET_HINT in src:
@@ -339,7 +347,6 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
             return f"{_MISSING_MARK}（未取得该条款的合同原文，请查看合同）"
         return _MISSING_MARK  # 缺失：字面提示，留给律师手填
 
-    base = _base_display(key, value)
     if key in conflict_keys:
         return f"{CONFLICT_OPEN}{base}{CONFLICT_CLOSE}"
     if _uncertain_src(src):
@@ -432,11 +439,9 @@ def render_complaint(
     def _repl(m: re.Match[str]) -> str:
         key = m.group(1)
         text = _annotate(key, fields, conflict_keys)
-        if not mark_fills:
-            return text
-        # 值里自带的 ⟦⟧ 会让标黄提前收尾，先去掉，保证全文的 ⟦⟧ 成对
-        text = text.replace(FILL_OPEN, "").replace(FILL_CLOSE, "")
-        return f"{FILL_OPEN}{text}{FILL_CLOSE}" if text and key not in _WORDING_KEYS else text
+        if mark_fills and key not in _WORDING_KEYS and text:
+            return f"{FILL_OPEN}{text}{FILL_CLOSE}"
+        return text
 
     return _PLACEHOLDER_RE.sub(_repl, template).strip()
 
