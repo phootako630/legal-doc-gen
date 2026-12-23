@@ -1,0 +1,25 @@
+{
+  "title": "虚构断行日期案 BA（验收报告批准日期写成「2024年9月2」换行「6日」→ 读成 9 月 26 日，取最晚，#394）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "徐州虚构云台实业有限公司",
+    "contract_sign_date": "2024年3月1日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": {
+      "value": "2024年9月26日",
+      "review": "正常",
+      "source": "电梯监督检验报告1"
+    },
+    "interest_term": "违约金",
+    "payment_cite_location": {
+      "value": "5.2",
+      "match": "contains"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "徐州市云龙区",
+    "addressee": "徐州市云龙区人民法院"
+  }
+}

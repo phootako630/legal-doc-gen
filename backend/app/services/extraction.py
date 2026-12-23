@@ -9,7 +9,7 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from app.services.acceptance_report import latest_approved_date
+from app.services.acceptance_report import count_report_first_pages, latest_approved_date
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
@@ -524,14 +524,20 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     确认单第 10 题）：一个案件常是每台电梯一份 PDF，LLM 容易只看第一份。取「批准」后的日期见
     acceptance_report.latest_approved_date。读不到「批准」日期时保留 LLM 的值；扫描报告由
     report_ocr 节点按同一规则合并（nodes._merge_acceptance_date）。
+    有的报告读出、有的没读出时，取到的可能不是最晚：值不变，出处注明没读出的份数、标待核实。按份判断，
+    不按页（文字版报告的首页表格与批准日期常不在同一页）；没有「设备品种」首页的附表不算报告；扫描件不在
+    这里算，由 report_ocr 补读后提醒。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
+    undated = 0
     for f in files:
         # 部分扫描的报告（is_scanned 但有文字层）也用文字页取日期；纯扫描报告此时还没有 text（#79 评审）
         if f.get("identified_type") != "验收报告" or not f.get("text"):
             continue
         pages = f.get("pages") or [{"page": None, "text": f["text"]}]
         found = latest_approved_date(pages)
+        if not found and not f.get("is_scanned") and count_report_first_pages(pages):
+            undated += 1
         ymd = parse_date(found[0]) if found else None
         if found and ymd and (best is None or ymd > best[0]):
             best = (ymd, found[0], f.get("filename", "验收报告"), found[1])
@@ -539,9 +545,10 @@ def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
         return
     _, value, filename, page = best
     where = f"第{page}页" if page else ""
+    note = f"；{undated} 份文字版报告未读出批准日期，可能不是最晚，待核实" if undated else ""
     fields["acceptance_latest_date"] = {
         "value": value,
-        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚）",
+        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚{note}）",
     }
 
 

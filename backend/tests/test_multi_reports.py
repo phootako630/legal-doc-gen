@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
 from app.services import file_store
+from app.services.complaint_renderer import render_complaint
 
 
 def _report(no: int, code: str, date: str) -> str:
@@ -251,3 +252,29 @@ def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
         assert node["value"] == value
         assert node["src"] == head + tail
         assert node["src"].count("待核实") == 1
+
+
+def test_text_report_without_readable_date_flags_may_not_be_latest(monkeypatch):
+    # 一份的批准日期断行、接上后没有这一天（读不出），另一份读得出：值照取，提醒可能不是最晚
+    f = _extract(monkeypatch, {}, [
+        _text_file("1号梯监检报告.pdf", _report(1, "31104401002024000001", "2024年2月3 1日")),
+        _text_file("2号梯监检报告.pdf", _report(2, "31104401002024000002", "2024年1月20日")),
+    ])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2024年1月20日"
+    assert "1 份文字版报告未读出批准日期，可能不是最晚，待核实" in node["src"]
+    # 出处经过回原文核对仍留着提醒：值核对得上，起诉状仍标待核实
+    assert node["verified"] is True
+    assert "⚠️ 待核实：2024年1月20日" in render_complaint(f)
+
+
+def test_no_undated_flag_for_split_pages_attachment_or_scanned_report(monkeypatch):
+    # 首页表格与批准日期分在两页的正常报告、没有「设备品种」首页的附表，都不算没读出；
+    # 部分扫描的报告由 report_ocr 补读后提醒，抽取阶段不提醒
+    split = _text_file("1号梯监检报告.pdf", "电梯监督检验报告\n设备品种：曳引驱动乘客电梯", "批准：王某某 日期：2024年1月20日")
+    attachment = _text_file("附表.pdf", "监督检验报告附表\n检验项目：层门间隙 合格")
+    scanned = {**_text_file("2号梯监检报告.pdf", "电梯监督检验报告\n设备品种：曳引驱动乘客电梯"), "is_scanned": True}
+    f = _extract(monkeypatch, {}, [split, attachment, scanned])
+    node = f["acceptance_latest_date"]
+    assert node["value"] == "2024年1月20日"
+    assert "可能不是最晚" not in node["src"] and "待核实" not in node["src"]
