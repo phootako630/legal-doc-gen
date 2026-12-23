@@ -473,9 +473,62 @@ def test_import_accepts_exported_rows_registered_twice_the_same_day():
     ids = [e["id"] for e in _entries()]
     exported = _boss().post("/api/register/export", json={"ids": ids}).content
     assert [r["kind"] for r in _preview(exported)["rows"]] == ["same", "same"]
-    # 与原有的都不同、又与表格里另一行撞上的，仍要管理员只留一行
-    rows = [[DEFENDANT, NO, _day(), "虚构丙"], [DEFENDANT, NO, _day(), "虚构甲"]]
-    assert {r["row"]: r["kind"] for r in _preview(_xlsx(rows))["rows"]} == {3: "error", 4: "same"}
+
+
+def _import_same_day(*notes: str) -> list[dict]:
+    """导入同一编号同一天的几行，只有备注不同。"""
+    return _preview(_xlsx([[DEFENDANT, NO, _day(), note] for note in notes]))["rows"]
+
+
+def _target_notes(row: dict) -> set[str]:
+    by_id = {e["id"]: e["note"] for e in _entries()}
+    return {by_id[t["entry_id"]] for t in row["targets"]}
+
+
+def test_import_updates_the_one_entry_left_when_the_others_are_unchanged():
+    """同一天登记过两条，导出后改了一行：没改的那行对原来的，改过的只能是另一条。"""
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    for notes in (("虚构丙", "虚构甲"), ("虚构甲", "虚构丙")):
+        rows = {r["values"]["note"]: r for r in _import_same_day(*notes)}
+        assert (rows["虚构甲"]["kind"], rows["虚构丙"]["kind"]) == ("same", "update")
+        assert _target_notes(rows["虚构丙"]) == {"虚构乙"}
+    target = {k: rows["虚构丙"]["targets"][0][k] for k in ("values", "entry_id", "version")}
+    assert _import([target]) == {"added": 0, "updated": 1}
+    assert {e["note"] for e in _entries()} == {"虚构甲", "虚构丙"}
+
+
+def test_import_asks_which_to_update_when_several_same_day_rows_changed():
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    _add(note="虚构另一天", days_ago=1, allow_duplicate=True)
+    rows = _import_same_day("虚构丙", "虚构丁")
+    assert [(r["kind"], r["can_add"]) for r in rows] == [("choose", False)] * 2
+    # 收到日期不同的仍可选
+    assert [_target_notes(r) for r in rows] == [{"虚构甲", "虚构乙", "虚构另一天"}] * 2
+    chosen = [
+        {k: next(t for t in r["targets"] if t["entry_id"] == e)[k] for k in ("values", "entry_id", "version")}
+        for r, e in zip(rows, [e["id"] for e in _entries() if e["received_on"] == _day()])
+    ]
+    assert _import(chosen) == {"added": 0, "updated": 2}
+    assert {e["note"] for e in _entries()} == {"虚构丙", "虚构丁", "虚构另一天"}
+
+
+def test_import_refuses_more_changed_rows_than_entries():
+    _add(note="虚构甲")
+    _add(note="虚构乙", allow_duplicate=True)
+    kept, changed, extra = _import_same_day("虚构甲", "虚构丙", "虚构丁")
+    assert [r["kind"] for r in (kept, changed, extra)] == ["same", "update", "error"]
+    assert "登记只有 2 条" in extra["message"]
+    assert [r["kind"] for r in _import_same_day("虚构丙", "虚构丁", "虚构戊")] == ["choose", "choose", "error"]
+
+
+def test_import_counts_two_identical_entries_separately():
+    """两条登记内容完全一样：改了一行的更新另一条；两行都没改，多出来的一行就没有可更新的。"""
+    _add(note="虚构甲")
+    _add(note="虚构甲", allow_duplicate=True)
+    assert [r["kind"] for r in _import_same_day("虚构甲", "虚构丙")] == ["same", "update"]
+    assert [r["kind"] for r in _import_same_day("虚构甲", "虚构甲", "虚构丙")] == ["same", "same", "error"]
 
 
 def test_import_never_offers_an_add_that_would_be_refused():

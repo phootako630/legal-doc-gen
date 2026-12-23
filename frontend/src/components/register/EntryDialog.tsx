@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { fillFromAttachment, type AttachmentName, type EntryValues } from '@/lib/register';
+import { fillFromAttachment, type AttachmentName } from '@/lib/attachment-name';
+import type { EntryValues } from '@/lib/register';
 import { isDuplicate } from '@/lib/register-api';
 import { messageOf } from '@/lib/request';
 

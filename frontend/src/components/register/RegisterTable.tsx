@@ -57,9 +57,18 @@ function ColumnFilter({ column, label, kind, options }: ColumnFilterProps) {
   const value = column.getFilterValue();
   const onChange = (next: string | string[] | DateRange | undefined) => column.setFilterValue(next);
   const shared = { label, onChange };
-  if (kind === 'text') return <FilterPopover {...shared} kind={kind} value={value as string | undefined} />;
-  if (kind === 'date') return <FilterPopover {...shared} kind={kind} value={value as DateRange | undefined} />;
-  return <FilterPopover {...shared} kind={kind} value={value as string[] | undefined} options={options} />;
+  if (kind === 'text')
+    return <FilterPopover {...shared} kind={kind} value={value as string | undefined} />;
+  if (kind === 'date')
+    return <FilterPopover {...shared} kind={kind} value={value as DateRange | undefined} />;
+  return (
+    <FilterPopover
+      {...shared}
+      kind={kind}
+      value={value as string[] | undefined}
+      options={options}
+    />
+  );
 }
 
 const STATUS_OPTIONS = STATUS_ORDER.map((s) => ({ value: s, label: STATUS_LABEL[s] }));
@@ -139,7 +148,12 @@ export function RegisterTable({ table, lawyers, today, busy, ...actions }: Regis
                       {sorted === 'asc' && <ArrowUp className="h-3.5 w-3.5" />}
                       {sorted === 'desc' && <ArrowDown className="h-3.5 w-3.5" />}
                     </button>
-                    <ColumnFilter column={column} label={label} kind={kind} options={options[id] ?? []} />
+                    <ColumnFilter
+                      column={column}
+                      label={label}
+                      kind={kind}
+                      options={options[id] ?? []}
+                    />
                   </span>
                 </TableHead>
               );
@@ -151,7 +165,10 @@ export function RegisterTable({ table, lawyers, today, busy, ...actions }: Regis
         <TableBody>
           {rows.length === 0 && (
             <TableRow>
-              <TableCell colSpan={COLUMNS.length + 2} className="py-10 text-center text-muted-foreground">
+              <TableCell
+                colSpan={COLUMNS.length + 2}
+                className="py-10 text-center text-muted-foreground"
+              >
                 没有符合条件的登记
               </TableCell>
             </TableRow>
