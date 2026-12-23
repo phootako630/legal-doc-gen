@@ -1533,6 +1533,84 @@ def _untied_period_hint(text: str | None) -> bool:
     return False
 
 
+# 「逾期 + 恰好一个单位」、同一分句前面没有「每」：「逾期一日」「逾期付款1天」「延误一（1）日」「逾期一个月」（#400）。
+# 数量不是一的（「逾期30日」）、写着门槛的（「逾期超过一日」「逾期满一个月」「逾期一个月以上」）、一段天数
+# （「逾期1日至30日」）是触发期限，不算；前面有「每」的由上面的写法处理
+_OVERDUE_ONE_RE = re.compile(
+    rf"(?:^|[，,])[^，,每]*?(?:{_DELAY_WORDS}|迟付|延付|欠付)(?:(?:合同)?{_DELAY_OBJ})*"
+    rf"[一壹1１]{_QTY_NOTE}?个?(?:自然|日历|工作)?{_PERIOD_UNIT}"
+    rf"(?![内前]|(?:[（(]含[^（()）]*[)）])?(?:[及或]?以[上内]|(?:至|到|[-~～—–－]+)(?:逾期)?第?{_PERIOD_QTY}))"
+)
+# 同一句后面另起的逾期门槛（「逾期一日的，乙方可催告，逾期超过30日的，支付……」）：门槛后面的标准不归前面的「逾期一日」
+_NEXT_THRESHOLD_RE = re.compile(rf"[，,][^，,]*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*(?:超过|满|达到?|逾)")
+# 标准写在前面，「逾期一日」后面紧接着写怎么计（「按欠款的1%支付违约金，逾期一日计算一次」）
+_COUNT_ONCE_RE = re.compile(r"计(?!量|价|划)|(?:支付|收取)一次(?!性)")
+# 紧接着的第一个标准写明「一次性」：「一次性支付合同总价5%的违约金」「一次性支付违约金，金额为……」「违约金（一次性）」
+# 「合同总价5%的一次性违约金」「按合同总价5%一次性支付」。「按欠款的1%计算违约金，结算时一次性付清」说的是付款方式，不算
+_STANDARD = rf"(?:{_RATE_CORE_RE.pattern}|{_RATE_RE.pattern}|{_YUAN_RE.pattern})"
+_ONE_OFF_RE = re.compile(
+    rf"(?:(?!{_STANDARD}).)*?(?:一次性[^，,并及]*?(?:违约金|{_STANDARD})|违约金[（(]一次性"
+    rf"|{_STANDARD}(?:的|标准|支付|向[^，,]{{1,6}}?|违约金[（(])*一次性)"
+)
+# 说的是甲方付款：付款、欠款、发票，乙方收款或行使权利。「交付」「条款」「合同总价款」「支付违约金」不算
+_BUYER_DEBT_RE = re.compile(
+    rf"付款|未付|应付|付清|结清|欠|款项|[货程尾度余]款|票|有权|可以|方可|[{_PAYEE_MARKS}](?:{_PLAINTIFF_SIDE})"
+)
+# 乙方履约期限从收到款项起算的一段：「乙方应在甲方付款后30日内交货」「乙方收到预付款后……」，不是甲方付款期限
+_AFTER_PAID_RE = re.compile(rf"(?:收到|{_DEFENDANT_SIDE})[^，,]{{0,10}}?款后")
+
+
+def _named_parties(text: str) -> list[re.Match[str]]:
+    """文字里写到的当事人，收款方（「向 / 给 / 予 / 对」后面的）不算；group(1) 有值是乙方。"""
+    return [m for m in _PARTY_RE.finditer(text) if not (m.start() and text[m.start() - 1] in _PAYEE_MARKS)]
+
+
+def _seller_overdue(head: str, rest: str) -> bool:
+    """
+    「逾期一日」说的是乙方逾期，两种写法：后面（rest）紧接着写乙方支付（「工期延误一日，乙方应按……支付违约金」）；
+    或往前（head，含本分句）最近一个写了当事人的分句只写乙方，且从那里到后面下一次提到当事人为止没有甲方付款的字样
+    （「甲方收到乙方发票后7日内付款，逾期一日……」不是乙方逾期）。
+    """
+    after = _named_parties(rest)
+    lead = rest[: after[0].start()] if after else ""
+    if after and after[0].group(1) and not (_has_mark(lead) or _PENALTY_WORD_RE.search(lead)):
+        duty = rest[after[0].end() : after[1].start() if len(after) > 1 else len(rest)]
+        if _PENALTY_PAY_VERB_RE.search(duty) and not (_RIGHT_HOLDER_RE.search(duty) or _BUYER_DEBT_RE.search(duty)):
+            return True
+    context = ""
+    for part in reversed(re.split(r"[，,]", head)):
+        part = _AFTER_PAID_RE.sub("", part)
+        context = part + "，" + context
+        if parties := _named_parties(part):
+            next_party = _PARTY_RE.search(rest)
+            return all(m.group(1) for m in parties) and not _BUYER_DEBT_RE.search(
+                context + (rest[: next_party.end()] if next_party else rest)
+            )
+    return False
+
+
+def _overdue_one_hint(text: str) -> bool:
+    """
+    「逾期一日按……」漏写「每」（#400）：可能是按日计，也可能只是触发条件，分不清的按周期认不出处理。
+    同一句里要写着标准或违约金（「逾期一个月的，乙方有权解除合同」不算）；写明「一次性」的、乙方逾期的不算。
+    """
+    head = ""
+    for parts in _sentence_parts(text):
+        sentence = "，".join(parts)
+        for m in _OVERDUE_ONE_RE.finditer(sentence):
+            before = sentence[: m.end()]
+            rest = _NEXT_THRESHOLD_RE.split(sentence[m.end() :], maxsplit=1)[0]
+            about_penalty = (
+                _has_mark(rest)
+                or _PENALTY_WORD_RE.search(rest)
+                or (_has_mark(before) and _COUNT_ONCE_RE.match(rest))
+            )
+            if about_penalty and not _ONE_OFF_RE.match(rest) and not _seller_overdue(head + before, rest):
+                return True
+        head += sentence + "，"
+    return False
+
+
 # 有计算周期就按「按期计付」处理，即使另有「一次性」字样：「按每日100元计算，付款时一次性
 # 结清」里的「一次性」说的是付款方式，不是只计一次（#36 复审）。只有没有任何计算周期、
 # 写「一次性支付 / 逾期超过30日支付5000元」的，才算一次性金额
@@ -1575,7 +1653,7 @@ PenaltyPeriod = Literal["按期", "认不出", "无"]
 def _penalty_period(fields: dict) -> PenaltyPeriod:
     """
     甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
-    但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
+    但写着「每……日 / 周 / 月 / 年」「逾期一日按……」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
     都没有 →「无」。
 
     条款原文里与费率 / 金额对上的周期只有不带「每」的新写法（「逐日」「以日为单位」「按逾期天数」「一月一计」，
@@ -1591,6 +1669,13 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     if any(_BASIC_PERIOD_RE.search(p) for p in tied):
         return "按期"
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
+        return "认不出"
+    # 「逾期一日按……」漏写「每」的（#400）。费率摘自条款原文时只看原文：摘录可能丢了后面的「一次性」。
+    # 律师改过违约金金额的不改判，免得律师填的金额不写进诉请
+    quoted = bool(rate and clause) and re.sub(r"\s+", "", rate) in re.sub(r"\s+", "", clause)
+    if not is_lawyer_confirmed(fields.get("penalty_amount")) and any(
+        t and _overdue_one_hint(t) for t in (clause, None if quoted else rate)
+    ):
         return "认不出"
     return "无"
 
@@ -1706,13 +1791,13 @@ def interest_basis_field(fields: dict) -> dict:
         if _unrecognized_amount_only(fields):
             result = {
                 "value": None,
-                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」等字样），但系统识别不出确切的计算周期，"
+                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），但系统识别不出确切的计算周期，"
                 "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
             }
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
         return _unrecognized_standard_lpr(
-            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率"
+            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」「逾期一日……」），但系统识别不出确切的计算周期或费率"
         )
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」
