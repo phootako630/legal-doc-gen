@@ -28,7 +28,9 @@ interface MaterialSplitDialogProps {
   target: SplitTarget;
   submitting: boolean;
   error: string | null;
-  onConfirm: (sections: Section[]) => void;
+  /** 改划分 */
+  onEdit: (update: (sections: Section[]) => Section[]) => void;
+  onConfirm: () => void;
   onClose: () => void;
 }
 
@@ -55,17 +57,18 @@ export default function MaterialSplitDialog({
   target,
   submitting,
   error,
+  onEdit,
   onConfirm,
   onClose,
 }: MaterialSplitDialogProps) {
   const total = target.material.page_count;
-  const [sections, setSections] = useState(target.sections);
+  const { sections } = target;
   const count = roots(sections).length;
   const [page, setPage] = useState(1);
   const { doc, loadError } = useLocalPdf(target.file);
   const isStart = (p: number) => sections.some((s) => s.start === p);
   const split = (p: number) => {
-    setSections((s) => splitAt(s, p));
+    onEdit((s) => splitAt(s, p));
     setPage(p);
   };
 
@@ -78,7 +81,8 @@ export default function MaterialSplitDialog({
         <DialogHeader>
           <DialogTitle className="truncate leading-normal">拆分《{target.material.filename}》</DialogTitle>
           <DialogDescription>
-            {target.suggested && '系统已按标题预先分好，请核对。'}
+            {target.suggested &&
+              (target.edited ? '已按您的改动更新，请核对。' : '系统已按标题预先分好，请核对。')}
             找到每份材料的首页，点「从此页分开」，再选好类型。放错位置的页先单独分开，再在类型里选「归入材料
             N」。拆分不会改动您电脑上的文件。
           </DialogDescription>
@@ -92,9 +96,9 @@ export default function MaterialSplitDialog({
                   sections={sections}
                   index={i}
                   disabled={submitting}
-                  onType={(at, type) => setSections((s) => setSectionType(s, at, type))}
-                  onJoin={(at, root) => setSections((s) => joinSection(s, at, root))}
-                  onMerge={(at) => setSections((s) => mergeWithPrevious(s, at))}
+                  onType={(at, type) => onEdit((s) => setSectionType(s, at, type))}
+                  onJoin={(at, root) => onEdit((s) => joinSection(s, at, root))}
+                  onMerge={(at) => onEdit((s) => mergeWithPrevious(s, at))}
                 />
                 {Array.from({ length: seg.end - seg.start + 1 }, (_, k) => seg.start + k).map((p) => (
                   <SplitPageThumb
@@ -129,7 +133,7 @@ export default function MaterialSplitDialog({
             {count > 1 ? `将拆成 ${count} 份材料` : '还没有分开，请先找到第二份材料的首页'}
           </span>
           <Button variant="outline" disabled={submitting} onClick={onClose}>取消</Button>
-          <Button disabled={submitting || count < 2} onClick={() => onConfirm(sections)}>
+          <Button disabled={submitting || count < 2} onClick={onConfirm}>
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             {submitting ? '正在拆分…' : '确认拆分'}
           </Button>

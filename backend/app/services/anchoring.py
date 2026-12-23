@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.services.cn_numerals import CN_NUMERAL_CHARS, cn_int
+from app.services.validators import DATE_PATTERN, date_from_match, parse_date
 
 AnchorQuality = Literal["exact", "fuzzy", "none"]
 # 值的种类：qty 是台数（字段 key 以 elevator_qty 开头），clause_no 是条款位置（*_clause_location、
@@ -121,20 +122,7 @@ def _match_amount(value_num: float, source: str) -> int | None:
 
 # ── 日期等价匹配 ──────────────────────────────────────────────────────────────
 # "2023年5月1日" 与 "2023-05-01" / "2023/5/1" 等价，抽取值与原文写法常不一致。
-_DATE_RE = re.compile(
-    r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*[日号]?"
-)
-
-
-def _date_key(raw: str) -> tuple[int, int, int] | None:
-    """把任意常见写法的日期归一成 (年, 月, 日)，失败返回 None。"""
-    m = _DATE_RE.search(unicodedata.normalize("NFKC", str(raw)))
-    if not m:
-        return None
-    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    if not (1 <= month <= 12 and 1 <= day <= 31):
-        return None
-    return (year, month, day)
+_DATE_RE = re.compile(DATE_PATTERN)
 
 
 def _is_date_value(raw: str) -> bool:
@@ -146,8 +134,7 @@ def _match_date(value_key: tuple[int, int, int], source: str) -> int | None:
     """在原文里扫描所有日期，命中同一 (年,月,日) 者返回其位置。"""
     norm = unicodedata.normalize("NFKC", source)
     for m in _DATE_RE.finditer(norm):
-        key = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        if key == value_key:
+        if date_from_match(m) == value_key:
             return m.start()
     return None
 
@@ -485,7 +472,7 @@ def anchor_value(
             return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
     # 3) 日期等价（整段值是日期才做）
-    date_key = _date_key(raw_value) if _is_date_value(raw_value) else None
+    date_key = parse_date(raw_value) if _is_date_value(raw_value) else None
     if date_key is not None:
         pos = _match_date(date_key, norm_source)
         if pos is not None:

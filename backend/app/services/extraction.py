@@ -9,7 +9,7 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from app.services.acceptance_report import latest_approved_date
+from app.services.acceptance_report import has_report_label, latest_approved_date
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
@@ -17,12 +17,13 @@ from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategi
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
+    Provenance,
     _src_filename,
     replace_src_page,
     resolve_provenance,
     src_page,
 )
-from app.services.validators import ValidationCheck, parse_amount, parse_date
+from app.services.validators import DATE_PATTERN, ValidationCheck, date_from_match, parse_amount, parse_date
 
 
 def build_combined_text(files: list[dict]) -> str:
@@ -204,6 +205,9 @@ def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
 
 # 拆出的材料里认不出出处写的是哪一份：没法判断是不是取自合同，值保留、交律师核对
 UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
+# 合同当事人的名称不能从合同里证实（`_resolve_party`）：随后被清空时也留着这句，原告、被告名称改按别的依据写时
+# 据此标待核实（`derived_fields`），不悄悄换掉
+PARTY_UNCONFIRMED_NOTE = "合同的甲方 / 乙方处没核对到这个名称，待核实"
 
 
 def _cites_unclear_piece(src: str, files: Sequence[dict]) -> bool:
@@ -305,7 +309,7 @@ def approval_unpaid_total(files: list[dict], unpaid_node: object = None) -> tupl
 
 
 # 审批表「签约时间」栏（「签约时间* 2020-08-03」「签约时间\n2020-08-03」）
-_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*(\d{4})\s*[-./年]\s*(\d{1,2})\s*[-./月]\s*(\d{1,2})")
+_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*" + DATE_PATTERN)
 
 
 def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
@@ -320,10 +324,10 @@ def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
     name = f.get("filename", "审批表")
     for page in [*(f.get("pages") or []), {"page": None, "text": f.get("text") or ""}]:
         m = _APPROVAL_SIGN_RE.search(str(page.get("text") or ""))
-        if m:
-            y, mo, d = m.groups()
+        ymd = date_from_match(m) if m else None
+        if ymd:
             where = f"第{page['page']}页" if page.get("page") else ""
-            return f"{y}-{int(mo):02d}-{int(d):02d}", f"《{name}》{where}「签约时间」"
+            return "{:04d}-{:02d}-{:02d}".format(*ymd), f"《{name}》{where}「签约时间」"
     return None
 
 
@@ -518,30 +522,46 @@ def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
     fields["elevator_qty_by_acceptance"] = {"value": qty, "src": src}
 
 
+# 模型给的验收日期不是一个有效日期（「2024年9月31日」）时附在出处里
+INVALID_DATE_NOTE = "不是有效日期，待核实"
+
+
 def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     """
     文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：批准 / 盖章日期，多份取最晚一批，
     确认单第 10 题）：一个案件常是每台电梯一份 PDF，LLM 容易只看第一份。取「批准」后的日期见
     acceptance_report.latest_approved_date。读不到「批准」日期时保留 LLM 的值；扫描报告由
     report_ocr 节点按同一规则合并（nodes._merge_acceptance_date）。
+    有的报告读出、有的没读出时，取到的可能不是最晚：值不变，出处注明没读出的份数、标待核实。按份判断，
+    不按页（文字版报告的首页表格与批准日期常不在同一页）；是不是报告见 acceptance_report.has_report_label；
+    扫描件不在这里算，由 report_ocr 补读后提醒。
+    都没读出、保留的 LLM 值又不是有效日期（照抄断行的「2024年9月3 1日」，原文里找得到，回原文核对拦不住）时，
+    值不变，出处注明 INVALID_DATE_NOTE。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
+    undated = 0
     for f in files:
         # 部分扫描的报告（is_scanned 但有文字层）也用文字页取日期；纯扫描报告此时还没有 text（#79 评审）
         if f.get("identified_type") != "验收报告" or not f.get("text"):
             continue
         pages = f.get("pages") or [{"page": None, "text": f["text"]}]
         found = latest_approved_date(pages)
+        if not found and not f.get("is_scanned") and has_report_label(pages):
+            undated += 1
         ymd = parse_date(found[0]) if found else None
         if found and ymd and (best is None or ymd > best[0]):
             best = (ymd, found[0], f.get("filename", "验收报告"), found[1])
     if best is None:
+        node = fields.get("acceptance_latest_date")
+        if _has_value(fields, "acceptance_latest_date") and parse_date(node["value"]) is None:
+            fields["acceptance_latest_date"] = {**node, "src": f"{node.get('src') or ''}；{INVALID_DATE_NOTE}"}
         return
     _, value, filename, page = best
     where = f"第{page}页" if page else ""
+    note = f"；{undated} 份文字版报告未读出批准日期，可能不是最晚，待核实" if undated else ""
     fields["acceptance_latest_date"] = {
         "value": value,
-        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚）",
+        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚{note}）",
     }
 
 
@@ -894,6 +914,12 @@ def field_source_file(node: object) -> str | None:
     return _src_filename(str(node.get("src") or ""))
 
 
+def _dropped_field(node: dict, reason: str) -> dict:
+    """清空不该取自这份材料的字段；合同当事人「没核对到」的提醒留在出处里。"""
+    kept = f"；{PARTY_UNCONFIRMED_NOTE}" if PARTY_UNCONFIRMED_NOTE in str(node.get("src") or "") else ""
+    return {"value": None, "src": f"{reason}{kept}"}
+
+
 def _from_strategic(key: str, node: object, names: list[str]) -> bool:
     if key in STRUCTURED_SOURCE_KEYS:
         # 只认锚定结果：还没锚定（刚抽出，extract 节点在锚定前也会把关一次）时不按模型写的 src 清空，
@@ -920,7 +946,7 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
         return
     for key, node in list(fields.items()):
         if key not in STRATEGIC_CLAUSE_KEYS and _from_strategic(key, node, names):
-            fields[key] = {"value": None, "src": "按律师规则：战略 / 框架合同不是本案合同，此项不取自战略合同"}
+            fields[key] = _dropped_field(node, "按律师规则：战略 / 框架合同不是本案合同，此项不取自战略合同")
     text = fields.get("dispute_clause_text")
     loc = fields.get("dispute_clause_location")
     if _from_files(text, names) and isinstance(loc, dict) and loc.get("value"):
@@ -1040,7 +1066,8 @@ def strip_filename_from_locations(fields: dict) -> None:
 def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
-    - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
+    - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」
+      （出处原来写的不是这些材料的，标待核实，见 `PARTY_UNCONFIRMED_NOTE`）；
       出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`），
       认不出是哪一份的保留并标待核实（`UNCLEAR_PIECE_NOTE`）；
     - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示；句末夹带的模型备注
@@ -1059,17 +1086,17 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     _guard_breach_clause(fields)
     # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）；
     # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
-    for key in ("contract_party_a", "contract_party_b"):
+    for key in _CONTRACT_PARTY_KEYS:
         node = fields.get(key)
         if not isinstance(node, dict):
             continue
         src = str(node.get("src") or "")
         if UNCLEAR_PIECE_NOTE in src:
-            continue  # 按需识别后会再把关一次，那时锚定已把出处改成先命中的那份（常是审批表），不能据此清空
+            continue  # 按需识别后会再把关一次，那时锚定可能已把出处改成先命中的那份（如验收报告），不能据此清空
         if node.get("value") and _cites_unclear_piece(src, files):
             node["src"] = f"{src}；{UNCLEAR_PIECE_NOTE}"
         elif re.search(r"报告|检验|审批|诉讼流程", src_with_piece_types(src, files)):
-            fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
+            fields[key] = _dropped_field(node, "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算")
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
     # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
     # 抽取模型写的出处已带「待核实」时不再追加。
@@ -1333,8 +1360,8 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 # （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
-# 抽取台数常在审批表命中（多是签约台数），合同甲方也常先在审批表命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
+# 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
+_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
@@ -1384,6 +1411,62 @@ def _drop_cited_types(src: str, files: list[dict]) -> str:
     return src
 
 
+_CONTRACT_PARTY_KEYS = ("contract_party_a", "contract_party_b")
+_PARTY_TITLE = {"contract_party_a": "甲方|买方|需方|发包方|发包人|买受人",
+                "contract_party_b": "乙方|卖方|供方|承包方|承包人|出卖人|安装方|安装单位"}
+# 称谓与名称之间只许隔着括号内容、别的称谓、固定标签和冒号、下划线这类符号（「甲方（盖章）：单位名称：」）；有别的字
+# （「乙方委托……」）或逗号、顿号、句号隔开的，是正文叙述或另一家单位。都在去掉空白、全角转半角后的文字上比
+_TITLE_GAP = (rf"(?:\([^()]*\)|{'|'.join(_PARTY_TITLE.values())}|单位名称|公司名称|名称|全称|单位|盖章|公章|签章|签字"
+              r"|[^\w()、,。;!?]|_)*")
+_BEFORE_NAME_RE = {key: re.compile(rf"(?:{t}){_TITLE_GAP}$") for key, t in _PARTY_TITLE.items()}
+_AFTER_NAME_RE = {key: re.compile(rf"\((?:以?下)?(?:简?称)?为?\W*(?:{t})(?!\w)") for key, t in _PARTY_TITLE.items()}
+
+
+def _beside_party_title(key: str, value: object, files: list[dict]) -> list[dict]:
+    """名称紧挨着甲方 / 乙方称谓的材料，每份只留这样的页：前面「甲方（盖章）：」或后面「（以下简称甲方）」。"""
+    size = len(literal_hits(str(value), str(value))[0])
+    found = []
+    for f in files:
+        pages = []
+        for page in f.get("pages") or [{"page": None, "text": f.get("text")}]:
+            text, hits = literal_hits(str(value), page.get("text") or "")
+            if any(_BEFORE_NAME_RE[key].search(text[max(0, h - 40) : h]) or _AFTER_NAME_RE[key].match(text, h + size)
+                   for h in hits):
+                pages.append(page)
+        if pages:
+            found.append({**f, "pages": pages})
+    return found
+
+
+def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance, bool]:
+    """
+    合同当事人回原文锚定，返回（出处，是否由合同证实）。只取自合同（律师反馈），先看出处写的那份合同，再看其他合同：
+    - 完整命中，或名称断了行、但紧挨着甲方 / 乙方的称谓：由合同证实。断行只算宽松命中，与审批表的完整命中一起比会输，
+      出处被改成审批表，再把关时合同甲方就被悄悄清空（#374）；
+    - 断了行又不紧挨称谓：出处仍是合同，不去别的材料里找，但没有证实；
+    - 合同里没有：出处写的那份材料里有就照用；审批表里有同名单位的，既不能证明取自合同、也说明多半不是验收报告等
+      材料上的单位，标「原文未找到」；其余按实际命中的材料把关。
+    """
+    value, src = node.get("value"), node.get("src")
+    cited = [f for f in files if f.get("filename") == _src_filename(str(src or ""))]
+    contracts = [f for f in files if f.get("identified_type") == "合同"]
+    groups = [[f for f in cited if f in contracts], contracts]
+    for group in groups:
+        prov = resolve_provenance(value, src, group)
+        if prov.anchor_quality != "exact":
+            prov = resolve_provenance(value, src, _beside_party_title(key, value, group))
+        if prov.filename is not None:
+            return prov, True
+    others = [f for f in files if f not in contracts]
+    for group in [*groups, [f for f in cited if f in others]]:
+        prov = resolve_provenance(value, src, group)
+        if prov.filename is not None:
+            return prov, False
+    if resolve_provenance(value, src, [f for f in others if f.get("identified_type") == "审批表"]).filename:
+        return Provenance(), False
+    return resolve_provenance(value, src, others), False
+
+
 def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> None:
     """
     递归遍历 extracted_fields，为每个 FieldValue 补充**已验证**的出处信息：
@@ -1402,7 +1485,11 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
         if "value" in data and "src" in data:
             if data["src"]:
                 data["src"] = _drop_cited_types(str(data["src"]), files)
-            prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
+            confirmed = True
+            if key in _CONTRACT_PARTY_KEYS:
+                prov, confirmed = _resolve_party(key, data, files)
+            else:
+                prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["anchor_literal"] = prov.anchor_literal
@@ -1417,7 +1504,10 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 isinstance(value, str) and value.strip() == ""
             )
             if has_value and _is_anchored(key, data):
-                data["src"] = _with_verified_source(str(data.get("src") or ""), prov)
+                src = str(data.get("src") or "").replace(f"；{PARTY_UNCONFIRMED_NOTE}", "")
+                data["src"] = _with_verified_source(src, prov)
+                if prov.filename is not None and not confirmed:
+                    data["src"] += f"；{PARTY_UNCONFIRMED_NOTE}"
                 # 结构化出处（#60）：规则读这几项，不解析 src 文字；src 仍是给律师看的说明。
                 # 同一个值同等质量地命中几份文件时，来源说不清（选哪份只是按模型的 src 打破平局），
                 # source_file 记为 None，命中的文件都列在 source_candidates（#150 评审）

@@ -171,7 +171,7 @@ def test_unverified_without_not_found_note_not_located_as_not_found():
 
 
 def _analyze_over_http(monkeypatch, files: list[dict], **fields: dict) -> tuple[dict, list[dict]]:
-    """经 POST /api/analyze 发起分析（同前端 analyzeCase），返回 (案件结果, 状态里记下的上传材料)。"""
+    """经 POST /api/analyze 发起分析（请求内容同前端 startAnalysis），返回 (案件结果, 状态里记下的上传材料)。"""
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{**_FIELDS, **fields}]))
     from app.main import app
 
@@ -189,7 +189,7 @@ _NOT_FOUND_TITLE = {"value": "虚构的并不存在的标题", "src": f"《{_SCA
 
 
 def test_analyze_request_records_page_count_so_cited_page_jumps(monkeypatch):
-    # 分析请求带上材料页数（前端 analyzeCase 的 page_count）：状态里记下真实页数，原文未找到的字段按出处写的页跳过去
+    # 分析请求带上材料页数（前端 startAnalysis 的 page_count）：状态里记下真实页数，原文未找到的字段按出处写的页跳过去
     body, stored = _analyze_over_http(monkeypatch, _files(), contract_title=_NOT_FOUND_TITLE)
     assert [f["page_count"] for f in stored] == [1, 4]
     loc = body["material_locations"]["contract_title"]

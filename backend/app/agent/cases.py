@@ -22,6 +22,7 @@ async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
     except Exception as exc:  # noqa: BLE001 — 一个案件读不出来（多半是一时的），不能让其余案件都打不开
         run_log.log_event("case_unreadable", run_id=record.run_id, error=type(exc).__name__)
         return summary
+    summary.can_reanalyze = runner.can_reanalyze(snapshot, summary.status)
     fields = snapshot.values.get("extracted_fields") or {}
     files = snapshot.values.get("files") or []
     summary.defendant_name = record.shown(fields, "defendant_name")

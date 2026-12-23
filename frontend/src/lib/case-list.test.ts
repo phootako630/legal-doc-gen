@@ -12,6 +12,7 @@ const summary = (over: Partial<CaseSummary> = {}): CaseSummary => ({
   created_at: 0,
   expires_at: 0,
   changed_since_generated: false,
+  can_reanalyze: false,
   ...over,
 });
 
@@ -20,7 +21,7 @@ it.each<[CaseSummary['status'], number]>([
   ['pending', 1],
   ['review', 1],
   ['generated', 0],
-  ['failed', 0], // 只能重新上传，成了另一个案件
+  ['failed', 0], // 可能已经重新上传成了另一个案件
   ['unreadable', 0], // 不知道生成过没有
 ])('还没生成起诉状的案件数：%s 算 %i 个', (status, count) => {
   expect(unfinishedCount([summary({ status, changed_since_generated: true })])).toBe(count);

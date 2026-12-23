@@ -201,7 +201,7 @@ def final_readiness(final: dict[str, Any]) -> int | None:
 #     其余结果（not_found、同名歧义、文字版、页码越界）律师只看到一条报错，不算点开。
 #     只算律师最后一次导出（快照 generated_at）之前的点开：之后再点开影响不到 final。
 # 运行日志保留 RUN_LOG_RETENTION_DAYS（默认 90 天），短于快照（180 天），也可能被 RUN_LOG_ENABLED=0 关掉。
-# 日志完整以 run_start 为锚：它只在分析开始时记一次（runner._run_analyze），早于第一条 run_state。
+# 日志完整以 run_start 为锚：它只在分析开始时记一次（runner._first_analysis；重新分析记 reanalyze），早于第一条 run_state。
 # 日志按 UTC 天切分、从最旧的一天整天删起，读到 run_start 就说明之后的记录（交付、点开、生成）都在；
 # 读不到时，刷新、续审留下的 run_state 会被误当成交到审核页（#244 评审），所以不能只看有没有 run_state。
 # 前提是中途没有关闭过运行日志（RUN_LOG_ENABLED=0）：关闭期间的缺口识别不了。

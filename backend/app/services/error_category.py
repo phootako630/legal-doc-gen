@@ -2,6 +2,8 @@
 #
 # 只看异常类型和异常链（__cause__ / __context__），类别是固定的几个英文标识，不记异常原文
 # （原文可能夹带案件内容）。确定性校验「不通过」是业务结论，不是错误，不走这里。
+#
+# 律师看到的失败原因也从类别来（lawyer_reason）：固定中文，认不出的不说，异常原文一律不上页面。
 from __future__ import annotations
 
 import json
@@ -34,7 +36,10 @@ class UnsupportedFileError(ValueError):
 
 
 def _chain(exc: BaseException) -> list[BaseException]:
-    """异常本身及其成因链（含 llm_client._Unavailable 包着的 .exc），防环。"""
+    """
+    异常本身及其成因链（含 llm_client._Unavailable 包着的 .exc），防环。写明了成因（raise … from …，含 from None）
+    就不看 __context__：那只是当时正在处理的另一个异常，如已经转到备用模型时主模型的那次超时。
+    """
     seen: list[BaseException] = []
     todo: list[BaseException | None] = [exc]
     while todo:
@@ -42,7 +47,8 @@ def _chain(exc: BaseException) -> list[BaseException]:
         if cur is None or any(cur is s for s in seen):
             continue
         seen.append(cur)
-        todo += [cur.__cause__, cur.__context__, getattr(cur, "exc", None)]
+        context = None if cur.__suppress_context__ else cur.__context__
+        todo += [cur.__cause__ or context, getattr(cur, "exc", None)]
     return seen
 
 
@@ -78,3 +84,30 @@ def categorize(exc: BaseException) -> str:
     if is_ocr:
         return OCR_FAILED
     return INTERNAL
+
+
+def error_types(exc: BaseException) -> dict[str, str | None]:
+    """记进运行日志的错误说明：只有类型名和类别，异常原文里可能有案件内容。"""
+    return {
+        "error": type(exc).__name__,
+        "error_category": categorize(exc),
+        # 模型出错都转成了 RuntimeError，看成因才分得清是参数错、key 无效还是连不上
+        "cause": type(exc.__cause__).__name__ if exc.__cause__ else None,
+    }
+
+
+# 能告诉律师的原因，列在这里的才说：异常原文可能是英文、JSON、模型返回的片段或配置文件名
+_LAWYER_REASON = {
+    LLM_TIMEOUT: "模型响应超时",
+    LLM_RATE_LIMIT: "模型服务繁忙",
+    LLM_EMPTY: "模型没有返回可用的内容",
+    LLM_BAD_JSON: "模型没有返回可用的内容",
+}
+
+
+def lawyer_reason(exc: BaseException) -> str | None:
+    """分析出错的原因，给律师看；认不出的为 None，由显示的地方写通用说明。具体类型看运行日志。"""
+    if reason := _LAWYER_REASON.get(categorize(exc)):
+        return reason
+    down = (openai.APIConnectionError, openai.InternalServerError)
+    return "模型服务暂时不可用" if any(isinstance(e, down) for e in _chain(exc)) else None

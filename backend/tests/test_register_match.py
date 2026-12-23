@@ -9,8 +9,7 @@ import pytest
 
 from app.services import register_store
 from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, cn_date, unregistered
-# ruff: noqa: F811 — 夹具从别的测试文件导入，用作参数名时会被当成重复定义
-from tests.test_my_cases import _age, _client, _generate, accounts, model  # noqa: F401
+from tests.test_my_cases import _age, _client, _generate
 from tests.test_register import (  # noqa: F401
     NO,
     OTHER_NO,

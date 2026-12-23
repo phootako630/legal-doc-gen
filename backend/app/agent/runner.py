@@ -1,7 +1,8 @@
 # Agent 运行封装：启动/恢复图，把图状态或 interrupt 收敛成对外的 CaseState。
 #
 # run_id 即 LangGraph 的 thread_id；SQLite checkpointer 按此隔离每次会话。
-# run_analyze_once 在其上加幂等：同一请求编号（前端每次上传生成一个）只真正分析一次。
+# 分析在后台任务里跑：accept_analysis 受理后立即返回会话编号，run_analyze / run_analyze_once 等到跑完；同一请求编号
+# （前端每次上传生成一个）只真正分析一次。reanalyze 让分析失败的案件从中断处接着跑（#373）。
 # read_case 推出案件状态（分析中 / 等您选择 / 失败……）；「我的案件」的列表与保存修改见 agent/cases.py。
 from __future__ import annotations
 
@@ -10,10 +11,11 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 
 from langgraph.types import Command, StateSnapshot
 
@@ -21,6 +23,7 @@ from app import config
 from app.agent import checkpoint, register_sync
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
+from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
@@ -75,6 +78,11 @@ def _finished(snapshot: StateSnapshot) -> bool:
     return bool(snapshot.values) and not snapshot.tasks
 
 
+def _broken_off(snapshot: StateSnapshot) -> bool:
+    """没跑完，也没停在断点上等律师：案件是「分析中」或「分析失败」，看有没有登记为进行中。"""
+    return _interrupt_payload(snapshot) is None and not _finished(snapshot)
+
+
 def _waited_s(snapshot) -> float | None:
     """断点快照写入（即暂停）距今的秒数；时间读不出时为 None。"""
     try:
@@ -106,20 +114,33 @@ class CaseExpired(KeyError):
 
 
 class CaseChanged(Exception):
-    """案件在别处改过或断点已回答过：所见版本不是最新，或当前没有等待回答的断点。"""
+    """案件在别处改过或断点已回答过：所见版本不是最新，或当前没有等待回答的断点。
+    重新分析时表示案件已经不是「分析失败」：别处已在分析，或已经分析完。"""
+
+
+class CannotContinue(Exception):
+    """分析失败的案件没法从中断处接着跑，只能重新上传。消息是给律师看的原因。"""
 
 
 @dataclass
 class _Running:
-    """一次正在进行的分析或断点作答。progress_id 是 llm_progress 里的任务编号（旧客户端没有）。"""
+    """一次正在进行的分析或断点作答。progress_id 是 llm_progress 里的任务编号。"""
 
     progress_id: str | None
     done: asyncio.Event = field(default_factory=asyncio.Event)
+    # 以下只有首次分析与重新分析才有：后台任务占发起账号的名额。断点作答由请求自己执行，不占名额
+    owner: str | None = None
+    task: asyncio.Task[None] | None = None
+    # 受理后完成；没受理就失败的带着原因
+    accepted: asyncio.Future[None] | None = None
 
 
 # 会话编号 → 正在进行的分析 / 断点作答。单进程部署，进程内字典即可；重启后自然为空，状态改由 `_status` 按图的进度判定。
-# 不能用 _inflight 代替：它按请求编号登记，不知道会话编号，也不含断点作答
 _running: dict[str, _Running] = {}
+
+
+# 会话编号 → 上次分析失败的原因，给律师看。只留在内存：重启后没有了，页面照样能重新分析
+_failures: dict[str, str] = {}
 
 
 @contextmanager
@@ -161,6 +182,30 @@ async def read_case(record: checkpoint.RunRecord) -> tuple[StateSnapshot, CaseSt
     return snapshot, "analyzing" if running else _status(record.run_id, snapshot, record)
 
 
+# 这几步之后不再读材料原件：从这里接着跑，不需要暂存的扫描件还在
+_STEPS_WITHOUT_ORIGINALS = frozenset({"qty_check", "retention", "validate"})
+
+
+def _cannot_continue(snapshot: StateSnapshot) -> str | None:
+    """
+    分析失败的案件为什么没法从中断处接着跑；能接着跑为 None。
+    扫描件原件按上传时间清除，可能比案件早几分钟：识别那几步取不到原件会当成没有文字接着往下走，所以先查清楚。
+    """
+    if snapshot.created_at is None:  # 登记之后、第一份 checkpoint 写下之前就中断了，材料没有存下来
+        return "这个案件的材料没有保存下来，不能重新分析，请重新上传材料"
+    if all(task.name in _STEPS_WITHOUT_ORIGINALS for task in snapshot.tasks):
+        return None
+    for f in snapshot.values.get("files") or []:
+        if f.get("is_scanned") and f.get("file_id") and file_store.path(f["file_id"]) is None:
+            return "这个案件的扫描件已到期清除，不能重新分析，请重新上传材料"
+    return None
+
+
+def can_reanalyze(snapshot: StateSnapshot, status: CaseStatus) -> bool:
+    """页面据此区分「重新分析」与「只能重新上传」。"""
+    return status == "failed" and _cannot_continue(snapshot) is None
+
+
 async def _collect(run_id: str) -> CaseState:
     # 登记先于图读出：中途别处改过时，交出去的是旧版本号配新内容，下次提交会被拒绝；反过来则会放过旧内容
     record = await checkpoint.load_run(run_id)
@@ -174,6 +219,8 @@ async def _collect(run_id: str) -> CaseState:
         "version": record.version,
         "generated_version": record.generated_version,
         "expires_at": record.expires_at,
+        "can_reanalyze": can_reanalyze(snapshot, status),
+        "failure": _failures.get(run_id) if status == "failed" else None,
     }
     if status in ("analyzing", "failed"):
         return CaseState(**base)
@@ -305,51 +352,159 @@ def _end_run() -> None:
     _active_runs -= 1
 
 
+# ── 发起分析 ──────────────────────────────────────────────────────────────────
+# 首次分析与重新分析都由 _start 登记、放进后台任务：请求断开、律师离开页面都不影响它。
+# 每个账号同时最多两个，免得一人占满模型与 OCR；断点作答不占名额。未开启登录（本地开发、eval）没有账号，不限制。
+MAX_ANALYSES_PER_USER = 2
+
+
+class TooManyAnalyses(Exception):
+    """这个账号同时进行的分析已到上限。"""
+
+
+# 分析的内容：完成登记、核对后调用收到的函数，表示已受理，接着跑到断点或跑完
+_Work = Callable[[Callable[[], None]], Awaitable[None]]
+
+
+def _start(
+    run_id: str,
+    work: _Work,
+    owner: str | None,
+    progress_id: str | None = None,
+) -> _Running:
+    """
+    查排空、名额、是否已在跑，登记并放到后台执行。
+    整个函数没有 await：查与登记之间不会被插队，/busy 也不会漏掉刚受理的。
+    """
+    if run_id in _running:
+        raise CaseChanged(run_id)
+    mine = [e for e in _running.values() if e.task is not None and e.owner == owner]
+    if owner is not None and len(mine) >= MAX_ANALYSES_PER_USER:
+        raise TooManyAnalyses()
+    _begin_run()
+    _failures.pop(run_id, None)
+    accepted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    entry = _running[run_id] = _Running(progress_id or run_id, owner=owner, accepted=accepted)
+
+    async def run() -> None:
+        run_log.set_run_id(run_id)
+        with llm_progress.track(entry.progress_id, total_stages=3):
+            await work(lambda: accepted.done() or accepted.set_result(None))
+
+    def finished(task: asyncio.Task[None]) -> None:
+        del _running[run_id]
+        entry.done.set()
+        _end_run()
+        exc = asyncio.CancelledError() if task.cancelled() else task.exception()
+        if exc is None:
+            return
+        if reason := lawyer_reason(exc):
+            _failures[run_id] = reason
+        if accepted.done():
+            # 发起的页面可能早已离开，没有人收到这个错误；写进度库失败这类不在节点里的，也没有节点的出错记录
+            run_log.log_event("analyze_failed", run_id=run_id, **error_types(exc))
+        elif task.cancelled():
+            accepted.cancel()
+        else:
+            accepted.set_exception(exc)
+            accepted.exception()  # 发起的请求已断开时没有人取，免得报「从未取出」
+
+    entry.task = asyncio.create_task(run())
+    # 最先登记的回调最先执行：等这个任务的人醒来时，登记已经注销
+    entry.task.add_done_callback(finished)
+    return entry
+
+
+def _first_analysis(
+    run_id: str,
+    files: list[dict],
+    internet_allowed: bool,
+    owner: str | None,
+    request: tuple[str, str] | None = None,
+) -> _Work:
+    """从头分析一组材料。request 是（请求编号，请求摘要），与会话同时登记：失败后同一编号再来，认得出是同一个案件。"""
+
+    async def work(accepted: Callable[[], None]) -> None:
+        await checkpoint.record_run(run_id, owner, request)
+        accepted()
+        # 上传接口已给同名材料编号；直接调用分析接口的旧客户端、eval 也在这里兜底（#121）
+        names = unique_filenames([f.get("filename", "") for f in files])
+        named = [{**f, "filename": name} for f, name in zip(files, names)]
+        # 线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上
+        case_snapshot.start(run_id, named, internet_allowed, owner)
+        materials = [{k: v for k, v in f.items() if k != "source_id"} for f in named]
+        scanned = [f["filename"] for f in materials if f.get("is_scanned")]
+        run_log.log_event(
+            "run_start",
+            files=len(materials),
+            scanned=len(scanned),
+            internet_allowed=internet_allowed,
+        )
+        await _run_graph(
+            run_id,
+            {
+                "files": materials,
+                "internet_allowed": internet_allowed,
+                "scanned_filenames": scanned,
+                "pending": None,
+            },
+        )
+
+    return work
+
+
+async def _run_graph(run_id: str, given: dict | None) -> None:
+    """跑到断点或跑完；given 为 None 是从中断处接着跑。"""
+    t0 = time.monotonic()
+    graph = await get_graph()
+    await graph.ainvoke(given, _config(run_id))
+    run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
+
+
 async def run_analyze(
     files: list[dict], internet_allowed: bool, owner: str | None = None
 ) -> CaseState:
-    """启动一次 agent 会话，返回结果 CaseState（可能带 pending 断点）。owner 为发起的登录账号。"""
-    _begin_run()
-    try:
-        return await _run_analyze(files, internet_allowed, owner)
-    finally:
-        _end_run()
-
-
-async def _run_analyze(
-    files: list[dict],
-    internet_allowed: bool,
-    owner: str | None = None,
-    progress_id: str | None = None,
-) -> CaseState:
+    """启动一次 agent 会话，等到结果（可能带 pending 断点）。owner 为发起的登录账号。"""
     run_id = uuid.uuid4().hex
-    config = _config(run_id)
-    run_log.set_run_id(run_id)
-    # 上传接口已给同名材料编号；直接调用分析接口的旧客户端、eval 也在这里兜底（#121）
-    names = unique_filenames([f.get("filename", "") for f in files])
-    files = [{**f, "filename": name} for f, name in zip(files, names)]
-    # 线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上
-    case_snapshot.start(run_id, files, internet_allowed, owner)
-    files = [{k: v for k, v in f.items() if k != "source_id"} for f in files]
-    run_log.log_event(
-        "run_start",
-        files=len(files),
-        scanned=sum(1 for f in files if f.get("is_scanned")),
-        internet_allowed=internet_allowed,
-    )
-    initial = {
-        "files": files,
-        "internet_allowed": internet_allowed,
-        "scanned_filenames": [f["filename"] for f in files if f.get("is_scanned")],
-        "pending": None,
-    }
-    t0 = time.monotonic()
-    with _mark_running(run_id, progress_id):
-        await checkpoint.record_run(run_id, owner)
-        graph = await get_graph()
-        await graph.ainvoke(initial, config)
-    run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
+    entry = _start(run_id, _first_analysis(run_id, files, internet_allowed, owner), owner)
+    await asyncio.shield(entry.task)  # 请求断开时只放弃等待，分析照常跑完
     return await _collect(run_id)
+
+
+async def _failed_at(run_id: str) -> StateSnapshot:
+    """分析失败的案件停在哪；已经不是失败的抛 CaseChanged。不看是否登记为进行中：重新分析自己也登记了。"""
+    snapshot = await _stopped_at(run_id)
+    if not _broken_off(snapshot):
+        raise CaseChanged(run_id)
+    return snapshot
+
+
+async def _continue_analysis(run_id: str, accepted: Callable[[], None]) -> None:
+    """
+    从中断处接着跑：已完成的步骤不重做，中断的那一步整个重来。会话编号、发起时间、归属不变，不新建案件快照；
+    运行日志不再记 run_start（统计以它计分析次数、定分析开始的时间）。
+    """
+    snapshot = await _failed_at(run_id)  # 登记之后再看一次：受理前的那次看完到登记之间，别处可能已经分析完
+    accepted()
+    run_log.log_event("reanalyze", step=[task.name for task in snapshot.tasks])
+    await _run_graph(run_id, None)
+
+
+async def reanalyze(run_id: str, user: str | None = None) -> None:
+    """
+    重新分析一个「分析失败」的案件，受理后返回。不存在或不是该账号的抛 KeyError，到期抛 CaseExpired，
+    别处已在分析或已不是失败的抛 CaseChanged，接不下去的抛 CannotContinue。
+    """
+    if not await checkpoint.run_exists(run_id) or not await checkpoint.can_access(run_id, user):
+        raise KeyError(run_id)
+    if await checkpoint.is_expired(run_id):
+        raise CaseExpired(run_id)
+    if is_running(run_id):
+        raise CaseChanged(run_id)
+    if reason := _cannot_continue(await _failed_at(run_id)):
+        raise CannotContinue(reason)
+    entry = _start(run_id, partial(_continue_analysis, run_id), user)
+    await asyncio.shield(entry.accepted)
 
 
 async def run_resume(
@@ -433,18 +588,19 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
 # 一次分析要 2–3 分钟（OCR + 多次 LLM）。请求中途断开（网络抖动、反向代理超时）时，
 # 后端其实还在跑；律师点「重试」若再起一次完整分析，就是双倍耗时和费用，前一次结果也白费。
 # 前端每次上传生成一个请求编号（Idempotency-Key），同一编号的请求：
-#   1. 正在分析 → 不另起，等同一个任务的结果（_inflight，进程内）；
-#   2. 已经分析完 → 直接返回该会话的当前状态（analyze_keys 表，落盘，重启后仍有效）；
-#   3. 分析失败 → 不记编号，重试会重新分析；
+#   1. 正在分析 → 不另起，接上正在跑的这次，也不另占名额；
+#   2. 已经分析完 → 直接返回该会话的当前状态；
+#   3. 分析失败 → 同一个案件从中断处接着跑（等于重新分析，占名额），不多出一个案件；
 #   4. 编号相同但材料不同 → 拒绝（IdempotencyConflict），避免把 A 案的结果当成 B 案返回。
+# 编号在受理时就和会话一起登记（analyze_keys 表，落盘，重启后仍有效）；登记写完之前的一小段由 _inflight 接住。
 
 
 class IdempotencyConflict(Exception):
     """同一请求编号被用于另一组材料。"""
 
 
-# 请求编号 → (请求摘要, 正在运行的分析任务, 发起账号)。单进程部署，进程内字典即可
-_inflight: dict[str, tuple[str, asyncio.Task[CaseState], str | None]] = {}
+# 请求编号 → (请求摘要, 会话编号)，正在跑的分析：首次的，和凭编号接着跑的。单进程部署，进程内字典即可
+_inflight: dict[str, tuple[str, str]] = {}
 
 
 def request_fingerprint(
@@ -467,19 +623,6 @@ def _legacy_fingerprint(files: list[dict], internet_allowed: bool) -> str:
         sort_keys=True,
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _running_task(key: str, fingerprint: str) -> asyncio.Task[CaseState] | None:
-    """同编号正在运行（或刚成功结束、还没从字典移除）的任务；编号对应别的材料则报冲突。"""
-    entry = _inflight.get(key)
-    if entry is None:
-        return None
-    entry_fp, task, _owner = entry
-    if entry_fp != fingerprint:
-        raise IdempotencyConflict(key)
-    if task.done() and (task.cancelled() or task.exception() is not None):
-        return None  # 失败的任务不复用，让这次请求重新分析
-    return task
 
 
 async def get_case(run_id: str, user: str | None = None) -> CaseState | None:
@@ -569,90 +712,110 @@ async def case_word_text(run_id: str, ref: str, user: str | None = None) -> str 
     return find_word(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
-async def _analyze_and_remember(
-    key: str,
-    fingerprint: str,
-    files: list[dict],
-    internet_allowed: bool,
-    owner: str | None = None,
-) -> CaseState:
-    """
-    真正跑一次分析；成功后记下编号。进度以请求编号为 id、跟着任务走：
-    重复请求接上同一个任务时共用这条进度，不会把进度条重置，也不会串到别人的分析。
-    """
-    with llm_progress.track(key, total_stages=3):
-        case = await _run_analyze(files, internet_allowed, owner, progress_id=key)
-    # 运行计数要覆盖到这里：编号落盘前重启，刷新后的页面就找不回这次分析（#86 评审）
-    await checkpoint.save_analyze_key(key, fingerprint, case.run_id)
-    return case
-
-
 async def analyze_result(key: str, user: str | None = None) -> CaseState | None:
     """
-    按请求编号取分析结果（前端在处理页刷新后接回）：还在跑就等它跑完，已跑完返回会话当前状态；
+    按请求编号取分析结果（升级前打开的处理页刷新后接回）：还在跑就等它跑完，已跑完返回会话当前状态；
     没有这次分析（失败、服务重启、已过期）或不是该账号发起的，返回 None。
     不比对材料：编号是前端随机生成的，与 run_id 一样只有发起的标签页知道。
     """
-    entry = _inflight.get(key)
-    if entry is not None:
-        if user is not None and entry[2] is not None and entry[2] != user:
+    found = _inflight.get(key) or await checkpoint.find_analyze_key(key)
+    if found is None:
+        return None
+    run_id = found[1]
+    entry = _running.get(run_id)
+    if entry is not None and entry.task is not None:
+        if None not in (user, entry.owner) and entry.owner != user:
             return None
         try:
-            return await asyncio.shield(entry[1])  # 同 run_analyze_once：请求断开不取消分析
+            await asyncio.shield(entry.task)
+            return await _collect(run_id)
         except Exception:  # noqa: BLE001 — 接上的分析失败：与「找不到」同样处理（404，重新上传）
             return None
+    case = await get_case(run_id, user)
+    return None if case is None or case.status == "failed" else case
+
+
+async def _known_run(
+    key: str, fingerprint: str, files: list[dict], internet_allowed: bool, owner: str | None
+) -> str | None:
+    """这个编号已经登记过的会话；没有、或会话已到期清除为 None。编号对应别的请求抛 IdempotencyConflict。"""
     saved = await checkpoint.find_analyze_key(key)
-    return await get_case(saved[1], user) if saved is not None else None
+    if saved is None:
+        return None
+    saved_fp, run_id = saved
+    # 升级前落盘的编号用旧摘要（不含账号）：材料一致、会话也允许当前账号访问（旧会话没记账号）
+    # 时照常接回，否则处理页「重试」会一直 409
+    legacy_ok = saved_fp == _legacy_fingerprint(
+        files, internet_allowed
+    ) and await checkpoint.can_access(run_id, owner)
+    if saved_fp != fingerprint and not legacy_ok:
+        raise IdempotencyConflict(key)
+    if await checkpoint.accessible(run_id, owner):
+        return run_id
+    await checkpoint.forget_analyze_key(key)  # 会话已清除：按新请求处理
+    return None
+
+
+async def _accept(
+    key: str, files: list[dict], internet_allowed: bool, owner: str | None
+) -> tuple[str, asyncio.Task[None] | None]:
+    """受理一次带请求编号的分析，返回会话编号与正在跑的任务；早已跑完的没有任务。"""
+    fingerprint = request_fingerprint(files, internet_allowed, owner)
+    run_id = await _known_run(key, fingerprint, files, internet_allowed, owner)
+    known = run_id is not None and not is_running(run_id)
+    snapshot = await _stopped_at(run_id) if known else None
+
+    # 上面有 await，期间同编号的另一个请求可能已经受理：再查一次。从这里到 _start 登记完没有 await，不会再被插队
+    if key in _inflight:
+        inflight_fp, run_id = _inflight[key]
+        if inflight_fp != fingerprint:
+            raise IdempotencyConflict(key)
+    if entry := _running.get(run_id or ""):
+        run_log.log_event("analyze_join", run_id=run_id)
+        return await _registered(run_id, entry)
+    if snapshot is not None and not _broken_off(snapshot):
+        run_log.log_event("analyze_replay", run_id=run_id)
+        return run_id, None
+    # 连第一份 checkpoint 都没写下的，这次请求又带来了材料：在同一个案件上从头跑
+    if snapshot is None or snapshot.created_at is None:
+        run_id = run_id or uuid.uuid4().hex
+        work = _first_analysis(run_id, files, internet_allowed, owner, (key, fingerprint))
+    elif reason := _cannot_continue(snapshot):
+        raise CannotContinue(reason)
+    else:
+        work = partial(_continue_analysis, run_id)
+    # 进度以请求编号为 id：升级前打开的处理页按它查
+    entry = _start(run_id, work, owner, progress_id=key)
+    _inflight[key] = (fingerprint, run_id)
+    entry.task.add_done_callback(lambda _: _inflight.pop(key, None))
+    return await _registered(run_id, entry)
+
+
+async def _registered(run_id: str, entry: _Running) -> tuple[str, asyncio.Task[None] | None]:
+    """等到登记写完再交出会话编号：早一点，页面会查不到这个案件。登记失败的，等着的请求都收到原因。"""
+    if entry.accepted is not None:  # 断点作答没有登记这一步
+        try:
+            await asyncio.shield(entry.accepted)
+        except CaseChanged:  # 看状态到登记之间，别处已经把它分析完
+            return run_id, None
+    return run_id, entry.task
+
+
+async def accept_analysis(
+    key: str, files: list[dict], internet_allowed: bool, owner: str | None = None
+) -> str:
+    """受理分析并立即返回会话编号，不等结果：页面之后按会话编号查进度、取结果，离开页面不影响分析。"""
+    return (await _accept(key, files, internet_allowed, owner))[0]
 
 
 async def run_analyze_once(
     key: str, files: list[dict], internet_allowed: bool, owner: str | None = None
 ) -> CaseState:
     """
-    带请求编号的分析：重复请求复用正在运行的任务或已完成的会话，不重复消耗 OCR / LLM。
+    带请求编号的分析，等到结果：重复请求复用正在运行的任务或已完成的会话，不重复消耗 OCR / LLM。
     发起账号算在请求摘要里：别的账号用同一编号按「编号对应别的请求」拒绝，接不上别人的分析。
     """
-    fingerprint = request_fingerprint(files, internet_allowed, owner)
-
-    task = _running_task(key, fingerprint)
-    if task is None:
-        saved = await checkpoint.find_analyze_key(key)
-        if saved is not None:
-            saved_fp, run_id = saved
-            # 升级前落盘的编号用旧摘要（不含账号）：材料一致、会话也允许当前账号访问（旧会话没记账号）
-            # 时照常接回，否则处理页「重试」会一直 409
-            legacy_ok = saved_fp == _legacy_fingerprint(
-                files, internet_allowed
-            ) and await checkpoint.can_access(run_id, owner)
-            if saved_fp != fingerprint and not legacy_ok:
-                raise IdempotencyConflict(key)
-            case = await get_case(run_id, owner)
-            if case is not None:
-                run_log.log_event("analyze_replay", run_id=run_id)
-                return case
-            await checkpoint.forget_analyze_key(key)  # 会话已清除：按新请求处理
-        # 上面有 await，期间同编号的另一个请求可能已经起了任务：再查一次。
-        # 从这里到登记进 _inflight 之间没有 await，不会再被插队（asyncio 单线程）
-        task = _running_task(key, fingerprint)
-
-    if task is None:
-        # 建任务前同步登记（排空中直接拒绝），任务结束（含编号落盘）才注销：中间没有 await，
-        # /busy 不会在任务刚建好、还没开始跑时读到 0
-        _begin_run()
-        task = asyncio.create_task(
-            _analyze_and_remember(key, fingerprint, files, internet_allowed, owner)
-        )
-        _inflight[key] = (fingerprint, task, owner)
-
-        def _forget(done: asyncio.Task[CaseState], key: str = key) -> None:
-            _end_run()
-            if _inflight.get(key, (None, None, None))[1] is done:
-                _inflight.pop(key, None)
-
-        task.add_done_callback(_forget)
-    else:
-        run_log.log_event("analyze_join")  # 重复请求：接上正在运行的分析
-
-    # shield：本次 HTTP 请求被取消（客户端断开）时只放弃等待，不取消分析本身，
-    # 后续同编号的重试还能接上这次的结果
-    return await asyncio.shield(task)
+    run_id, task = await _accept(key, files, internet_allowed, owner)
+    if task is not None:
+        await asyncio.shield(task)  # 请求断开时只放弃等待，之后同编号的重试还能接上
+    return await _collect(run_id)

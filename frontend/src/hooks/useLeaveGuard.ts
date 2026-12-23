@@ -1,6 +1,6 @@
 // 离开当前内容会丢东西时弹窗，让律师决定留下还是离开。只管询问：等修改存上、判断会丢什么在 useComplaintFlow 的 settle
 import { useCallback, useState } from 'react';
-import type { LeaveRisk } from '@/hooks/useComplaintFlow';
+import type { LeaveRisk } from '@/lib/opened-case';
 
 /** 离开会丢什么；upload 是选好的材料还没开始分析 */
 export type LeaveLoss = { reason: 'upload' } | LeaveRisk;

@@ -87,7 +87,7 @@
 | 律师填写规则 | 多轮《起诉状规则确认单》落成代码（`services/derived_fields.py`、`services/payment_nodes.py`），覆盖以下内容：<br>• 原告拼接（总公司 + 分公司 / 独立公司）<br>• 买卖 / 安装措辞<br>• 台数口径（含 VGE 家用电梯）<br>• 付款节点引用（按「已付 + 欠款」的累计比例找欠款对应的条款项）<br>• 补充协议、战略 / 框架合同（只取其中的条款）<br>• 违约金与逾期利息（按费率、一次性金额、按日固定金额、上限）<br>• 已付 / 欠款比例<br>• 管辖法院与管辖句<br>• 仲裁申请书切换 |
 | 断点问律师 | 字段冲突、台数不一致、合同有质保金（选「支付至 X% 合同款」）时暂停，律师选定后继续 |
 | 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。扫描件和文字版 PDF 可在审核工作区查看（文字版 PDF 与扫描件一样暂存 7 天）。修改自动保存在服务器，刷新页面直接回到案件；同一案件在两处打开时，旧页面不会覆盖新内容 |
-| 我的案件 | 列出本人发起、还没清除的案件：被告、项目、发起时间、状态（分析中 / 等您选择 / 待审核 / 已生成起诉状 / 分析失败）和几天后清除。换电脑、关掉浏览器后重新登录，点开就能接着做；案件只有发起的账号能看到，7 天后到期，不能再打开（线上案件快照另行保留 180 天，见下） |
+| 我的案件 | 列出本人发起、还没清除的案件：被告、项目、发起时间、状态（分析中 / 等您选择 / 待审核 / 已生成起诉状 / 分析失败）和几天后清除。换电脑、关掉浏览器后重新登录，点开就能接着做。分析在后台进行，不用等在进度页：可以离开去上传、审核别的案件，每个账号最多同时分析 2 个，结束时右下角提醒；分析失败的可以「重新分析」，从中断处接着跑，不用重新上传。案件只有发起的账号能看到，7 天后到期，不能再打开（线上案件快照另行保留 180 天，见下） |
 | 审核工作区 | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出已读取 / 未读取的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。这是唯一的审核界面，没有开关可退回旧页面 |
 | 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
 | 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；管理员可上传新版或回退历史版本 |
@@ -142,8 +142,8 @@ flowchart TB
         subgraph Backend["FastAPI 后端（不对外，登录校验中间件）"]
             RAU["/api/auth/*"]
             RU["POST /api/upload"]
-            RA["POST /api/analyze（幂等，可带断点）"]
-            RR["POST /api/resume（断点恢复）<br/>GET /api/cases · GET /api/case/{run_id}（我的案件）<br/>PUT /api/case/{run_id}/edits（自动保存）"]
+            RA["POST /api/analyze/start（幂等，受理即返回，可带断点）"]
+            RR["POST /api/resume（断点恢复）<br/>GET /api/cases · GET /api/case/{run_id}（我的案件）<br/>POST /api/case/{run_id}/reanalyze（重新分析）<br/>PUT /api/case/{run_id}/edits（自动保存）"]
             RG["POST /api/generate（模板渲染）"]
             RB["/api/branches/*（原告信息表）"]
             RF["POST /api/feedback（字段反馈）<br/>POST /api/general-feedback（意见反馈）"]
@@ -208,7 +208,8 @@ sequenceDiagram
     Note over BE: PyMuPDF / python-docx 逐页提取；<br/>扫描件只标记 is_scanned，原始文件落盘备 OCR
     BE-->>FE: files[]（text / pages / 类型 / 是否扫描件）
 
-    FE->>BE: POST /api/analyze（Idempotency-Key）
+    FE->>BE: POST /api/analyze/start（Idempotency-Key）
+    BE-->>FE: 案件编号（受理即返回，分析在后台跑，前端轮询进度）
     BE->>LLM: intake 清点（材料齐全？）
     alt 材料不足
         BE-->>FE: pending = missing（提示补料）
@@ -312,7 +313,7 @@ legal-doc-gen/
 └── .github/workflows/{ci,deploy}.yml
 ```
 
-`routers/extract.py` 中的 `POST /api/extract` 与 `GET /api/extract/progress` 是 v1 遗留接口，前端已不再调用；分析进度走 `GET /api/analyze/progress`。
+`routers/extract.py` 中的 `POST /api/extract` 与 `GET /api/extract/progress` 是 v1 遗留接口，前端已不再调用；分析进度走 `GET /api/case/{run_id}/progress`。`POST /api/analyze`、`GET /api/analyze/progress` 与 `GET /api/analyze/result` 留给升级前打开的页面。
 
 ---
 

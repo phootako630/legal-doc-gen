@@ -45,6 +45,7 @@ export function setErrorContext(step: FlowStep, runId?: string): void {
 /** 接口路径 → 固定枚举（不报完整 URL：查询参数里有进度编号等） */
 export function apiName(url: string): ClientApi {
   const path = url.split('?')[0].replace(/^\/api\//, '');
+  if (path === 'analyze/start') return 'analyze';
   if (path === 'analyze/result') return 'analyze_result';
   if (path.endsWith('/progress')) return 'progress';
   if (path === 'branches' || path.startsWith('branches/')) return 'branches';

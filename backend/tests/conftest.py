@@ -1,5 +1,6 @@
 # 测试隔离：checkpoint 库、上传目录与运行日志指向临时目录，并在每个测试后重置图缓存，
 # 避免测试写进真实的 backend/data，也避免测试间串状态。
+# 另有经 HTTP 测案件的几个文件共用的夹具：model（可控制放行的假模型）、accounts（登录账号）。
 import asyncio
 from unittest.mock import AsyncMock
 
@@ -8,7 +9,7 @@ import pytest
 from app import config
 from app.agent import checkpoint, nodes, runner
 from app.agent.graph import reset_graph
-from app.services import file_store, run_log
+from app.services import auth_store, file_store, run_log
 from app.routers import auth, client_errors, general_feedback
 from app.services.login_guard import guard
 
@@ -40,6 +41,49 @@ def isolated_case_storage(tmp_path, monkeypatch):
     # 进行中的分析任务属于测试自己的事件循环，跨测试复用会出错，清空
     runner._inflight.clear()
     runner._running.clear()
+    runner._failures.clear()
     # 每个测试可能用过不同的事件循环；关闭连接放到新循环里做
     asyncio.run(reset_graph())
     assert checkpoint._saver is None
+
+
+class Model:
+    """假模型：按顺序给出回复，回复是异常就抛出；hold() 之后的调用停住，直到 release()。"""
+
+    def __init__(self):
+        self.replies: list = []
+        self.reply = None  # 几个分析同时跑、先后不定时，改用它按请求给回复
+        self._gate: asyncio.Event | None = None
+        self.waiting = 0
+
+    def hold(self):
+        self._gate = asyncio.Event()
+
+    def release(self):
+        self._gate.set()
+
+    async def __call__(self, *args, **kwargs):
+        if self._gate is not None:
+            self.waiting += 1
+            await self._gate.wait()
+            self.waiting -= 1
+        reply = self.reply(*args, **kwargs) if self.reply else self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+@pytest.fixture
+def model(monkeypatch) -> Model:
+    fake = Model()
+    monkeypatch.setattr(nodes, "chat", fake)
+    return fake
+
+
+@pytest.fixture
+def accounts(monkeypatch):
+    """两位律师和一位管理员，开启登录。"""
+    monkeypatch.setattr(config, "AUTH_ENABLED", True)
+    for name in ("jia", "yi", "boss"):
+        auth_store.create_user(name, "虚构的足够长密码123")
+    auth_store.set_role("boss", "admin")

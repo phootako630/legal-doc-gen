@@ -9,7 +9,7 @@
 # CASE_RETENTION_DAYS 连同 checkpoint 一并清除，is_expired 供 resume 时拒绝过期会话。
 #
 # 幂等：analyze_keys 记录「请求编号（Idempotency-Key）→ 会话」，同一编号的重复分析请求
-# 直接返回已有会话，不再重跑 OCR / LLM（见 runner.run_analyze_once）。随会话一起过期清除。
+# 接回已有会话，做完的 OCR / LLM 不重做；分析失败的从中断处接着跑（见 runner.py「幂等」一节）。随会话一起过期清除。
 #
 # 我的案件（#359）：run_meta 除创建时间、发起账号外，还存律师在审核页的修改、版本号、上次生成起诉状时的版本号与时间。
 # 修改含案件内容，按案件数据处理：同库同权限、随登记一起到期删除，不进运行日志。
@@ -170,10 +170,22 @@ async def probe() -> None:
         raise RuntimeError("写入后读不回")
 
 
-async def record_run(run_id: str, owner: str | None = None) -> None:
-    """登记会话创建时间（过期清理的依据）与发起分析的登录账号（按账号隔离案件）。"""
+async def record_run(
+    run_id: str, owner: str | None = None, request: tuple[str, str] | None = None
+) -> None:
+    """
+    登记会话创建时间（过期清理的依据）与发起分析的登录账号（按账号隔离案件）。登记过的不改，发起时间不变。
+    request 是（请求编号，请求摘要），先于案件写：只写成一条时剩下的是编号，重试时会清掉它（runner._known_run）；
+    反过来剩下案件的话，重试会多出一个接不下去的案件。
+    """
     await get_saver()
     assert _conn is not None
+    if request is not None:
+        await _conn.execute(
+            "INSERT OR REPLACE INTO analyze_keys (key, fingerprint, run_id, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (*request, run_id, time.time()),
+        )
     await _conn.execute(
         "INSERT OR IGNORE INTO run_meta (thread_id, created_at, owner) VALUES (?, ?, ?)",
         (run_id, time.time(), owner),
@@ -347,7 +359,7 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
     # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
-    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._run_analyze）
+    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._first_analysis）
     async with _conn.execute(
         "SELECT thread_id FROM checkpoints UNION SELECT thread_id FROM writes "
         "EXCEPT SELECT thread_id FROM run_meta"
@@ -372,18 +384,6 @@ async def find_analyze_key(key: str) -> tuple[str, str] | None:
     ) as cur:
         row = await cur.fetchone()
     return (row[0], row[1]) if row else None
-
-
-async def save_analyze_key(key: str, fingerprint: str, run_id: str) -> None:
-    """分析成功后记下「请求编号 → 会话」。"""
-    await get_saver()
-    assert _conn is not None
-    await _conn.execute(
-        "INSERT OR REPLACE INTO analyze_keys (key, fingerprint, run_id, created_at) "
-        "VALUES (?, ?, ?, ?)",
-        (key, fingerprint, run_id, time.time()),
-    )
-    await _conn.commit()
 
 
 async def forget_analyze_key(key: str) -> None:

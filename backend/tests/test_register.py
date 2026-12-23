@@ -17,8 +17,7 @@ from app.agent import checkpoint, runner
 from app.main import app
 from app.services import auth_store, register_excel, register_store, run_log
 from app.services.register_match import CN_TZ
-# ruff: noqa: F811 — 夹具 model、accounts 从 test_my_cases 导入，用作参数名时会被当成重复定义
-from tests.test_my_cases import (  # noqa: F401
+from tests.test_my_cases import (
     DEFENDANT,
     SITE,
     _age,
@@ -28,8 +27,6 @@ from tests.test_my_cases import (  # noqa: F401
     _fields,
     _generate,
     _save,
-    accounts,
-    model,
 )
 
 NO = "AH9000001"
