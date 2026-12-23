@@ -8,13 +8,16 @@
 #   2. 合同编号一致（不计空格、大小写、全角半角），且收到日期不晚于案件开始的那一天；
 #   3. 同一编号有多条登记（先诉到期款，以后再诉质保金）：算到案件开始时还没完成的登记里收到日期最近的一条；
 #      都已完成的算重做，归到最近的一条，不改它的生成时间；
-#   4. 登记上人工对上的案件还没做完（没生成、没到期）时开始的案件，不自动算到这条：没有别的未完成的登记（第 5 条
-#      说的标记过的也不算）就算没对上，生成后列进「登记表里没有的」，由管理员决定。人工对上的案件做完或到期
-#      之后开始的，照第 3 条；
-#   5. 登记被标为「系统外完成」「不用处理」时案件还没生成的，这个案件改算到别的未完成的登记，没有才留在原处。
-# 只看案件开始、生成、到期和标记的时间，不看现在几点，也不看传入的先后。
+#   4. 照第 3 条该算到的那条，管理员已经另有决定的，不自动算到任何一条，由管理员核对：
+#      - 那条上人工对上的案件，与这个案件的办理时间（开始到生成或到期）有重叠；
+#      - 那条在这个案件还没做完时标为「不用处理」，而且另有没完成的登记（多半是登重了）。
+#      标为「系统外完成」的不在此列：案件多半就是那一件，留在原处。
+# 管理员标记、对应一条登记，因此最多让别的登记变成「请核对」，不会让没人做过的变成「已生成」（测试见
+# tests/test_register_invariants.py）。
+# 只看案件开始、生成、到期和管理员操作的时间，不看现在几点，也不看传入的先后。
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections import defaultdict
@@ -69,6 +72,7 @@ class CaseBrief:
     expires_at: float
     generated_at: float | None = None  # 第一次生成起诉状的时间
     linked_entry: str | None = None  # 管理员人工对上的登记
+    linked_at: float | None = None  # 什么时候对上的；补登时顺带对上的为空
 
 
 @dataclass
@@ -87,6 +91,7 @@ class RegisterView:
     entries: list[EntryView]
     assigned: dict[str, list[CaseBrief]]  # 登记编号 → 对上的案件
     unmatched: list[CaseBrief]  # 没对上任何登记的案件
+    held: dict[str, list[CaseBrief]]  # 登记编号 → 因为这一条（第 4 条）而没对上的案件，都在 unmatched 里
 
 
 def strip_invisible(text: str, keep: str = "") -> str:
@@ -117,35 +122,46 @@ def completed_at(entry: Entry, cases: list[CaseBrief]) -> float | None:
     return min(times, default=None)
 
 
-def _waits_for_linked(entry: Entry, cases: list[CaseBrief], c: CaseBrief) -> bool:
-    """
-    案件 c 开始时，这条登记上人工对上的案件还没做完。例：甲的案件人工对到这条、还在做，乙又做了编号一致的：
-    仍以甲的为准。甲的到期都没生成，之后重做的不算在内，否则这条会一直停在「到期未完成」。
-    """
-    return any(
-        x.linked_entry == entry.id
-        and (x.expires_at if x.generated_at is None else x.generated_at) > c.started_at
-        for x in cases
-    )
+def _ended_at(c: CaseBrief) -> float:
+    """案件做完的时间：第一次生成；没生成的是到期清除。"""
+    return c.expires_at if c.generated_at is None else c.generated_at
 
 
-def _marked_before_generated(entry: Entry, c: CaseBrief) -> bool:
+def _done_at(entry: Entry, cases: list[CaseBrief]) -> float:
     """
-    标记登记时案件 c 还没生成。例：重复登记了两条，案件算在后一条；管理员把后一条标为「不用处理」，案件就该算到
-    前一条。先生成、后标记的不算：案件做的就是这一条，挪走会让另一条误显示已生成。
+    分案件时，登记从什么时候起算完成；没完成为无穷大。人工对上的案件从对上那一刻起才算：否则把早先做完的案件
+    对到这条，会把后来已经算在这条的案件挤到另一条没人做的登记上，误显示已生成。状态与清除不用这个时间，用
+    completed_at。
     """
-    if not entry.mark or entry.marked_at is None:
-        return False
-    return c.generated_at is None or c.generated_at > entry.marked_at
+    times = [max(c.generated_at, c.linked_at or 0) for c in cases if c.generated_at is not None]
+    if entry.mark and entry.marked_at is not None:
+        times.append(entry.marked_at)
+    return min(times, default=math.inf)
 
 
-def _assign(entries: list[Entry], cases: list[CaseBrief]) -> tuple[dict[str, list[CaseBrief]], list[CaseBrief]]:
-    """按开始时间先后把案件逐个分给登记（规则见文件头），返回 (登记编号 → 案件, 没对上的案件)。"""
+def _decided_by_admin(entry: Entry, cases: list[CaseBrief], c: CaseBrief, others: bool) -> bool:
+    """
+    案件 c 该算到这条，但管理员已经另有决定（文件头第 4 条）。cases 是这条上已有的案件；others：另有 c 开始时还没
+    完成的登记。例：甲的案件人工对到这条、还在做，乙又做了编号一致的，以甲的为准；重复登记了两条，把后一条标为
+    「不用处理」，后一条上正在做的案件多半是前一条的。
+    """
+    linked = (x for x in cases if x.linked_entry == entry.id)
+    if any(x.started_at < _ended_at(c) and c.started_at < _ended_at(x) for x in linked):
+        return True
+    ignored_at = entry.marked_at if entry.mark == "ignored" else None
+    return others and ignored_at is not None and c.started_at < ignored_at < _ended_at(c)
+
+
+def _assign(
+    entries: list[Entry], cases: list[CaseBrief]
+) -> tuple[dict[str, list[CaseBrief]], list[CaseBrief], dict[str, list[CaseBrief]]]:
+    """按开始时间先后把案件逐个分给登记（规则见文件头），返回 RegisterView 的 assigned、unmatched、held。"""
     ids = {e.id for e in entries}
     by_no: dict[str, list[Entry]] = defaultdict(list)
     for e in entries:
         by_no[normalize_key(e.contract_no)].append(e)
     assigned: dict[str, list[CaseBrief]] = defaultdict(list)
+    held: dict[str, list[CaseBrief]] = defaultdict(list)
     loose: list[CaseBrief] = []
     # 人工对上的先放好：它们完成了登记，后面自动分的才知道该跳过
     auto = []
@@ -160,19 +176,14 @@ def _assign(entries: list[Entry], cases: list[CaseBrief]) -> tuple[dict[str, lis
         if not same:
             loose.append(c)
             continue
-        waiting = [e for e in same if _waits_for_linked(e, assigned[e.id], c)]
-        unfinished = [
-            e for e in same
-            if e not in waiting
-            and ((done := completed_at(e, assigned[e.id])) is None or done > c.started_at)
-        ]
-        suitable = [e for e in unfinished if not _marked_before_generated(e, c)]
-        if waiting and not suitable:
+        unfinished = [e for e in same if _done_at(e, assigned[e.id]) > c.started_at]
+        target = max(unfinished or same, key=lambda e: (e.received_on, e.created_at, e.id))
+        if _decided_by_admin(target, assigned[target.id], c, others=len(unfinished) > 1):
             loose.append(c)
-            continue
-        target = max(suitable or unfinished or same, key=lambda e: (e.received_on, e.created_at, e.id))
-        assigned[target.id].append(c)
-    return assigned, loose
+            held[target.id].append(c)
+        else:
+            assigned[target.id].append(c)
+    return assigned, loose, held
 
 
 def _candidates(
@@ -224,7 +235,7 @@ def build_view(
     entries: list[Entry], cases: list[CaseBrief], dismissed: set[tuple[str, str]], now: float
 ) -> RegisterView:
     """整张表当前的样子，收到日期最近的在前。dismissed 是管理员确认过「不是同一件」的（登记, 案件）。"""
-    assigned, loose = _assign(entries, cases)
+    assigned, loose, held = _assign(entries, cases)
     candidates = _candidates(entries, loose, dismissed)
     ordered = sorted(entries, key=lambda e: (e.received_on, e.created_at, e.id), reverse=True)
     views = [
@@ -236,7 +247,7 @@ def build_view(
         )
         for e in ordered
     ]
-    return RegisterView(views, assigned, loose)
+    return RegisterView(views, assigned, loose, held)
 
 
 def unregistered(view: RegisterView) -> list[CaseBrief]:

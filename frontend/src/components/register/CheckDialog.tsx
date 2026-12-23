@@ -30,6 +30,10 @@ function Facts({ items }: { items: [string, string][] }) {
   );
 }
 
+const CHECK_REASONS =
+  '系统不能确定这些案件是不是这一条：被告名称相同但合同编号对不上；或者编号一致，但案件在收到邮件日期之前就开始了，' +
+  '或另一条同编号的登记已对上别的案件、标为不用处理。';
+
 export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: CheckDialogProps) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -37,7 +41,7 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
         <DialogHeader>
           <DialogTitle>是不是同一件？</DialogTitle>
           <DialogDescription>
-            这些案件的被告名称相同但合同编号对不上，或者在收到邮件日期之前就开始了，系统不能确定。
+            {CHECK_REASONS}
           </DialogDescription>
         </DialogHeader>
         <section className="rounded-lg bg-muted/50 p-3">

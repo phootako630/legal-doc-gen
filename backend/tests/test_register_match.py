@@ -1,12 +1,15 @@
-# 起诉登记表（#392）的对应规则：人工对上的不被盖掉、标记后案件改算到哪一行、请核对的候选、不受传入先后影响。
+# 起诉登记表（#392）的对应规则：人工对上的不被盖掉、标记后案件留在原处还是交管理员核对、请核对的候选、不受传入先后影响。
 # 前面的经 HTTP 接口走真实流程，最后几条直接测 register_match 的纯函数。账号、名称、编号均为虚构。
 import itertools
+import sqlite3
+from contextlib import closing
 from datetime import date, datetime
 
 import pytest
 
+from app import config
 from app.services import register_store
-from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view
+from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, unregistered
 # ruff: noqa: F811 — 夹具从别的测试文件导入，用作参数名时会被当成重复定义
 from tests.test_my_cases import _age, _client, _generate, accounts, model  # noqa: F401
 from tests.test_register import (  # noqa: F401
@@ -86,16 +89,74 @@ def test_linked_case_generated_then_redone(model):
     assert (reg["entries"], reg["unregistered"]) == ([before], [])
 
 
-def test_later_case_takes_the_other_unfinished_entry(model):
+def test_later_case_leaves_the_other_unfinished_entry_to_the_admin(model):
+    """另一条还没人做：乙的案件可能是它的，也可能是把甲的又做了一遍，只提示核对。"""
     _add(days_ago=3)
     _linked_entry(model, days_ago=1, allow_duplicate=True)
     _case(model, user=YI)
     rows = _rows()
-    assert {day: e["status"] for day, e in rows.items()} == {_day(3): "in_progress", _day(1): "in_progress"}
-    assert rows[_day(1)]["lawyer"] == "虚构甲律师" != rows[_day(3)]["lawyer"]
+    assert {day: e["status"] for day, e in rows.items()} == {_day(3): "check", _day(1): "in_progress"}
+    assert rows[_day(1)]["lawyer"] == "虚构甲律师"
+    [c] = rows[_day(3)]["candidates"]
+    _act(rows[_day(3)], "link", case_ref=c["ref"])
+    rows = _rows()
+    assert (rows[_day(3)]["status"], rows[_day(3)]["lawyer"]) == ("in_progress", c["lawyer"])
+
+
+def test_linking_a_later_case_keeps_the_earlier_one_in_place(model):
+    """甲的早就做完、算在后一条；乙重做时编号认错，管理员把乙的对到同一条：前一条没人做，不受影响。"""
+    _add(days_ago=5)
+    _add(days_ago=1, allow_duplicate=True)
+    _case(model, generate=True)
+    _case(model, "虚构登错编号1", user=YI, generate=True)
+    before = _rows()
+    [c] = _register()["unregistered"]
+    _act(before[_day(1)], "link", case_ref=c["ref"])
+    reg = _register()
+    after = {e["received_on"]: e for e in reg["entries"]}
+    keep = ("status", "lawyer", "generated_at")
+    assert [after[_day(1)][k] for k in keep] == [before[_day(1)][k] for k in keep]
+    assert (after[_day(5)]["status"], after[_day(5)]["overdue"], reg["unregistered"]) == ("not_started", True, [])
+
+
+def test_linked_first_then_a_new_case_goes_to_the_other(model):
+    """先对上做完的案件，之后才开始的案件照常算到还没完成的那一条。"""
+    _add(days_ago=2)
+    _add(days_ago=1, allow_duplicate=True)
+    _case(model, "虚构登错编号1", user=YI, generate=True)
+    [c] = _register()["unregistered"]
+    _act(_rows()[_day(1)], "link", case_ref=c["ref"])
+    _case(model, generate=True)
+    rows = _rows()
+    assert {day: e["status"] for day, e in rows.items()} == {_day(2): "generated", _day(1): "generated"}
+    assert rows[_day(2)]["lawyer"] == "虚构甲律师"
+    # 撤销对应时连对上的时间一起清掉，回到按编号对
+    _act(rows[_day(1)], "unlink")
+    assert _status() == {_day(2): "check", _day(1): "generated"}
+    cases = [c for cs in register_store.load_view().assigned.values() for c in cs] + _register_unmatched()
+    assert [(c.linked_entry, c.linked_at) for c in cases] == [(None, None)] * 2
+
+
+def test_registering_a_done_case_does_not_disturb_the_others(model):
+    """补登的登记从那个案件做完起就算完成：之后开始、已经算在别的登记上的案件不会被它拿走。"""
+    _add(days_ago=2)
+    _case(model, "虚构登错编号1", user=YI, generate=True)
+    _case(model, generate=True)
+    assert _rows()[_day(2)]["lawyer"] == "虚构甲律师"
+    [c] = _register()["unregistered"]
+    _add(case_ref=c["ref"], allow_duplicate=True)
+    rows = _rows()
+    assert [(rows[d]["status"], rows[d]["lawyer"]) for d in (_day(2), _day(0))] == [
+        ("generated", "虚构甲律师"), ("generated", c["lawyer"]),
+    ]
 
 
 # ── 标记之后案件算到哪一行 ───────────────────────────────────────────────────────
+
+
+def _register_unmatched() -> list[CaseBrief]:
+    _register()
+    return register_store.load_view().unmatched
 
 
 def _two_rows() -> None:
@@ -103,16 +164,50 @@ def _two_rows() -> None:
     _add(days_ago=1, allow_duplicate=True)
 
 
-def test_marking_the_row_hands_its_unfinished_case_to_the_other(model):
+def test_ignoring_the_row_asks_whether_its_case_belongs_to_the_other(model):
     _two_rows()
     case = _case(model)
     assert _status() == {_day(2): "not_started", _day(1): "in_progress"}
     _act(_rows()[_day(1)], "mark", mark="ignored")
+    assert _status() == {_day(2): "check", _day(1): "ignored"}
+    _finish(case)
+    reg = _register()
+    [c] = reg["unregistered"]
+    assert _status() == {_day(2): "check", _day(1): "ignored"}
+    _act(_rows()[_day(1)], "mark", mark=None)  # 撤销标记：回到原处
+    assert _status() == {_day(2): "not_started", _day(1): "generated"}
+
+    _act(_rows()[_day(1)], "mark", mark="ignored")  # 已经生成才标记：案件做的就是这一条
+    assert _status() == {_day(2): "not_started", _day(1): "ignored"}
+
+
+def test_confirmed_case_follows_the_other_row(model):
+    _two_rows()
+    case = _case(model)
+    _entries()
+    _act(_rows()[_day(1)], "mark", mark="ignored")
+    row = _rows()[_day(2)]
+    _act(row, "link", case_ref=row["candidates"][0]["ref"])
     assert _status() == {_day(2): "in_progress", _day(1): "ignored"}
     _finish(case)
     assert _status() == {_day(2): "generated", _day(1): "ignored"}
-    _act(_rows()[_day(1)], "mark", mark=None)
-    assert _status() == {_day(2): "not_started", _day(1): "generated"}
+    assert _register()["unregistered"] == []
+
+
+def test_case_of_an_ignored_row_goes_with_it_after_180_days(model):
+    """没确认的案件随那条登记一起清除：留下来会自己算到另一条，让没人做过的显示已生成。"""
+    _two_rows()
+    case = _case(model)
+    _entries()
+    _act(_rows()[_day(1)], "mark", mark="ignored")
+    _finish(case)
+    [mark] = [e.marked_at for e in register_store.list_entries() if e.mark]
+    [c] = _register_unmatched()
+    # 登记满 180 天、案件从生成算起还差一点
+    now = (mark + c.generated_at) / 2 + 180 * 86400
+    assert register_store.purge(now) == (1, 1)
+    view = register_store.load_view(now)
+    assert [(v.entry.received_on.isoformat(), v.status) for v in view.entries] == [(_day(2), "not_started")]
 
 
 def test_marking_after_generation_moves_nothing(model):
@@ -179,21 +274,74 @@ def _entry(entry_id: str, day: int, mark=None, marked_day: int = 0) -> Entry:
     return Entry(entry_id, "虚构甲公司", NO, date(2026, 12, day), mark=mark, marked_at=marked_at)
 
 
-def _brief(ref: str, day: int, generated_day: int | None = None, linked: str | None = None) -> CaseBrief:
+def _brief(
+    ref: str, day: int, generated_day: int | None = None, linked: str | None = None, linked_day: int = 0
+) -> CaseBrief:
     start = _ts(day)
     generated = _ts(generated_day, 20) if generated_day else None
     no = "虚构登错编号1" if linked else NO
-    return CaseBrief(ref, "jia", no, "虚构甲公司", "", start, start + 7 * 86400, generated, linked)
+    linked_at = _ts(linked_day, 22) if linked_day else None
+    return CaseBrief(ref, "jia", no, "虚构甲公司", "", start, start + 7 * 86400, generated, linked, linked_at)
+
+
+def _table(entries: list[Entry], cases: list[CaseBrief], day: int) -> dict[str, str]:
+    """登记 → 「状态/案件」，标红的加「!」；第 day 天看。没对上的已生成案件列在「没有的」。"""
+    view = build_view(entries, cases, set(), _ts(day, 23))
+    rows = {
+        v.entry.id: v.status + (f"/{v.case.ref}" if v.case else "") + ("!" if v.overdue else "") for v in view.entries
+    }
+    return rows | {"没有的": "".join(c.ref for c in unregistered(view))}
+
+
+# 同一编号两条登记：E0 1 日收到、一直没人做，E1 8 日收到
+E0, E1 = _entry("E0", 1), _entry("E1", 8)
+
+
+@pytest.mark.parametrize(
+    ("entries", "cases", "day", "expected"),
+    [
+        # 甲早就做完，乙后来重做、人工对到 E1
+        ([E0, E1], [_brief("甲", 9, 10), _brief("乙", 12, 13, "E1", 14)], 14,
+         {"E0": "not_started!", "E1": "generated/甲", "没有的": ""}),
+        ([E1], [_brief("甲", 9, 10), _brief("乙", 12, 13, "E1", 14)], 14, {"E1": "generated/甲", "没有的": ""}),
+        # 办理时间有重叠
+        ([E0, E1], [_brief("甲", 9, 12), _brief("乙", 11, 13, "E1", 14)], 14,
+         {"E0": "check", "E1": "generated/乙", "没有的": "甲"}),
+        # 乙先做完，甲后来做、算在 E1，之后才把乙对到 E1
+        ([E0, E1], [_brief("乙", 9, 10, "E1", 14), _brief("甲", 12, 13)], 14,
+         {"E0": "not_started!", "E1": "generated/乙", "没有的": ""}),
+        # 反面：先对上，甲后来才开始
+        ([E0, E1], [_brief("乙", 9, 10, "E1", 11), _brief("甲", 12, 13)], 14,
+         {"E0": "generated/甲", "E1": "generated/乙", "没有的": ""}),
+    ],
+)
+def test_linking_never_finishes_the_other_entry(entries, cases, day, expected):
+    assert _table(entries, cases, day) == expected
+
+
+@pytest.mark.parametrize("mark", ["external", "ignored"])
+def test_marking_after_expiry_moves_nothing(mark):
+    """甲的案件到期都没生成，之后才标记 E1：E0 还是没人做，继续提醒。"""
+    entries = [E0, _entry("E1", 8, mark, 17)]
+    assert _table(entries, [_brief("甲", 9)], 18) == {"E0": "not_started!", "E1": f"{mark}/甲", "没有的": ""}
+
+
+@pytest.mark.parametrize(("generated_day", "day"), [(None, 12), (13, 14), (None, 20)])
+def test_done_outside_keeps_the_case_in_place(generated_day, day):
+    """案件正在做时标「系统外完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
+    entries = [E0, _entry("E1", 8, "external", 11)]
+    expected = {"E0": "not_started!", "E1": "external/甲", "没有的": ""}
+    assert _table(entries, [_brief("甲", 9, generated_day)], day) == expected
 
 
 @pytest.mark.parametrize(
     ("entries", "cases", "expected"),
     [
-        # 人工甲在做，乙同编号；另有一行未完成
+        # 人工甲在做，乙、丙同编号；另有一行未完成：都由管理员核对
         (
             [_entry("E1", 1), _entry("E2", 5)],
             [_brief("甲", 10, linked="E2"), _brief("乙", 11, 11), _brief("丙", 12)],
-            {"E1": {"乙"}, "E2": {"甲"}, None: {"丙"}},
+            {"E1": set(), "E2": {"甲"}, None: {"乙", "丙"}},
         ),
         # E3 早已完成；案件原在 E2，E2 被标记、E1 有人工案件在做：没有合适的，由管理员决定
         (
@@ -230,3 +378,13 @@ def test_assignment_does_not_depend_on_the_current_time():
     cases = [_brief("甲", 10, linked="E1"), _brief("乙", 9, 12)]
     views = [build_view(entries, cases, set(), _ts(day)) for day in (12, 13, 25)]
     assert all(v.assigned == views[0].assigned and v.unmatched == views[0].unmatched for v in views)
+
+
+def test_older_database_gets_the_missing_column(monkeypatch, tmp_path):
+    path = str(tmp_path / "older.sqlite")
+    monkeypatch.setattr(config, "REGISTER_DB_PATH", path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(register_store._SCHEMA)
+    register_store.load_view()
+    with closing(sqlite3.connect(path)) as conn:
+        assert "linked_at" in {row[1] for row in conn.execute("PRAGMA table_info(case_briefs)")}

@@ -118,6 +118,20 @@ class SyncedCase:
     settled: bool
 
 
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    """case_briefs 后加的列：旧库打开时就地补上，新库建表后走同一条路。"""
+
+    def missing() -> bool:
+        return "linked_at" not in {row[1] for row in conn.execute("PRAGMA table_info(case_briefs)")}
+
+    if not missing():
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if missing():  # 拿到写锁后重查：另一个连接可能刚补完
+            conn.execute("ALTER TABLE case_briefs ADD COLUMN linked_at REAL")
+
+
 def _connect() -> sqlite3.Connection:
     path = config.REGISTER_DB_PATH
     if not os.path.exists(path):
@@ -128,6 +142,7 @@ def _connect() -> sqlite3.Connection:
     # 删除时把内容一并抹掉：否则留在空闲页里，还能从库文件里找到
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
+    _add_missing_columns(conn)
     return conn
 
 
@@ -161,7 +176,7 @@ _ENTRY_COLUMNS = (
     "id, defendant, contract_no, received_on, note, mark, marked_at, created_at, updated_at, updated_by, version"
 )
 _BRIEF_COLUMNS = (
-    "ref, owner, contract_no, defendant, project_site, started_at, expires_at, generated_at, linked_entry"
+    "ref, owner, contract_no, defendant, project_site, started_at, expires_at, generated_at, linked_entry, linked_at"
 )
 
 
@@ -301,7 +316,7 @@ def set_mark(entry_id: str, version: int, mark: Mark | None, user: str | None) -
 def _delete(conn: sqlite3.Connection, entry_id: str) -> None:
     conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
     conn.execute("DELETE FROM dismissed WHERE entry_id = ?", (entry_id,))
-    conn.execute("UPDATE case_briefs SET linked_entry = NULL WHERE linked_entry = ?", (entry_id,))
+    _unlink(conn, entry_id)
 
 
 def delete_entry(entry_id: str, version: int) -> None:
@@ -335,17 +350,26 @@ def import_entries(items: list[ImportItem], user: str | None) -> tuple[int, int]
 # ── 案件与登记的人工对应 ─────────────────────────────────────────────────────────
 
 
-def _link(conn: sqlite3.Connection, entry_id: str, case_ref: str) -> None:
-    cur = conn.execute("UPDATE case_briefs SET linked_entry = ? WHERE ref = ?", (entry_id, case_ref))
+def _link(conn: sqlite3.Connection, entry_id: str, case_ref: str, linked_at: float | None = None) -> None:
+    """linked_at 为空：补登的登记本来就是为这个案件建的，从案件做完起就算完成。"""
+    cur = conn.execute(
+        "UPDATE case_briefs SET linked_entry = ?, linked_at = ? WHERE ref = ?", (entry_id, linked_at, case_ref)
+    )
     if cur.rowcount == 0:
         raise EntryNotFound("这个案件的记录已清除，请刷新后再看")
+
+
+def _unlink(conn: sqlite3.Connection, entry_id: str) -> None:
+    conn.execute(
+        "UPDATE case_briefs SET linked_entry = NULL, linked_at = NULL WHERE linked_entry = ?", (entry_id,)
+    )
 
 
 def link_case(entry_id: str, case_ref: str, user: str | None) -> None:
     """管理员确认这个案件就是这条登记；之后自动规则不再改动。"""
     with _write() as conn:
         _require(conn, entry_id)
-        _link(conn, entry_id, case_ref)
+        _link(conn, entry_id, case_ref, time.time())
         _update(conn, entry_id, user, "id = id")
 
 
@@ -353,7 +377,7 @@ def unlink_cases(entry_id: str, user: str | None) -> None:
     """撤销这条登记上的人工对应，回到按合同编号自动对。"""
     with _write() as conn:
         _require(conn, entry_id)
-        conn.execute("UPDATE case_briefs SET linked_entry = NULL WHERE linked_entry = ?", (entry_id,))
+        _unlink(conn, entry_id)
         _update(conn, entry_id, user, "id = id")
 
 
@@ -398,12 +422,13 @@ def save_cases(cases: list[SyncedCase]) -> None:
 def purge(now: float | None = None) -> tuple[int, int]:
     """
     清除到期的记录，返回 (登记, 案件信息) 条数：
-    - 登记：完成（生成、系统外完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的案件信息；没完成的一直留着；
+    - 登记：完成（生成、系统外完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
+      对上的案件信息：留下后一种，登记没了它们会自己算到别的登记上，让没人做过的显示已生成。没完成的一直留着；
     - 没对上登记的案件信息：没生成的随案件到期，生成过的从生成算起同样的天数。
     """
     now = time.time() if now is None else now
     cutoff = now - config.REGISTER_RETENTION_DAYS * 86400
-    entries, refs = 0, []
+    entries, refs = 0, set()
     with _write() as conn:
         view = _view(conn, now)
         for v in view.entries:
@@ -411,12 +436,12 @@ def purge(now: float | None = None) -> tuple[int, int]:
             done = completed_at(v.entry, cases)
             if done is not None and done < cutoff:
                 _delete(conn, v.entry.id)
-                refs += [c.ref for c in cases]
+                refs |= {c.ref for c in cases + view.held.get(v.entry.id, [])}
                 entries += 1
-        refs += [
+        refs |= {
             c.ref for c in view.unmatched
             if (c.expires_at <= now if c.generated_at is None else c.generated_at < cutoff)
-        ]
+        }
         for ref in refs:
             conn.execute("DELETE FROM case_briefs WHERE ref = ?", (ref,))
             conn.execute("DELETE FROM dismissed WHERE case_ref = ?", (ref,))
