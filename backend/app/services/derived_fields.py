@@ -37,7 +37,7 @@ from app.services.cn_numerals import cn_int as _cn_int
 # 争议条款选项识别在 dispute_choice（#184 拆出）
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
-from app.services.extraction import RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE
+from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.payment_nodes import (
@@ -412,6 +412,12 @@ def _source_risk_note(fields: dict, key: str, label: str) -> str:
     return f"（{'；'.join(notes)}）" if notes else ""
 
 
+def _party_unconfirmed(fields: dict, key: str) -> bool:
+    """合同甲方 / 乙方抽到过名称，但没能从合同里证实（可能随后被清空）。本来就没读到的不算。"""
+    src = str(_node(fields, key).get("src") or "")
+    return PARTY_UNCONFIRMED_NOTE in src or UNANCHORED_NOTE in src
+
+
 # 上游字段出处里的「《文件名》」及紧随的「第N页」
 _CITE_RE = re.compile(r"《[^》]+》(?:第\s*\d+\s*页)?")
 
@@ -451,7 +457,8 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     合同乙方读不到或不像原告（`_plausible_plaintiff`）时，才按审批表推出（`derive_plaintiff_name`），
     一律标待核实。
     买卖合同：总公司（`PLAINTIFF_HQ_NAME`）；合同盖章页乙方像原告（总公司的分公司、或原告信息表里
-    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司。
+    查得到）且与总公司不一致时以合同乙方为准并标待核实（补充确认单第 1 题）；不像原告的忽略，照写总公司；
+    抽取到的乙方没能从合同里证实时，照写的总公司也标待核实。
     """
     kind = contract_kind(fields)
     branch_raw = _str_value(fields, "plaintiff_branch_raw")
@@ -509,7 +516,10 @@ def plaintiff_name_field(fields: dict) -> dict | None:
             + _source_risk_note(fields, "contract_party_b", "合同乙方"),
             "channel": "text",
         }, fields, "contract_party_b")
-    if party_b:
+    if kind == "买卖" and _party_unconfirmed(fields, "contract_party_b"):
+        # 合同乙方可能是分公司（以乙方为准）：不能从合同里证实时，不能悄悄写总公司。安装合同走到这里已标待核实
+        src += "；抽取到的合同乙方在合同里没核对到，待核实"
+    elif party_b:
         src += "；与合同盖章页乙方一致"
     return {"value": name, "src": src, "channel": "text"}
 
@@ -546,7 +556,8 @@ def defendant_name_field(fields: dict) -> dict | None:
     被告名称：以合同盖章页甲方 / 买方 / 需方 / 发包方（`contract_party_a`）为准（律师反馈：审批表「合同买方名称」
     有时多写了括号备注）。审批表名称去掉末尾括号备注后与甲方相同的，出处注明「括号内为备注」、不标待核实；
     其余不一致标待核实。合同甲方读不到时沿用抽取到的审批表名称（不另标待核实）；出处指向验收报告 / 审批表的
-    `contract_party_a` 已由 `extraction.apply_rule_guards` 清空，同样走这条退回路径。
+    `contract_party_a` 已由 `extraction.apply_rule_guards` 清空，同样走这条退回路径；其中出处原写合同、合同里却没找到的
+    （`PARTY_UNCONFIRMED_NOTE`），被告名称标待核实。
     甲方（或退回的审批表名称）是项目部时起诉所属公司，标待核实（见 `_project_dept_owner`）；`contract_party_a` 原文不改。
     被告是分公司时照写分公司名、不补总公司、不暂停（首份《起诉状规则确认单》第 16 题，见 tests/test_company_lookup.py）。
     """
@@ -558,6 +569,8 @@ def defendant_name_field(fields: dict) -> dict | None:
         if not approval:
             return None
         owner, note = _project_dept_owner(_compact(str(approval)), "审批表买方名称")
+        if _party_unconfirmed(fields, "contract_party_a"):
+            note += "（合同甲方抽取到的名称在合同里没找到，暂按审批表买方名称写，待核实）"
         if not note and not node.get("derived"):
             return None  # 保留抽取值
         return {"value": owner or approval, "src": (approval_src or "") + note, "approval_value": approval,
