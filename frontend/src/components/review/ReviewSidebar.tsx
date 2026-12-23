@@ -7,7 +7,7 @@ import { ValidationReport } from './ValidationReport';
 import { HighlightList } from './HighlightList';
 import type { LiveValidations } from '@/lib/live-validations';
 import type { MaterialPanelView } from '@/lib/review-workspace';
-import type { CaseState } from '@/lib/types';
+import type { CaseState, FieldStatus } from '@/lib/types';
 
 // PDF.js 只在进入审核页时才下载（单独的 chunk）
 const MaterialPanel = lazy(() => import('./MaterialPanel'));
@@ -21,6 +21,11 @@ export interface SidebarWorkspace {
   material: MaterialPanelView;
   /** 材料面板标题条上写的当前字段值（与左侧字段表这一行相同；断点页是律师点的候选值）；没有值时为 null */
   fieldValue: string | null;
+  /**
+   * 标题条字段名旁的状态小标：与左侧字段表这一行显示的状态相同（lib/review-workspace 的 panelFieldStatus），正常值
+   * 不出标；断点页不传：候选值是待律师选的提议，不是字段表里的一行，没有状态可标
+   */
+  fieldStatus?: FieldStatus | null;
 }
 
 interface ReviewSidebarProps {
@@ -61,6 +66,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
             <MaterialPanel
               view={workspace.material}
               fieldValue={workspace.fieldValue}
+              fieldStatus={workspace.fieldStatus ?? null}
               merged={caseState.merged_materials}
             />
           </Suspense>
