@@ -11,7 +11,7 @@ import {
   resumeCase,
   saveCaseEdits,
 } from '@/lib/api';
-import { createAutoSave, losesEdits, openState } from '@/lib/auto-save';
+import { createAutoSave, openState } from '@/lib/auto-save';
 import type { AutoSave, Edits, SaveResult, SaveState } from '@/lib/auto-save';
 import { applyEditMap } from '@/lib/build-review-fields';
 import {
@@ -27,11 +27,17 @@ import {
   noticesAfterLoad,
   unresolvedLost,
   type ConflictNotice,
-  type LostNotice,
 } from '@/lib/conflict-notice';
 import { commitDraft } from '@/lib/draft';
 import { setErrorContext } from '@/lib/error-report';
 import { generateSaved } from '@/lib/generate-saved';
+import {
+  leaveRisk,
+  replaceOpened,
+  settleOpened,
+  type LeaveRisk,
+  type OpenedCase,
+} from '@/lib/opened-case';
 import { pageAccount } from '@/lib/page-account';
 import { newRequestKey } from '@/lib/request-key';
 
@@ -63,9 +69,6 @@ const initialState: FlowState = {
   error: null,
 };
 
-/** 离开当前案件会丢什么：edits 有修改没存上；lost 在别处改过，没生效的内容只列在说明里，律师还没处理 */
-export type LeaveRisk = { reason: 'edits' } | { reason: 'lost'; notices: LostNotice[] };
-
 interface LoadOptions {
   conflict?: ConflictNotice | null;
   migrate?: Edits;
@@ -87,13 +90,11 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
         ? { ...initialState, step: 'processing', source: { kind: 'key', analyzeKey: saved.analyzeKey } }
         : initialState,
   );
-  const saver = useRef<AutoSave | null>(null);
-  // 打开的案件与它的说明，和 saver 一起换：等保存的途中可能载入了最新内容，等完要看到最新的，state 是等之前的
-  const openedId = useRef<string | null>(null);
-  const notices = useRef<ConflictNotice[]>([]);
-  const setNotices = (next: ConflictNotice[]) => {
-    notices.current = next;
-    setState((s) => ({ ...s, conflicts: next }));
+  // 打开的案件，只整个替换。放在 ref 里：等保存的途中可能载入了最新内容，等完要看到最新的，state 是等之前的
+  const opened = useRef<(OpenedCase & { saver: AutoSave }) | null>(null);
+  const setNotices = (notices: ConflictNotice[]) => {
+    if (opened.current) opened.current = { ...opened.current, notices };
+    setState((s) => ({ ...s, conflicts: notices }));
   };
   const openSeq = useRef(0);
   // 升级前存在浏览器里、正在补存的修改：存上之前留在本标签页的记录里
@@ -108,7 +109,7 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
 
   useEffect(
     () => () => {
-      saver.current?.stop();
+      opened.current?.saver.stop();
       cancelRestore();
       openSeq.current++; // 还没打开的案件也不再打开
     },
@@ -117,7 +118,7 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
   // 因登录停下的保存：本人重新登录后接着存；在别的标签页登录回来的，切回本页时接着存
   useEffect(() => {
     if (!signedIn) return;
-    const resume = () => saver.current?.resume();
+    const resume = () => opened.current?.saver.resume();
     resume();
     window.addEventListener('focus', resume);
     return () => window.removeEventListener('focus', resume);
@@ -125,11 +126,11 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
 
   /** 载入案件：换掉页面上原来的内容，按状态进入对应的步骤 */
   const loadCase = (cs: CaseState, options: LoadOptions = {}) => {
-    saver.current?.stop();
+    opened.current?.saver.stop();
     migrating.current = options.migrate ?? null;
     const { run_id: runId } = cs;
     const save = openState(cs.version, cs.edits, options.migrate);
-    const current = createAutoSave<CaseState>({
+    const saver = createAutoSave<CaseState>({
       initial: save,
       // 登录已过期或换了人：不发送，等本人重新登录（resume）
       send: async (version, edits): Promise<SaveResult<CaseState>> =>
@@ -141,11 +142,9 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
       onConflict: (latest, lost) => loadCase(latest, { conflict: { kind: 'edits', lost } }),
       collectDraft: commitDraft,
     });
-    saver.current = current;
-    const kept = openedId.current === runId ? notices.current : [];
+    const kept = opened.current?.runId === runId ? opened.current.notices : [];
     const conflicts = noticesAfterLoad(kept, cs, options.conflict);
-    openedId.current = runId;
-    notices.current = conflicts;
+    opened.current = { runId, saver, notices: conflicts };
     setState((s) => ({
       ...initialState,
       step: stepFor(cs),
@@ -209,38 +208,17 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
 
   /** 案件还没取回来，升级前存在本标签页的修改就还没补存；换成别的案件会丢 */
   const holdsOldEdits = () =>
-    state.restoring !== null && saver.current === null && Boolean(saved?.edits);
+    state.restoring !== null && opened.current === null && Boolean(saved?.edits);
 
-  /** 打开的案件此刻离开会丢什么，不等保存 */
-  const riskNow = (): LeaveRisk | null => {
-    if (saver.current && losesEdits(saver.current.state())) return { reason: 'edits' };
-    const lost = unresolvedLost(notices.current);
-    return lost.length > 0 ? { reason: 'lost', notices: lost } : null;
-  };
-
-  /**
-   * 离开当前案件前都走这一个检查：存完修改，返回还有什么会丢，null 表示可以离开。
-   * 等保存时律师还能接着改，保存也可能因别处改过而载入最新内容，所以每存完一次都重新看，不沿用等之前的判断。
-   * 已经不离开了（cancelled）就停下：再收下正在输入的，会打断律师。
-   */
+  /** 离开当前案件前都走这一个检查：存完修改，返回还有什么会丢，null 表示可以离开 */
   const settle = async (cancelled = () => false): Promise<LeaveRisk | null> => {
     if (saved && holdsOldEdits() && !(await restore(saved))) return { reason: 'edits' };
-    for (;;) {
-      if (cancelled()) return null;
-      commitDraft();
-      const risk = riskNow();
-      const current = saver.current;
-      if (risk?.reason !== 'edits' || !current) return risk;
-      const stored = await current.flush();
-      // 没存上而 saver 没换：真的存不上；换了是载入了最新内容，再看一遍
-      if (!stored && saver.current === current) return riskNow();
-    }
+    return settleOpened({ current: () => opened.current, collectDraft: commitDraft, cancelled });
   };
 
   /**
    * 从「我的案件」打开，返回打开了没有；失败抛中文错误，页面上原来的案件不动。
-   * 每等一步都核对：接连点了几个只打开最后点的，离开列表页（cancelOpen）就不再打开。
-   * confirmDiscard 在原来的案件有内容会丢时问律师，返回是否放弃；打开的就是它时内容还在，不用问。
+   * 接连点了几个只打开最后点的，离开列表页（cancelOpen）就不再打开。
    */
   const openCase = async (
     id: string,
@@ -248,36 +226,31 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
   ): Promise<boolean> => {
     const seq = ++openSeq.current;
     const cancelled = () => seq !== openSeq.current;
-    let discarded = false;
-    const mayReplace = async () => {
-      const risk = discarded ? null : await settle(cancelled);
-      if (cancelled()) return false;
-      if (!risk || openedId.current === id) return true;
-      discarded = await confirmDiscard(risk);
-      return discarded && !cancelled();
-    };
-    if (!(await mayReplace())) return false;
-    // 就是页面上这个、还有修改没存上：不重新载入，留着接着重试
-    if (openedId.current === id && riskNow()?.reason === 'edits') return true;
-    const cs = await fetchCase(id);
-    if (!(await mayReplace())) return false; // 取案件要等一会儿，载入前再看一次
-    loadCase(cs);
-    return true;
+    const outcome = await replaceOpened({
+      id,
+      current: () => opened.current,
+      settle: () => settle(cancelled),
+      confirmDiscard,
+      fetchCase,
+      cancelled,
+    });
+    if (outcome.type === 'open') loadCase(outcome.caseState);
+    return outcome.type !== 'left';
   };
 
   /** 回答断点；没被接受（已经回答过、或上一次回答还在处理）时载入最新内容，说明这次的选择有没有生效 */
   const answer = async (decisions: Record<string, string | null>) => {
-    const current = saver.current;
+    const saver = opened.current?.saver;
     const cs = state.caseState;
-    if (!cs || !current) return;
-    const { version } = current.state();
+    if (!cs || !saver) return;
+    const { version } = saver.state();
     try {
       const next = await resumeCase(cs.run_id, decisions, version);
-      if (saver.current !== current) return;
-      notices.current = noticesAfterEdit(notices.current, {}, decisions); // 这次回答的字段已经生效
+      if (opened.current?.saver !== saver) return;
+      setNotices(noticesAfterEdit(opened.current.notices, {}, decisions)); // 这次回答的字段已经生效
       loadCase(next, { keepView: true });
     } catch (err) {
-      if (saver.current !== current) return;
+      if (opened.current?.saver !== saver) return;
       if (!(err instanceof CaseChangedError)) throw err;
       loadCase(err.latest, { conflict: answerNotice({ version, decisions }, err.latest) });
     }
@@ -285,12 +258,12 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
 
   /** 生成起诉状并进入预览；没存上、没生效的说明留着，律师处理了才去掉 */
   const generate = async () => {
-    const current = saver.current;
+    const saver = opened.current?.saver;
     const cs = state.caseState;
-    if (!cs || !current) return;
+    if (!cs || !saver) return;
     const result = await generateSaved({
-      saver: current,
-      isCurrent: () => saver.current === current,
+      saver,
+      isCurrent: () => opened.current?.saver === saver,
       collectDraft: commitDraft,
       request: async (edits, version) => {
         const fields = applyEditMap(cs.extracted_fields, edits);
@@ -317,9 +290,11 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
     /** 律师在审核页改过的字段（字段 key → 改后的值） */
     edits: state.save?.local ?? {},
     setEdits: (edits: Edits) => {
-      const before = saver.current?.state().local ?? {};
-      saver.current?.update(edits);
-      setNotices(noticesAfterEdit(notices.current, before, edits));
+      if (!opened.current) return;
+      const { saver, notices } = opened.current;
+      const before = saver.state().local;
+      saver.update(edits);
+      setNotices(noticesAfterEdit(notices, before, edits));
     },
     /** 新上传的材料：新的分析请求，换一个请求编号（联网开关也算在请求内容里） */
     startAnalysis: (uploadResult: UploadResponse, internetAllowed: boolean) => {
@@ -342,24 +317,23 @@ export function useComplaintFlow(owner: string | null, signedIn: boolean) {
     generate,
     backToReview: () => setState((s) => ({ ...s, step: 'review' })),
     dismissConflict: (notice: ConflictNotice) =>
-      setNotices(notices.current.filter((n) => n !== notice)),
+      setNotices((opened.current?.notices ?? []).filter((n) => n !== notice)),
     /** 律师选了「仍要离开」：没生效的内容不要了，不再提醒 */
     discardLost: () => {
-      const lost: ConflictNotice[] = unresolvedLost(notices.current);
-      setNotices(notices.current.filter((n) => !lost.includes(n)));
+      const notices = opened.current?.notices ?? [];
+      const lost: ConflictNotice[] = unresolvedLost(notices);
+      setNotices(notices.filter((n) => !lost.includes(n)));
     },
     settle: () => settle(),
     /** 此刻离开会不会丢内容（刷新、关标签页时来不及等保存） */
     hasUnsaved: () => {
       commitDraft();
-      return holdsOldEdits() || riskNow() !== null;
+      return holdsOldEdits() || leaveRisk(opened.current) !== null;
     },
     /** 离开当前案件，回到上传页；案件仍在「我的案件」里 */
     reset: () => {
-      saver.current?.stop();
-      saver.current = null;
-      openedId.current = null;
-      notices.current = [];
+      opened.current?.saver.stop();
+      opened.current = null;
       setState((s) => ({ ...initialState, caseSeq: s.caseSeq }));
     },
   };

@@ -5,7 +5,8 @@
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
 import { Loader2, UserRoundCheck } from 'lucide-react';
-import { useComplaintFlow, type LeaveRisk } from '@/hooks/useComplaintFlow';
+import type { LeaveRisk } from '@/lib/opened-case';
+import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { useAccountLink } from '@/hooks/useAccountLink';
