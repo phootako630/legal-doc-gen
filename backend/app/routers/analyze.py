@@ -4,6 +4,7 @@
 # 幂等：请求头 Idempotency-Key（前端每次上传生成一个）相同的重复请求只分析一次，
 # 详见 agent/runner.py 的 run_analyze_once。不带该请求头时行为与以前一致（每次新分析）。
 import re
+from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -17,7 +18,8 @@ from app.agent.runner import (
 )
 from app.agent.state import CaseState
 from app.services import llm_progress, run_log
-from app.services.file_parser import DocType
+from app.services.doc_types import DocType
+from app.services.pdf_split import MergedOrigin
 
 router = APIRouter()
 
@@ -44,6 +46,12 @@ class FileInput(BaseModel):
     file_id: str | None = None
     # 线上案件快照（#157）：上传时存下的原件（内容 sha256）；只进快照，不进分析流程
     source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # 从合并文件拆出的材料：合并文件名与每页的原页码，审核页据此显示「合并文件第 N 页」
+    origin: MergedOrigin | None = None
+
+    def as_state(self) -> dict[str, Any]:
+        """进会话状态的字典。没拆过的材料不带 origin：请求摘要（幂等比对）与升级前一致。"""
+        return self.model_dump(exclude={"origin"} if self.origin is None else None)
 
 
 class AnalyzeRequest(BaseModel):
@@ -83,7 +91,7 @@ async def analyze(
     idempotency_key: str | None = Header(default=None),
 ) -> CaseState:
     """启动 LangGraph agent；命中 interrupt 时返回带 pending 的 CaseState 供律师决策。"""
-    files = [f.model_dump() for f in req.files]
+    files = [f.as_state() for f in req.files]
     _log_type_overrides(req.files)
     if idempotency_key is not None:
         if not _KEY_RE.fullmatch(idempotency_key):

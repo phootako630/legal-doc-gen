@@ -58,7 +58,11 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
               </div>
             }
           >
-            <MaterialPanel view={workspace.material} fieldValue={workspace.fieldValue} />
+            <MaterialPanel
+              view={workspace.material}
+              fieldValue={workspace.fieldValue}
+              merged={caseState.merged_materials}
+            />
           </Suspense>
         </TabsContent>
         <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">

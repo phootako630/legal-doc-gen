@@ -17,7 +17,7 @@ from app.agent.graph import get_graph
 from app.agent.runner import run_analyze, run_resume
 from app.services import branch_registry, derived_fields
 from app.services.complaint_renderer import render_complaint, rendered_paragraph
-from app.services.file_parser import parse_file
+from app.services.file_parser import parse_file, parse_pdf_piece
 from app.services.complaint_readiness import conflict_keys
 from scripts.case_eval.cache import ReplayCache, patched
 from scripts.case_eval.context_length import case_groups
@@ -53,11 +53,14 @@ def list_materials(case_dir: str, order: list[str] | None = None) -> list[str]:
     return [os.path.join(folder, n) for n in names]
 
 
-async def _parse(path: str) -> dict[str, Any]:
+async def _parse(path: str, material_types: dict[str, Any]) -> dict[str, Any]:
+    """律师定了类型的 PDF（material_types）不再认类型：拆出的扫描件线上没有识别过首页，认类型要 OCR 就会缓存未命中。"""
     with open(path, "rb") as fh:
         data = fh.read()
-    upload = UploadFile(file=io.BytesIO(data), filename=os.path.basename(path))
-    return await parse_file(upload)
+    name = os.path.basename(path)
+    if name in material_types and name.lower().endswith(".pdf"):
+        return await parse_pdf_piece(name, data, material_types[name])
+    return await parse_file(UploadFile(file=io.BytesIO(data), filename=name))
 
 
 def _pause_record(pending: Any, answered: dict[str, Any]) -> dict[str, Any]:
@@ -90,10 +93,21 @@ def _answers(pending: Any, expected: dict[str, Any], decisions: dict[str, Any], 
     return {k: decisions[k] for k in pending.field_keys if k in decisions}
 
 
-def _apply_material_types(files: list[dict[str, Any]], expected: dict[str, Any]) -> list[dict[str, Any]]:
-    """expected.json 的 material_types（{文件名: 类型}）：律师在上传页改过的类型，按律师的来（线上案件快照导出）。"""
+def _apply_material_overrides(files: list[dict[str, Any]], expected: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    expected.json 里线上案件快照导出的材料信息：material_types（{文件名: 类型}）是律师在上传页改过、或拆分时定的类型，
+    按律师的来；material_origins（{文件名: 合并文件名与页码}）是拆出的材料，同线上一样带 origin。
+    """
     types = expected.get("material_types") or {}
-    return [{**f, "identified_type": types[f["filename"]]} if f["filename"] in types else f for f in files]
+    origins = expected.get("material_origins") or {}
+    return [
+        {
+            **f,
+            "identified_type": types.get(f["filename"], f["identified_type"]),
+            **({"origin": origins[f["filename"]]} if f["filename"] in origins else {}),
+        }
+        for f in files
+    ]
 
 
 def _branch_table(case_dir: str):
@@ -142,7 +156,8 @@ async def _run(case_dir: str, cache: ReplayCache, result: dict[str, Any]) -> Non
         decisions: dict[str, Any] = expected.get("decisions") or {}
         with patched(cache), _as_of(expected), _branch_table(case_dir):
             paths = list_materials(case_dir, expected.get("material_order"))
-            files = _apply_material_types([await _parse(p) for p in paths], expected)
+            types = expected.get("material_types") or {}
+            files = _apply_material_overrides([await _parse(p, types) for p in paths], expected)
             result["materials"] = [
                 {"filename": f["filename"], "type": f["identified_type"], "scanned": f["is_scanned"]}
                 for f in files

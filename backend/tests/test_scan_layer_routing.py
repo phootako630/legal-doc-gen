@@ -99,7 +99,7 @@ def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
 
     async def fake_parse(upload):
         return {"filename": upload.filename, "identified_type": "合同", "text": "虚构",
-                "is_scanned": False, "page_count": 3, "unread_pages": [2, 3]}
+                "is_scanned": False, "page_count": 3, "unread_pages": [2, 3], "image_pages": [5, 6, 7, 9]}
 
     monkeypatch.setattr(files_router, "parse_file", fake_parse)
     res = TestClient(app).post(
@@ -107,10 +107,11 @@ def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
     )
     body = res.json()
     assert len(body["files"]) == 1 and "unread_pages" not in body["files"][0]
-    assert body["warnings"] == [
-        "《虚构合同.pdf》第 2、3 页的文字是扫描时机器识别的或是乱码，系统没有采用，"
-        "这几页上的内容不会抽取，请打开这份材料的这几页核对"
-    ]
+    assert body["warnings"] == []  # 文件读成功了，不列进「处理失败」
+    assert body["files"][0]["unread_note"] == (
+        "第 2–3 页的文字是扫描时机器识别的或是乱码，系统没有采用；第 5–7、9 页是扫描页，系统没有识别。"
+        "这几页上的内容不会抽取，请打开这份材料的这几页核对；如果它们是另一份材料，请先拆分"
+    )
 
 
 def test_garbled_page_is_ocred_without_fallback(monkeypatch):
@@ -121,6 +122,7 @@ def test_garbled_page_is_ocred_without_fallback(monkeypatch):
         "_pdf_page_texts",
         lambda _c: [("" * 40, "garbled"), ("" * 40, "garbled"), (long, "text")],
     )
+    monkeypatch.setattr(file_parser, "_outline_and_image_pages", lambda _c, _b: ([], []))
     out = asyncio.run(
         file_parser._parse_pdf("某项目电梯安装合同.pdf", b"%PDF-x", "合同")
     )

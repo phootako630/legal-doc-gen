@@ -14,9 +14,12 @@ from starlette.datastructures import UploadFile
 
 from app import config
 from app.agent.runner import run_analyze, run_resume
+from app.routers.analyze import FileInput
 from app.routers.generate import GenerateRequest, generate
 from app.services import llm_client, ocr_engine, run_log
 from app.services.file_parser import parse_file
+from app.services.pdf_split import PageRange, SplitPiece, split_pdf
+from scripts.case_eval import runner as case_runner
 from scripts.case_eval.runner import run_case
 from scripts.case_eval.scoring import CORRECT, WRONG
 from scripts.case_eval.snapshot_export import completed_runs, export_case
@@ -104,7 +107,7 @@ def test_online_case_exports_and_replays(online, monkeypatch):
         assert os.stat(dirpath).st_mode & 0o777 == 0o700, dirpath
         for n in names:
             assert os.stat(os.path.join(dirpath, n)).st_mode & 0o777 == 0o600, n
-    assert expected["material_types"] == {"审批表.pdf": "审批表"}
+    assert expected["material_types"] == {"审批表.pdf": "审批表"} and "material_origins" not in expected
     assert "系统交付值：XG-2099-0001" in expected["fields"]["contract_no"]["note"]
     with pytest.raises(ValueError, match="已存在"):
         export_case(snapshots, run_id, out)  # 不覆盖已导出的案件
@@ -118,6 +121,38 @@ def test_online_case_exports_and_replays(online, monkeypatch):
     verdicts = {r["key"]: r["verdict"] for r in result["results"]}
     assert verdicts.pop("contract_no") == WRONG  # 律师改过的字段：系统当时给错了
     assert set(verdicts.values()) == {CORRECT}, verdicts
+
+
+@pytest.mark.parametrize("merged_name", ["虚构安装合同全套材料.pdf", "案件材料.pdf"])
+def test_split_materials_keep_lawyer_types_on_replay(online, monkeypatch, merged_name):
+    """拆出的各份沿用合并文件名，类型是律师拆分时定的：导出后回放须用同样的类型，不按文件名重新认、也不补 OCR；
+    也要带上 origin：规则不按拆出材料的文件名判断内容。"""
+    run_log.set_run_id(None)
+    doc = fitz.open(stream=_pdf("Shenpibiao 1000 600 300 " * 3), filetype="pdf")
+    doc.insert_pdf(fitz.open(stream=_pdf("Hetong contract text " * 5), filetype="pdf"))
+    doc.insert_pdf(fitz.open(stream=_pdf(), filetype="pdf"))  # 验收报告是扫描件
+    types = ["审批表", "合同", "验收报告"]
+    pieces = [SplitPiece(type=t, ranges=[PageRange(start=n, end=n)]) for n, t in enumerate(types, 1)]
+    parts = asyncio.run(split_pdf(merged_name, doc.tobytes(), pieces))
+    files = [
+        FileInput(**{k: v for k, v in p.items() if k in FileInput.model_fields},
+                  detected_type=p["identified_type"]).as_state()  # 前端把拆分时定的类型也记成系统识别的
+        for p in parts
+    ]
+    assert files[2]["is_scanned"]
+    run_id = _lawyer_session(files)
+
+    info = export_case(str(online / "snapshots"), run_id, str(online / "out"))
+    case_dir = os.path.join(str(online / "out"), info["case"])
+    monkeypatch.setattr(config, "SNAPSHOT_ENABLED", False)
+    replayed = AsyncMock(side_effect=run_analyze)
+    monkeypatch.setattr(case_runner, "run_analyze", replayed)
+    result = asyncio.run(run_case(case_dir, mode="replay", strict=True))
+    assert result["error"] is None and result["stats"]["misses"] == []
+    assert [m["type"] for m in result["materials"]] == types
+    assert [f["origin"] for f in replayed.await_args.args[0]] == [
+        {"filename": merged_name, "pages": [n]} for n in (1, 2, 3)
+    ]
 
 
 def test_expected_fields_from_lawyer_final():

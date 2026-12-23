@@ -331,5 +331,6 @@ def test_upload_shows_chinese_hint_for_server_errors(monkeypatch, env_error):
     ])
     assert res.status_code == 200
     server, legacy = res.json()["warnings"]
+    assert res.json()["warning_indexes"] == [0, 1]  # 每条提示对应第几个文件，移除那个文件时前端据此去掉
     assert server == "虚构扫描合同.pdf：解析失败 — 服务器处理该文件时出错，请稍后重试或联系管理员"
     assert "另存为" in legacy
