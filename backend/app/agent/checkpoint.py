@@ -9,7 +9,7 @@
 # CASE_RETENTION_DAYS 连同 checkpoint 一并清除，is_expired 供 resume 时拒绝过期会话。
 #
 # 幂等：analyze_keys 记录「请求编号（Idempotency-Key）→ 会话」，同一编号的重复分析请求
-# 直接返回已有会话，不再重跑 OCR / LLM（见 runner.run_analyze_once）。随会话一起过期清除。
+# 接回已有会话，做完的 OCR / LLM 不重做；分析失败的从中断处接着跑（见 runner.py「幂等」一节）。随会话一起过期清除。
 #
 # 我的案件（#359）：run_meta 除创建时间、发起账号外，还存律师在审核页的修改、版本号、上次生成起诉状时的版本号与时间。
 # 修改含案件内容，按案件数据处理：同库同权限、随登记一起到期删除，不进运行日志。

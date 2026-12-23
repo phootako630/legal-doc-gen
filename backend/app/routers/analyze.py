@@ -1,6 +1,6 @@
 # POST /api/analyze/start：受理分析后立即返回会话编号，分析在后台跑（#373）；进度、结果按会话编号取，见 routers/cases.py
 # POST /api/analyze：同样的分析，等到结束才返回 CaseState（可能带断点），给升级前打开的旧页面和脚本用
-# GET  /api/analyze/progress?progress_id=<请求编号>：该次分析三阶段的实时进度，供前端轮询
+# GET  /api/analyze/progress?progress_id=<请求编号>：该次分析三阶段的实时进度，供升级前打开的旧页面轮询
 #
 # 幂等：请求头 Idempotency-Key（前端每次上传生成一个）相同的重复请求只分析一次，
 # 详见 agent/runner.py 的幂等一节。/analyze 可以不带，每次都是新分析。

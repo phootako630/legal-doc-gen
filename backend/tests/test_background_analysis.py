@@ -158,6 +158,60 @@ def test_repeated_start_joins_the_same_case(model):
     assert len(_listed(_client())) == 1
 
 
+def _slow_registration(monkeypatch, fault: Exception | None = None) -> asyncio.Event:
+    """登记案件时停住，直到返回的事件放行；fault 是放行后登记失败的原因。"""
+    gate = asyncio.Event()
+    record = checkpoint.record_run
+
+    async def slow(*args, **kwargs):
+        await gate.wait()
+        if fault:
+            raise fault
+        await record(*args, **kwargs)
+
+    monkeypatch.setattr(checkpoint, "record_run", slow)
+    return gate
+
+
+def test_joining_waits_until_the_case_is_registered(model, monkeypatch):
+    """编号先交出去的话，页面马上查进度会得到 404，以为案件已清除。"""
+    model.replies = [_fields(), _PROSE]
+
+    async def scenario():
+        gate = _slow_registration(monkeypatch)
+        async with _async_client() as c:
+            first = asyncio.create_task(_start(c))
+            await _until(lambda: runner._running)
+            second = asyncio.create_task(_start(c))
+            await asyncio.sleep(0.2)
+            early = second.done()
+            gate.set()
+            run_id = (await second).json()["run_id"]
+            progress = await c.get(f"/api/case/{run_id}/progress")
+            assert (await first).json()["run_id"] == run_id
+            await _finished(c, run_id)
+            return early, progress.status_code
+
+    assert _play(scenario()) == (False, 200)
+
+
+def test_registration_failure_reaches_everyone_waiting_and_leaves_nothing(model, monkeypatch):
+    async def scenario():
+        gate = _slow_registration(monkeypatch, RuntimeError("虚构的写库失败"))
+        both = [
+            asyncio.create_task(runner.accept_analysis("key-registration", [], False, "jia"))
+            for _ in range(2)
+        ]
+        await asyncio.sleep(0.2)
+        gate.set()
+        results = await asyncio.gather(*both, return_exceptions=True)
+        return [type(r).__name__ for r in results]
+
+    assert _play(scenario()) == ["RuntimeError"] * 2
+    assert (runner._running, runner._inflight, runner.active_runs()) == ({}, {}, 0)
+    assert _listed(_client()) == []
+
+
 def test_draining_lets_an_accepted_analysis_finish(model, monkeypatch):
     monkeypatch.setattr(runner, "_draining", False)
     model.replies = [_fields(), _PROSE]
@@ -408,6 +462,27 @@ def test_reanalysis_may_stop_at_a_breakpoint_and_the_answer_may_fail(model):
     model.replies = [_PROSE]
     done = _answer(c, run_id, _ratio("100%"), version=0).json()
     assert (done["status"], done["extracted_fields"]["payable_ratio"]["value"]) == ("review", "100%")
+
+
+def test_joining_a_continuation_that_was_already_done_elsewhere(model, monkeypatch):
+    """同一编号接着跑，受理前的核对发现别处已经分析完：两个请求都拿到这个案件，不报错。"""
+    run_id = _failed(_client(), model, [_FAULT])
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def finished_elsewhere(*_a):
+            await gate.wait()
+            raise runner.CaseChanged(run_id)
+
+        monkeypatch.setattr(runner, "_continue_analysis", finished_elsewhere)
+        async with _async_client() as c:
+            both = [asyncio.create_task(_start(c)) for _ in range(2)]
+            await asyncio.sleep(0.2)
+            gate.set()
+            return [(await t).json() for t in both]
+
+    assert _play(scenario()) == [{"run_id": run_id}] * 2
 
 
 def test_only_one_of_two_simultaneous_reanalyses_runs(model):

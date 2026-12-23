@@ -118,7 +118,7 @@ async def drain() -> dict:
 
 @app.get("/busy")
 async def busy() -> dict:
-    """正在执行的分析 / 断点恢复数（含分析结束后把请求编号落盘），部署脚本等它归零再重启。"""
+    """正在执行的分析 / 断点恢复数（分析从受理起算，到跑完为止），部署脚本等它归零再重启。"""
     return {"running": active_runs(), "draining": is_draining()}
 
 

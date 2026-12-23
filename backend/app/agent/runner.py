@@ -359,14 +359,18 @@ class TooManyAnalyses(Exception):
     """这个账号同时进行的分析已到上限。"""
 
 
+# 分析的内容：完成登记、核对后调用收到的函数，表示已受理，接着跑到断点或跑完
+_Work = Callable[[Callable[[], None]], Awaitable[None]]
+
+
 def _start(
     run_id: str,
-    work: Callable[[Callable[[], None]], Awaitable[None]],
+    work: _Work,
     owner: str | None,
     progress_id: str | None = None,
 ) -> _Running:
     """
-    查排空、名额、是否已在跑，登记并放到后台执行；work 完成登记、核对后调用它收到的函数，表示已受理。
+    查排空、名额、是否已在跑，登记并放到后台执行。
     整个函数没有 await：查与登记之间不会被插队，/busy 也不会漏掉刚受理的。
     """
     if run_id in _running:
@@ -414,7 +418,7 @@ def _first_analysis(
     internet_allowed: bool,
     owner: str | None,
     request: tuple[str, str] | None = None,
-) -> Callable[[Callable[[], None]], Awaitable[None]]:
+) -> _Work:
     """从头分析一组材料。request 是（请求编号，请求摘要），与会话同时登记：失败后同一编号再来，认得出是同一个案件。"""
 
     async def work(accepted: Callable[[], None]) -> None:
@@ -592,7 +596,7 @@ class IdempotencyConflict(Exception):
     """同一请求编号被用于另一组材料。"""
 
 
-# 请求编号 → (请求摘要, 会话编号)，正在跑的首次分析。单进程部署，进程内字典即可
+# 请求编号 → (请求摘要, 会话编号)，正在跑的分析：首次的，和凭编号接着跑的。单进程部署，进程内字典即可
 _inflight: dict[str, tuple[str, str]] = {}
 
 
@@ -763,9 +767,9 @@ async def _accept(
         inflight_fp, run_id = _inflight[key]
         if inflight_fp != fingerprint:
             raise IdempotencyConflict(key)
-    if run_id in _running:
+    if entry := _running.get(run_id or ""):
         run_log.log_event("analyze_join", run_id=run_id)
-        return run_id, _running[run_id].task
+        return await _registered(run_id, entry)
     if snapshot is not None and not _broken_off(snapshot):
         run_log.log_event("analyze_replay", run_id=run_id)
         return run_id, None
@@ -781,10 +785,16 @@ async def _accept(
     entry = _start(run_id, work, owner, progress_id=key)
     _inflight[key] = (fingerprint, run_id)
     entry.task.add_done_callback(lambda _: _inflight.pop(key, None))
-    try:
-        await asyncio.shield(entry.accepted)
-    except CaseChanged:  # 看状态到登记之间，别处已经把它分析完
-        return run_id, None
+    return await _registered(run_id, entry)
+
+
+async def _registered(run_id: str, entry: _Running) -> tuple[str, asyncio.Task[None] | None]:
+    """等到登记写完再交出会话编号：早一点，页面会查不到这个案件。登记失败的，等着的请求都收到原因。"""
+    if entry.accepted is not None:  # 断点作答没有登记这一步
+        try:
+            await asyncio.shield(entry.accepted)
+        except CaseChanged:  # 看状态到登记之间，别处已经把它分析完
+            return run_id, None
     return run_id, entry.task
 
 
