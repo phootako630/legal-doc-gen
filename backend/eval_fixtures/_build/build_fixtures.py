@@ -1524,11 +1524,13 @@ def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
     breach: str, dispute: str, extra_pages: list[str] | None = None,
     contract_name: str | None = None, watermark: list[str] | None = None,
+    approve_dates: tuple[str, str] | None = None,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
     extra_pages：合同正文之后的附录页（虚构附录分会案AF）。
     contract_name、watermark：合同文件名（默认「XX项目电梯采购合同.pdf」）与每页水印行（虚构签章水印案AW）。
+    approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BB）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -1568,11 +1570,12 @@ def _sales_case(
 签订日期：{dates["sign_cn"]}""",
         *(extra_pages or []),
     ], watermark)
+    approve_dates = approve_dates or (dates["accept_cn"], dates["accept_cn"])
     for i, code in enumerate([f"311032{n}202400000{n}1", f"311032{n}202400000{n}2"], start=1):
         _report(case, f"电梯监督检验报告{i}.pdf", {
             "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
             "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": dates["inspect_cn"], "approve_date": dates["accept_cn"],
+            "inspect_date": dates["inspect_cn"], "approve_date": approve_dates[i - 1],
             "site": site, "model": "HGP",
         })
 
@@ -2710,6 +2713,21 @@ def case_wrapped_party_name() -> None:
         })
 
 
+def case_split_day_date() -> None:
+    """验收报告批准日期的「日」断在两行（#394）：一份写「2024年9月2⏎6日」→ 接成 9 月 26 日；另一份写
+    「2024年9月3⏎1日」→ 9 月没有 31 日，读不出。验收日期取 9 月 26 日，出处提醒有一份没读出、可能不是最晚，标待核实。
+    断行只读第一位时取成 9 月 3 日、审核页显示正常；不提醒时显示正常：门槛都失败。"""
+    _sales_case(
+        "虚构断行日期案BB", "54", "徐州虚构云台实业有限公司", "云龙区", "徐州市", "虚构台", "虚构午",
+        {"buyer_address": "徐州市泉山区虚构路54号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-26", "accept_cn": "2024年9月26日", "inspect_cn": "2024年9月13日", "last_pay": "2024-10-15"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        approve_dates=("2024年9月2\n6日", "2024年9月3\n1日"),
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2763,4 +2781,5 @@ if __name__ == "__main__":
     case_site_in_function_zone()
     case_province_without_sheng()
     case_wrapped_party_name()
+    case_split_day_date()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

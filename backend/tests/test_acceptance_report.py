@@ -307,7 +307,7 @@ def test_first_page_without_date_flags_date_may_not_be_latest(monkeypatch):
 
 
 def test_count_first_pages_survives_cropped_report_number_and_html():
-    from app.services.acceptance_report import count_report_first_pages
+    from app.services.acceptance_report import report_first_page_ids
 
     pages = [
         # 报告编号被裁掉、OCR 输出成 HTML 表格：仍按首页「设备品种」栏计数
@@ -317,7 +317,7 @@ def test_count_first_pages_survives_cropped_report_number_and_html():
         # 报告后续页没有「设备品种」，不算一份
         {"page": 3, "text": "检验项目及其内容 | 检验结果 | 检验结论"},
     ]
-    assert count_report_first_pages(pages) == 2
+    assert len(report_first_page_ids(pages)) == 2
     assert first_install_address(pages) == ("某某市某路1号", 1)
 
 

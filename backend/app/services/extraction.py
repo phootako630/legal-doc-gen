@@ -9,7 +9,7 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from app.services.acceptance_report import latest_approved_date
+from app.services.acceptance_report import has_report_label, latest_approved_date
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
@@ -23,7 +23,7 @@ from app.services.provenance import (
     resolve_provenance,
     src_page,
 )
-from app.services.validators import ValidationCheck, parse_amount, parse_date
+from app.services.validators import DATE_PATTERN, ValidationCheck, date_from_match, parse_amount, parse_date
 
 
 def build_combined_text(files: list[dict]) -> str:
@@ -309,7 +309,7 @@ def approval_unpaid_total(files: list[dict], unpaid_node: object = None) -> tupl
 
 
 # 审批表「签约时间」栏（「签约时间* 2020-08-03」「签约时间\n2020-08-03」）
-_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*(\d{4})\s*[-./年]\s*(\d{1,2})\s*[-./月]\s*(\d{1,2})")
+_APPROVAL_SIGN_RE = re.compile(r"签约时间[*＊:：\s|]*" + DATE_PATTERN)
 
 
 def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
@@ -324,10 +324,10 @@ def approval_sign_date(files: list[dict]) -> tuple[str, str] | None:
     name = f.get("filename", "审批表")
     for page in [*(f.get("pages") or []), {"page": None, "text": f.get("text") or ""}]:
         m = _APPROVAL_SIGN_RE.search(str(page.get("text") or ""))
-        if m:
-            y, mo, d = m.groups()
+        ymd = date_from_match(m) if m else None
+        if ymd:
             where = f"第{page['page']}页" if page.get("page") else ""
-            return f"{y}-{int(mo):02d}-{int(d):02d}", f"《{name}》{where}「签约时间」"
+            return "{:04d}-{:02d}-{:02d}".format(*ymd), f"《{name}》{where}「签约时间」"
     return None
 
 
@@ -522,30 +522,46 @@ def apply_acceptance_count(fields: dict, files: list[dict]) -> None:
     fields["elevator_qty_by_acceptance"] = {"value": qty, "src": src}
 
 
+# 模型给的验收日期不是一个有效日期（「2024年9月31日」）时附在出处里
+INVALID_DATE_NOTE = "不是有效日期，待核实"
+
+
 def apply_acceptance_date(fields: dict, files: list[dict]) -> None:
     """
     文字版验收报告的最晚批准日期由代码在**全部**报告文件里取（律师规则：批准 / 盖章日期，多份取最晚一批，
     确认单第 10 题）：一个案件常是每台电梯一份 PDF，LLM 容易只看第一份。取「批准」后的日期见
     acceptance_report.latest_approved_date。读不到「批准」日期时保留 LLM 的值；扫描报告由
     report_ocr 节点按同一规则合并（nodes._merge_acceptance_date）。
+    有的报告读出、有的没读出时，取到的可能不是最晚：值不变，出处注明没读出的份数、标待核实。按份判断，
+    不按页（文字版报告的首页表格与批准日期常不在同一页）；是不是报告见 acceptance_report.has_report_label；
+    扫描件不在这里算，由 report_ocr 补读后提醒。
+    都没读出、保留的 LLM 值又不是有效日期（照抄断行的「2024年9月3 1日」，原文里找得到，回原文核对拦不住）时，
+    值不变，出处注明 INVALID_DATE_NOTE。
     """
     best: tuple[tuple[int, int, int], str, str, int | None] | None = None
+    undated = 0
     for f in files:
         # 部分扫描的报告（is_scanned 但有文字层）也用文字页取日期；纯扫描报告此时还没有 text（#79 评审）
         if f.get("identified_type") != "验收报告" or not f.get("text"):
             continue
         pages = f.get("pages") or [{"page": None, "text": f["text"]}]
         found = latest_approved_date(pages)
+        if not found and not f.get("is_scanned") and has_report_label(pages):
+            undated += 1
         ymd = parse_date(found[0]) if found else None
         if found and ymd and (best is None or ymd > best[0]):
             best = (ymd, found[0], f.get("filename", "验收报告"), found[1])
     if best is None:
+        node = fields.get("acceptance_latest_date")
+        if _has_value(fields, "acceptance_latest_date") and parse_date(node["value"]) is None:
+            fields["acceptance_latest_date"] = {**node, "src": f"{node.get('src') or ''}；{INVALID_DATE_NOTE}"}
         return
     _, value, filename, page = best
     where = f"第{page}页" if page else ""
+    note = f"；{undated} 份文字版报告未读出批准日期，可能不是最晚，待核实" if undated else ""
     fields["acceptance_latest_date"] = {
         "value": value,
-        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚）",
+        "src": f"《{filename}》{where}批准日期（代码取全部验收报告中最晚{note}）",
     }
 
 
@@ -1345,7 +1361,7 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
 # 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
+_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
