@@ -10,6 +10,7 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.services import derived_fields, file_store
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
+from app.services.case_contract import case_files
 from app.services.clause_source import drop_quoted_clauses, is_quoted
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import CLAUSE_QUOTED_HINT, OCR_BUDGET_HINT, apply_derived_fields
@@ -260,10 +261,12 @@ def _run(monkeypatch, files: list[dict], fields: dict, nodes: dict[str, dict], p
 
     monkeypatch.setattr(nodes_mod, "_extract_clauses", extract)
     monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
-    state = {"files": files, "extracted_fields": _guarded(copy.deepcopy(fields), files)}
+    state = {"files": files}
+    state |= asyncio.run(nodes_mod.case_contract_node(state))
+    state["extracted_fields"] = _guarded(copy.deepcopy(fields), case_files(state["files"]))
     state |= asyncio.run(nodes_mod.ocr_augment_node(state))
     out = state["extracted_fields"]
-    mark_dispute_absent(out, state["files"])
+    mark_dispute_absent(out, case_files(state["files"]))
     apply_derived_fields(out)
     return out, render_complaint(out), extracted, ocred
 

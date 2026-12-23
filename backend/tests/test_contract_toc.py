@@ -229,6 +229,7 @@ def test_two_main_contracts_are_not_taken_as_not_agreed(monkeypatch):
     state["files"].append(other)
     monkeypatch.setattr(nodes_mod, "ocr_page", _long_contract_ocr())
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=_CLAUSES))
+    state |= asyncio.run(nodes_mod.case_contract_node(state))
     out = asyncio.run(nodes_mod.ocr_augment_node(state))
     f = out["extracted_fields"]
     assert CONTRACT_UNCLEAR_HINT in f["breach_interest_rate_text"]["src"]

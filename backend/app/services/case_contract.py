@@ -1,14 +1,15 @@
 # 本案是哪份合同（#369）：材料里有两份以上「合同」（如买卖、安装各一份）时，按合同编号对照审批表认出本案那一份。
-# 全系统只在 `pick_case_contract` 判断，各处共用；判断只看 files 里已有的文字，扫描合同开头几页由
-# nodes.ocr_augment_node 先识别好。认错会悄悄写错合同，拿不准的一律算认不准：不做模糊匹配，不看「买卖 / 安装」字样
-# （「电梯设备安装合同」两类字都有，维护者定）。
+# 其中有扫描件时，nodes.case_contract_node 在抽取之前识别各份扫描合同开头几页、判断一次，把结论记在材料上
+# （`mark_case_contract`）；之后各步只看 `case_files` 给的材料：认准了，等同于只上传了本案那一份；认不准，等同于扫描合同的
+# 内容一概没取。认错会悄悄写错合同，拿不准的一律算认不准：不做模糊匹配，不看「买卖 / 安装」字样（「电梯设备安装合同」
+# 两类字都有，维护者定）。
 from __future__ import annotations
 
 import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.services.page_reads import format_page_ranges, is_read, known_pages
+from app.services.page_reads import format_page_ranges, is_read, known_pages, text_pages
 
 # 合同自己的编号只在开头这几页里找（封面、目录、正文首页）；后面各页多是引用别的合同
 CONTRACT_HEAD_PAGES = 3
@@ -41,26 +42,10 @@ _APPROVAL_NEXT_RE = re.compile(rf"[\s、,;|和及与]+(?P<no>[A-Za-z]+-?\d{_NO_T
 
 @dataclass(frozen=True)
 class CaseContract:
-    """`pick_case_contract` 的结论。只有一份合同时 case 就是它，没有合同时 contracts 为空。"""
+    """`pick_case_contract` 的结论。只有一份合同时 case 就是它；没有合同时 case 为 None、why 为空。"""
 
-    contracts: list[dict]  # 材料里的全部主合同
-    case: dict | None = None  # 本案合同；认不准为 None
-    number: str = ""  # 几份合同里认出本案合同所凭的编号（合同上的写法，只去空白）
-    why: str = ""  # 认不准的原因，写进出处
-
-    @property
-    def several(self) -> bool:
-        return len(self.contracts) > 1
-
-    @property
-    def unclear(self) -> bool:
-        """有几份合同、认不准哪份是本案的。"""
-        return self.several and self.case is None
-
-    @property
-    def scans_barred(self) -> bool:
-        """认不准，且其中有扫描合同：缺的条款可能就在没读的扫描合同里，既不从中取，也不能当「合同未约定」。"""
-        return self.unclear and any(f.get("is_scanned") for f in self.contracts)
+    case: dict | None = None  # 本案合同
+    why: str = ""  # 有几份合同、认不准哪份是本案的：原因，写进出处
 
 
 def _flat(text: object) -> str:
@@ -86,7 +71,7 @@ def _named(f: dict) -> str:
 
 
 def _head_text(f: dict) -> str:
-    pages = [p for p in f.get("pages") or [] if is_read(p) and (p.get("page") or 1) <= CONTRACT_HEAD_PAGES]
+    pages = [p for p in text_pages(f) if is_read(p) and (p.get("page") or 1) <= CONTRACT_HEAD_PAGES]
     return "\n".join(p["text"] for p in pages) if f.get("pages") or f.get("is_scanned") else str(f.get("text") or "")
 
 
@@ -120,6 +105,13 @@ def unread_head_pages(f: dict) -> list[int]:
     return [n for n in range(1, min(f.get("page_count") or len(pages) or 1, CONTRACT_HEAD_PAGES) + 1) if n not in read]
 
 
+def _unread_note(f: dict, unread: list[int]) -> str:
+    """开头几页没读全的原因：识别过、但文字很少的页，与没识别到的页分开写。"""
+    few = [n for n in unread if any(p["page"] == n for p in text_pages(f) if is_read(p))]
+    parts = (few, "识别出的文字很少"), ([n for n in unread if n not in few], "没有识别到")
+    return f"{_named(f)}没读到合同编号，" + "、".join(f"第{format_page_ranges(p)}页{said}" for p, said in parts if p)
+
+
 def pick_case_contract(files: list[dict]) -> CaseContract:
     """
     认出本案合同：恰好一份的编号与审批表原文里的编号整号相等，才算认准。下列都算认不准（维护者定，2026-12-23）：
@@ -133,41 +125,50 @@ def pick_case_contract(files: list[dict]) -> CaseContract:
     """
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     if len(contracts) <= 1:
-        return CaseContract(contracts, contracts[0] if contracts else None)
+        return CaseContract(contracts[0] if contracts else None)
     wanted = approval_numbers(files)
-    if not wanted:
-        return CaseContract(contracts, why="审批表上没读到合同编号")
-    if len(wanted) > 1:
-        return CaseContract(contracts, why="审批表写了几个合同编号")
+    if len(wanted) != 1:
+        return CaseContract(why="审批表写了几个合同编号" if wanted else "审批表上没读到合同编号")
     own = [(f, contract_numbers(f)) for f in contracts]
     unnumbered = [f for f, numbers in own if not numbers]
-    unread = [
-        f"{_named(f)}没读到合同编号，第{format_page_ranges(pages)}页识别出的文字很少或没有识别到"
-        for f in unnumbered
-        if (pages := unread_head_pages(f))
-    ]
-    if unread:
-        return CaseContract(contracts, why="；".join(unread))
+    if unread := [_unread_note(f, pages) for f in unnumbered if (pages := unread_head_pages(f))]:
+        return CaseContract(why="；".join(unread))
     citing = [f for f in unnumbered if any(no in normalize_contract_no(_head_text(f)) for no in wanted)]
     if citing:
-        return CaseContract(contracts, why=f"{'、'.join(map(_named, citing))}没读到自己的合同编号，但写有审批表上的编号")
+        return CaseContract(why=f"{'、'.join(map(_named, citing))}没读到自己的合同编号，但写有审批表上的编号")
     matched = [(f, numbers) for f, numbers in own if numbers.keys() & wanted.keys()]
-    if not matched:
-        return CaseContract(contracts, why="没有一份的合同编号与审批表对得上")
-    if len(matched) > 1:
-        return CaseContract(contracts, why=f"有{len(matched)}份的合同编号与审批表对得上")
+    if len(matched) != 1:
+        some = f"有{len(matched)}份的合同编号与审批表对得上"
+        return CaseContract(why=some if matched else "没有一份的合同编号与审批表对得上")
     case, numbers = matched[0]
-    if len(numbers) > 1:
-        return CaseContract(contracts, why=f"{_named(case)}写有几个合同编号")
-    return CaseContract(contracts, case, next(iter(numbers.values())))
+    return CaseContract(why=f"{_named(case)}写有几个合同编号") if len(numbers) > 1 else CaseContract(case)
 
 
-def without_other_contracts(files: list[dict]) -> list[dict]:
-    """
-    认准本案合同时去掉其余合同的材料清单，补条款、回原文核对、把关都用它。认不准时原样返回。几份都是文字版时也
-    原样返回：初次抽取时模型都看过，由它自己选（不在 #369 范围）。
-    """
+def mark_case_contract(files: list[dict], more: str = "") -> None:
+    """认本案合同，把结论记在各份合同上，供 `case_files` 用：认准的，其余合同不看；认不准的，都记上原因（more 接在后面）。"""
     picked = pick_case_contract(files)
-    if not picked.several or picked.case is None or not any(f.get("is_scanned") for f in picked.contracts):
-        return files
-    return [f for f in files if f is picked.case or f.get("identified_type") != "合同"]
+    for f in files:
+        if f.get("identified_type") != "合同" or f is picked.case:
+            continue
+        f.update({"contract_unclear": f"{picked.why}{more}"} if picked.why else {"other_contract": True})
+
+
+def unclear_reason(files: list[dict]) -> str:
+    """有几份合同、其中有扫描件、认不准哪份是本案的：原因；不是这种情况返回空串。"""
+    return next((f["contract_unclear"] for f in files if f.get("contract_unclear")), "")
+
+
+def case_files(files: list[dict]) -> list[dict]:
+    """
+    抽取、回原文核对、把关和之后各步看的材料。认准本案合同的，去掉其余合同；认不准的，扫描合同只留名字、没有文字
+    （同还没识别的扫描件），战略合同也不给（不拿它代替）。只有一份合同、或几份都是文字版（初次抽取由模型自己选，不在 #369
+    范围）时原样返回。留下的是原对象，可以就地更新。
+    """
+    if not unclear_reason(files):
+        return [f for f in files if not f.get("other_contract")]
+    blank = {"text": "", "pages": [], "head_pages": [], "scan_layer_pages": []}
+    return [
+        {**f, **blank} if f.get("contract_unclear") and f.get("is_scanned") else f
+        for f in files
+        if f.get("identified_type") != "战略合同"
+    ]

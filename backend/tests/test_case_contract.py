@@ -3,10 +3,11 @@ import pytest
 
 from app.services.case_contract import (
     approval_numbers,
+    case_files,
     contract_numbers,
+    mark_case_contract,
     normalize_contract_no,
     pick_case_contract,
-    without_other_contracts,
 )
 
 BODY = "本页是合同正文，写明工程概况、承包范围和双方的权利义务，文字足够长。"
@@ -66,7 +67,7 @@ def test_numbers_are_compared_whole(a, b, same):
 
 @pytest.mark.parametrize("wrapped", ["XX9000050-\nA", "XX9000050\n-A"])
 def test_number_wrapped_at_the_dash_is_not_cut_short(wrapped):
-    assert _pick("合同号\nXX9000050", f"合同编号：{wrapped}", "合同编号：XX9000051").unclear
+    assert _pick("合同号\nXX9000050", f"合同编号：{wrapped}", "合同编号：XX9000051").why
 
 
 @pytest.mark.parametrize("text, numbers", [
@@ -108,14 +109,14 @@ def test_approval_numbers(text, numbers):
 ])
 def test_pick(approval, heads, case):
     picked = _pick(approval, *heads)
-    assert picked.case is (None if case is None else picked.contracts[case])
+    assert (picked.case or {}).get("filename") == (None if case is None else f"合同{case + 1}.pdf")
     assert bool(picked.why) is (case is None)
 
 
 def test_two_approvals_with_different_numbers():
     approvals = [_file(f"审批表{n}.pdf", "审批表", f"合同号 XX900005{n}") for n in (0, 1)]
     contracts = [_contract(f"合同{n}.pdf", f"合同编号：XX900005{n}") for n in (0, 1)]
-    assert pick_case_contract([*approvals, *contracts]).unclear
+    assert pick_case_contract([*approvals, *contracts]).why == "审批表写了几个合同编号"
 
 
 def test_unread_head_page_leaves_it_unclear():
@@ -124,7 +125,7 @@ def test_unread_head_page_leaves_it_unclear():
     approval = _file("审批表.pdf", "审批表", "合同号 XX9000050")
     partly = _file("乙.pdf", "合同", BODY, scanned=True, page_count=3)
     picked = pick_case_contract([approval, case, partly])
-    assert picked.unclear and "《乙.pdf》没读到合同编号，第2–3页识别出的文字很少或没有识别到" in picked.why
+    assert picked.case is None and picked.why == "《乙.pdf》没读到合同编号，第2–3页没有识别到"
 
 
 def test_cover_with_few_words_is_described_as_read():
@@ -132,19 +133,33 @@ def test_cover_with_few_words_is_described_as_read():
     pages = ("买卖合同", BODY, BODY)
     files = [_file("审批表.pdf", "审批表", "合同号 XX9000050"), _contract("甲.pdf", "合同编号：XX9000050")]
     picked = pick_case_contract([*files, _file("乙.pdf", "合同", *pages, scanned=True)])
-    assert "第1页识别出的文字很少或没有识别到" in picked.why
+    assert picked.why == "《乙.pdf》没读到合同编号，第1页识别出的文字很少"
 
 
 def test_single_contract_is_the_case_whatever_its_number():
     picked = _pick("合同号 XX9000050", "合同编号：XX9000051")
-    assert picked.case is picked.contracts[0] and not picked.several
+    assert picked.case["filename"] == "合同1.pdf" and not picked.why
 
 
-@pytest.mark.parametrize("scanned", [True, False])
-def test_other_contracts_are_set_aside_only_next_to_a_scan(scanned):
-    """有扫描件时，认准后其余合同都去掉，文字版的也去掉；几份都是文字版的由初次抽取自己选。"""
-    approval = _file("审批表.pdf", "审批表", "合同号 XX9000050")
+def test_other_contracts_are_set_aside():
+    """认准后其余合同都去掉，文字版的也去掉。"""
     case, other = _contract("甲.pdf", "合同编号：XX9000050"), _contract("乙.pdf", "合同编号：XX9000051")
-    third = _contract("丙.pdf", "合同编号：XX9000052", scanned=scanned)
-    names = [f["filename"] for f in without_other_contracts([approval, case, other, third])]
-    assert names == (["审批表.pdf", "甲.pdf"] if scanned else ["审批表.pdf", "甲.pdf", "乙.pdf", "丙.pdf"])
+    files = [_file("审批表.pdf", "审批表", "合同号 XX9000050"), case, other, _contract("丙.pdf", "合同编号：XX9000052", scanned=True)]
+    mark_case_contract(files)
+    assert [f["filename"] for f in case_files(files)] == ["审批表.pdf", "甲.pdf"] and case_files(files)[1] is case
+
+
+def test_files_are_unchanged_when_nothing_was_marked():
+    """只有一份合同、几份都是文字版，以及升级前停在断点的案件：原样返回。"""
+    files = [_contract("甲.pdf", "合同编号：XX9000051", scanned=True), _contract("乙.pdf", "合同编号：XX9000052", scanned=True)]
+    assert all(a is b for a, b in zip(case_files(files), files, strict=True))
+
+
+def test_scans_keep_only_their_names_when_unclear():
+    """认不准：扫描合同（含部分页有文字层的）只留名字，文字版合同照给，战略合同不给。"""
+    text, scan = _contract("甲.pdf", "合同编号：XX9000051"), _contract("乙.pdf", "合同编号：XX9000052", scanned=True)
+    files = [_file("审批表.pdf", "审批表", "合同号 XX9000050"), text, scan, _file("战略.pdf", "战略合同", BODY)]
+    mark_case_contract(files)
+    _, kept, blank = case_files(files)
+    assert kept is text and blank["filename"] == "乙.pdf" and not blank["text"] and not blank["pages"]
+    assert BODY in scan["text"]  # 原材料不动，材料面板照样能看

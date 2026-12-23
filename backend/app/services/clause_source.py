@@ -1,13 +1,12 @@
 # 合同条款出自哪份材料（#366）：审批表的沟通说明常引述合同里的一条，合同是扫描件、抽取时还没正文时，模型会把这一条
 # 当成合同条款全文填进来；字段有了值，按需 OCR 就不再从合同里补，起诉状引用的也不是合同原文。抽取并锚定之后按来源把关
 # （`drop_quoted_clauses`），由 extract_node 调用；取自引述的字段随后由按需读取从合同里重新取。
-# 材料里有多份合同时（#369），按需读取认过本案合同后，另一份合同的值去掉（`drop_other_contracts`），认不准的留空并写明原因
-# （`mark_contract_unclear`）；本案是哪份合同由 services/case_contract.py 判断。
+# 材料里有几份合同、认不准哪份是本案的（#369，services/case_contract.py 判断）：缺的留空并写明原因（`mark_contract_unclear`）。
 from __future__ import annotations
 
 import re
 
-from app.services.case_contract import CaseContract, normalize_contract_no, pick_case_contract
+from app.services.case_contract import pick_case_contract
 from app.services.clause_absence import BREACH_KEYS, cited_names
 from app.services.derived_fields import (
     CLAUSE_QUOTED_HINT,
@@ -76,6 +75,14 @@ def reread_keys(fields: dict) -> set[str]:
     return keys
 
 
+def quote_ambiguous(files: list[dict]) -> bool:
+    """
+    主合同不止一份（如买卖、安装各一份）、认不准哪份是本案的：分不清引述的是哪一份，取自引述的字段（`reread_keys`）不从任何
+    一份里补，免得把另一份合同的条款写进起诉状。
+    """
+    return bool(pick_case_contract(files).why)
+
+
 def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
     """
     keys（`reread_keys` 的结果）里不从战略合同补的字段：审批表引述了某一条，说明主合同里多半有、只是没读到，拿战略合同的
@@ -108,62 +115,36 @@ def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[st
     return marked
 
 
-def drop_other_contracts(fields: dict, others: list[dict], picked: CaseContract) -> set[str]:
+def mark_contract_unclear(fields: dict, files: list[dict], why: str, keys: list[str]) -> None:
     """
-    认准本案合同后（#369），出自另一份合同（others）的字段一律清空，原值写在出处里，返回清空了哪些，交给按需读取从本案合同
-    重新取。合同编号与认准的不同（模型可能取了另一份的）改成本案合同的。
+    有几份合同、认不准哪份是本案的（#369）：缺的合同字段（keys）留空，出处写明是哪几份分不清、为什么；取到的只可能出自文字版
+    合同，保留、标待核实，合同字段说不清出自哪份的同样标。审批表等其他材料的值不动。files 是 `case_files` 给的。
     """
-    names = {f.get("filename") for f in others}
-    dropped = {key for key, node in fields.items() if isinstance(node, dict) and _named_source(node) in names}
-    for key in dropped:
-        value, name = fields[key].get("value"), _named_source(fields[key])
-        kept = f"原取自《{name}》：「{value}」，不是本案合同，已去掉，请查看本案合同"
-        fields[key] = {"value": None, "src": kept if value not in (None, "") else ""}
-    if normalize_contract_no((fields.get("contract_no") or {}).get("value")) != normalize_contract_no(picked.number):
-        ocr = "（OCR识别，请核实）" if picked.case.get("is_scanned") else ""
-        fields["contract_no"] = {"value": picked.number, "src": f"《{picked.case.get('filename', '合同')}》合同编号{ocr}"}
-    return dropped
-
-
-def mark_contract_unclear(fields: dict, files: list[dict], picked: CaseContract, why: str, keys: list[str]) -> None:
-    """
-    有几份合同、认不准哪份是本案的（#369）：缺的合同字段（keys）留空，出处写明是哪几份分不清、为什么；取自战略合同的条款
-    一并清空，不拿它代替。出自扫描合同的字段都清空（部分页有文字层的，初次抽取时模型看得到），原值写在出处里；出自文字版
-    合同的保留、标待核实；审批表等其他材料的值不动。
-    """
-    is_scan = {f.get("filename"): bool(f.get("is_scanned")) for f in picked.contracts}
-    strategic = [str(f.get("filename")) for f in files if f.get("identified_type") == "战略合同"]
-    note = f"{CONTRACT_UNCLEAR_HINT}：{cited_names(picked.contracts)}（{why}），没有从扫描的合同里取，请律师核对"
+    contracts = [f for f in files if f.get("identified_type") == "合同"]
+    names, others = {f.get("filename") for f in contracts}, {f.get("filename") for f in files if f not in contracts}
+    note = f"{CONTRACT_UNCLEAR_HINT}：{cited_names(contracts)}（{why}），没有从扫描的合同里取，请律师核对"
     for key in dict.fromkeys([*keys, *(k for k, node in fields.items() if isinstance(node, dict))]):
         node = fields.get(key) if isinstance(fields.get(key), dict) else {}
-        value, src, source = node.get("value"), str(node.get("src") or ""), _named_source(node)
-        if is_missing(fields, key):
-            if key not in keys:
-                continue
+        src, source = str(node.get("src") or ""), _named_source(node)
+        if not is_missing(fields, key):
+            if source in names or (key in keys and source not in others):
+                node["src"] = f"{src}（{CONTRACT_UNCLEAR_HINT}，请核对，待核实）"
+        elif key in keys:
             kept = f"{src}。" if src else ""  # 引述的原文、文字版合同「按战略合同执行」的转引句等
             fields[key] = {"value": None, "src": f"{kept}{note}", **({"quoted": True} if is_quoted(node) else {})}
-        elif is_scan.get(source):
-            fields[key] = {"value": None, "src": f"原取自《{source}》：「{value}」，已去掉。{note}"}
-        elif key in keys and any(name in src for name in strategic):
-            fields[key] = {"value": None, "src": f"原取自战略合同：「{value}」，已去掉。{note}"}
-        elif source in is_scan:
-            node["src"] = f"{src}（{CONTRACT_UNCLEAR_HINT}，请核对，待核实）"
 
 
 def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
     """
     付款 / 违约 / 争议条款和合同正文约定的总价取自审批表等材料的引述时清空，出处照抄引述供律师参考；质保期等其他合同约定
     保留、标待核实。同组字段随条款原文一起清空，自身取自合同的在出处写明原出处。
-    两者都带上 `quoted`，按需读取据此从合同里重新取；有多份合同时按需读取认准了本案合同才取，出处先写明有多份。
+    两者都带上 `quoted`，按需读取据此从合同里重新取；有多份合同、认不准时不取（`quote_ambiguous`），出处写明原因。
     没有上传合同时一律不清空、只标待核实：审批表之外没有别的依据，且整案合并成一份、被认成审批表的材料里可能就是
     合同正文。只在抽取节点的锚定之后调用：按需读取后再锚定，合同条款位置「第3.5条」可能只在审批表里逐字出现，
     那时再判断会误清空。
     """
     has_contract = any(f.get("identified_type") == "合同" for f in files)
-    picked = pick_case_contract(files)
-    ask = "材料里有多份合同，请查看本案合同" if picked.several else "请查看合同"
-    if picked.unclear and not picked.scans_barred:  # 有扫描合同的，开头几页识别后再下结论
-        ask = "材料里有多份合同，分不清引述的是哪一份，请查看本案合同"
+    ask = "材料里有多份合同，分不清引述的是哪一份，请查看本案合同" if quote_ambiguous(files) else "请查看合同"
     for leader, followers in _CLAUSE_GROUPS:
         quoted = _quoted_from(fields.get(leader), files)
         if quoted is None and not is_missing(fields, leader):
