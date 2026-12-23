@@ -858,6 +858,13 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
     return _empty_with(fields, OCR_BUDGET_HINT, *keys)
 
 
+def _contract_unclear(fields: dict, *keys: str) -> str:
+    """这些字段因分不清本案合同而没取时的原因，页数也用完了的一并写上；不是这种情况返回空串。"""
+    if not _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
+        return ""
+    return f"{CONTRACT_UNCLEAR_HINT}（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else CONTRACT_UNCLEAR_HINT
+
+
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
 # 审批表等材料只引述了合同条款、没取得合同原文时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下
@@ -867,8 +874,6 @@ CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
 # 材料里有多份合同、按编号认不准本案那一份时，没取的合同字段出处里带这句（services/clause_source.py 写入，#369）：
 # 条款可能就在没取的那份里，不下「合同未约定」的结论，起诉状【待补充】后写明原因
 CONTRACT_UNCLEAR_HINT = "材料里有多份合同，分不清哪一份是本案合同"
-# 认准后去掉的、取自另一份合同的值，出处里带这句。本案合同读完后违约条款的出处会改写，还带着就是没读到
-OTHER_CONTRACT_NOTE = "不是本案合同，已去掉"
 # 「另有类型不明的材料」提醒的开头（clause_source.mark_unknown_materials 追加在出处末尾），读出处里的条款说明时去掉
 UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
 
@@ -887,12 +892,10 @@ def _breach_unread(fields: dict) -> dict | None:
 
 
 def _breach_contract_unread(fields: dict) -> str:
-    """有多份合同、本案合同的违约条款没取到时的出处说明（#369）；不是这种情况返回空串。"""
+    """有多份合同、分不清本案合同而没取违约条款时的出处说明（#369）；不是这种情况返回空串。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
-    if _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
-        return f"{CONTRACT_UNCLEAR_HINT}，违约条款未取，不能认定合同未约定，请查看本案合同"
-    if _empty_with(fields, OTHER_CONTRACT_NOTE, *keys):
-        return "本案合同的违约条款没读到，不能认定合同未约定，请查看本案合同"
+    if unclear := _contract_unclear(fields, *keys):
+        return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
     return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
@@ -2882,8 +2885,8 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
         # 其余（页数上限、扫描件未识别、OCR 不可用、没有合同文件、出处为空）都证明不了合同已读完：
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
-        if CONTRACT_UNCLEAR_HINT in str(node.get("src") or ""):
-            return "unread", None, f"{CONTRACT_UNCLEAR_HINT}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
+        if unclear := _contract_unclear(fields, "dispute_clause_text"):
+            return "unread", None, f"{unclear}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
         return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
@@ -3439,8 +3442,8 @@ def _refined_payment_location(fields: dict) -> dict:
 
 def _payment_unread(fields: dict) -> dict | None:
     """付款条款没取到的原因：分不清本案合同（#369）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
-    if _empty_with(fields, CONTRACT_UNCLEAR_HINT, "payment_clause_text", "payment_clause_summary"):
-        return {"value": None, "src": f"{CONTRACT_UNCLEAR_HINT}，付款条款未取，请查看本案合同"}
+    if unclear := _contract_unclear(fields, "payment_clause_text", "payment_clause_summary"):
+        return {"value": None, "src": f"{unclear}，付款条款未取，请查看本案合同"}
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):

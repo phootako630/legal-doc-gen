@@ -17,6 +17,7 @@ from app.services.extraction import enrich_provenance
 
 APPROVAL, INSTALL, SALE, STRATEGIC = "虚构审批表.pdf", "虚构安装合同.pdf", "虚构买卖合同.pdf", "虚构战略合同.pdf"
 APPROVAL_TEXT = "诉讼审批表\n合同号\nXX9000050\n合同总额 200000 已付 150000 未付 50000"
+MENTION = "沟通说明：同项目买卖合同编号：XX9000051，已另行结清"
 UNCLEAR = "分不清哪一份是本案合同"
 FILLER = "技术规格表，设备主要参数及土建要求，本页仅列参数表格。"
 
@@ -53,18 +54,20 @@ def _nodes(name: str) -> dict:
     return {k: {"value": v, "src": f"《{name}》"} for k, v in values.items()}
 
 
-def _file(name: str, kind: str, pages: list[str], scanned: bool = False) -> dict:
+def _file(name: str, kind: str, pages: list[str], scanned: bool = False, layer: tuple[int, ...] = ()) -> dict:
+    """layer：扫描件里有文字层的页，初次抽取时模型看得到。"""
+    known = [{"page": n, "text": t} for n, t in enumerate(pages, 1) if not scanned or n in layer]
     return {
         "filename": name, "identified_type": kind, "is_scanned": scanned, "page_count": len(pages),
-        "text": "" if scanned else "\n\n".join(pages),
-        "pages": [] if scanned else [{"page": n, "text": t} for n, t in enumerate(pages, 1)],
+        "text": "\n\n".join(p["text"] for p in known), "pages": known,
         "file_id": file_store.put(json.dumps(pages, ensure_ascii=False).encode()) if scanned else None,
     }
 
 
-def _contract(name: str, scanned: bool = True, number: str | None = None, pages: list[str] | None = None) -> dict:
+def _contract(name: str, scanned: bool = True, number: str | None = None, pages: list[str] | None = None,
+              layer: tuple[int, ...] = ()) -> dict:
     no, *rest = _OF[name]
-    return _file(name, "合同", pages or _pages(number or no, *rest), scanned)
+    return _file(name, "合同", pages or _pages(number or no, *rest), scanned, layer)
 
 
 def _case(*contracts: dict, approval: str = APPROVAL_TEXT, more: tuple[dict, ...] = ()) -> list[dict]:
@@ -143,7 +146,7 @@ def _assert_from(run: _Run, name: str) -> None:
         assert node["value"] is None or name in run.src(key), key
 
 
-def _assert_left_blank(run: _Run) -> None:
+def _assert_left_blank(run: _Run, more: str = "") -> None:
     """条款、签约日期、甲乙方、台数都留空，起诉状既没有按「未约定」写，也没有另一份或战略合同的条款。"""
     for key in _nodes(INSTALL):
         assert run.value(key) is None, key
@@ -151,7 +154,7 @@ def _assert_left_blank(run: _Run) -> None:
     assert run.value("interest_term") is None and run.value("interest_rate_basis") is None
     assert run.value("court_district") is None and "故原告向【待补充】人民法院提起" in run.text
     assert not any(word in run.text for word in ("LPR", "贷款市场报价利率", "被告住所地", "仲裁", "万分之", "70%", "货到付清"))
-    assert f"【待补充】（材料里有多份合同，{UNCLEAR}，请核对）" in run.text
+    assert f"【待补充】（材料里有多份合同，{UNCLEAR}，请核对{more}）" in run.text
     said = {k: n["src"] for k, n in run.fields.items() if isinstance(n, dict) and "未约定" in str(n.get("src"))}
     assert all("不能认定" in src for src in said.values()), said
 
@@ -211,7 +214,7 @@ def test_quoted_clause_is_read_from_the_case_contract(monkeypatch, sale_scanned)
 
 
 def test_breach_clause_not_reached_is_not_taken_as_not_agreed(monkeypatch):
-    """认准了、但条款页识别失败：原来取自另一份的违约条款去掉，也不当成合同未约定。"""
+    """认准了、但页数用完没读到条款页：原来取自另一份的违约条款去掉，也不当成合同未约定。"""
     install = _contract(INSTALL)
     files = _case(_contract(SALE, scanned=False), install)
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_OCR_PAGES", 3)
@@ -240,12 +243,79 @@ def test_approval_amounts_follow_the_case_contract(monkeypatch):
     assert float(run.value("total_amount")) == 200000 and "安装合同栏" in run.src("total_amount")
 
 
+# ── 认准了、本案合同是文字版：初次抽取取自另一份的，从本案合同重读 ──────────────────────
+_CLAUSE_PAGES = (1, 4, 6)  # 部分扫描件：封面、条款页、签章页有文字层
+
+
+def _mixed(*prefixes: str) -> dict:
+    """初次抽取：这些字段取自买卖合同，其余取自安装合同。"""
+    return {**_nodes(INSTALL), **{k: n for k, n in _nodes(SALE).items() if k.startswith(prefixes)}}
+
+
+@pytest.mark.parametrize("prefixes", [
+    ("dispute", "arbitration"), ("breach",), ("contract_sign",), ("contract_party_a",), ("elevator_qty",), ("",),
+], ids=["争议", "违约", "签约日期", "甲方", "台数", "全部"])
+@pytest.mark.parametrize("more", [(), (STRATEGIC,)], ids=["", "另有战略合同"])
+def test_values_from_the_other_contract_are_reread_from_the_text_case_contract(monkeypatch, prefixes, more):
+    files = _case(_contract(SALE, layer=_CLAUSE_PAGES), _contract(INSTALL, scanned=False), more=tuple(_strategic() for _ in more))
+    run = _Run(monkeypatch, files, _mixed(*prefixes))
+    _assert_from(run, INSTALL)
+    assert run.extracted == [INSTALL]
+    assert not any(word in run.text for word in ("仲裁", "未约定", "被告住所地", "贷款市场报价利率", "货到付清"))
+
+
+def test_fields_missing_from_the_first_extraction_are_filled_too(monkeypatch):
+    """初次抽取看的是买卖合同，那一份没有违约条款：重读本案合同时一并补上。"""
+    given = {k: n for k, n in _nodes(SALE).items() if not k.startswith("breach")}
+    run = _Run(monkeypatch, _case(_contract(SALE, layer=_CLAUSE_PAGES), _contract(INSTALL, scanned=False)), given)
+    _assert_from(run, INSTALL)
+
+
+def test_two_text_contracts_next_to_a_scan_are_not_mixed(monkeypatch):
+    third = _file("虚构维保合同.pdf", "合同", _pages("XX9000052", *_OF[SALE][1:]), scanned=True)
+    files = _case(_contract(SALE, scanned=False), _contract(INSTALL, scanned=False), third)
+    run = _Run(monkeypatch, files, {**_nodes(SALE), "contract_no": _from("XX9000051", SALE)})
+    _assert_from(run, INSTALL)
+    assert run.value("contract_no") == "XX9000050" and SALE not in run.text
+
+
+@pytest.mark.parametrize("absent", ["违约", "争议"])
+def test_clause_absent_from_the_case_contract_reads_as_a_single_contract(monkeypatch, absent):
+    """本案合同确实没约定：与只上传这一份时写的一样。"""
+    pages = _pages(*_OF[INSTALL])
+    pages[3] = "\n".join(line for line in pages[3].splitlines() if ("支付违约金" if absent == "违约" else "争议") not in line)
+    keys = ("breach",) if absent == "违约" else ("dispute", "arbitration")
+    found = {k: n for k, n in _nodes(INSTALL).items() if not k.startswith(keys)}
+    case = _contract(INSTALL, scanned=False, pages=pages)
+    address = {"defendant_address": _from("江苏省南京市秦淮区虚构路9号", "虚构企查查.pdf")}
+    registry = _file("虚构企查查.pdf", "未知", ["企查查\n企业名称：虚构安装甲方有限公司\n注册地址：江苏省南京市秦淮区虚构路9号"])
+    given = {"contract_no": _from("XX9000050"), **address}
+    alone = _Run(monkeypatch, _case(case, more=(registry,)), {**found, **given})
+    files = _case(_contract(SALE, layer=_CLAUSE_PAGES), case, more=(registry,))
+    run = _Run(monkeypatch, files, {**_mixed(*keys), **given}, extracted={INSTALL: found})
+    assert run.text == alone.text
+    assert ("贷款市场报价利率" if absent == "违约" else "秦淮区人民法院") in run.text
+
+
+@pytest.mark.parametrize("install_scanned", [True, False])
+def test_other_fields_from_the_other_contract_are_dropped(monkeypatch, install_scanned):
+    """条款以外的字段（合同总价、安装地址、合同类型）取自另一份的同样去掉。"""
+    pages = _pages(*_OF[SALE])
+    pages[3] += "\n合同总价为900000元。安装地址：虚构市甲区一号"
+    given = {"total_amount": _from(900000, SALE), "install_address": _from("虚构市甲区一号", SALE), "contract_type": _from("买卖合同", SALE)}
+    files = _case(_contract(SALE, pages=pages, layer=_CLAUSE_PAGES), _contract(INSTALL, scanned=install_scanned))
+    run = _Run(monkeypatch, files, {**_nodes(INSTALL), **given})
+    for key, node in given.items():
+        assert run.value(key) is None and SALE in run.src(key) and str(node["value"]) in run.src(key), key
+    assert "900000" not in run.text
+
+
 # ── 认不准 ────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("sale_no, install_no, approval, why", [
     ("XX9000051", "XX9000052", APPROVAL_TEXT, "没有一份的合同编号与审批表对得上"),
     ("XX9000051", "XX9000050-A", APPROVAL_TEXT, "没有一份的合同编号与审批表对得上"),
     ("XX9000050", "XX9000050", APPROVAL_TEXT, "有2份的合同编号与审批表对得上"),
-    ("XX9000051", "XX9000050", APPROVAL_TEXT.replace("XX9000050", "XX9000050、XX9000051"), "有2份的合同编号与审批表对得上"),
+    ("XX9000051", "XX9000050", APPROVAL_TEXT.replace("XX9000050", "XX9000050、XX9000051"), "审批表写了几个合同编号"),
     ("XX9000051", "XX9000050", APPROVAL_TEXT.replace("合同号\nXX9000050\n", ""), "审批表上没读到合同编号"),
 ], ids=["都对不上", "多一个后缀", "编号相同", "审批表列了两个", "审批表没有编号"])
 @pytest.mark.parametrize("sale_first", [True, False])
@@ -265,14 +335,15 @@ def test_unclear_contracts_leave_the_fields_blank(monkeypatch, sale_no, install_
 def test_ocr_failure_leaves_the_fields_blank(monkeypatch, error, failing):
     run = _Run(monkeypatch, _case(_contract(SALE), _contract(INSTALL), more=(_strategic(),)), ocr_error=error, fail_names=failing)
     _assert_left_blank(run)
-    assert SALE in run.src("payment_clause_text") and "没有识别全" in run.src("payment_clause_text")
+    assert SALE in run.src("payment_clause_text") and "第1–3页识别出的文字很少或没有识别到" in run.src("payment_clause_text")
 
 
 def test_page_limit_covers_the_first_pages(monkeypatch):
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 3)
     run = _Run(monkeypatch, _case(_contract(SALE), _contract(INSTALL)))
-    _assert_left_blank(run)
+    _assert_left_blank(run, "；扫描识别页数已达上限，可能未读到")
     assert len(run.ocred) == run.used == 3 and "扫描识别页数已达上限" in run.src("payment_clause_text")
+    assert "依据合同【待补充】（材料里有多份合同，分不清哪一份是本案合同，请核对；扫描识别页数已达上限" in run.text
 
 
 def test_values_already_taken_from_a_text_contract_are_kept_for_review(monkeypatch):
@@ -284,6 +355,28 @@ def test_values_already_taken_from_a_text_contract_are_kept_for_review(monkeypat
     assert run.value("contract_sign_date") == "2024-05-06" and UNCLEAR not in run.src("contract_sign_date")
     assert run.value("warranty_period") is None and "战略合同" in run.src("warranty_period")
     assert "合同未约定" not in run.src("handover_text")  # 移交条款可能写在没取的那份里
+
+
+def test_values_from_a_partly_scanned_contract_are_cleared(monkeypatch):
+    """都对不上，其中一份部分页有文字层：初次抽取取到的不留，原值写在出处里。"""
+    files = _case(_contract(SALE, number="XX9000061", layer=_CLAUSE_PAGES), _contract(INSTALL, number="XX9000062"))
+    given = {**_nodes(SALE), "contract_no": _from("XX9000061", SALE), "defendant_name": _from("虚构买卖甲方有限公司", SALE),
+             "contract_type": _from("买卖合同", SALE)}
+    run = _Run(monkeypatch, files, given)
+    _assert_left_blank(run)
+    for key in ("contract_no", "defendant_name", "contract_type", "payment_clause_text"):
+        assert run.value(key) is None and str(given[key]["value"]) in run.src(key), key
+    assert "民 事 起 诉 状" in run.text and "XX9000061" not in run.text
+
+
+@pytest.mark.parametrize("approval, install_no", [
+    (f"{APPROVAL_TEXT}\n{MENTION}", "XX9000056"), (f"{APPROVAL_TEXT}\n{MENTION}".replace("XX9000050", "（模糊）"), "XX9000050"),
+], ids=["本案编号认错一位", "合同号栏没读到"])
+def test_a_number_mentioned_in_the_approval_text_does_not_pick_the_contract(monkeypatch, approval, install_no):
+    files = _case(_contract(SALE), _contract(INSTALL, number=install_no), approval=approval)
+    run = _Run(monkeypatch, files, {"contract_no": _from("XX9000050")})
+    _assert_left_blank(run)
+    assert run.value("contract_no") == "XX9000050"
 
 
 def test_text_contract_without_breach_clause_is_not_taken_as_not_agreed(monkeypatch):
@@ -333,6 +426,18 @@ def test_unknown_material_marks_what_the_scan_supplied(monkeypatch, name, marked
     assert "类型不明" not in run.src("total_amount")
     # 提醒里的文件名（移交单）不能当成质保期的起算点
     assert "不是自验收合格之日起算" not in run.src("warranty_expiry_sentence") + run.src("penalty_start_date")
+
+
+@pytest.mark.parametrize("scanned", [True, False], ids=["部分扫描件", "文字版"])
+def test_unknown_material_marks_values_already_taken_from_the_scan(monkeypatch, scanned):
+    """初次抽取已从部分页有文字层的扫描合同取全，不再识别新页：同样提醒；文字版合同的值不提醒。"""
+    unknown = _file("虚构移交单.pdf", "未知", [FILLER], scanned=True)
+    contract = _contract(INSTALL, scanned=scanned, layer=(1, 3, 4, 6))
+    run = _Run(monkeypatch, _case(contract, more=(unknown,)), _nodes(INSTALL))
+    _assert_from(run, INSTALL)
+    assert run.ocred == [] and run.extracted == []
+    for key in ("payment_clause_text", "contract_sign_date", "elevator_qty_by_contract"):
+        assert run.src(key).count("类型不明的材料") == scanned, key
 
 
 def test_fields_stay_blank_when_derived_again(monkeypatch):

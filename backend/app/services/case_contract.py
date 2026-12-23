@@ -8,14 +8,18 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.services.page_reads import is_read, known_pages
+from app.services.page_reads import format_page_ranges, is_read, known_pages
 
 # 合同自己的编号只在开头这几页里找（封面、目录、正文首页）；后面各页多是引用别的合同
 CONTRACT_HEAD_PAGES = 3
 
 _DASHES_RE = re.compile(r"[‐‑‒–—―−]+")
 _TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
-# 编号在连字符处折行：「XX9000050-⏎A」「XX9000050⏎-A」是一个编号，不能只读到前半截。页脚「- 1 -」不算
+# 页码：单独一行的「- 1 -」，行末的「 第1页 共6页」。先去掉，免得和编号连成一串
+_PAGE_MARK_RE = re.compile(
+    r"^[ \t]*-[ \t]*\d+[ \t]*-[ \t]*$|[ \t]第[ \t]*\d+[ \t]*页[ \t,/]*(?:共[ \t]*\d+[ \t]*页)?[ \t]*$", re.M
+)
+# 编号在连字符处折行：「XX9000050-⏎A」「XX9000050⏎-A」是一个编号，不能只读到前半截
 _WRAPPED_DASH_RE = re.compile(r"(?<=[A-Za-z0-9])(?:[ \t]*-[ \t]*|-[ \t]*\n[ \t]*|[ \t]*\n[ \t]*-)(?=[A-Za-z0-9])")
 _LABEL = r"合[ \t]*同[ \t]*(?:编[ \t]*)?号"
 # 编号里允许夹空格（OCR 常插入），比较前去掉；同一行后面还有数字时会连成一串、对不上，按认不准处理
@@ -27,9 +31,10 @@ _NO = rf"[A-Za-z0-9]{_NO_TAIL}"
 _OWN_NO_RE = re.compile(
     rf"(?:^|\|)\s*{_LABEL}[:|\s_]*(?P<no>{_NO})(?:[ \t_]*(?=$|\|)|[ \t_]+(?=[一-鿿]{{2,8}}:))(?!\s*[)的之,;。、])", re.M
 )
-# 审批表一侧：正文里提到的编号也算「列了几个编号」，宁可多认。编号后紧跟的汉字一并记下（「XX9000050补」不等于
-# 「XX9000050」）；后面是连字符加项目名的只取编号（#125，同 extraction._guard_contract_no）
-_APPROVAL_LABEL_RE = re.compile(rf"{_LABEL}[:|\s_为是]*(?=[A-Za-z0-9])")
+# 审批表一侧：只收合同号栏的编号，标签在行首、单元格开头或空白之后；沟通说明等正文里顺带提到的（「同项目买卖合同编号：
+# XX9000051」）不收：能对上的编号多一个，就多一个认错的机会。编号后紧跟的汉字一并记下（「XX9000050补」不等于「XX9000050」）；
+# 后面是连字符加项目名的只取编号（#125，同 extraction._guard_contract_no）
+_APPROVAL_LABEL_RE = re.compile(rf"(?<![^\s|]){_LABEL}[:|\s_为是]*(?=[A-Za-z0-9])")
 _APPROVAL_NO_RE = re.compile(rf"(?P<no>{_NO}[一-鿿]?)")
 _APPROVAL_NEXT_RE = re.compile(rf"[\s、,;|和及与]+(?P<no>[A-Za-z]+-?\d{_NO_TAIL}[一-鿿]?)")
 
@@ -59,10 +64,10 @@ class CaseContract:
 
 
 def _flat(text: object) -> str:
-    """全角转半角、统一连字符、去表格标签与加粗符号，接上在连字符处折行的编号。"""
+    """全角转半角、统一连字符，去表格标签、加粗符号与页码，接上在连字符处折行的编号。"""
     text = _DASHES_RE.sub("-", unicodedata.normalize("NFKC", str(text or "")))
     text = _TAG_RE.sub("|", text).replace("*", "").replace("#", "")
-    return _WRAPPED_DASH_RE.sub("-", text)
+    return _WRAPPED_DASH_RE.sub("-", _PAGE_MARK_RE.sub("", text))
 
 
 def normalize_contract_no(value: object) -> str:
@@ -74,6 +79,10 @@ def _numbers(matches: list[re.Match[str]]) -> dict[str, str]:
     """归一后的编号 → 原写法（去空白）；没有数字的不算编号。"""
     found = [re.sub(r"\s+", "", m["no"]) for m in matches]
     return {normalize_contract_no(no): no for no in found if re.search(r"\d", no)}
+
+
+def _named(f: dict) -> str:
+    return f"《{f.get('filename', '合同')}》"
 
 
 def _head_text(f: dict) -> str:
@@ -88,7 +97,7 @@ def contract_numbers(f: dict) -> dict[str, str]:
 
 
 def approval_numbers(files: list[dict]) -> dict[str, str]:
-    """各份审批表原文里写的全部合同编号：归一后 → 原写法。不看 fields["contract_no"]：模型可能就是从某份合同里取的，不能自证。"""
+    """各份审批表合同号栏写的编号：归一后 → 原写法。不看 fields["contract_no"]：模型可能就是从某份合同里取的，不能自证。"""
     found: list[re.Match[str]] = []
     for f in files:
         if f.get("identified_type") != "审批表":
@@ -114,11 +123,13 @@ def unread_head_pages(f: dict) -> list[int]:
 def pick_case_contract(files: list[dict]) -> CaseContract:
     """
     认出本案合同：恰好一份的编号与审批表原文里的编号整号相等，才算认准。下列都算认不准（维护者定，2026-12-23）：
-    - 审批表没读到编号，或没有一份合同对得上（OCR 认错字也在内）；
+    - 审批表合同号栏没读到编号，或写了几个不同的编号（含几份审批表编号不同）；
+    - 没有一份合同对得上（OCR 认错字也在内）；
     - 对得上两份以上，即使编号相同；
     - 对得上的那份开头几页写了几个不同的编号；
     - 另有合同没读到编号、开头几页又没读全（识别失败、页数用完）：它可能也对得上；
-    - 审批表列了几个编号（含几份审批表编号不同），另有合同没读到编号：它可能是审批表列的另一份。
+    - 另有合同没读到编号、开头几页却出现了审批表的编号：它可能才是本案合同，只是编号的写法没认出来（「安装合同编号：」），
+      对得上的那份只是另起一行引用了它。
     """
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     if len(contracts) <= 1:
@@ -126,11 +137,20 @@ def pick_case_contract(files: list[dict]) -> CaseContract:
     wanted = approval_numbers(files)
     if not wanted:
         return CaseContract(contracts, why="审批表上没读到合同编号")
+    if len(wanted) > 1:
+        return CaseContract(contracts, why="审批表写了几个合同编号")
     own = [(f, contract_numbers(f)) for f in contracts]
     unnumbered = [f for f, numbers in own if not numbers]
-    unread = [f"《{f.get('filename', '合同')}》" for f in unnumbered if unread_head_pages(f)]
+    unread = [
+        f"{_named(f)}没读到合同编号，第{format_page_ranges(pages)}页识别出的文字很少或没有识别到"
+        for f in unnumbered
+        if (pages := unread_head_pages(f))
+    ]
     if unread:
-        return CaseContract(contracts, why=f"{'、'.join(unread)}开头几页没有识别全")
+        return CaseContract(contracts, why="；".join(unread))
+    citing = [f for f in unnumbered if any(no in normalize_contract_no(_head_text(f)) for no in wanted)]
+    if citing:
+        return CaseContract(contracts, why=f"{'、'.join(map(_named, citing))}没读到自己的合同编号，但写有审批表上的编号")
     matched = [(f, numbers) for f, numbers in own if numbers.keys() & wanted.keys()]
     if not matched:
         return CaseContract(contracts, why="没有一份的合同编号与审批表对得上")
@@ -138,9 +158,7 @@ def pick_case_contract(files: list[dict]) -> CaseContract:
         return CaseContract(contracts, why=f"有{len(matched)}份的合同编号与审批表对得上")
     case, numbers = matched[0]
     if len(numbers) > 1:
-        return CaseContract(contracts, why=f"《{case.get('filename', '合同')}》写有几个合同编号")
-    if len(wanted) > 1 and unnumbered:
-        return CaseContract(contracts, why="审批表列了几个合同编号，另有合同没读到编号")
+        return CaseContract(contracts, why=f"{_named(case)}写有几个合同编号")
     return CaseContract(contracts, case, next(iter(numbers.values())))
 
 
@@ -152,7 +170,4 @@ def without_other_contracts(files: list[dict]) -> list[dict]:
     picked = pick_case_contract(files)
     if not picked.several or picked.case is None or not any(f.get("is_scanned") for f in picked.contracts):
         return files
-    others = [f for f in picked.contracts if f is not picked.case]
-    if not picked.case.get("is_scanned"):
-        others = [f for f in others if f.get("is_scanned")]  # 本案合同是文字版：别的文字版同样由模型自己选
-    return [f for f in files if not any(f is o for o in others)]
+    return [f for f in files if f is picked.case or f.get("identified_type") != "合同"]
