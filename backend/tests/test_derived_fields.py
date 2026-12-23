@@ -1444,10 +1444,12 @@ def test_issue_293_unrecognized_period_rate_keeps_cap():
         ("甲方逾期付款的，每迟付一日按欠款的1%支付违约金，最高不超过合同总价的10%。", "每迟付一日按欠款的1%"),
         ("甲方逾期付款的，违约金为每年度欠款的6%，最高不超过合同总价的10%。", "每年度欠款的6%"),
         ("甲方逾期付款的，违约金为欠款的万分之五/期，最高不超过合同总价的10%。", "欠款的万分之五/期"),
+        # 周期认得出、比率写法认不出
+        ("甲方逾期付款的，每日按欠款的1/1000支付违约金，最高不超过合同总价的10%。", "每日按欠款的1/1000"),
     ],
 )
-def test_rate_with_unrecognized_period_uses_lpr(clause, rate):
-    # 抽出的费率自己带着周期、但系统认不出：同样先写一年期 LPR、标待核实，上限照写（确认单（九）第 4 题），不照抄费率
+def test_rate_with_unrecognized_period_or_ratio_uses_lpr(clause, rate):
+    # 抽出的费率自己带着周期和比率、但系统认不出其中一样：同样先写一年期 LPR、标待核实，上限照写（确认单（九）第 4 题），不照抄费率
     derived = apply_derived_fields(_period_case(clause, rate=rate))
     basis = derived["interest_rate_basis"]
     assert basis["value"] == LPR_INTEREST_BASIS
