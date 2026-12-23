@@ -290,7 +290,7 @@ def test_contract_falls_back_when_ocr_fails(monkeypatch):
 
 
 def test_second_contract_falls_back_when_total_budget_is_used_up(monkeypatch):
-    # 全案页数在第一份合同上用完（cap <= 0）：第二份不识别，但照样用扫描文字层抽条款（PR #204 评审）
+    # 全案页数在主合同上用完（cap <= 0）：接着读的战略合同不识别，但照样用扫描文字层抽条款（PR #204 评审）
     ocr = AsyncMock(
         side_effect=lambda _pdf, n: f"第{n}页重新识别的正文，与付款、争议条款无关，长度足够判定为已读"
     )
@@ -298,7 +298,7 @@ def test_second_contract_falls_back_when_total_budget_is_used_up(monkeypatch):
     monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
     monkeypatch.setattr(nodes_mod, "_extract_clauses", clauses)
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 3)
-    second = {**_contract(2), "filename": "补充合同.pdf"}
+    second = {**_contract(2), "filename": "战略合同.pdf", "identified_type": "战略合同"}
     out = asyncio.run(
         nodes_mod.ocr_augment_node({"files": [_contract(3), second], "extracted_fields": {}})
     )

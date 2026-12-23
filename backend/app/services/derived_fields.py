@@ -824,8 +824,9 @@ def handover_text_field(fields: dict) -> dict:
     handover = _str_value(fields, "handover_clause_text") or ""
     to_property = any(_handover_to_property(t) for t in (handover, clause))
     target = "物业" if to_property else "被告"
+    read = (handover or clause) and not _empty_with(fields, CONTRACT_UNCLEAR_HINT, "handover_clause_text")
     basis = "合同约定移交物业" if to_property else (
-        "合同未约定移交物业" if handover or clause else "未识别到移交条款，按移交被告写，待核实"
+        "合同未约定移交物业" if read else "未识别到移交条款，按移交被告写，待核实"
     )
     basis += _unverified_note(fields, "handover_clause_text", "移交条款")
     basis += _unverified_note(fields, "payment_clause_text", "付款条款")
@@ -863,16 +864,36 @@ _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能�
 # 「合同未约定」的结论，起诉状【待补充】后写明原因（#366）
 CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
 
+# 材料里有多份合同、按编号认不准本案那一份时，没取的合同字段出处里带这句（services/clause_source.py 写入，#369）：
+# 条款可能就在没取的那份里，不下「合同未约定」的结论，起诉状【待补充】后写明原因
+CONTRACT_UNCLEAR_HINT = "材料里有多份合同，分不清哪一份是本案合同"
+# 认准后去掉的、取自另一份合同的值，出处里带这句。本案合同读完后违约条款的出处会改写，还带着就是没读到
+OTHER_CONTRACT_NOTE = "不是本案合同，已去掉"
+# 「另有类型不明的材料」提醒的开头（clause_source.mark_unknown_materials 追加在出处末尾），读出处里的条款说明时去掉
+UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
+
 
 def _breach_unread(fields: dict) -> dict | None:
-    """违约条款没读到（页数用完，或只有审批表引述）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
+    """违约条款没读到（页数用完、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
+    if _breach_contract_unread(fields):
+        return {"value": None, "src": _breach_contract_unread(fields)}
     if unread_by_budget(fields, *keys):
         return {"value": None, "src": _BREACH_UNREAD_SRC}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, *keys):
         src = f"审批表等材料引述了违约条款，未取得该条款的合同原文（{CLAUSE_QUOTED_HINT}），请查看合同材料"
         return {"value": None, "src": src}
     return None
+
+
+def _breach_contract_unread(fields: dict) -> str:
+    """有多份合同、本案合同的违约条款没取到时的出处说明（#369）；不是这种情况返回空串。"""
+    keys = ("breach_interest_rate_text", "breach_clause_text")
+    if _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
+        return f"{CONTRACT_UNCLEAR_HINT}，违约条款未取，不能认定合同未约定，请查看本案合同"
+    if _empty_with(fields, OTHER_CONTRACT_NOTE, *keys):
+        return "本案合同的违约条款没读到，不能认定合同未约定，请查看本案合同"
+    return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
@@ -1155,7 +1176,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     term = _rate_term(fields)
     if not _breach_is_penalty(fields, term):
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
-        return {"value": "", "src": src or "合同未约定违约金，不引用违约条款"}
+        return {"value": "", "src": src or _breach_contract_unread(fields) or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     raw = (_str_value(fields, "breach_clause_text") or _MISSING).rstrip("。；;，, ")
     text, dropped = _strip_repeated_clause_no(raw, location)
@@ -1758,7 +1779,7 @@ def penalty_cap_field(fields: dict) -> dict:
     只在按合同约定费率计付时写；一次性 / 按日固定金额、LPR 常规话术不写；律师已把上限写进
     计算标准时不重复。确认单（八）第 3 题：照写上限比例，不换算成金额。
     """
-    none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
+    none = {"value": "", "src": _breach_contract_unread(fields) or "合同违约条款未约定上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
     basis_value = str(basis.get("value") or "")
     # 合同写了计付标准、只是费率没识别出、先按 LPR 写的（确认单（九）第 4 题）：合同约定的上限仍照写，
@@ -2096,6 +2117,11 @@ def _retention_unparsed_deadline(clause: str) -> bool:
     return bool(_TIME_UNIT_RE.search(rest))
 
 
+def _warranty_src(fields: dict) -> str:
+    """质保期的出处（抽取时在里面注明起算点），去掉末尾的提醒：其中的文件名（如《移交单》）不是起算点。"""
+    return str(_node(fields, "warranty_period").get("src") or "").split(UNKNOWN_MATERIAL_LEAD)[0]
+
+
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     """
     欠款为质保金：到期日 = 质保期满日 + 质保金返还期限（条款写「质保期满后无息返还」时为 0）。
@@ -2107,7 +2133,7 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     n = _cn_int(m.group(1)) if m else None
     if not n:
         return None, "欠款为质保金，但未识别出质保期，无法推定起算日"
-    period_src = str(_node(fields, "warranty_period").get("src") or "")
+    period_src = _warranty_src(fields)
     if _NON_ACCEPTANCE_START_RE.search(period_src + period_text):
         return None, "质保期不是自验收合格之日起算，系统不推算，请律师填写起算日"
     clause = _str_value(fields, "retention_clause_text") or ""
@@ -2434,7 +2460,7 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     n = _cn_int(m.group(1)) if m else None
     if not accepted or not n:
         return None, "验收日期或质保期未识别"
-    start = str(_node(fields, "warranty_period").get("src") or "") + period_text
+    start = _warranty_src(fields) + period_text
     note = ""
     if _NON_ACCEPTANCE_START_RE.search(start):
         # 起算点也提到验收 / 合格证（如「获得检验合格证并正式移交甲方之日起」）：按最晚验收日推算；
@@ -2856,6 +2882,8 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
         # 其余（页数上限、扫描件未识别、OCR 不可用、没有合同文件、出处为空）都证明不了合同已读完：
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
+        if CONTRACT_UNCLEAR_HINT in str(node.get("src") or ""):
+            return "unread", None, f"{CONTRACT_UNCLEAR_HINT}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
         return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
@@ -3410,7 +3438,9 @@ def _refined_payment_location(fields: dict) -> dict:
 
 
 def _payment_unread(fields: dict) -> dict | None:
-    """付款条款因扫描识别页数用完没读到（#85 评审），或只有审批表引述（#366）：起诉状付款段落的【待补充】带上原因。"""
+    """付款条款没取到的原因：分不清本案合同（#369）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
+    if _empty_with(fields, CONTRACT_UNCLEAR_HINT, "payment_clause_text", "payment_clause_summary"):
+        return {"value": None, "src": f"{CONTRACT_UNCLEAR_HINT}，付款条款未取，请查看本案合同"}
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):

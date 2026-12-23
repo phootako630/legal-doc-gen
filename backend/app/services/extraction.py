@@ -12,6 +12,7 @@ from typing import Any, Literal
 from app.services.acceptance_report import latest_approved_date
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
+from app.services.case_contract import pick_case_contract
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_confirmed
@@ -249,12 +250,11 @@ _SALE_TITLE_RE = re.compile(r"供货|买卖|设备|采购|购销")
 def _case_contract_kind(files: list[dict]) -> str | None:
     """
     本案合同是买卖还是安装：文件名与正文标题一起看（从合并文件拆出的不看文件名），只出现一类字样才判；两类都有（「电梯设备安装合同」
-    「设计、供应及安装」）或都没有、合同不止一份时返回 None，不动审批表金额（#80 评审）。
+    「设计、供应及安装」）或都没有、没有合同、几份合同里认不准本案那份时返回 None，不动审批表金额（#80 评审、#369）。
     """
-    contracts = [f for f in files if f.get("identified_type") == "合同"]
-    if len(contracts) != 1:
+    f = pick_case_contract(files).case
+    if f is None:
         return None
-    f = contracts[0]
     title = f"{own_filename(f)}{(f.get('text') or '')[:60]}"
     sale, install = bool(_SALE_TITLE_RE.search(title)), "安装" in title
     if sale == install:
