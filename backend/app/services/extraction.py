@@ -1440,7 +1440,10 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
       材料上的单位，标「原文未找到」；其余按实际命中的材料把关。
     """
     value, src = node.get("value"), node.get("src")
-    cited = [f for f in files if f.get("filename") == _src_filename(str(src or ""))]
+    # 出处里的文件是上一次锚定改写 / 补上的（SRC_FILE_BY_SYSTEM，#354）时不当作模型写的那份：否则 OCR 补读后再锚定，
+    # 同等命中几份合同会变成只命中系统按上传顺序挑的那一份
+    cited_name = None if node.get(SRC_FILE_BY_SYSTEM) else _src_filename(str(src or ""))
+    cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     groups = [[f for f in cited if f in contracts], contracts]
     for group in groups:

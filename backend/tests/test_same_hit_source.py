@@ -76,11 +76,15 @@ def test_cited_file_among_candidates_is_not_marked():
 
 
 def test_mark_survives_second_anchoring():
-    # OCR 补读后再锚定一次：这时 src 已是第一次改写的买卖合同，看上去像模型写的，标记仍须留着
+    # OCR 补读后再锚定一次：这时 src 已是第一次改写的买卖合同，看上去像模型写的。标记仍须留着，合同当事人也不能
+    # 因此只在买卖合同里找（extraction._resolve_party），仍同等命中两份合同
     fields = {"contract_party_a": {"value": _NAME, "src": f"《{_NOTICE}》第1页"}}
     enrich_provenance(fields, _files())
     enrich_provenance(fields, _files())
-    assert fields["contract_party_a"][SRC_FILE_BY_SYSTEM] is True
+    node = fields["contract_party_a"]
+    assert node[SRC_FILE_BY_SYSTEM] is True
+    assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
+    assert node["src"].startswith(f"《{_SALE}》")
 
 
 def test_mark_dropped_when_value_is_cleared():
