@@ -261,7 +261,8 @@ def _county_city(s: str) -> str | None:
     parent_city, parent_province = _COUNTY_CITY_PARENTS[name]
     if (city or parent_city) != parent_city or (province or parent_province) != parent_province:
         return None
-    if not shi and (yu or (province and city)):
+    # 「于栖霞市政工程」「于栖霞市场」「于栖霞市民广场」的「市」不算写了「市」字；「市中心」「市郊」说的就是该市，照推
+    if (yu or (province and city)) and (not shi or s.startswith(("政", "场", "民"), m.end())):
         return None
     if not shi:
         rest = s[m.end() :]
