@@ -375,4 +375,5 @@ async def chat(
             LLM_FALLBACK_MODEL,
         )
         run_log.log_event("llm_fallback", reason=type(u.exc).__name__, model=LLM_FALLBACK_MODEL)
-        return await _chat_fallback(messages, json_mode)
+    # 在 except 之外调用：备用模型再出错时，异常链里不带主模型的这一次，否则原因会说成主模型的
+    return await _chat_fallback(messages, json_mode)

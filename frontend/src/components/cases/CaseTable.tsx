@@ -24,20 +24,31 @@ const STATUS_CLASS: Record<CaseSummary['status'], string> = {
 };
 
 function statusHint(c: CaseSummary): string | null {
-  if (c.status === 'failed') return '请重新上传材料';
+  if (c.status === 'failed') return c.can_reanalyze ? null : '请重新上传材料';
   if (c.status === 'unreadable') return '请稍后刷新';
   return c.changed_since_generated ? '之后又改过，请重新生成' : null;
 }
 
-interface CaseTableProps {
-  cases: CaseSummary[];
-  /** 正在打开的案件 */
-  opening: string | null;
-  onOpen: (runId: string) => void;
+/** 正在对哪个案件做什么 */
+export interface CaseAction {
+  runId: string;
+  action: 'open' | 'reanalyze';
 }
 
-export function CaseTable({ cases, opening, onOpen }: CaseTableProps) {
+interface CaseTableProps {
+  cases: CaseSummary[];
+  /** 正在打开、正在提交重新分析的案件：等它有了结果再点别的 */
+  busy: CaseAction | null;
+  onOpen: (runId: string) => void;
+  onReanalyze: (runId: string) => void;
+}
+
+export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) {
   const now = Date.now();
+  const spinner = (runId: string, action: CaseAction['action']) =>
+    busy?.runId === runId && busy.action === action ? (
+      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+    ) : null;
   return (
     <div className="overflow-hidden rounded-lg border border-border">
       <Table className="table-fixed">
@@ -46,9 +57,9 @@ export function CaseTable({ cases, opening, onOpen }: CaseTableProps) {
             <TableHead className="w-[26%] pl-4">被告</TableHead>
             <TableHead>项目（工程地点）</TableHead>
             <TableHead className="w-32">发起时间</TableHead>
-            <TableHead className="w-44">状态</TableHead>
+            <TableHead className="w-40">状态</TableHead>
             <TableHead className="w-36">清除时间</TableHead>
-            <TableHead className="w-20" aria-label="操作" />
+            <TableHead className="w-44" aria-label="操作" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -82,15 +93,26 @@ export function CaseTable({ cases, opening, onOpen }: CaseTableProps) {
                 >
                   {purge.text}
                 </TableCell>
-                <TableCell className="pr-4 text-right">
+                <TableCell className="space-x-2 pr-4 text-right">
+                  {c.can_reanalyze && (
+                    <Button
+                      size="sm"
+                      aria-label={`重新分析：${name}`}
+                      disabled={busy !== null}
+                      onClick={() => onReanalyze(c.run_id)}
+                    >
+                      {spinner(c.run_id, 'reanalyze')}
+                      重新分析
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
                     aria-label={`打开案件：${name}`}
-                    disabled={opening !== null}
+                    disabled={busy !== null}
                     onClick={() => onOpen(c.run_id)}
                   >
-                    {opening === c.run_id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {spinner(c.run_id, 'open')}
                     打开
                   </Button>
                 </TableCell>

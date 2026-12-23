@@ -1,6 +1,8 @@
 # 付款节点匹配（确认单（五）第 3 题 + 律师反馈「支付至 95%」）：解析、比例匹配、欠款节点引用。虚构数据。
 import asyncio
 
+import pytest
+
 from app.services.derived_fields import PAYABLE_FROM_STAGES, apply_derived_fields
 from app.services.payment_nodes import match_cumulative, owed_stages, parse_payment_stages
 from app.services.validators import check_payment_progress
@@ -196,6 +198,16 @@ def test_no_parsable_nodes_keeps_previous_behaviour():
     assert fields["payable_ratio"]["value"] == "100%"
     assert fields["payment_cite_text"]["value"] == "AI 归纳的付款条款"
     assert not check_payment_progress(1000000, 900000, 100000, "验收合格后付清全部款项。").applicable
+
+
+@pytest.mark.parametrize("summary", ["。", " ", "1.", "\u200b"])
+def test_summary_without_any_word_falls_back_to_original_text(summary):
+    # 归纳里没有一个文字，等于没有归纳：同样写付款条款原文（确认单第 8 题）
+    from app.services.complaint_renderer import render_complaint
+
+    fields = _case("验收合格后付清全部款项。", 1000000, 900000, 100000)
+    fields["payment_clause_summary"]["value"] = summary
+    assert render_complaint(fields, template="约定，{{payment_cite_text}}。") == "约定，验收合格后付清全部款项。"
 
 
 def test_ocr_payment_clause_keeps_review_mark_on_citation():

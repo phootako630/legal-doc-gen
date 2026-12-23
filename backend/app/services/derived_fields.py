@@ -241,6 +241,11 @@ def _str_value(fields: dict, key: str) -> str | None:
     return s or None
 
 
+def _has_words(value: object) -> bool:
+    """至少有一个文字（汉字或字母）。条款只剩标点、编号或看不见的字符时等于没读到，不能照抄进起诉状。"""
+    return bool(re.search(r"[^\W\d_]", str(value or "")))
+
+
 def _address_body(address: str) -> str:
     """去掉空白、开头的方位词和省名，从市名开始看。"""
     s = re.sub(r"\s+", "", address)
@@ -1157,7 +1162,8 @@ def breach_clause_sentence_field(fields: dict) -> dict:
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
         return {"value": "", "src": src or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
-    raw = (_str_value(fields, "breach_clause_text") or _MISSING).rstrip("。；;，, ")
+    clause = _str_value(fields, "breach_clause_text")
+    raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
     text, dropped = _strip_repeated_clause_no(raw, location)
     src = "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实"
     if dropped:
@@ -3431,7 +3437,7 @@ def payment_cite_text_field(fields: dict) -> dict | None:
     if not owed:
         for key in ("payment_clause_summary", "payment_clause_text"):  # 没有归纳时退回原文（确认单第 8 题）
             node = _node(fields, key)
-            if node.get("value"):
+            if _has_words(node.get("value")):
                 return dict(node)
         return _payment_unread(fields)
     # 去掉节点开头的小标题（「结算款及质保保函：」「验收款：」），其余照抄

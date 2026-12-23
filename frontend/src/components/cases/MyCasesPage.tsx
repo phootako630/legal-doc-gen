@@ -1,59 +1,52 @@
-// 「我的案件」页面（#359）：本人发起、还没清除的案件，最新的在前；点开继续审核、回答问题或查看分析进度
-import { useCallback, useEffect, useRef, useState } from 'react';
+// 「我的案件」页面（#359）：本人发起、还没清除的案件，最新的在前；点开继续审核、回答问题或查看分析进度。
+// 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { fetchCases } from '@/lib/api';
-import type { CaseSummary } from '@/lib/types';
+import type { CaseWatching } from '@/hooks/useCaseWatch';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
-import { CaseTable } from './CaseTable';
+import { CaseTable, type CaseAction } from './CaseTable';
 
 interface MyCasesPageProps {
+  list: Pick<CaseWatching, 'cases' | 'loading' | 'error' | 'reload'>;
   /** 页面上打开着的案件已保存到第几版；没有打开的为空 */
   savedVersion: number | undefined;
   /** 打开案件；打不开时抛中文错误 */
   onOpen: (runId: string) => Promise<void>;
+  /** 重新分析，受理后返回；不能重新分析时抛中文错误 */
+  onReanalyze: (runId: string) => Promise<void>;
   onBack: () => void;
 }
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操作失败，请重试');
 
-export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) {
-  const [cases, setCases] = useState<CaseSummary[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [opening, setOpening] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }: MyCasesPageProps) {
+  const { cases, loading, reload } = list;
+  const [busy, setBusy] = useState<CaseAction | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const error = failure ?? list.error;
 
-  // 先后发出的请求不一定按顺序返回：只用最后一次的结果
-  const latest = useRef(0);
-  const reload = useCallback(async () => {
-    const seq = ++latest.current;
-    setLoading(true);
-    try {
-      const next = await fetchCases();
-      if (seq !== latest.current) return;
-      setCases(next);
-      setError(null);
-    } catch (err) {
-      if (seq === latest.current) setError(messageOf(err));
-    } finally {
-      if (seq === latest.current) setLoading(false);
-    }
-  }, []);
   // 不等保存就先列出来；切到本页时还在存的修改（如改了被告名称）存上后版本会变，再取一次
   useEffect(() => {
     void reload();
   }, [reload, savedVersion]);
 
-  const open = async (runId: string) => {
-    setOpening(runId);
+  const run = async ({ runId, action }: CaseAction) => {
+    setBusy({ runId, action });
+    setFailure(null);
     try {
-      await onOpen(runId);
+      await (action === 'open' ? onOpen : onReanalyze)(runId);
+      if (action === 'reanalyze') await reload();
     } catch (err) {
-      await reload(); // 可能刚到期清除：列表换成最新的，再说明原因
-      setError(messageOf(err));
+      await reload(); // 可能刚到期清除、或状态已经变了：列表换成最新的，再说明原因
+      setFailure(messageOf(err));
     } finally {
-      setOpening(null);
+      setBusy(null);
     }
+  };
+  const refresh = () => {
+    setFailure(null);
+    void reload();
   };
 
   return (
@@ -67,7 +60,7 @@ export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) 
               天，到期后不能再打开，请在此之前下载起诉状。
             </CardDescription>
           </div>
-          <Button variant="outline" size="sm" onClick={reload} disabled={loading} className="gap-1.5">
+          <Button variant="outline" size="sm" onClick={refresh} disabled={loading} className="gap-1.5">
             {loading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
@@ -89,7 +82,12 @@ export function MyCasesPage({ savedVersion, onOpen, onBack }: MyCasesPageProps) 
             </p>
           )}
           {cases && cases.length > 0 && (
-            <CaseTable cases={cases} opening={opening} onOpen={(id) => void open(id)} />
+            <CaseTable
+              cases={cases}
+              busy={busy}
+              onOpen={(id) => void run({ runId: id, action: 'open' })}
+              onReanalyze={(id) => void run({ runId: id, action: 'reanalyze' })}
+            />
           )}
         </CardContent>
       </Card>
