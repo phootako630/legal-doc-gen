@@ -107,6 +107,62 @@ def test_answer_failure_shows_only_fixed_chinese(model: Model, monkeypatch, name
     assert res.json()["detail"] == f"恢复失败：{reason or '处理途中出错'}，请稍后重试"
 
 
+def _sdk(outcome) -> openai.AsyncOpenAI:
+    """真实的模型 SDK，只把网络换掉：异常链与线上一致（如 SDK 用 raise … from None 抛 4xx）。"""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if isinstance(outcome, int):
+            return httpx.Response(outcome, json={"error": {"message": _LEAK}})
+        if isinstance(outcome, dict):
+            return httpx.Response(200, json=outcome)
+        raise outcome(_LEAK, request=request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    return openai.AsyncOpenAI(
+        api_key="k", base_url="https://example.invalid/v1", max_retries=0, http_client=http
+    )
+
+
+_NO_CHOICES = {"id": "x", "object": "chat.completion", "created": 0, "model": "m", "choices": []}
+
+
+@pytest.mark.parametrize(
+    "primary, fallback, reason, category, cause",
+    [
+        (httpx.ReadTimeout, 401, None, "internal", "AuthenticationError"),
+        (httpx.ReadTimeout, 400, None, "internal", "BadRequestError"),
+        (429, 401, None, "internal", "AuthenticationError"),
+        (429, 400, None, "internal", "BadRequestError"),
+        (httpx.ReadTimeout, _NO_CHOICES, None, "internal", "IndexError"),
+        (429, httpx.ReadTimeout, "模型响应超时", "llm_timeout", "APITimeoutError"),
+        (httpx.ReadTimeout, 429, "模型服务繁忙", "llm_rate_limit", "RateLimitError"),
+        (httpx.ReadTimeout, 503, "模型服务暂时不可用", "internal", "InternalServerError"),
+        (
+            httpx.ReadTimeout,
+            httpx.ReadTimeout,
+            "模型响应超时",
+            "llm_timeout",
+            "APITimeoutError",
+        ),
+    ],
+)
+def test_reason_is_the_failure_that_stopped_the_analysis(
+    monkeypatch, primary, fallback, reason, category, cause
+):
+    """主模型不可用、转到备用模型也失败：原因和日志类别说的是备用那次，不是主模型那次。"""
+    monkeypatch.setattr(llm_client, "_get_client", lambda: _sdk(primary))
+    monkeypatch.setattr(llm_client, "_get_fallback_client", lambda _key: _sdk(fallback))
+    monkeypatch.setattr(llm_client, "_fallback_keys", lambda: ["k"])
+    monkeypatch.setattr(llm_client, "LLM_FALLBACK_MODEL", "fallback")
+    monkeypatch.setattr(llm_client, "_primary_down_until", 0.0)
+    monkeypatch.setattr(nodes, "chat", llm_client.chat)
+    c = _client()
+    assert c.post("/api/analyze", json=_BODY).status_code == 500
+    assert c.get(f"/api/case/{_listed(c)[0]['run_id']}").json()["failure"] == reason
+    [error] = _node_errors()
+    assert (error["error_category"], error["cause"]) == (category, cause)
+
+
 def test_joined_old_page_gets_no_raw_reason(monkeypatch):
     """旧页面凭请求编号取结果，走到 500 时同样没有原文。"""
     from app.routers import analyze

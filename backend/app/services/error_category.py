@@ -36,7 +36,10 @@ class UnsupportedFileError(ValueError):
 
 
 def _chain(exc: BaseException) -> list[BaseException]:
-    """异常本身及其成因链（含 llm_client._Unavailable 包着的 .exc），防环。"""
+    """
+    异常本身及其成因链（含 llm_client._Unavailable 包着的 .exc），防环。写明了成因（raise … from …，含 from None）
+    就不看 __context__：那只是当时正在处理的另一个异常，如已经转到备用模型时主模型的那次超时。
+    """
     seen: list[BaseException] = []
     todo: list[BaseException | None] = [exc]
     while todo:
@@ -44,7 +47,8 @@ def _chain(exc: BaseException) -> list[BaseException]:
         if cur is None or any(cur is s for s in seen):
             continue
         seen.append(cur)
-        todo += [cur.__cause__, cur.__context__, getattr(cur, "exc", None)]
+        context = None if cur.__suppress_context__ else cur.__context__
+        todo += [cur.__cause__ or context, getattr(cur, "exc", None)]
     return seen
 
 
