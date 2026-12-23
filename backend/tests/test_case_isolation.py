@@ -196,7 +196,7 @@ def test_retry_with_key_saved_before_upgrade(monkeypatch):
     _patch_chat(monkeypatch)  # 只够一次分析：若重跑，mock 用尽会报错
     old = asyncio.run(runner.run_analyze(_FILES, True))  # 升级前：不记账号
     legacy_fp = runner._legacy_fingerprint(_FILES, True)
-    asyncio.run(checkpoint.save_analyze_key("key-legacy-0001", legacy_fp, old.run_id))
+    asyncio.run(checkpoint.record_run(old.run_id, request=("key-legacy-0001", legacy_fp)))
 
     again = asyncio.run(
         runner.run_analyze_once("key-legacy-0001", _FILES, True, "lawyer01")
@@ -215,7 +215,7 @@ def test_new_key_of_other_owner_still_conflicts_even_if_legacy_shape(monkeypatch
     _patch_chat(monkeypatch)
     mine = asyncio.run(runner.run_analyze(_FILES, True, owner="lawyer01"))
     legacy_fp = runner._legacy_fingerprint(_FILES, True)
-    asyncio.run(checkpoint.save_analyze_key("key-legacy-0002", legacy_fp, mine.run_id))
+    asyncio.run(checkpoint.record_run(mine.run_id, request=("key-legacy-0002", legacy_fp)))
     with pytest.raises(runner.IdempotencyConflict):
         asyncio.run(
             runner.run_analyze_once("key-legacy-0002", _FILES, True, "lawyer02")

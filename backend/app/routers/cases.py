@@ -3,20 +3,21 @@
 # GET /api/case/{run_id}：案件当前状态（含律师的修改与版本号），刷新页面或从列表打开时取
 # GET /api/case/{run_id}/progress：分析中的案件跑到哪一步，供前端轮询
 # PUT /api/case/{run_id}/edits：保存律师在审核页的全部修改，附所见版本
+# POST /api/case/{run_id}/reanalyze：分析失败的案件从中断处接着跑（#373），受理后立即返回
 #
 # 不是本人的案件一律按不存在处理（404）。版本不是最新：409，附最新的案件；已到期：410。
 # 生成起诉状、断点作答的拒绝也用这里的 rejected()，前端按同一口径处理。
 import re
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.agent import cases
-from app.agent.runner import CaseChanged, CaseExpired, case_progress, get_case
+from app.agent.runner import CaseChanged, CaseExpired, case_progress, get_case, reanalyze
 from app.agent.state import CaseState, CaseSummary
-from app.routers.analyze import LlmProgress
+from app.routers.analyze import REFUSALS, LlmProgress, not_started
 from app.services import run_log
 
 router = APIRouter()
@@ -27,19 +28,22 @@ _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 NOT_FOUND = "案件不存在或已到期清除，请重新上传材料"
 EXPIRED = "案件已到期清除，请重新上传材料"
 CHANGED = "这个案件在别处改过，请载入最新内容"
+NOT_FAILED = "这个案件已经在重新分析，或已分析完，请看最新状态"
 
 FieldKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 FieldText = Annotated[str, StringConstraints(max_length=50_000)]
 
 
-async def rejected(run_id: str, exc: KeyError | CaseChanged) -> JSONResponse:
+async def rejected(
+    run_id: str, exc: KeyError | CaseChanged, changed: str = CHANGED
+) -> JSONResponse:
     """提交被拒绝时的响应：不存在 404、已到期 410、别处改过 409（附最新的案件）。"""
     if isinstance(exc, CaseExpired):
         return JSONResponse({"detail": EXPIRED}, status_code=410)
     case = await get_case(run_id, run_log.current_user()) if isinstance(exc, CaseChanged) else None
     if case is None:
         return JSONResponse({"detail": NOT_FOUND}, status_code=404)
-    return JSONResponse({"detail": CHANGED, "case": case.model_dump(mode="json")}, status_code=409)
+    return JSONResponse({"detail": changed, "case": case.model_dump(mode="json")}, status_code=409)
 
 
 @router.get("/cases", response_model=list[CaseSummary])
@@ -79,3 +83,15 @@ async def save_case_edits(run_id: str, req: SaveEditsRequest) -> SaveEditsRespon
     except (KeyError, CaseChanged) as exc:
         return await rejected(run_id, exc)
     return SaveEditsResponse(version=version)
+
+
+@router.post("/case/{run_id}/reanalyze", status_code=204)
+async def reanalyze_case(run_id: str) -> Response:
+    """已完成的步骤不重做。连点两次、两处同时点只跑一次，其余 409 附最新的案件（分析中）。"""
+    try:
+        await reanalyze(run_id, run_log.current_user())
+    except (KeyError, CaseChanged) as exc:
+        return await rejected(run_id, exc, NOT_FAILED)
+    except REFUSALS as exc:
+        raise not_started(exc) from exc
+    return Response(status_code=204)

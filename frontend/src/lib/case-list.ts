@@ -13,8 +13,8 @@ export const CASE_STATUS_LABEL: Record<CaseSummary['status'], string> = {
 const UNFINISHED: CaseSummary['status'][] = ['analyzing', 'pending', 'review'];
 
 /**
- * 还没生成过起诉状、可以接着做的案件数。分析失败的不算：只能重新上传，成了另一个案件，算进来会一直提醒到清除；
- * 暂时读不出的不知道生成过没有，也不算。
+ * 还没生成过起诉状、可以接着做的案件数。分析失败的不算：可以重新分析，也可能已经重新上传成了另一个案件，
+ * 算进来会一直提醒到清除；暂时读不出的不知道生成过没有，也不算。
  */
 export function unfinishedCount(cases: CaseSummary[]): number {
   return cases.filter((c) => UNFINISHED.includes(c.status)).length;

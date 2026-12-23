@@ -25,6 +25,8 @@ export function useMaterialUpload() {
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   // 本次上传的进度 id：轮询只读自己这次上传的进度，多人同时上传互不干扰
   const progressIdRef = useRef<string | null>(null);
+  // 每次上传、清空加一：清空之后才传完的那次不算数
+  const seq = useRef(0);
 
   // 上传期间每秒轮询后端进度；上传结束（loading 变 false）自动停止并清空
   useEffect(() => {
@@ -67,6 +69,7 @@ export function useMaterialUpload() {
     if (pending.length === 0) { setError('请至少上传一个文件'); return; }
     const tooLarge = totalSizeError(pending);
     if (tooLarge) { setError(tooLarge); return; }
+    const mine = ++seq.current;
     setLoading(true);
     setError(null);
     try {
@@ -74,22 +77,31 @@ export function useMaterialUpload() {
       progressIdRef.current = progressId;
       const taken = takenNames(session?.result.files ?? []);
       const result = await uploadFiles(pending, progressId, taken);
+      if (mine !== seq.current) return;
       // 上传后先停在材料确认：律师核对每份文件的类型（认错可改）、看到解析失败的文件，再开始分析
       const detected = { ...result, files: withDetectedTypes(result.files) };
       const selected = filesRef.current;
       setSession((s) => keepSelected(addUpload(s, pending, detected), selected));
     } catch (e) {
-      setError(e instanceof Error ? e.message : '上传失败，请重试');
+      if (mine === seq.current) setError(e instanceof Error ? e.message : '上传失败，请重试');
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   };
 
   const updateMaterials = (update: (files: ParsedFile[]) => ParsedFile[]) =>
     setSession((s) => (s ? withFiles(s, update(s.result.files)) : s));
 
+  const clear = () => {
+    seq.current++;
+    setFiles([]);
+    setSession(null);
+    setError(null);
+    setLoading(false);
+  };
+
   return {
     files, pending, session, loading, error, progress,
-    addFiles, removeFile, submit, updateMaterials,
+    addFiles, removeFile, submit, updateMaterials, clear,
   };
 }

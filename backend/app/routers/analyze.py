@@ -1,8 +1,9 @@
-# POST /api/analyze：启动 agent（清点→抽取→代码校验），返回 CaseState（可能带断点）
-# GET  /api/analyze/progress?progress_id=<请求编号>：该次分析三阶段的实时进度，供前端轮询
+# POST /api/analyze/start：受理分析后立即返回会话编号，分析在后台跑（#373）；进度、结果按会话编号取，见 routers/cases.py
+# POST /api/analyze：同样的分析，等到结束才返回 CaseState（可能带断点），给升级前打开的旧页面和脚本用
+# GET  /api/analyze/progress?progress_id=<请求编号>：该次分析三阶段的实时进度，供升级前打开的旧页面轮询
 #
 # 幂等：请求头 Idempotency-Key（前端每次上传生成一个）相同的重复请求只分析一次，
-# 详见 agent/runner.py 的 run_analyze_once。不带该请求头时行为与以前一致（每次新分析）。
+# 详见 agent/runner.py 的幂等一节。/analyze 可以不带，每次都是新分析。
 import re
 from typing import Any
 
@@ -10,8 +11,12 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agent.runner import (
+    MAX_ANALYSES_PER_USER,
+    CannotContinue,
     Draining,
     IdempotencyConflict,
+    TooManyAnalyses,
+    accept_analysis,
     analyze_result,
     run_analyze,
     run_analyze_once,
@@ -19,6 +24,7 @@ from app.agent.runner import (
 from app.agent.state import CaseState
 from app.services import llm_progress, run_log
 from app.services.doc_types import DocType
+from app.services.error_category import lawyer_reason
 from app.services.pdf_split import MergedOrigin
 
 router = APIRouter()
@@ -85,39 +91,70 @@ def _log_type_overrides(files: list[FileInput]) -> None:
         run_log.log_event("file_type_override", changes=changes)
 
 
+# 没能开始分析的几种原因：路由统一按 not_started 回复
+REFUSALS = (Draining, TooManyAnalyses, IdempotencyConflict, CannotContinue)
+
+
+def not_started(exc: Exception) -> HTTPException:
+    """分析没有开始时的响应。达到上限用 429、接不下去用 422：409 已表示案件在别处改过，前端会去载入最新内容。"""
+    if isinstance(exc, Draining):
+        return HTTPException(status_code=503, detail=DRAINING_DETAIL)
+    if isinstance(exc, TooManyAnalyses):
+        detail = f"已有 {MAX_ANALYSES_PER_USER} 个案件在分析，请等其中一个完成"
+        return HTTPException(status_code=429, detail=detail)
+    if isinstance(exc, IdempotencyConflict):
+        return HTTPException(status_code=409, detail="这个请求编号已用于另一组材料，请重新上传后再分析")
+    return HTTPException(status_code=422, detail=str(exc))
+
+
+def failure_detail(what: str, exc: Exception) -> str:
+    """处理到一半出错时给律师的说明，不带异常原文。"""
+    return f"{what}：{lawyer_reason(exc) or '处理途中出错'}，请稍后重试"
+
+
+def _checked_key(key: str) -> str:
+    if not _KEY_RE.fullmatch(key):
+        raise HTTPException(status_code=400, detail="请求编号格式不正确")
+    return key
+
+
+class AnalyzeStarted(BaseModel):
+    run_id: str
+
+
+@router.post("/analyze/start", response_model=AnalyzeStarted)
+async def start_analyze(
+    req: AnalyzeRequest, idempotency_key: str = Header()
+) -> AnalyzeStarted:
+    """必须带请求编号：受理后响应丢了，页面用同一编号重试才能接回同一个案件。"""
+    key = _checked_key(idempotency_key)
+    files = [f.as_state() for f in req.files]
+    try:
+        run_id = await accept_analysis(key, files, req.internet_allowed, run_log.current_user())
+    except REFUSALS as e:
+        raise not_started(e) from e
+    _log_type_overrides(req.files)
+    return AnalyzeStarted(run_id=run_id)
+
+
 @router.post("/analyze", response_model=CaseState)
 async def analyze(
     req: AnalyzeRequest,
     idempotency_key: str | None = Header(default=None),
 ) -> CaseState:
-    """启动 LangGraph agent；命中 interrupt 时返回带 pending 的 CaseState 供律师决策。"""
+    """等到分析结束；命中 interrupt 时返回带 pending 的 CaseState 供律师决策。"""
     files = [f.as_state() for f in req.files]
     _log_type_overrides(req.files)
-    if idempotency_key is not None:
-        if not _KEY_RE.fullmatch(idempotency_key):
-            raise HTTPException(status_code=400, detail="请求编号格式不正确")
-        try:
-            # 进度记录在 run_analyze_once 的任务里做：重复请求不会把进度条重置
-            return await run_analyze_once(
-                idempotency_key, files, req.internet_allowed, run_log.current_user()
-            )
-        except Draining as e:
-            raise HTTPException(status_code=503, detail=DRAINING_DETAIL) from e
-        except IdempotencyConflict as e:
-            raise HTTPException(
-                status_code=409,
-                detail="这个请求编号已用于另一组材料，请重新上传后再分析",
-            ) from e
-        except RuntimeError as e:
-            raise HTTPException(status_code=500, detail=f"分析失败：{e}") from e
-
-    # 不带请求编号的旧客户端：照常分析，但没有 id 可挂进度，故不记录进度
+    user = run_log.current_user()
     try:
-        return await run_analyze(files, req.internet_allowed, run_log.current_user())
-    except Draining as e:
-        raise HTTPException(status_code=503, detail=DRAINING_DETAIL) from e
+        if idempotency_key is None:
+            return await run_analyze(files, req.internet_allowed, user)
+        key = _checked_key(idempotency_key)
+        return await run_analyze_once(key, files, req.internet_allowed, user)
+    except REFUSALS as e:
+        raise not_started(e) from e
     except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"分析失败：{e}") from e
+        raise HTTPException(status_code=500, detail=failure_detail("分析失败", e)) from e
 
 
 @router.get("/analyze/result", response_model=CaseState)
@@ -125,12 +162,10 @@ async def get_analyze_result(key: str = Query(...)) -> CaseState:
     """
     处理页刷新后接回同一次分析：还在跑就等结果，已跑完直接返回；找不到（失败 / 服务重启 / 过期）404。
     """
-    if not _KEY_RE.fullmatch(key):
-        raise HTTPException(status_code=400, detail="请求编号格式不正确")
     try:
-        case = await analyze_result(key, run_log.current_user())
+        case = await analyze_result(_checked_key(key), run_log.current_user())
     except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"分析失败：{e}") from e
+        raise HTTPException(status_code=500, detail=failure_detail("分析失败", e)) from e
     if case is None:
         raise HTTPException(
             status_code=404,
