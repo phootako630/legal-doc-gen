@@ -46,6 +46,15 @@ class CaseItem(BaseModel):
     generated_at: float | None
 
 
+class CountedOn(BaseModel):
+    received_on: date
+    note: str
+
+
+class CandidateItem(CaseItem):
+    counted_on: CountedOn | None  # 这个案件现在算在哪条登记上；没算在任何一条上为空
+
+
 class EntryItem(BaseModel):
     id: str
     defendant: str
@@ -59,7 +68,7 @@ class EntryItem(BaseModel):
     generated_at: float | None
     overdue: bool
     linked: bool  # 有案件是管理员人工对上的
-    candidates: list[CaseItem]
+    candidates: list[CandidateItem]
     updated_at: float
     updated_by: str | None
     version: int
@@ -200,7 +209,13 @@ def _case_item(c: CaseBrief, names: dict[str, str]) -> CaseItem:
     )
 
 
-def _entry_item(view: EntryView, cases: list[CaseBrief], names: dict[str, str]) -> EntryItem:
+def _candidate_item(c: CaseBrief, view: RegisterView, names: dict[str, str]) -> CandidateItem:
+    on = view.counted_on(c.ref)
+    counted_on = CountedOn(received_on=on.received_on, note=on.note) if on else None
+    return CandidateItem(**_case_item(c, names).model_dump(), counted_on=counted_on)
+
+
+def _entry_item(view: EntryView, whole: RegisterView, names: dict[str, str]) -> EntryItem:
     e = view.entry
     case = _case_item(view.case, names) if view.case else None
     return EntryItem(
@@ -215,8 +230,8 @@ def _entry_item(view: EntryView, cases: list[CaseBrief], names: dict[str, str]) 
         started_at=case.started_at if case else None,
         generated_at=case.generated_at if case else None,
         overdue=view.overdue,
-        linked=any(c.linked_entry == e.id for c in cases),
-        candidates=[_case_item(c, names) for c in view.candidates],
+        linked=any(c.linked_entry == e.id for c in whole.assigned.get(e.id, [])),
+        candidates=[_candidate_item(c, whole, names) for c in view.candidates],
         updated_at=e.updated_at,
         updated_by=names.get(e.updated_by, e.updated_by) if e.updated_by else None,
         version=e.version,
@@ -224,7 +239,7 @@ def _entry_item(view: EntryView, cases: list[CaseBrief], names: dict[str, str]) 
 
 
 def _entry_items(view: RegisterView, names: dict[str, str]) -> list[EntryItem]:
-    return [_entry_item(v, view.assigned.get(v.entry.id, []), names) for v in view.entries]
+    return [_entry_item(v, view, names) for v in view.entries]
 
 
 def _load() -> RegisterResponse:

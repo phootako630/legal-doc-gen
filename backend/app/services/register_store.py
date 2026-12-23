@@ -244,8 +244,8 @@ def _require_new_number(conn: sqlite3.Connection, contract_no: str, except_id: s
         raise DuplicateEntry(f"合同编号「{contract_no}」已登记过（收到日期 {'、'.join(dates)}）")
 
 
-def _insert(conn: sqlite3.Connection, v: EntryInput, user: str | None) -> str:
-    entry_id, now = uuid.uuid4().hex, time.time()
+def _insert(conn: sqlite3.Connection, v: EntryInput, user: str | None, now: float | None = None) -> str:
+    entry_id, now = uuid.uuid4().hex, time.time() if now is None else now
     conn.execute(
         f"INSERT INTO entries ({_ENTRY_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 1)",
         (entry_id, v.defendant, v.contract_no, v.received_on.isoformat(), v.note, now, now, user),
@@ -318,13 +318,14 @@ def import_entries(items: list[ImportItem], user: str | None) -> tuple[int, int]
     if len(targets) != len(set(targets)):
         raise RegisterError("有两行要更新同一条登记，请把其中一行改选另一条，或改为不导入")
     with _write() as conn:
+        now = time.time()  # 同一批的算同时登记：哪一条先写进库，不影响案件算到哪一条
         taken = {(normalize_key(e.contract_no), e.received_on) for e in _entries(conn)}
         for item in items:
             v = clean_input(item.values)
             if item.entry_id is None:
                 if (normalize_key(v.contract_no), v.received_on) in taken:
                     raise EntryChanged(f"合同编号「{v.contract_no}」刚被登记过，请重新上传表格比对")
-                _insert(conn, v, user)
+                _insert(conn, v, user, now)
                 added += 1
             else:
                 _require(conn, item.entry_id, item.version)

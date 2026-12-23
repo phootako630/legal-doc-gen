@@ -7,7 +7,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { formatDateTime, type RegisterCase, type RegisterEntry } from '@/lib/register';
+import {
+  entryLabel,
+  formatDateTime,
+  type RegisterCase,
+  type RegisterEntry,
+} from '@/lib/register';
 
 interface CheckDialogProps {
   entry: RegisterEntry;
@@ -32,7 +37,7 @@ function Facts({ items }: { items: [string, string][] }) {
 
 const CHECK_REASONS =
   '系统不能确定这些案件是不是这一条：被告名称相同但合同编号对不上；或者编号一致，但案件在收到邮件日期之前就开始了，' +
-  '或另一条同编号的登记已对上别的案件、标为不用处理。';
+  '已经算在先登记的一条上，或另一条同编号的登记已对上别的案件、标为不用处理。';
 
 export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: CheckDialogProps) {
   return (
@@ -67,6 +72,12 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
                 ['生成时间', c.generated_at ? formatDateTime(c.generated_at) : '还没生成起诉状'],
               ]}
             />
+            {c.counted_on && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+                这个案件现在算在 {entryLabel(c.counted_on.received_on, c.counted_on.note)}
+                上。选「是同一件」会改算到这一条，原来那条按没有这个案件重新显示状态；选「不是同一件」，原来那条不变。
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => onDifferent(c)}>
                 不是同一件

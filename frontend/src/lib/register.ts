@@ -38,6 +38,11 @@ export interface RegisterCase {
   generated_at: number | null;
 }
 
+/** 要管理员核对的案件；counted_on 是它现在算在的那条登记，没算在任何一条上为空 */
+export interface RegisterCandidate extends RegisterCase {
+  counted_on: { received_on: string; note: string } | null;
+}
+
 export interface EntryValues {
   defendant: string;
   contract_no: string;
@@ -58,7 +63,7 @@ export interface RegisterEntry extends EntryValues {
   /** 有案件是管理员人工对上的 */
   linked: boolean;
   /** 要管理员核对是不是同一件的案件 */
-  candidates: RegisterCase[];
+  candidates: RegisterCandidate[];
   updated_at: number;
   updated_by: string | null;
   version: number;
@@ -139,6 +144,12 @@ export function daysSince(day: string, today: string): number {
   return Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000);
 }
 
+/** 怎么称呼一条已有登记：同一天可能登记过几条，带上备注才分得清 */
+export function entryLabel(receivedOn: string, note: string): string {
+  const short = note.length > 20 ? `${note.slice(0, 20)}…` : note;
+  return `${receivedOn} 收到的那条（${short ? `备注：${short}` : '没有备注'}）`;
+}
+
 // ── 导入 ──────────────────────────────────────────────────────────────────────
 
 export interface ImportTarget {
@@ -184,11 +195,10 @@ export function defaultChoice(row: ImportRow): ImportChoice {
   return row.kind === 'choose' ? null : { kind: 'skip' };
 }
 
-/** 下拉框里怎么称呼一条已有登记：同一天可能登记过几条，带上它原来的备注才分得清 */
+/** 导入时下拉框里的一项；用的是原来的备注，不是表格里改过的 */
 export function targetLabel(target: ImportTarget): string {
   const note = target.changes.find((c) => c.label === '备注')?.old ?? target.values.note;
-  const short = note.length > 20 ? `${note.slice(0, 20)}…` : note;
-  return `更新 ${target.received_on} 收到的那条（${short ? `备注：${short}` : '没有备注'}）`;
+  return `更新 ${entryLabel(target.received_on, note)}`;
 }
 
 /** 选了更新的那条登记；不是更新时为空 */

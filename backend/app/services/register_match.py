@@ -7,13 +7,15 @@
 #   1. 管理员人工对上的优先，自动规则不覆盖；
 #   2. 合同编号一致（不计空格、大小写、全角半角），且收到日期不晚于案件开始的那一天；
 #   3. 同一编号有多条登记（先诉到期款，以后再诉质保金）：算到案件开始时还没完成的登记里收到日期最近的一条；
-#      都已完成的算重做，归到最近的一条，不改它的生成时间；
+#      都已完成的算重做，归到最近的一条，不改它的生成时间。
+#      只在案件开始时已经登记了的里面选；都是后来补登的，在最早补登的里面选（同一批导入的算同时登记）。
+#      之后再登记的不拿走已经算好的案件，先登记的保持原状；照上面本来会算到它的，由管理员核对是不是同一件；
 #   4. 照第 3 条该算到的那条，管理员已经另有决定的，不自动算到任何一条，由管理员核对：
 #      - 那条上人工对上的案件，与这个案件的办理时间（开始到生成或到期）有重叠；
 #      - 那条在这个案件还没做完时标为「不用处理」，而且另有没完成的登记（多半是登重了）。
 #      标为「系统外完成」的不在此列：案件多半就是那一件，留在原处。
-# 管理员标记、对应一条登记，因此最多让别的登记变成「请核对」，不会让没人做过的变成「已生成」（测试见
-# tests/test_register_invariants.py）。
+# 管理员标记、对应一条登记，因此最多让别的登记变成「请核对」，不会让没人做过的变成「已生成」；新增一条登记，不改变
+# 别的登记（测试见 tests/test_register_invariants.py）。
 # 只看案件开始、生成、到期和管理员操作的时间，不看现在几点，也不看传入的先后。
 from __future__ import annotations
 
@@ -93,6 +95,11 @@ class RegisterView:
     unmatched: list[CaseBrief]  # 没对上任何登记的案件
     held: dict[str, list[CaseBrief]]  # 登记编号 → 因为这一条（第 4 条）而没对上的案件，都在 unmatched 里
 
+    def counted_on(self, ref: str) -> Entry | None:
+        """案件现在算在哪条登记上；要核对的案件可能已经算在先登记的一条上（第 3 条）。"""
+        on = next((i for i, cases in self.assigned.items() if any(c.ref == ref for c in cases)), None)
+        return next((v.entry for v in self.entries if v.entry.id == on), None)
+
 
 def strip_invisible(text: str, keep: str = "") -> str:
     """
@@ -152,17 +159,30 @@ def _decided_by_admin(entry: Entry, cases: list[CaseBrief], c: CaseBrief, others
     return others and ignored_at is not None and c.started_at < ignored_at < _ended_at(c)
 
 
-def _assign(
-    entries: list[Entry], cases: list[CaseBrief]
-) -> tuple[dict[str, list[CaseBrief]], list[CaseBrief], dict[str, list[CaseBrief]]]:
-    """按开始时间先后把案件逐个分给登记（规则见文件头），返回 RegisterView 的 assigned、unmatched、held。"""
+def _rank(e: Entry) -> tuple[date, float, str]:
+    """同一编号的几条登记，案件算到最大的一条：收到日期最近的，同一天的取后登记的。"""
+    return e.received_on, e.created_at, e.id
+
+
+@dataclass
+class _Assignment:
+    """前三项见 RegisterView。"""
+
+    assigned: dict[str, list[CaseBrief]] = field(default_factory=lambda: defaultdict(list))
+    unmatched: list[CaseBrief] = field(default_factory=list)
+    held: dict[str, list[CaseBrief]] = field(default_factory=lambda: defaultdict(list))
+    # 后登记的登记 → 本来会算到它、但已经算在先登记的一条上的案件（第 3 条）
+    asked: dict[str, list[CaseBrief]] = field(default_factory=lambda: defaultdict(list))
+
+
+def _assign(entries: list[Entry], cases: list[CaseBrief]) -> _Assignment:
+    """按开始时间先后把案件逐个分给登记，规则见文件头。"""
     ids = {e.id for e in entries}
     by_no: dict[str, list[Entry]] = defaultdict(list)
     for e in entries:
         by_no[normalize_key(e.contract_no)].append(e)
-    assigned: dict[str, list[CaseBrief]] = defaultdict(list)
-    held: dict[str, list[CaseBrief]] = defaultdict(list)
-    loose: list[CaseBrief] = []
+    result = _Assignment()
+    assigned = result.assigned
     # 人工对上的先放好：它们完成了登记，后面自动分的才知道该跳过
     auto = []
     for c in sorted(cases, key=lambda c: (c.started_at, c.ref)):
@@ -174,30 +194,36 @@ def _assign(
         key = normalize_key(c.contract_no)
         same = [e for e in by_no.get(key, []) if e.received_on <= cn_date(c.started_at)] if key else []
         if not same:
-            loose.append(c)
+            result.unmatched.append(c)
             continue
-        unfinished = [e for e in same if _done_at(e, assigned[e.id]) > c.started_at]
-        target = max(unfinished or same, key=lambda e: (e.received_on, e.created_at, e.id))
+        registered_by = max(c.started_at, min(e.created_at for e in same))
+        early = [e for e in same if e.created_at <= registered_by]
+        unfinished = [e for e in early if _done_at(e, assigned[e.id]) > c.started_at]
+        target = max(unfinished or early, key=_rank)
         if _decided_by_admin(target, assigned[target.id], c, others=len(unfinished) > 1):
-            loose.append(c)
-            held[target.id].append(c)
-        else:
-            assigned[target.id].append(c)
-    return assigned, loose, held
+            result.unmatched.append(c)
+            result.held[target.id].append(c)
+            continue
+        assigned[target.id].append(c)
+        for e in same:
+            # 逐条与现在的归属比，不在后登记的几条之间比：再登记一条，不影响别的
+            if e.created_at > registered_by and (not unfinished or _rank(e) > _rank(target)):
+                result.asked[e.id].append(c)
+    return result
 
 
 def _candidates(
-    entries: list[Entry], loose: list[CaseBrief], dismissed: set[tuple[str, str]]
+    entries: list[Entry], found: _Assignment, dismissed: set[tuple[str, str]]
 ) -> dict[str, list[CaseBrief]]:
     """
-    登记编号 → 可能是同一件、要管理员核对的案件：编号相同但在收到日期之前就开始了（日期可能登错）；或被告名称
-    相同、编号不是任何一条登记的（可能登错或认错）。同一被告常有几份合同，案件的编号对得上另一条登记，就不是
-    这一条的。
+    登记编号 → 可能是同一件、要管理员核对的案件：编号相同但没有自动对上（开始得早，日期可能登错；或第 4 条）；编号
+    相同、已经算在先登记的一条上（第 3 条）；或被告名称相同、编号不是任何一条登记的（可能登错或认错）。同一被告常有
+    几份合同，案件的编号对得上另一条登记，就不是这一条的。
     """
     numbers = {normalize_key(e.contract_no) for e in entries}
     by_no: dict[str, list[CaseBrief]] = defaultdict(list)
     by_name: dict[str, list[CaseBrief]] = defaultdict(list)
-    for c in loose:
+    for c in found.unmatched:
         no = normalize_key(c.contract_no)
         if no in numbers:
             by_no[no].append(c)
@@ -206,7 +232,10 @@ def _candidates(
     return {
         e.id: sorted(
             (
-                c for c in by_no.get(normalize_key(e.contract_no), []) + by_name.get(normalize_key(e.defendant), [])
+                c
+                for c in by_no.get(normalize_key(e.contract_no), [])
+                + by_name.get(normalize_key(e.defendant), [])
+                + found.asked.get(e.id, [])
                 if (e.id, c.ref) not in dismissed
             ),
             key=lambda c: (c.started_at, c.ref),
@@ -235,19 +264,19 @@ def build_view(
     entries: list[Entry], cases: list[CaseBrief], dismissed: set[tuple[str, str]], now: float
 ) -> RegisterView:
     """整张表当前的样子，收到日期最近的在前。dismissed 是管理员确认过「不是同一件」的（登记, 案件）。"""
-    assigned, loose, held = _assign(entries, cases)
-    candidates = _candidates(entries, loose, dismissed)
-    ordered = sorted(entries, key=lambda e: (e.received_on, e.created_at, e.id), reverse=True)
+    found = _assign(entries, cases)
+    candidates = _candidates(entries, found, dismissed)
+    ordered = sorted(entries, key=_rank, reverse=True)
     views = [
         _view(
             e,
-            sorted(assigned.get(e.id, []), key=lambda c: (c.started_at, c.ref)),
+            sorted(found.assigned.get(e.id, []), key=lambda c: (c.started_at, c.ref)),
             candidates[e.id],
             now,
         )
         for e in ordered
     ]
-    return RegisterView(views, assigned, loose, held)
+    return RegisterView(views, found.assigned, found.unmatched, found.held)
 
 
 def unregistered(view: RegisterView) -> list[CaseBrief]:

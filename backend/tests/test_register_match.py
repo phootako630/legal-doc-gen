@@ -1,6 +1,8 @@
-# 起诉登记表（#392）的对应规则：人工对上的不被盖掉、标记后案件留在原处还是交管理员核对、请核对的候选、不受传入先后影响。
+# 起诉登记表（#392）的对应规则：人工对上的不被盖掉、标记后案件留在原处还是交管理员核对、后登记的不拿走已算好的案件、
+# 请核对的候选、不受传入先后影响。
 # 前面的经 HTTP 接口走真实流程，最后几条直接测 register_match 的纯函数。账号、名称、编号均为虚构。
 import itertools
+from dataclasses import replace
 from datetime import date, datetime
 
 import pytest
@@ -17,6 +19,7 @@ from tests.test_register import (  # noqa: F401
     _case,
     _day,
     _entries,
+    _import,
     _later,
     _register,
     launched,
@@ -247,6 +250,80 @@ def test_marked_single_row_goes_with_its_case_after_180_days(model):
     assert (view.entries, view.unmatched) == ([], [])
 
 
+# ── 后登记的一条不拿走已经算好的案件 ─────────────────────────────────────────────
+
+
+def _registered_after(model, generate: bool = True) -> None:
+    """9 天前收到、先登记的一条已经有案件；今天又登记同编号、今天收到的一条。"""
+    _add(days_ago=9, note="到期款")
+    _case(model, generate=generate)
+    before = _rows()[_day(9)]
+    _add(note="质保金", allow_duplicate=True)
+    rows = _rows()
+    assert rows[_day(9)] == before
+    [c] = rows[_day()]["candidates"]
+    assert (rows[_day()]["status"], c["counted_on"]) == ("check", {"received_on": _day(9), "note": "到期款"})
+
+
+def _short(row: dict) -> tuple:
+    return row["status"], row["overdue"], row["lawyer"], bool(row["generated_at"])
+
+
+NOT_STARTED = ("not_started", False, None, False)
+
+
+def test_later_entry_asks_instead_of_taking_a_done_case(model):
+    _registered_after(model)
+    rows = _rows()
+    assert _short(rows[_day(9)]) == ("generated", False, "虚构甲律师", True)
+    assert _register()["unregistered"] == []
+
+
+def test_confirming_moves_the_case_to_the_later_entry(model):
+    _registered_after(model)
+    row = _rows()[_day()]
+    _act(row, "link", case_ref=row["candidates"][0]["ref"])
+    rows = _rows()
+    assert _short(rows[_day()]) == ("generated", False, "虚构甲律师", True)
+    assert _short(rows[_day(9)]) == ("not_started", True, None, False)  # 重新变成没人做，照常提醒
+    _act(rows[_day()], "unlink")
+    assert _status() == {_day(9): "generated", _day(): "check"}
+
+
+def test_denying_leaves_the_later_entry_not_started(model):
+    _registered_after(model)
+    row = _rows()[_day()]
+    _act(row, "dismiss", case_ref=row["candidates"][0]["ref"])
+    rows = _rows()
+    assert (_short(rows[_day()]), rows[_day()]["candidates"]) == (NOT_STARTED, [])
+    assert rows[_day(9)]["status"] == "generated"
+    _case(model, user=YI, generate=True)  # 确实是新的要求：再做的算到后登记的一条
+    rows = _rows()
+    assert [(rows[d]["status"], rows[d]["lawyer"]) for d in (_day(9), _day())] == [
+        ("generated", "虚构甲律师"), ("generated", "yi"),
+    ]
+
+
+def test_later_entry_asks_while_the_case_is_in_progress(model):
+    _registered_after(model, generate=False)
+    assert _short(_rows()[_day(9)]) == ("in_progress", False, "虚构甲律师", False)
+
+
+def test_deleting_the_earlier_entry_matches_by_number_again(model):
+    _registered_after(model)
+    _act(_rows()[_day(9)], "delete")
+    assert _status() == {_day(): "generated"}
+
+
+def test_entries_imported_together_count_as_registered_at_once(model):
+    """律师先做、之后一次导入两条：按收到日期算到最近的一条，与表格里谁先谁后无关，都不用核对。"""
+    _case(model, generate=True)
+    values = {"defendant": "虚构甲公司", "contract_no": NO, "note": ""}
+    _import([{"values": values | {"received_on": _day(n)}} for n in (5, 0)])
+    assert _status() == {_day(5): "not_started", _day(): "generated"}
+    assert len({e.created_at for e in register_store.list_entries()}) == 1
+
+
 # ── 请核对 ────────────────────────────────────────────────────────────────────
 
 
@@ -331,6 +408,61 @@ def test_done_outside_keeps_the_case_in_place(generated_day, day):
     assert _table(entries, [_brief("甲", 9, generated_day)], day) == expected
 
 
+def _late(entry_id: str, received: int, registered: int, hour: int = 9, **mark) -> Entry:
+    """第 received 日收到、第 registered 日 hour 点登记的一条。"""
+    return replace(_entry(entry_id, received, **mark), created_at=_ts(registered, hour))
+
+
+# E1 1 日收到并登记；甲的案件 10 日 10 点开始
+FIRST = _late("E1", 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("entries", "cases", "expected"),
+    [
+        # 做完后补登 10 日收到的；8 日收到、12 日才登记
+        ([FIRST, _late("E2", 10, 12)], [_brief("甲", 10, 11)], {"E1": "generated/甲", "E2": "check"}),
+        ([FIRST, _late("E2", 8, 12)], [_brief("甲", 10, 11)], {"E1": "generated/甲", "E2": "check"}),
+        # 当天做完，下午才登记
+        ([FIRST, _late("E2", 10, 10, 15)], [_brief("甲", 10, 10)], {"E1": "generated/甲", "E2": "check"}),
+        # 到期没生成的也一样
+        ([FIRST, _late("E2", 8, 12)], [_brief("甲", 10)], {"E1": "expired/甲", "E2": "check"}),
+        # 早上登记，当天就做：照旧自动算到新登记
+        ([FIRST, _late("E2", 10, 10, 9)], [_brief("甲", 10, 11)], {"E1": "not_started!", "E2": "generated/甲"}),
+        # 只有一条，律师先做、后补登：照旧自动对上
+        ([_late("E1", 1, 12)], [_brief("甲", 10, 11)], {"E1": "generated/甲"}),
+        # 都是后来登记的：算到最早登记的一条
+        ([_late("E1", 1, 12), _late("E2", 8, 13)], [_brief("甲", 10, 11)], {"E1": "generated/甲", "E2": "check"}),
+        # 同时登记（导入的一批）：照收到日期
+        ([_late("E1", 1, 12), _late("E2", 8, 12)], [_brief("甲", 10, 11)], {"E1": "not_started!", "E2": "generated/甲"}),
+        # 先登记的收到日期更近：后登记、收到较早的一条不受影响
+        ([_late("E1", 8, 8), _late("E2", 1, 12)], [_brief("甲", 10, 11)], {"E1": "generated/甲", "E2": "not_started!"}),
+        # 三条：再登记一条，不改变前两条
+        ([FIRST, _late("E2", 8, 12), _late("E3", 9, 13)], [_brief("甲", 10, 11)],
+         {"E1": "generated/甲", "E2": "check", "E3": "check"}),
+        # 三条，确认是 E3 的：E1 重新算，E2 不再核对
+        ([FIRST, _late("E2", 8, 12), _late("E3", 9, 13)], [replace(_brief("甲", 10, 11, "E3", 14), contract_no=NO)],
+         {"E1": "not_started!", "E2": "not_started!", "E3": "generated/甲"}),
+        # E1 早已完成，甲是重做；之后补登的一条即使收到得更早，也不直接显示已生成
+        ([_late("E1", 5, 5), _late("E2", 3, 12)], [_brief("乙", 6, 7), _brief("甲", 10, 11)],
+         {"E1": "generated/乙", "E2": "check"}),
+        # E2 自己另有案件，不用核对
+        ([FIRST, _late("E2", 8, 12)], [_brief("甲", 10, 11), _brief("乙", 13)],
+         {"E1": "generated/甲", "E2": "in_progress/乙"}),
+        # 先登记的一条在案件没做完时标为「不用处理」：后登记的不算「另有没完成的」，案件留在原处，仍由管理员核对
+        ([_late("E1", 1, 1, mark="ignored", marked_day=11), _late("E2", 10, 10, 15)], [_brief("甲", 10, 12)],
+         {"E1": "ignored/甲", "E2": "check"}),
+        # E0、E1 之间已经要管理员决定（第 4 条）的案件：后登记的一条同样只是核对
+        ([_late("E0", 1, 1), _late("E1", 5, 5, mark="ignored", marked_day=11), _late("E2", 10, 12)],
+         [_brief("甲", 10, 12)], {"E0": "check", "E1": "ignored", "E2": "check"}),
+    ],
+)
+def test_entry_registered_after_the_case_started(entries, cases, expected):
+    got = _table(entries, cases, 18)
+    held = "甲" if set(expected.values()) >= {"check", "ignored"} else ""
+    assert got == expected | {"没有的": held}
+
+
 @pytest.mark.parametrize(
     ("entries", "cases", "expected"),
     [
@@ -380,9 +512,10 @@ def test_assignment_does_not_depend_on_the_current_time():
 # ── 满 180 天清除，与随后的同步 ─────────────────────────────────────────────────
 
 
-def _put_entry(entry_id: str, contract_no: str, day: float) -> None:
+def _put_entry(entry_id: str, contract_no: str, day: float, registered: float | None = None) -> None:
+    """第 day 天收到；registered 是哪天登记的，不填为当天。"""
     received = cn_date(_ts(1) + day * 86400).isoformat()
-    created = _ts(1) + day * 86400
+    created = _ts(1) + (day if registered is None else registered) * 86400
     with register_store._write() as conn:
         conn.execute(
             "INSERT INTO entries VALUES (?, '虚构甲公司', ?, ?, '', NULL, NULL, ?, ?, NULL, 1)",
@@ -440,3 +573,14 @@ def test_entry_redone_again_and_again_is_purged_once_it_stops():
     for day in (2, 182.1, 188, 194, 200, 206.9):
         assert _sync_then_purge(cases, day)["E1"] == "generated"
     assert _sync_then_purge(cases, 207) == {"没有的": "0"}
+
+
+def test_unanswered_later_entry_is_reminded_once_the_case_is_gone():
+    """一直没核对：先登记的一条与案件满 180 天一起清除，后登记的不变「已生成」，回到未开始并标红。"""
+    _put_entry("E1", NO, 0)
+    cases = [("甲", NO, 9, 10)]
+    assert _sync_then_purge(cases, 10) == {"E1": "generated", "没有的": "0"}
+    _put_entry("E2", NO, 7, registered=11)
+    for day in (11, 189.9):
+        assert _sync_then_purge(cases, day) == {"E1": "generated", "E2": "check", "没有的": "0"}
+    assert _sync_then_purge(cases, 190.1) == {"E2": "not_started!", "没有的": "0"}

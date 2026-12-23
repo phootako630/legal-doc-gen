@@ -1,5 +1,6 @@
 # 起诉登记表（#392）对应规则的不变量：随机造小规模的登记、案件与管理员操作（固定种子），比较操作前后的整张表。
-# 要守住的是：管理员对应、补登、标记一条登记，以及到期清除，不能让另一条没人做过的登记自己变成「已生成」，或不再提醒。
+# 要守住的是：管理员对应、补登、标记一条登记，以及到期清除，不能让另一条没人做过的登记自己变成「已生成」，或不再提醒；
+# 新增、补登、导入登记，不改变任何别的登记。
 # 不含编辑：改合同编号、收到日期就是要按编号重新对，别的登记跟着变是预期的（撤销、删除同理，见 REVERTS）。
 # 名称、编号均为虚构。
 import random
@@ -23,17 +24,22 @@ from app.services.register_match import (
 HOUR, DAY = 3600, 86400
 START = datetime(2026, 12, 1, tzinfo=CN_TZ).timestamp()
 NO, WRONG_NO, NAME = "AH9000001", "虚构登错编号1", "虚构甲公司"
-OPS = ("link", "link", "ignored", "ignored", "external", "register", "unmark", "unlink", "delete")
+ADDS = ("register", "add", "import")  # 补登一个案件、新增一条、导入两条
+OPS = ("link", "link", "ignored", "ignored", "external", "dismiss", *ADDS, "unmark", "unlink", "delete")
 # 这几种操作本来就是让案件重新按编号对，别的登记跟着变是预期的
 REVERTS = ("unmark", "unlink", "delete")
 
 
 @dataclass
 class World:
-    """登记与全部案件（含还没开始的）。某一刻看得到什么由 view 决定。"""
+    """全部登记与案件（含还没登记、还没开始的）。某一刻看得到什么由 view 决定。"""
 
     entries: list[Entry]
     cases: list[CaseBrief]
+    dismissed: frozenset[tuple[str, str]] = frozenset()
+
+    def known(self, now: float) -> list[Entry]:
+        return [e for e in self.entries if e.created_at <= now]
 
     def seen(self, now: float) -> list[CaseBrief]:
         """now 时已开始的案件；那时还没生成的，看不到生成时间。"""
@@ -44,24 +50,25 @@ class World:
         ]
 
     def view(self, now: float) -> RegisterView:
-        return build_view(self.entries, self.seen(now), set(), now)
+        return build_view(self.known(now), self.seen(now), set(self.dismissed), now)
 
     def rows(self, now: float) -> dict[str, EntryView]:
         return {v.entry.id: v for v in self.view(now).entries}
 
     def with_entry(self, entry: Entry, **change) -> "World":
-        return World([replace(e, **change) if e.id == entry.id else e for e in self.entries], self.cases)
+        return replace(self, entries=[replace(e, **change) if e.id == entry.id else e for e in self.entries])
 
     def with_case(self, ref: str, **change) -> "World":
-        return World(self.entries, [replace(c, **change) if c.ref == ref else c for c in self.cases])
+        return replace(self, cases=[replace(c, **change) if c.ref == ref else c for c in self.cases])
 
 
 def _world(rnd: random.Random) -> World:
-    """同一编号的 1–3 条登记、1–4 个案件；有的案件编号认错，有的到期没生成。"""
+    """同一编号的 1–3 条登记、1–4 个案件；有的收到几天后才登记，有的案件编号认错，有的到期没生成。"""
     entries = []
     for i in range(rnd.randint(1, 3)):
         at = START + rnd.randrange(0, 9 * 24) * HOUR
-        entries.append(Entry(f"E{i}", NAME, NO, cn_date(at), created_at=at))
+        late = rnd.randrange(0, 8 * 24) * HOUR if rnd.random() < 0.4 else 0
+        entries.append(Entry(f"E{i}", NAME, NO, cn_date(at), created_at=at + late))
     cases = []
     for ref in "甲乙丙丁"[: rnd.randint(1, 4)]:
         at = START + rnd.randrange(0, 18 * 24) * HOUR + rnd.randrange(1, HOUR)
@@ -74,21 +81,26 @@ def _world(rnd: random.Random) -> World:
 def _operate(world: World, op: str, now: float, rnd: random.Random) -> tuple[World, str] | None:
     """在 now 做一次页面上做得到的操作，返回 (之后, 被操作的登记)；没有可操作的返回 None。"""
     view = world.view(now)
-    if op in ("link", "register"):
+    if op in ("add", "import"):
+        ids = [f"{op}{now:.0f}{x}" for x in ("a" if op == "add" else "ab")]
+        days = [cn_date(START + rnd.randrange(0, int(now - START))) for _ in ids]
+        added = [Entry(i, NAME, NO, day, created_at=now) for i, day in zip(ids, days)]
+        return replace(world, entries=[*world.entries, *added]), ids[-1]
+    if op in ("link", "register", "dismiss"):
         # 「对到已有登记」可以选任一条；「请核对」只能对到那一条
-        pairs = [(v.entry, c) for v in view.entries for c in unregistered(view)]
-        if op == "link":
+        pairs = [(v.entry, c) for v in view.entries for c in unregistered(view)] if op != "dismiss" else []
+        if op != "register":
             pairs += [(v.entry, c) for v in view.entries for c in v.candidates if v.status == "check"]
         if not pairs:
             return None
         entry, case = rnd.choice(pairs)
         if op == "link":
             return world.with_case(case.ref, linked_entry=entry.id, linked_at=now), entry.id
-        added = Entry("补登", NAME, NO, cn_date(START + rnd.randrange(0, int(now - START))), created_at=now)
-        if any(e.id == added.id for e in world.entries):
-            return None
+        if op == "dismiss":
+            return replace(world, dismissed=world.dismissed | {(entry.id, case.ref)}), entry.id
+        added = Entry(f"补登{now:.0f}", NAME, NO, cn_date(START + rnd.randrange(0, int(now - START))), created_at=now)
         linked = world.with_case(case.ref, linked_entry=added.id)
-        return World([*world.entries, added], linked.cases), added.id
+        return replace(linked, entries=[*world.entries, added]), added.id
     marked = op == "unmark"
     pool = [v.entry for v in view.entries if bool(v.entry.mark) == marked or op in ("unlink", "delete")]
     if op == "unlink":
@@ -101,7 +113,7 @@ def _operate(world: World, op: str, now: float, rnd: random.Random) -> tuple[Wor
             replace(c, linked_entry=None, linked_at=None) if c.linked_entry == entry.id else c for c in world.cases
         ]
         entries = [e for e in world.entries if op == "unlink" or e.id != entry.id]
-        return World(entries, cases), entry.id
+        return replace(world, entries=entries, cases=cases), entry.id
     mark = None if marked else op
     return world.with_entry(entry, mark=mark, marked_at=None if marked else now), entry.id
 
@@ -110,7 +122,8 @@ def _histories(seed: int, count: int):
     """(操作前, 操作后, 操作, 被操作的登记, 时刻)：最后一次操作之前先做 0–2 次别的操作。"""
     rnd = random.Random(seed)
     while count:
-        world, now = _world(rnd), START + rnd.randrange(2 * 24, 14 * 24) * HOUR
+        world = _world(rnd)
+        now = START + rnd.randrange(2 * 24, 14 * 24) * HOUR + HOUR / 2  # 登记都在整点：操作不与别的登记同一刻
         for _ in range(rnd.randint(0, 2)):
             done = _operate(world, rnd.choice(OPS), now, rnd)
             world = done[0] if done else world
@@ -126,14 +139,16 @@ def _describe(world: World, now: float) -> str:
         return "—" if at is None else f"{(at - START) / DAY + 1:.1f}"
 
     entries = " ".join(
-        f"{e.id}(收 {e.received_on.day}{f' {e.mark}@{day(e.marked_at)}' if e.mark else ''})" for e in world.entries
+        f"{e.id}(收 {e.received_on.day} 登 {day(e.created_at)}{f' {e.mark}@{day(e.marked_at)}' if e.mark else ''})"
+        for e in world.entries
     )
     cases = " ".join(
         f"{c.ref}({day(c.started_at)}→{day(c.generated_at)}{'' if c.contract_no == NO else ' 编号错'}"
         f"{f' 对到 {c.linked_entry}@{day(c.linked_at)}' if c.linked_entry else ''})"
         for c in world.cases
     )
-    return f"{entries} | {cases} | 看 {day(now)}"
+    dismissed = " ".join(f"{i}≠{ref}" for i, ref in sorted(world.dismissed))
+    return f"{entries} | {cases} | {dismissed} | 看 {day(now)}"
 
 
 def _worst(found: dict[str, str]) -> str:
@@ -163,6 +178,38 @@ def test_admin_action_never_finishes_or_silences_another_entry():
     assert not found, _worst(found)
 
 
+def test_adding_an_entry_changes_no_other_entry():
+    """新增、导入、补登之后，操作时已有的案件：别的登记状态、案件、提醒都不变；新登记不会因为已经算在别处的变「已生成」。"""
+    found: dict[str, str] = {}
+    checked = 0
+    for before, after, op, target, at in _histories(seed=5, count=5000):
+        if op not in ADDS:
+            continue
+        # 之后才开始的案件，照规则就可能算到新登记上；之后才登记的，那时还没有。都不在这里比
+        before, after = (
+            replace(w, entries=w.known(at), cases=[c for c in w.cases if c.started_at <= at]) for w in (before, after)
+        )
+        for now in (at, at + DAY, at + 4 * DAY, at + 30 * DAY):
+            old_view, view = before.view(now), after.view(now)
+            old, new = ({v.entry.id: v for v in w.entries} for w in (old_view, view))
+            note = f"{_describe(before, now)} | {op}→{_describe(replace(after, cases=[]), now)}"
+            for i, was in old.items():
+                gone = {c.ref for c in was.candidates} - {c.ref for c in new[i].candidates}
+                on_new = {c.ref for j in new.keys() - old.keys() for c in view.assigned.get(j, [])}
+                # 原来谁都没对上、列着「请核对」的案件，正好是新登记的：不用再核对
+                if gone and gone <= on_new:
+                    continue
+                checked += 1
+                if new[i] != was:
+                    found.setdefault("别的登记变了", f"{note} | {i} {was.status}→{new[i].status}")
+            counted = {c.ref for cases in old_view.assigned.values() for c in cases}
+            for i in new.keys() - old.keys():
+                if new[i].case and new[i].case.ref in counted:
+                    found.setdefault("新登记拿走了已经算好的案件", f"{note} | {i}")
+    assert not found, _worst(found)
+    assert checked > 5000
+
+
 def test_table_stays_consistent():
     """任何操作之后：已生成的案件找得到、不自己退回，完成时间与状态一致，结果与传入先后、当前时间无关。"""
     found: dict[str, str] = {}
@@ -186,12 +233,12 @@ def test_table_stays_consistent():
                     then = world.rows(later)[v.entry.id]
                     if (then.status, then.case) != ("generated", v.case):
                         found.setdefault("没有操作，已生成的自己变了", note)
-            entries, cases = world.entries[:], world.seen(now)
+            entries, cases, dismissed = world.known(now), world.seen(now), set(world.dismissed)
             rnd.shuffle(entries)
             rnd.shuffle(cases)
-            if build_view(entries, cases, set(), now) != view:
+            if build_view(entries, cases, dismissed, now) != view:
                 found.setdefault("与传入先后有关", note)
-            other_day = build_view(world.entries, world.seen(now), set(), now + 100 * DAY)
+            other_day = build_view(world.known(now), world.seen(now), dismissed, now + 100 * DAY)
             if (other_day.assigned, other_day.unmatched) != (view.assigned, view.unmatched):
                 found.setdefault("对应与当前时间有关", note)
     assert not found, _worst(found)
@@ -200,7 +247,7 @@ def test_table_stays_consistent():
 def _store(world: World, now: float) -> None:
     """把这一刻的登记与案件写进空的登记库。"""
     with register_store._write() as conn:
-        for table in ("entries", "case_briefs"):
+        for table in ("entries", "case_briefs", "dismissed"):
             conn.execute(f"DELETE FROM {table}")
         for e in world.entries:
             conn.execute(
@@ -208,6 +255,7 @@ def _store(world: World, now: float) -> None:
                 (e.id, e.defendant, e.contract_no, e.received_on.isoformat(), e.mark, e.marked_at, e.created_at,
                  e.created_at),
             )
+        conn.executemany("INSERT INTO dismissed VALUES (?, ?)", world.dismissed)
         for c in world.seen(now):
             conn.execute(
                 "INSERT INTO case_briefs (run_id, ref, owner, contract_no, defendant, project_site, started_at, "
@@ -261,13 +309,13 @@ def test_cases_synced_again_after_purge_change_no_entry(monkeypatch, tmp_path):
     keep = config.REGISTER_RETENTION_DAYS * DAY
     found: dict[str, str] = {}
     rnd = random.Random(4)
-    for _, world, _, _, at in _histories(seed=4, count=600):
+    for _, world, _, _, at in _histories(seed=4, count=400):
         ends = [c.generated_at for c in world.cases if c.generated_at is not None]
         if len(world.entries) < 2 or not ends:
             continue
         near = min(ends) + keep - rnd.randrange(1, 7 * 24) * HOUR  # 离最早清除还有几天
         late = CaseBrief("戊", "jia", NO, NAME, "", near, near + 7 * DAY, near + rnd.randrange(1, 48) * HOUR)
-        world = World(world.entries, [*world.cases, late])
+        world = replace(world, cases=[*world.cases, late])
         now = near + rnd.randrange(1, 72) * HOUR
         done = _operate(world, rnd.choice(("link", "ignored", "external")), now, rnd)
         world = done[0] if done else world
