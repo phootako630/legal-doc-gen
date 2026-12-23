@@ -130,7 +130,7 @@ def _extract_then_read_on_demand(monkeypatch, files: list[dict], extracted: dict
     async def go():
         state = {"files": files, "checklist": {}}
         state |= await nodes.extract_node(state)
-        return (await nodes.ocr_augment_node(state))["extracted_fields"]
+        return (state | await nodes.ocr_augment_node(state))["extracted_fields"]
 
     return asyncio.run(go())
 
@@ -302,3 +302,53 @@ def test_cited_material_type_keeps_review_mark_and_clause_number():
     refine_clause_locations(fields, files)
     assert "待核实" in fields["acceptance_latest_date"]["src"]
     assert fields["dispute_clause_location"]["value"] == "第12.1条"
+
+
+# ── 合同甲方名称在合同原文里被断行、审批表里是完整名称（#374）────────────────────────────────────────
+_WRAPPED = "电梯安装合同\n甲方：虚构甲方置业有\n限公司\n乙方：虚构乙方电梯有限公司"
+_TWO_COLUMNS = "电梯安装合同\n甲方：虚构甲方置业有　乙方：虚构乙方电梯有\n限公司　限公司"  # 签署栏左右并排，两边都断行
+
+
+def _wrapped_case(contract_text: str, strategic_text: str = "虚构集团战略合作合同") -> list[dict]:
+    return [_single("审批表.pdf", "审批表", _APPROVAL_TEXT),
+            _single("安装合同.pdf", "合同", contract_text, file_id="c" * 32),
+            _single("战略合同.pdf", "战略合同", strategic_text, file_id="s" * 32)]
+
+
+@pytest.mark.parametrize("strategic_text", ["虚构集团战略合作合同", f"虚构集团战略合作合同\n适用于{_PARTY_A}"])
+@pytest.mark.parametrize("cited", [
+    "《安装合同.pdf》第1页", "《安装合同》第1页", "《合同》盖章页", "《安装合同.pdf|合同》第1页", "《安装合同.pdf ｜ 合同》", "盖章页",
+])
+def test_wrapped_party_name_stays_with_the_contract(monkeypatch, cited, strategic_text):
+    files = _wrapped_case(_WRAPPED, strategic_text)
+    fields = _extract_then_read_on_demand(
+        monkeypatch, files, {"contract_party_a": {"value": _PARTY_A, "src": cited}}, {})
+    party = fields["contract_party_a"]
+    assert (party["value"], party["source_file"], party["page"]) == (_PARTY_A, "安装合同.pdf", 1)
+    assert "审批表" not in party["src"] and "待核实" not in party["src"]
+    apply_derived_fields(fields)
+    assert fields["defendant_name"]["value"] == _PARTY_A
+
+
+@pytest.mark.parametrize("read_strategic", [True, False])
+def test_party_found_only_in_approval_is_kept_for_review(monkeypatch, read_strategic):
+    # 合同里拼不出完整名称：审批表上有同名单位不能当作合同当事人的出处，也不能悄悄换成审批表的写法
+    files = _wrapped_case(_TWO_COLUMNS)[: 3 if read_strategic else 2]
+    party = {"value": _PARTY_A, "src": "《安装合同.pdf》第1页"}
+    fields = _extract_then_read_on_demand(monkeypatch, files, {"contract_party_a": party}, {})
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert fields["contract_party_a"]["src"].startswith("《安装合同.pdf》第1页")
+    assert "原文未找到" in fields["contract_party_a"]["src"]
+    apply_derived_fields(fields)
+    assert fields["defendant_name"]["value"] == _PARTY_A and "待核实" in fields["defendant_name"]["src"]
+
+
+@pytest.mark.parametrize(("doc_type", "name"), [("验收报告", "验收报告.pdf"), ("战略合同", "战略合同.pdf")])
+def test_party_actually_from_other_material_is_still_dropped(monkeypatch, doc_type, name):
+    # 出处写合同、名称其实只在验收报告 / 战略合同里：照旧按实际来源清空
+    other = "虚构使用单位有限公司"
+    files = _wrapped_case(_WRAPPED)
+    files = [f for f in files if f["filename"] != name] + [_single(name, doc_type, f"虚构材料\n{other}", file_id="r" * 32)]
+    party = {"value": other, "src": "《安装合同.pdf》第1页"}
+    fields = _extract_then_read_on_demand(monkeypatch, files, {"contract_party_a": party}, {})
+    assert fields["contract_party_a"]["value"] is None

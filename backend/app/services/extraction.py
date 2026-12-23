@@ -17,6 +17,7 @@ from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategi
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
+    Provenance,
     _src_filename,
     replace_src_page,
     resolve_provenance,
@@ -1059,7 +1060,7 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     _guard_breach_clause(fields)
     # 合同当事人只能取自合同：曾把验收报告上的「施工单位」「使用单位」当成合同乙方 / 甲方（律师反馈）；
     # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
-    for key in ("contract_party_a", "contract_party_b"):
+    for key in _CONTRACT_PARTY_KEYS:
         node = fields.get(key)
         if not isinstance(node, dict):
             continue
@@ -1384,6 +1385,24 @@ def _drop_cited_types(src: str, files: list[dict]) -> str:
     return src
 
 
+_CONTRACT_PARTY_KEYS = ("contract_party_a", "contract_party_b")
+
+
+def _resolve_field(key: str | None, node: dict, files: list[dict]) -> Provenance:
+    """
+    字段值回原文锚定。合同当事人只取自合同（律师反馈），先只在合同里找：合同里名称断了行只算宽松命中，与审批表的
+    完整命中一起比会输，出处被改成审批表，再把关时合同甲方就被悄悄清空（#374）。
+    合同里没有再找其他材料，按实际来源把关；审批表除外：它有同名单位不能证明取自合同，标「原文未找到」交律师核对。
+    """
+    value, src, kind = node.get("value"), node.get("src"), field_value_kind(key)
+    if key in _CONTRACT_PARTY_KEYS:
+        prov = resolve_provenance(value, src, [f for f in files if f.get("identified_type") == "合同"], kind)
+        if prov.filename is not None:
+            return prov
+        files = [f for f in files if f.get("identified_type") != "审批表"]
+    return resolve_provenance(value, src, files, kind)
+
+
 def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> None:
     """
     递归遍历 extracted_fields，为每个 FieldValue 补充**已验证**的出处信息：
@@ -1402,7 +1421,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
         if "value" in data and "src" in data:
             if data["src"]:
                 data["src"] = _drop_cited_types(str(data["src"]), files)
-            prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
+            prov = _resolve_field(key, data, files)
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["anchor_literal"] = prov.anchor_literal

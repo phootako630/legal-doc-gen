@@ -1,0 +1,23 @@
+{
+  "title": "虚构断行甲方案 AZ（合同甲方名称断成两行、审批表多写括号备注，又上传战略合同 → 被告名称照合同写，#374）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": {
+      "value": "芜湖虚构江畔置业发展有限公司",
+      "review": "正常"
+    },
+    "contract_sign_date": "2024年4月8日",
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年10月18日",
+    "dispute_clause_location": "第四条及第一条",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "芜湖市镜湖区",
+      "match": "contains"
+    },
+    "interest_term": "逾期付款利息"
+  }
+}
