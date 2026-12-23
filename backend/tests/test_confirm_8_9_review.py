@@ -273,11 +273,17 @@ def _interest(clause, rate):
         ("每迟付一日按欠款的1%支付利息", "每迟付一日按欠款的1%"),
         ("每迟付一日按欠款的1%支付利息", "欠款的1%"),
         ("逾期超过30日按欠款的5%支付利息", "逾期超过30日按欠款的5%"),  # 触发期限不是计算周期
+        ("逾期30日5%支付利息", "逾期30日5%"),
+        ("逾期三十日5%支付利息", "逾期三十日5%"),
+        ("逾期满1个月利息5%", "逾期满1个月利息5%"),
+        ("自逾期之日利息按5%计", "自逾期之日利息按5%"),
         # 只有限额写着「每日」，费率本身仍看不出周期
-        ("每逾期一日按欠款的万分之五支付利息，每日不超过1000元", "欠款的万分之五，每日不超过1000元"),
         ("每逾期一日按欠款的万分之五支付利息，每日不低于100元", "欠款的万分之五，每日不低于100元"),
         # 条款完全没写周期
         ("按欠款的5%支付利息", "欠款的5%"),
+        # 提到银行的利率，但万分之几是费率本身、不是在参照利率上调整
+        ("按中国人民银行规定的逾期罚息利率万分之二点一支付利息", "中国人民银行规定的逾期罚息利率万分之二点一"),
+        ("利率按欠款的万分之五", "利率按欠款的万分之五"),
     ],
 )
 def test_interest_rate_without_known_period_falls_back_to_lpr(clause, rate):
@@ -295,6 +301,93 @@ def test_interest_rate_without_known_period_keeps_cap(rate):
     # 八-3：先按 LPR 写时，约定的上限照写
     cap = _interest("每逾期一日按欠款的万分之五支付利息，最高不超过合同总价的5%", rate)["penalty_cap"]
     assert cap["value"] == "，最高不超过合同总价的5%" and "待核实" in cap["src"]
+
+
+# 八-3：费率整句换成 LPR 时，它自带的限额照抄：不丢「每日」，没写「最高」的也不丢
+@pytest.mark.parametrize(
+    ("limit", "cap"),
+    [
+        ("，每日最高不超过1000元", "每日最高不超过1000元"),
+        ("，每日最高不超过10,000元", "每日最高不超过10,000元"),
+        ("，每日不超过1000元", "每日不超过1000元"),
+        ("，累计不超过合同总价的5%", "累计不超过合同总价的5%"),
+        ("，以合同总价的5%为限", "以合同总价的5%为限"),
+        ("，最高不超过年利率24%", "最高不超过年利率24%"),
+        ("，每日不超过1000元，累计不超过合同总价的5%", "每日不超过1000元，累计不超过合同总价的5%"),
+        ("，累计不超过合同总价（含税）的5%的标准", "累计不超过合同总价（含税）的5%"),
+        ("，累计不超过合同总价的5%的利息", "累计不超过合同总价的5%"),
+        # 写在括号里的，不带出括号
+        ("（最高不超过合同总价的5%）", "最高不超过合同总价的5%"),
+        ("（累计不超过合同总价的5%）", "累计不超过合同总价的5%"),
+        ("（累计不超过合同总价（含税）的5%）", "累计不超过合同总价（含税）的5%"),
+        # 另有下限：分开写的只取上限；连着写的分不开，整句照抄
+        ("，每日不低于100元，每日最高不超过1000元", "每日最高不超过1000元"),
+        ("，每日不低于100元且最高不超过1000元", "每日不低于100元且最高不超过1000元"),
+    ],
+)
+def test_limit_in_rate_copied_when_lpr_used(limit, cap):
+    rate = f"欠款的万分之五{limit}"
+    f = _interest(f"每逾期一日按{rate}支付利息", rate)
+    assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+    assert f["penalty_cap"]["value"] == f"，{cap}"
+    assert "约定费率未识别" in f["penalty_cap"]["src"] and "待核实" in f["penalty_cap"]["src"]
+
+
+def test_limit_in_rate_copied_for_penalty_too():
+    # 违约金认不出周期、先按 LPR 写的同样处理
+    rate = "每迟付一日按欠款的1%，累计不超过合同总价的5%"
+    f = _breach(f"甲方逾期付款的，{rate}支付违约金。", breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》"})
+    assert (f["interest_term"]["value"], f["interest_rate_basis"]["value"]) == ("违约金", LPR_INTEREST_BASIS)
+    assert f["penalty_cap"]["value"] == "，累计不超过合同总价的5%"
+
+
+@pytest.mark.parametrize("standard", ["欠款的1/1000", "欠款的十分之一", "同期银行存款利率"])
+def test_limit_run_into_rate_does_not_carry_rate(standard):
+    # 限额与计付标准连写、中间没有逗号：只取「最高……」，不把计付标准带进上限
+    rate = f"{standard}最高不超过合同总价的5%"
+    f = _breach(
+        f"甲方逾期付款的，每逾期一日按{rate}支付违约金。", breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》"}
+    )
+    assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+    assert f["penalty_cap"]["value"] == "，最高不超过合同总价的5%"
+
+
+@pytest.mark.parametrize(
+    "rate",
+    [
+        "逾期不超过30日的按欠款的万分之三，超过30日的按欠款的万分之五",
+        "欠款的万分之五，逾期不超过30日万分之三",
+        "欠款的万分之五，逾期不超过一年的按万分之三",
+    ],
+)
+def test_deadline_in_rate_is_not_cap(rate):
+    # 「不超过30日」是分档的期限，不是限额
+    f = _interest(f"{rate}支付利息", rate)
+    assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS and f["penalty_cap"]["value"] == ""
+
+
+@pytest.mark.parametrize("limit", ["，最高不超过欠款的3%", "（最高不超过欠款的3%）", "最高不超过欠款的3%"])
+def test_cap_taken_from_rate_not_from_seller_clause(limit):
+    # 条款前半句是乙方的上限：取甲方费率自带的
+    f = _breach(
+        "乙方逾期交货的，每日按货款的万分之三向甲方支付违约金，最高不超过合同总价的5%。"
+        f"甲方逾期付款的，每逾期一日按欠款的万分之五{limit}支付利息。",
+        breach_interest_rate_text={"value": f"欠款的万分之五{limit}", "src": "《虚构合同.pdf》第10条"},
+    )
+    assert f["interest_term"]["value"] == "逾期付款利息"
+    assert f["penalty_cap"]["value"] == "，最高不超过欠款的3%"
+
+
+@pytest.mark.parametrize("term", ["利息", "违约金", "滞纳金"])
+def test_lpr_fallback_cites_rate_source_without_clause_text(term):
+    # 没有条款原文：出处用费率字段的文件与页码；措辞不替合同定叫法
+    rate = f"每迟付一日按欠款的1%支付{term}"
+    basis = apply_derived_fields(
+        {"breach_interest_rate_text": {"value": rate, "src": "《虚构合同.pdf》第10条", "page": 7}}
+    )["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert basis["src"].startswith("《虚构合同.pdf》") and basis["page"] == 7
+    assert "逾期付款利息" not in basis["src"]
 
 
 @pytest.mark.parametrize(
@@ -322,6 +415,7 @@ def test_interest_rate_without_known_period_keeps_cap(rate):
         "年利息6%",
         "月费率1%",
         "季度利率1.5%",
+        "每年度6%",
         # 周期认得出、比率写法认不出：照抄不会丢周期
         "月息2分",
         "每日按欠款的1/1000",
@@ -329,7 +423,17 @@ def test_interest_rate_without_known_period_keeps_cap(rate):
         "每日100元",
         "每日100元，最高不超过合同总价的5%",
         "5000元",
+        # 限额里的百分数不是费率
+        "100元/日，最高不超过合同总价的5%",
+        "5000元，最高不超过合同总价的5%",
         "同期银行存款利率",
+        # 百分数是在参照利率上调整，不是漏了周期的费率
+        "中国人民银行同期同类贷款基准利率上浮30%",
+        "同期银行贷款基准利率上浮50%的标准",
+        "同期活期存款利率上浮30%",
+        "银行同期存款利率的150%",
+        "同期银行利率的130%",
+        "中国人民银行规定的逾期罚息标准上浮30%",
     ],
 )
 def test_interest_rate_with_known_period_or_no_ratio_kept(rate):
@@ -347,14 +451,22 @@ def test_lawyer_edited_interest_rate_kept():
 
 
 @pytest.mark.parametrize("arbitration", [False, True])
-def test_interest_rate_without_period_rendered(arbitration):
+@pytest.mark.parametrize(
+    ("rate", "cap"),
+    [
+        ("欠款的万分之五", "最高不超过合同总价的5%"),
+        ("欠款的万分之五，每日最高不超过1000元", "每日最高不超过1000元"),
+        ("欠款的万分之五（累计不超过合同总价的5%）", "累计不超过合同总价的5%"),
+    ],
+)
+def test_interest_rate_without_period_rendered(rate, cap, arbitration):
     # 端到端：诉请 / 仲裁请求与事实理由两句都写 LPR + 上限，看不到漏了周期的费率
     fields = {
         "breach_clause_text": {
-            "value": "甲方逾期付款的，每逾期一日按欠款的万分之五支付利息，最高不超过合同总价的5%。",
+            "value": f"甲方逾期付款的，每逾期一日按欠款的万分之五支付利息，{cap}。",
             "src": "《虚构合同.pdf》第10条",
         },
-        "breach_interest_rate_text": {"value": "欠款的万分之五", "src": "《虚构合同.pdf》第10条"},
+        "breach_interest_rate_text": {"value": rate, "src": "《虚构合同.pdf》第10条"},
         "unpaid_amount": {"value": 100000, "src": "《虚构审批表.pdf》"},
     }
     if arbitration:
@@ -364,7 +476,7 @@ def test_interest_rate_without_period_rendered(arbitration):
     assert text.startswith("仲 裁 申 请 书") is arbitration
     span = (
         f"{payee}支付逾期付款利息（以¥100000元为基数，自起诉之日起，按照{LPR_INTEREST_BASIS}"
-        "计至实际付清之日止，最高不超过合同总价的5%）"
+        f"计至实际付清之日止，{cap}）"
     )
     if arbitration:
         span = span.replace("自起诉之日", "自申请仲裁之日")

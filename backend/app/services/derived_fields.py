@@ -1536,20 +1536,22 @@ def _is_periodic_rate(text: str | None) -> bool:
 
 # 计算周期紧挨着比率的简写（「年化6%」「年6%」「日利万分之五」「年利息6%」「季度利率1.5%」），_PERIOD_RE 认不出。只用于利息：
 # 写成违约金的这类写法现在按没有计算周期处理，要不要改与违约金周期判断一并定（#334）。单位前面是数字、「个」「之」的不算
-# （「满30日5%」「逾期之日利息……」），「每年度」同违约金算认不出
-_SHORT_RATE_PERIOD_RE = re.compile(rf"(?<![{_CN_NUM}\d个之每])[日月年周季]度?(?:化|利|率|费率|罚息|\d)")
+# （「逾期30日5%」「自逾期之日利息按5%」）
+_SHORT_RATE_PERIOD_RE = re.compile(rf"(?<![{_CN_NUM}\d个之])[日月年周季]度?(?:化|利|率|费率|罚息|\d)")
+# 百分数是在参照利率上调整（「同类贷款基准利率上浮30%」「银行同期存款利率的150%」），不是漏了周期的费率
+_REFERENCE_RATE_RE = re.compile(r"[上下]浮|基准利率|存款利率|利率的[\d百]")
 
 
 def _ratio_without_period(rate: str) -> bool:
     """
     约定逾期利息的费率是比率、却看不出按日还是按年计：漏了计算周期（「欠款的万分之五」），或周期认不出
     （「每迟付一日按欠款的1%」）。周期认法同违约金（_is_periodic_rate），另认开头就写着周期的（「每日，按欠款的万分之五」，
-    照抄不会丢周期）与 _SHORT_RATE_PERIOD_RE 的简写。先去掉上限说法：
-    「欠款的万分之五，每日不超过1000元」的「每日」不是费率的周期，「每日100元，最高不超过合同总价的5%」的 5% 不是费率。
+    照抄不会丢周期）与 _SHORT_RATE_PERIOD_RE 的简写。先去掉上限说法：「5000元，最高不超过合同总价的5%」的 5% 不是费率，
+    「欠款的万分之五，最高不超过年利率24%」的「年利率」不是费率的周期。在参照利率上调整的（_REFERENCE_RATE_RE）不算。
     """
     text = _CAP_PHRASE_RE.sub("", re.sub(r"\s+", "", rate))
     has_period = _is_periodic_rate(text) or _PERIOD_RE.match(text) or _SHORT_RATE_PERIOD_RE.search(text)
-    return bool(_RATE_RE.search(text)) and not has_period
+    return bool(_RATE_RE.search(text)) and not has_period and not _REFERENCE_RATE_RE.search(text)
 
 
 def _is_periodic_amount(text: str | None) -> bool:
@@ -1645,8 +1647,9 @@ def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
         # 合同确有约定标准：条款里的上限仍照合同写进诉请（确认单（八）第 3 题，#183 评审），见 penalty_cap_field
         "unrecognized_standard": True,
     }
-    # 出处带条款所在文件与页码：src 里没写页码时用节点上的 page（#183 评审）
-    return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
+    # 出处带条款所在文件与页码：src 里没写页码时用节点上的 page（#183 评审）；没有条款原文时用费率的出处
+    key = "breach_clause_text" if _str_value(fields, "breach_clause_text") else "breach_interest_rate_text"
+    return _with_cite(result, fields, key)
 
 
 def _unrecognized_amount_only(fields: dict) -> bool:
@@ -1718,7 +1721,7 @@ def interest_basis_field(fields: dict) -> dict:
     if breach and not is_penalty and not rate_edited and _ratio_without_period(breach):
         return _unrecognized_standard_lpr(
             fields,
-            f"合同约定了逾期付款利息的费率（「{breach}」），但费率没带计算周期，或系统识别不出确切的计算周期（按日 / 周 / 月 / 年计）",
+            f"合同约定了甲方逾期付款的计付标准（「{breach}」），但没带计算周期，或系统识别不出确切的计算周期（按日 / 周 / 月 / 年计）",
         )
     if breach:
         return {
@@ -1777,12 +1780,41 @@ def _cut_unbalanced_close(text: str) -> str:
     return text
 
 
+def _limits_in_rate(rate: str) -> str:
+    """
+    抽出的费率自带的限额分句，原样取出（「每日最高不超过1000元」「累计不超过合同总价的5%」），几个用逗号连起来；
+    写在括号里的去掉括号。没有或拿不准的返回空串：没写比率 / 金额的、说的是期限的（「逾期不超过30日的按……」）、
+    与费率写在同一分句分不开的。与下限连写的（「每日不低于100元且不超过1000元」）整句取。
+    """
+    # 含限额的括号（里面可再套一层「（含税）」）换成逗号，与逗号隔开的写法一样切
+    text = re.sub(
+        r"[（(]((?:[^（）()]|[（(][^（）()]*[）)])*)[）)]",
+        lambda m: f"，{m.group(1)}，" if _CAP_PHRASE_RE.search(m.group(1)) else m.group(0),
+        rate,
+    )
+    limits = []
+    for part in (p for parts in _sentence_parts(text) for p in parts):
+        m = _CAP_PHRASE_RE.search(part)
+        if not m:
+            continue
+        before, limit = part[: m.start()], part[m.start() :]
+        mixed = (
+            re.search(rf"分之|[/／]|{_RATE_RE.pattern}|{_REFERENCE_RATE_RE.pattern}", before)  # 「欠款的1/1000最高……」
+            or (_YUAN_RE.search(before) and "不低于" not in before)
+        )
+        if _has_mark(limit) and not mixed and "按" not in limit and not _DEADLINE_RE.search(limit):
+            limits.append(re.sub(r"(?:的(?:标准|利息|违约金))+$", "", part))
+    return "，".join(limits)
+
+
 def penalty_cap_field(fields: dict) -> dict:
     """
     诉请括号「……计至实际付清之日止」后补写合同约定的上限（新案卷核对：律师诉状写
     「按每日万分之二的利率计算至实际付清之日止，最高不超过安装费总额的10%」）。
     只在按合同约定费率计付时写；一次性 / 按日固定金额、LPR 常规话术不写；律师已把上限写进
     计算标准时不重复。确认单（八）第 3 题：照写上限比例，不换算成金额。
+    先按 LPR 写的，抽出的费率整句被换掉，它自带的限额先照抄；没有再从费率、条款原文里找「最高……」。费率在前：
+    条款原文里先出现的可能是乙方的上限。
     """
     none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
@@ -1798,16 +1830,20 @@ def penalty_cap_field(fields: dict) -> dict:
         or "最高" in basis_value
     ):
         return none
-    for key in ("breach_clause_text", "breach_interest_rate_text"):
+    src = "按合同违约条款约定的上限，待核实"
+    keys = ["breach_clause_text", "breach_interest_rate_text"]
+    if unrecognized_standard:
+        src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
+        if limits := _limits_in_rate(_str_value(fields, "breach_interest_rate_text") or ""):
+            return {"value": f"，{limits}", "src": src, "channel": "text"}
+        keys.reverse()
+    for key in keys:
         text = re.sub(r"\s+", "", _str_value(fields, key) or "")
         m = _CAP_RE.search(text)
         if m and m.group(0)[-1].isdigit() and text[m.end() : m.end() + 1] in (",", "，"):
             # 数字后紧跟逗号又不像千分位（「1,5」）：分不清上限写到哪，宁缺勿造
             return {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
         if m:
-            src = "按合同违约条款约定的上限，待核实"
-            if unrecognized_standard:
-                src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
             return {"value": f"，{_cut_unbalanced_close(m.group(0))}", "src": src, "channel": "text"}
     return none
 
