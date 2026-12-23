@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -1594,11 +1595,11 @@ def _is_periodic(text: str | None) -> bool:
 
 
 PenaltyPeriod = Literal["按期", "认不出", "无"]
-# 「逾期一日按欠款的1%」漏写「每」（#400）：「逾期（付款）+ 恰好一日 / 一天」，同一分句前面没有「每」和乙方，同一句内 20 字里
-# 就是比率或金额，中间没有别的数字（「一次性」也含数字「一」，不命中）。可能是按日计，也可能只是触发条件，分不清不算金额
+_STANDARD_RE = re.compile(rf"{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern}")  # 计付标准：比率或金额
+# 「逾期一日按欠款的1%」漏写「每」（#400）：「逾期（付款）+ 恰好一日 / 一天」，同一分句前面没有「每」，同一句里往后先遇到的数字
+# 就是标准（「一次性」也含数字「一」，不命中）。可能是按日计，也可能只是触发条件，分不清不算金额。只用于归一（NFKC）后的文字
 _OVERDUE_ONE_DAY_RE = re.compile(
-    rf"(?:^|[，,；;。])(?:(?!每|{_PLAINTIFF_SIDE})[^，,；;。])*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*[一壹1１]{_QTY_NOTE}?[日天](?!期)"
-    rf"[^{_CN_NUM}\d；;。]{{0,20}}?({_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})"
+    rf"(?:^|[,;。])[^,;。每]*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*[一壹1]{_QTY_NOTE}?[日天][^{_CN_NUM}\d;。]*?({_STANDARD_RE.pattern})"
 )
 
 
@@ -1622,10 +1623,12 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
         return "按期"
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
         return "认不出"
-    # 律师改过违约金金额的不改判，免得填的金额不写进诉请。抽出了费率时，「逾期一日」后面的标准要在费率里，否则是乙方等别处的
-    own = re.sub(r"\s+", "", rate or "")
+    # 律师改过违约金金额的不改判，免得填的金额不写进诉请。抽出了标准时，「逾期一日」后面的要与它相同，否则是乙方等别处的；
+    # 抽出的费率不一定逐字照抄，先归一全角 / 半角、空白和千分位逗号再比
+    own, text = (re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", t or "")) for t in (rate, clause))
+    standards = _STANDARD_RE.findall(own)
     if not is_lawyer_confirmed(fields.get("penalty_amount")) and any(
-        not own or m.group(1) in own for t in (own, clause) for m in _OVERDUE_ONE_DAY_RE.finditer(re.sub(r"\s+", "", t or ""))
+        not standards or m.group(1) in standards for m in _OVERDUE_ONE_DAY_RE.finditer(f"{own};{text}")
     ):
         return "认不出"
     return "无"

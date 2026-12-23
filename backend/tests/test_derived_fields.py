@@ -2694,11 +2694,17 @@ def test_issue_293_thousands_comma_lump_sum_guard(clause, rate, amount):
     ("clause", "rate", "cap"),
     [
         ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "欠款的1%", ""),
-        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "逾期一日按欠款的1%", ""),
+        ("甲方逾期付款的，应按约定支付违约金。", "逾期一日按欠款的1%", ""),  # 条款原文没摘到这一句
         ("甲方逾期付款的，逾期一日按欠款的1%支付违约金，最高不超过合同总价的5%。", None, "，最高不超过合同总价的5%"),
         ("甲方逾期付款的，逾期一天，应按欠款的万分之五向乙方支付违约金。", "欠款的万分之五", ""),
-        ("甲方付款延误一（1）\n日的，按欠款的１％支付违约金。", None, ""),
+        ("甲方逾期付款的，逾期一日，甲方除应继续履行付款义务外，还应向乙方支付欠款1%的违约金。", "欠款1%", ""),
+        # 抽出的费率与条款原文全角、半角写法不同
+        ("甲方付款延误一（1）\n日的，按欠款的１％支付违约金。", "欠款的1%", ""),
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "欠款的１％", ""),
+        # 抽出的费率认不出标准：没法比对，照样不算金额
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "按约定比例", ""),
         # 前面提到乙方，但逾期的是甲方
+        ("甲方未按合同约定向乙方支付工程款逾期一日的，按欠款的1%支付违约金。", "欠款的1%", ""),
         ("乙方应按期完工，逾期一日按合同总价的万分之三支付违约金；甲方逾期一日按欠款的1%支付违约金。", "欠款的1%", ""),
         ("甲方应在收到乙方发票后7日内付款，逾期付款1日按欠款的1%支付违约金。", "欠款的1%", ""),
     ],
@@ -2722,8 +2728,8 @@ def test_issue_400_overdue_one_day_rate_falls_back_to_lpr(clause, rate, cap):
         "甲方逾期一个月的，应支付合同总价5%的违约金。",
         "甲方逾期一日的，一次性支付合同总价5%的违约金。",
         "甲方逾期一日的，乙方有权书面催告，逾期超过30日的，应支付合同总价5%的违约金。",
-        "乙方逾期一日交货按合同总价的万分之五支付违约金；甲方逾期付款的，应支付合同总价5%的违约金。",
-        # 「逾期一日」后面的标准不在抽出的费率里：说的是乙方
+        "甲方逾期一日的，乙方有权停工；甲方逾期付款的，应支付合同总价5%的违约金。",
+        # 「逾期一日」后面的标准与抽出的费率不同：说的是乙方
         "乙方应按期完工，逾期一日按合同总价的万分之三支付违约金；甲方逾期付款的，应支付合同总价5%的违约金。",
     ],
 )
@@ -2731,6 +2737,28 @@ def test_issue_400_lump_sum_unchanged(clause):
     fields = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
     assert is_lump_sum_penalty(fields)
     assert fields["penalty_amount"]["value"] == 5000
+
+
+def test_issue_400_standard_compared_as_a_whole():
+    # 乙方的「1%」不是甲方「11%」的一部分：仍是一次性违约金，两个比例分不清、金额留给律师
+    clause = "乙方应按期完工，逾期一日按合同总价的1%支付违约金；甲方逾期付款的，应支付合同总价11%的违约金。"
+    fields = apply_derived_fields(_periodic_case(clause, "合同总价11%"))
+    assert is_lump_sum_penalty(fields)
+    assert fields["penalty_amount"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate", "src"),
+    [
+        ("甲方逾期付款的，逾期一日支付违约金1，000元。", "违约金1000元", "逾期一日"),  # 千分位写法不同
+        ("甲方每次逾期一日按欠款的1%支付违约金。", "欠款的1%", "按次触发"),  # 按次触发的不变，不套 LPR
+    ],
+)
+def test_issue_400_left_to_lawyer(clause, rate, src):
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert "penalty_amount" not in fields
+    basis = fields["interest_rate_basis"]
+    assert basis["value"] is None and src in basis["src"]
 
 
 def test_issue_400_lawyer_edited_penalty_amount_kept():
