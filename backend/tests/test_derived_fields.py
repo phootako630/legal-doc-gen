@@ -1438,6 +1438,24 @@ def test_issue_293_unrecognized_period_rate_keeps_cap():
     assert derived["penalty_cap"]["value"] == "，最高不超过合同总价的10%"
 
 
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        ("甲方逾期付款的，每迟付一日按欠款的1%支付违约金，最高不超过合同总价的10%。", "每迟付一日按欠款的1%"),
+        ("甲方逾期付款的，违约金为每年度欠款的6%，最高不超过合同总价的10%。", "每年度欠款的6%"),
+        ("甲方逾期付款的，违约金为欠款的万分之五/期，最高不超过合同总价的10%。", "欠款的万分之五/期"),
+    ],
+)
+def test_rate_with_unrecognized_period_uses_lpr(clause, rate):
+    # 抽出的费率自己带着周期、但系统认不出：同样先写一年期 LPR、标待核实，上限照写（确认单（九）第 4 题），不照抄费率
+    derived = apply_derived_fields(_period_case(clause, rate=rate))
+    basis = derived["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "待核实" in basis["src"] and "确认单（九）第 4 题" in basis["src"]
+    assert "最高不超过合同总价的10%" in derived["penalty_cap"]["value"]
+    assert "penalty_amount" not in derived
+
+
 def test_issue_293_daily_amount_needs_same_clause():
     # 「双方每日对账」不是违约金的计算周期：不按每日 5000 元累计；写着「每日」又认不准，留给律师
     from app.services.derived_fields import is_daily_amount_penalty
