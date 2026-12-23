@@ -2642,6 +2642,20 @@ def case_site_in_function_zone() -> None:
     )
 
 
+def case_province_without_sheng() -> None:
+    """工程所在地省名漏写「省」字（#371）：约定工程所在地法院，工程地点、安装地点都写「江苏南京市雨花台区……」→
+    去掉省名推「南京市雨花台区」。改动前写成「江苏南京市雨花台区人民法院」，门槛失败。"""
+    _sales_case(
+        "虚构漏写省字案AZ", "53", "南京虚构云港实业有限公司", "雨花台区", "江苏南京市", "虚构坊", "虚构巳",
+        {"buyer_address": "南京市秦淮区虚构路53号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        contract_name="南京虚构坊项目电梯采购合同.pdf",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2693,4 +2707,5 @@ if __name__ == "__main__":
     case_signature_watermark()
     case_clause_quoted_in_approval()
     case_site_in_function_zone()
+    case_province_without_sheng()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

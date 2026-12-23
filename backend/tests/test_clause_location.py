@@ -51,6 +51,23 @@ def test_chinese_article_to_arabic_when_contract_uses_arabic():
     assert "合同用阿拉伯数字编条款" in fields["payment_clause_location"]["src"]
 
 
+@pytest.mark.parametrize("loc", ["第六条及第十二条", "第六条（付款方式）", "第六条第（一）款"])
+def test_only_single_article_location_refined(loc):
+    # 整个位置不是单独一个「第X条」：不细化、不改阿拉伯数字，出处也不加说明
+    fields = _fields(loc, key="payment", clause="于验收合格后30日内支付至合同总价的95%")
+    refine_clause_locations(fields, _files())
+    assert fields["payment_clause_location"]["value"] == loc
+    assert "原写作" not in fields["payment_clause_location"]["src"]
+
+
+def test_arabic_numbering_of_other_articles_does_not_count():
+    # 合同只有第七条用阿拉伯数字编子项，第六条自己写的是中文数字：照写「第六条」
+    text = "第六条 付款方式\n甲方于验收合格后30日内支付至合同总价的95%。\n第七条 质量保证\n7.1 质保期二十四个月。"
+    fields = _fields("第六条", key="payment", clause="甲方于验收合格后30日内支付至合同总价的95%。")
+    refine_clause_locations(fields, _files(text))
+    assert fields["payment_clause_location"]["value"] == "第六条"
+
+
 def test_payment_sub_item_refined():
     clause = "甲方按照本合同第6条之规定，于验收合格后30日内支付至合同总价的95%。"
     fields = _fields("第六条", key="payment", clause=clause)
@@ -146,6 +163,16 @@ def test_strategic_combo_main_article_to_arabic():
     loc = _combo("第二条及战略合同第10条")
     assert loc["value"] == "第2条及战略合同第10条"
     assert "原写作「第二条及战略合同第10条」" in loc["src"]
+
+
+@pytest.mark.parametrize(
+    "raw", ["第二条及战略合同第10.2款", "第二条及战略合同第10条（争议解决）", "第二条第1款及战略合同第10条", "第二条及战略合同"]
+)
+def test_strategic_combo_only_when_both_sides_stop_at_article(raw):
+    # 两边都只写到「条」才改前半；带款 / 项、括注，或战略合同条款号没读到的照旧
+    loc = _combo(raw)
+    assert loc["value"] == raw
+    assert "原写作" not in loc["src"]
 
 
 def test_strategic_combo_left_alone_when_main_contract_uses_chinese_numbering():

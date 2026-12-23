@@ -117,6 +117,16 @@ def _penalty(clause: str, rate: str | None = None) -> dict:
     return fields
 
 
+def test_lump_sum_ratio_of_total_uses_approval_total():
+    # 一体化合同起诉状「合同总价」写设备款 + 安装款，「合同总价的5%」现按审批表合同总额算（律师未明确）
+    fields = _penalty("甲方逾期付款的，应按合同总价的5%向乙方支付违约金")
+    fields.update(_f(contract_equipment_amount=800000, contract_install_amount=200000))
+    out = apply_derived_fields(fields)
+    assert str(out["contract_total_stated"]["value"]) == "1000000"
+    assert out["penalty_amount"]["value"] == 10000
+    assert "合同总价 200000 × 5%" in out["penalty_amount"]["src"] and "待核实" in out["penalty_amount"]["src"]
+
+
 # 律师确认单（四）第 1 题：诉请直接写违约金金额，不写「以……为基数……计至实际付清之日止」
 @pytest.mark.parametrize(
     ("clause", "rate", "amount"),
