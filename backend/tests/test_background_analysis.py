@@ -2,6 +2,7 @@
 # 经 HTTP 接口测，同 test_my_cases：真实的 SQLite 与 agent 流程，只打桩模型与 OCR。账号、材料、名称均为虚构。
 import asyncio
 import json
+import sqlite3
 import os
 import time
 from unittest.mock import AsyncMock
@@ -210,6 +211,36 @@ def test_registration_failure_reaches_everyone_waiting_and_leaves_nothing(model,
     assert _play(scenario()) == ["RuntimeError"] * 2
     assert (runner._running, runner._inflight, runner.active_runs()) == ({}, {}, 0)
     assert _listed(_client()) == []
+
+
+def test_half_written_registration_leaves_only_one_case_after_a_retry(model, monkeypatch):
+    """登记的第二条写入失败：同一编号再来，不会多出一个接不下去的案件。"""
+
+    async def scenario():
+        await checkpoint.get_saver()
+        conn, writes = checkpoint._conn, 0
+        execute = conn.execute
+
+        def fail_second_write(sql, *args):
+            nonlocal writes
+            writes += sql.startswith("INSERT") and ("run_meta" in sql or "analyze_keys" in sql)
+            if writes == 2:
+                writes += 1
+                raise sqlite3.OperationalError("disk I/O error")
+            return execute(sql, *args)
+
+        monkeypatch.setattr(conn, "execute", fail_second_write)
+        with pytest.raises(sqlite3.OperationalError):
+            await runner.accept_analysis("key-half-written", _BODY["files"], False, "jia")
+        await conn.commit()  # 共用一个连接：写成的那条会随别处的提交落盘
+        run_id = await runner.accept_analysis("key-half-written", _BODY["files"], False, "jia")
+        async with _async_client() as c:
+            return run_id, await _finished(c, run_id)
+
+    model.replies = [_fields(), _PROSE]
+    run_id, case = _play(scenario())
+    assert (case["run_id"], case["status"]) == (run_id, "review")
+    assert [row["run_id"] for row in _listed(_client())] == [run_id]
 
 
 def test_draining_lets_an_accepted_analysis_finish(model, monkeypatch):

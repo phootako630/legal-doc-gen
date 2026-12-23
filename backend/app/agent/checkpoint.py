@@ -167,20 +167,21 @@ async def record_run(
 ) -> None:
     """
     登记会话创建时间（过期清理的依据）与发起分析的登录账号（按账号隔离案件）。登记过的不改，发起时间不变。
-    request 是（请求编号，请求摘要），同一次提交里记下：不会出现案件有了、编号没记上，重试时多出一个案件。
+    request 是（请求编号，请求摘要），先于案件写：只写成一条时剩下的是编号，重试时会清掉它（runner._known_run）；
+    反过来剩下案件的话，重试会多出一个接不下去的案件。
     """
     await get_saver()
     assert _conn is not None
-    await _conn.execute(
-        "INSERT OR IGNORE INTO run_meta (thread_id, created_at, owner) VALUES (?, ?, ?)",
-        (run_id, time.time(), owner),
-    )
     if request is not None:
         await _conn.execute(
             "INSERT OR REPLACE INTO analyze_keys (key, fingerprint, run_id, created_at) "
             "VALUES (?, ?, ?, ?)",
             (*request, run_id, time.time()),
         )
+    await _conn.execute(
+        "INSERT OR IGNORE INTO run_meta (thread_id, created_at, owner) VALUES (?, ?, ?)",
+        (run_id, time.time(), owner),
+    )
     await _conn.commit()
 
 
