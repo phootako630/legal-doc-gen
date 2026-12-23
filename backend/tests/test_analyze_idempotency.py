@@ -88,8 +88,8 @@ def test_same_key_with_other_materials_is_rejected(monkeypatch):
         asyncio.run(scenario())
 
 
-def test_failed_run_is_not_remembered(monkeypatch):
-    # 第一次抽取阶段 LLM 报错 → 分析失败；同编号重试应重新分析并成功
+def test_failed_run_continues_on_retry(monkeypatch):
+    # 编号在受理时就记到案件上（#373）：第一次抽取出错，同编号重试从中断处接着跑同一个案件，不另起一个
     chat = _patch_chat(
         monkeypatch, [RuntimeError("模拟 LLM 故障")] + _one_run()
     )
@@ -97,11 +97,12 @@ def test_failed_run_is_not_remembered(monkeypatch):
     async def scenario():
         with pytest.raises(RuntimeError):
             await run_analyze_once("key-failure-01", _FILES, True)
-        return await run_analyze_once("key-failure-01", _FILES, True)
+        _fp, failed = await checkpoint.find_analyze_key("key-failure-01")
+        return failed, await run_analyze_once("key-failure-01", _FILES, True)
 
-    case = asyncio.run(scenario())
-    assert case.run_id
-    assert chat.await_count == 3  # 失败的 1 次 + 重试的完整 2 次
+    failed, case = asyncio.run(scenario())
+    assert case.run_id == failed
+    assert chat.await_count == 3  # 失败的 1 次 + 接着跑的 2 次
 
 
 def test_replay_survives_restart(monkeypatch):
@@ -320,28 +321,28 @@ def test_drain_rejects_new_runs_but_lets_running_finish(monkeypatch):
     assert client.get("/busy").json() == {"running": 0, "draining": True}
 
 
-def test_busy_covers_saving_the_key(monkeypatch):
-    # 分析跑完、请求编号还没落盘时仍算「进行中」：此时重启，刷新后就找不回这次分析（#86 评审）
+def test_busy_covers_registering_the_case(monkeypatch):
+    # 刚受理、会话和请求编号还没落盘时已算「进行中」：此时重启，页面就找不回这次分析（#86 评审）
     _patch_chat(monkeypatch, _one_run())
     gate = asyncio.Event()
-    orig_save = checkpoint.save_analyze_key
+    orig_record = checkpoint.record_run
 
-    saving = asyncio.Event()
+    recording = asyncio.Event()
 
-    async def slow_save(*args):
-        saving.set()
+    async def slow_record(*args):
+        recording.set()
         await gate.wait()
-        await orig_save(*args)
+        await orig_record(*args)
 
-    monkeypatch.setattr(checkpoint, "save_analyze_key", slow_save)
+    monkeypatch.setattr(checkpoint, "record_run", slow_record)
 
     async def scenario():
         task = asyncio.create_task(run_analyze_once("key-saving-0001", _FILES, True))
-        await _wait_until(lambda: saving.is_set())  # 分析已跑完、卡在落盘这一步
-        during_save = runner.active_runs()
+        await _wait_until(lambda: recording.is_set())
+        during = runner.active_runs()
         gate.set()
         await task
-        return during_save
+        return during
 
     assert asyncio.run(scenario()) == 1
     assert runner.active_runs() == 0
