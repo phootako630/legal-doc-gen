@@ -312,6 +312,7 @@ def test_interest_rate_without_known_period_keeps_cap(rate):
         ("，每日最高不超过1000元", "每日最高不超过1000元"),
         ("，每日最高不超过10,000元", "每日最高不超过10,000元"),
         ("，每日不超过1000元", "每日不超过1000元"),
+        ("，最高不超过人民币5万元", "最高不超过人民币5万元"),
         ("，累计不超过合同总价的5%", "累计不超过合同总价的5%"),
         ("，以合同总价的5%为限", "以合同总价的5%为限"),
         ("，最高不超过年利率24%", "最高不超过年利率24%"),
@@ -357,6 +358,7 @@ def test_limit_in_rate_copied_for_penalty_too():
         "欠款的万分之五但累计不超过合同总价的5%",
         "欠款的1%最高不超过合同总价的5%",
         "欠款的十分之一最高不超过合同总价的5%",
+        "欠款的五厘最高不超过合同总价的5%",
         "同期银行存款利率最高不超过合同总价的5%",
         "每迟付一日按最高不超过合同总价的5%",
         # 没写数字比率 / 金额，或写法不认得
@@ -368,6 +370,7 @@ def test_limit_in_rate_copied_for_penalty_too():
         # 按欠款金额分档的门槛
         "欠款不超过10万元的，按万分之三，超过10万元的，按万分之五",
         "欠款不超过100万元的部分万分之五，超过100万元的部分万分之三",
+        "欠款不超过十万元的部分万分之五，超过十万元的部分万分之三",
     ],
 )
 def test_unclear_limit_in_rate_left_to_lawyer(rate):
@@ -378,7 +381,8 @@ def test_unclear_limit_in_rate_left_to_lawyer(rate):
         breach_interest_rate_text={"value": rate, "src": "《虚构合同.pdf》"},
     )
     assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
-    assert f["penalty_cap"]["value"] is None and "请律师填写" in f["penalty_cap"]["src"]
+    # 律师填的内容替换整段上限：提示要写明填整句，不能只填「合同总价的5%」
+    assert f["penalty_cap"]["value"] is None and "请律师填写整句" in f["penalty_cap"]["src"]
 
 
 @pytest.mark.parametrize(
@@ -573,6 +577,19 @@ def test_lawyer_basis_with_limit_needs_no_cap():
     assert apply_derived_fields(f)["penalty_cap"]["value"] == ""
     f["interest_rate_basis"].update(value="每日按欠款的1%")  # 没写限额的仍提醒
     assert apply_derived_fields(f)["penalty_cap"]["value"] is None
+
+
+def test_lawyer_basis_with_day_tiers_keeps_contract_cap():
+    # 律师把计付标准改成按天数分档：「不超过30日」是期限不是限额，合同约定的上限照写
+    f = _breach(
+        "甲方逾期付款的，每迟付一日按欠款的1%支付违约金，最高不超过合同总价的5%。",
+        breach_interest_rate_text={"value": "欠款的1%", "src": "《虚构合同.pdf》第10条"},
+    )
+    assert f["penalty_cap"]["value"] == "，最高不超过合同总价的5%"
+    f["interest_rate_basis"].update(
+        value="逾期不超过30日的按每日万分之三，超过30日的按每日万分之五", src="律师人工确认修改"
+    )
+    assert apply_derived_fields(f)["penalty_cap"]["value"] == "，最高不超过合同总价的5%"
 
 
 # 八-4：费率没抽出时定位费率分句——先取既有费率又有计算周期的分句；没有再取所在句有计算周期的费率分句

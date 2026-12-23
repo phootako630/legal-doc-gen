@@ -1784,7 +1784,7 @@ def _cut_unbalanced_close(text: str) -> str:
 _WITHIN_PERIOD_RE = re.compile(rf"不得?超过{_PERIOD_QTY}{_QTY_NOTE}?个?(?:自然|日历|工作)?{_PERIOD_UNIT}")
 # 整个分句就是一个限额：只有一个比率 / 金额、写在最后（可跟「为限」），前面没有费率、没有「按」；「的标准」「支付利息」这类收尾不取
 _WHOLE_LIMIT_RE = re.compile(
-    rf"((?:(?!分之|{_REFERENCE_RATE_RE.pattern})[^\d按])*?(?:{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})(?:为限)?)"
+    rf"((?:(?!分之|{_REFERENCE_RATE_RE.pattern})[^\d按元厘])*?(?:{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})(?:为限)?)"
     r"[）)】\]]?(?:的?(?:标准|利息|违约金))*(?:(?:支付|计)\D*)?"
 )
 
@@ -1822,10 +1822,10 @@ def penalty_cap_field(fields: dict) -> dict:
         or not basis_value
         or (basis_value == LPR_INTEREST_BASIS and not unrecognized_standard)
         or "最高" in basis_value
-        or (unrecognized_standard and _CAP_PHRASE_RE.search(basis_value))  # 律师把 LPR 改成了带限额的标准
+        or (unrecognized_standard and _limits_in_rate(basis_value) != "")  # 律师把 LPR 改成了带限额的标准
     ):
         return none
-    unclear = {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
+    unclear = {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写整句（如「最高不超过……」）"}
     src = "按合同违约条款约定的上限，待核实"
     if unrecognized_standard:
         src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
