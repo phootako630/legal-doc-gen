@@ -559,6 +559,16 @@ _REGISTRY_FILE_RE = re.compile(
 # 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
 _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
+# 模型在付款条款归纳句末尾加的备注（「（合同扫描件暂未识别，其余付款节点待核实）」「（据审批表引述条款）」）：
+# 归纳句会写进起诉状，备注移到出处（#366）。只认括注里明说没读到、引述了哪条或出自审批表的；单独出现「待核实」「引述」
+# 「OCR」「扫描件」不算，「（工程量待核实后调整）」「（须经付款审批表确认）」是付款条件，保留。含「除外」，或以「支付」
+# 「付款」「确认」结尾的（「（据付款审批表支付）」）也按付款条件保留；「请律师确认」仍算备注。分不清的宁可留在归纳句里
+_SUMMARY_REMARK_RE = re.compile(
+    r"[（(【](?![^（）()【】]*(?:除外|(?:支付|付款|(?<!律师)确认)[）)】]))((?:"
+    r"[^（）()【】]*(?:(?:未|无法)能?(?:识别|读取|读到)|付款节点[^（）()【】]*待核实|引述[^（）()【】]*(?:条(?!件)|审批表)|审批表[^（）()【】]*引述)"
+    r"|(?:[根依]?据|摘自|引自|来自|出自|取自|来源)[^（）()【】，,；;]*审批表"
+    r")[^（）()【】]*)[）)】](?=[。.]?\s*$)"
+)
 
 
 def is_missing(fields: dict, key: str) -> bool:
@@ -1033,7 +1043,8 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
       出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`），
       认不出是哪一份的保留并标待核实（`UNCLEAR_PIECE_NOTE`）；
-    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
+    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示；句末夹带的模型备注
+      移到出处，不写进起诉状。
     被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
     `apply_registry_source_guard` 做。
     """
@@ -1070,11 +1081,14 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     node = fields.get("payment_clause_summary")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")
+        while remark := _SUMMARY_REMARK_RE.search(str(node["value"])):
+            node["value"] = _SUMMARY_REMARK_RE.sub("", node["value"])
+            src = node["src"] = f"{src}（归纳时备注：{remark[1]}）"
         if _SUMMARY_MARK not in src:
             node["src"] = f"{src}（{_SUMMARY_MARK}）" if src else f"（{_SUMMARY_MARK}）"
 
 
-def _is_registry_file(file: dict) -> bool:
+def is_registry_file(file: dict) -> bool:
     """
     这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
     战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
@@ -1183,7 +1197,7 @@ def _registry_hit(key: str, value: object, files: list[dict], defendant_name: ob
     name = str(defendant_name or "").strip()
     found: RegistryHit | None = None
     for f in files:
-        if not _is_registry_file(f):
+        if not is_registry_file(f):
             continue
         texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
         for text in texts:
@@ -1209,7 +1223,7 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
     """
     被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
     按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
-    - 值是某份工商登记材料（`_is_registry_file`）上、写着被告名称的那一页上的当前登记项（`_registry_hit`、
+    - 值是某份工商登记材料（`is_registry_file`）上、写着被告名称的那一页上的当前登记项（`_registry_hit`、
       `registry_current_hit`：不算变更记录、主要人员、股东栏里的旧值，也不算原告或第三方的工商材料）才保留：
       合同与企查查截图写着同一地址时也保留。不直接用锚定的 `source_candidates`：候选只说值在哪份文件出现，
       分不出是不是当前登记项、是不是被告那一页；
