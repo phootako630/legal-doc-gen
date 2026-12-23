@@ -1,0 +1,304 @@
+# 从合并文件拆出的材料沿用整案的文件名：按文件名判断内容的规则改看律师确认的类型和材料自己的标题。
+# 单独上传的材料照旧看文件名。材料全部虚构
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.agent import nodes
+from app.services.clause_location import refine_clause_locations
+from app.services.derived_fields import apply_derived_fields
+from app.services.extraction import (
+    UNCLEAR_PIECE_NOTE,
+    _is_integrated,
+    apply_dual_contract_amounts,
+    apply_registry_source_guard,
+    apply_rule_guards,
+    enrich_provenance,
+    is_strategic_supplement,
+    src_with_piece_types,
+)
+
+_ADDR = "虚构市甲区虚构路1号"
+_CONTRACT_TEXT = "电梯安装合同\n甲方：虚构甲方置业有限公司\n乙方：虚构乙方电梯有限公司"
+
+
+def _single(name: str, doc_type: str, text: str = "", **more) -> dict:
+    return {"filename": name, "identified_type": doc_type, "is_scanned": not text, "text": text,
+            "pages": [{"page": 1, "text": text}] if text else [], **more}
+
+
+def _piece(merged: str, pages: str, doc_type: str, text: str = "", **more) -> dict:
+    origin = {"filename": f"{merged}.pdf", "pages": [1]}
+    return _single(f"{merged}(原{pages}页).pdf", doc_type, text, origin=origin, **more)
+
+
+def _guarded_parties(files: list[dict], cited: str) -> list[dict]:
+    fields = {k: {"value": "虚构甲方置业有限公司", "src": f"《{cited}》第1页"} for k in ("contract_party_a", "contract_party_b")}
+    apply_rule_guards(fields, files)
+    return list(fields.values())
+
+
+def _parties_after_guard(files: list[dict], cited: str) -> list[str | None]:
+    return [node["value"] for node in _guarded_parties(files, cited)]
+
+
+# ── 合同当事人只取合同 ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("merged", ["虚构项目审批表、合同、检验报告", "案件材料"])
+def test_parties_follow_the_type_of_the_piece(merged):
+    files = [
+        _piece(merged, "1", "审批表", "诉讼审批表"),
+        _piece(merged, "2-3", "合同", _CONTRACT_TEXT),
+        _piece(merged, "4", "验收报告", "检验报告"),
+    ]
+    approval, contract, report = (f["filename"] for f in files)
+    assert _parties_after_guard(files, contract) == ["虚构甲方置业有限公司"] * 2
+    assert _parties_after_guard(files, approval) == [None, None]
+    assert _parties_after_guard(files, report) == [None, None]
+    # 文件名后带「｜类型」也算写清
+    assert _parties_after_guard(files, f"{contract}｜合同") == ["虚构甲方置业有限公司"] * 2
+    assert _parties_after_guard(files, f"{approval}｜审批表") == [None, None]
+    # 模型漏写「(原2-3页)」：说不清是哪一份，保留、交律师核对
+    for node in _guarded_parties(files, f"{merged}.pdf"):
+        assert node["value"] == "虚构甲方置业有限公司" and UNCLEAR_PIECE_NOTE in node["src"]
+
+
+_PARTY_A = "虚构甲方置业有限公司"
+_BUYER = f"{_PARTY_A}（一期）"  # 审批表多写了括号备注
+_APPROVAL_TEXT = f"诉讼审批表\n合同买方名称 {_BUYER}"
+
+
+def _merged_case(merged: str, contract_text: str = _CONTRACT_TEXT) -> list[dict]:
+    return [_piece(merged, "1-2", "审批表", _APPROVAL_TEXT),
+            _piece(merged, "3-5", "合同", contract_text, file_id="c" * 32),
+            _piece(merged, "6-9", "战略合同", "虚构集团战略合作合同\n第十条 争议解决", file_id="s" * 32)]
+
+
+def _buyer(files: list[dict]) -> dict:
+    return {"value": _BUYER, "src": f"《{files[0]['filename']}》合同买方名称"}
+
+
+@pytest.mark.parametrize("cited", [
+    "《{m}(原{p}页)》第1页",
+    "《{m}（原{p}页）.pdf》第1页",
+    "《{m}(原{en}页).pdf》第1页",  # 连字符写成了短横线
+    "《{m}》第1页",
+    "《{m}.pdf》第1页",
+    "《{m}.pdf｜合同》第1页",
+    "{m}.pdf 盖章页",
+    "《{short}》第1页",
+    "盖章页",
+])
+@pytest.mark.parametrize(("value", "pages"), [(_PARTY_A, "3-5"), (_BUYER, "1-2")])
+@pytest.mark.parametrize("merged", ["虚构项目审批表、合同、检验报告", "案件材料"])
+def test_party_with_unclear_source_is_kept_for_review(merged, value, pages, cited):
+    files = _merged_case(merged)
+    src = cited.format(m=merged, p=pages, en=pages.replace("-", "–"), short=merged[:-1])
+    fields = {"defendant_name": _buyer(files), "contract_party_a": {"value": value, "src": src}}
+    apply_rule_guards(fields, files)
+    enrich_provenance(fields, files)
+    apply_derived_fields(fields)
+    assert fields["defendant_name"]["value"] == value
+    assert "待核实" in fields["defendant_name"]["src"]
+
+
+def test_party_with_full_filename_needs_no_review():
+    files = _merged_case("虚构项目审批表、合同、检验报告")
+    for tail in ("", "｜合同"):
+        party = {"value": _PARTY_A, "src": f"《{files[1]['filename']}{tail}》第1页"}
+        fields = {"defendant_name": _buyer(files), "contract_party_a": party}
+        apply_rule_guards(fields, files)
+        enrich_provenance(fields, files)
+        apply_derived_fields(fields)
+        assert fields["defendant_name"]["value"] == _PARTY_A
+        assert "待核实" not in fields["defendant_name"]["src"]
+
+
+def _extract_then_read_on_demand(monkeypatch, files: list[dict], extracted: dict, clauses: dict) -> dict:
+    """抽取节点 → 按需识别节点（两处都会把关）；模型与识别打桩，clauses 是从合同里定向抽取的结果。"""
+    async def read_clauses(file):
+        return clauses if file["identified_type"] == "合同" else {}
+
+    monkeypatch.setattr(nodes, "chat", AsyncMock(return_value={"defendant_name": _buyer(files), **extracted}))
+    monkeypatch.setattr(nodes, "_extract_clauses", read_clauses)
+    monkeypatch.setattr(nodes.file_store, "get", lambda _id: b"pdf")
+    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, True, False)  # 读到的页、剩余页数、识别过、没有提前停
+    monkeypatch.setattr(nodes, "_ocr_for_targets", AsyncMock(return_value=read))
+
+    async def go():
+        state = {"files": files, "checklist": {}}
+        state |= await nodes.extract_node(state)
+        return (await nodes.ocr_augment_node(state))["extracted_fields"]
+
+    return asyncio.run(go())
+
+
+def test_unclear_party_survives_the_second_guard(monkeypatch):
+    # 第一次把关后锚定把出处改成先命中的审批表；读战略合同后再把关，不能据此清空
+    files = _merged_case("虚构项目审批表、合同")
+    party = {"value": _PARTY_A, "src": "《虚构项目审批表、合同(原3-5页)》盖章页"}
+    fields = _extract_then_read_on_demand(monkeypatch, files, {"contract_party_a": party}, {})
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert UNCLEAR_PIECE_NOTE in fields["contract_party_a"]["src"]
+
+
+def test_unclear_party_read_on_demand_is_kept_for_review(monkeypatch):
+    files = _merged_case("虚构项目审批表、合同", contract_text="")
+    party = {"value": _PARTY_A, "src": "《虚构项目审批表、合同(原3-5页)》盖章页"}
+    fields = _extract_then_read_on_demand(monkeypatch, files, {}, {"contract_party_a": party})
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert UNCLEAR_PIECE_NOTE in fields["contract_party_a"]["src"]
+
+
+@pytest.mark.parametrize(("cited", "value"), [
+    ("《合同.pdf》第1页", _PARTY_A), ("《合同》第1页", _PARTY_A),
+    ("《虚构审批表.pdf》", None), ("《虚构审批表》", None),
+])
+def test_single_uploads_beside_pieces_are_judged_as_before(cited, value):
+    files = [_single("合同.pdf", "合同", _CONTRACT_TEXT), _single("虚构审批表.pdf", "审批表", _APPROVAL_TEXT),
+             _piece("虚构项目审批表、合同", "1", "未知", "其他材料")]
+    fields = {"contract_party_a": {"value": _PARTY_A, "src": cited}}
+    apply_rule_guards(fields, files)
+    assert fields["contract_party_a"]["value"] == value
+    assert UNCLEAR_PIECE_NOTE not in fields["contract_party_a"]["src"]
+    # 名字是合并文件名的一截：不能把「《虚构项目审批表、合同.pdf》」当成写清了「合同.pdf」
+    fields = {"contract_party_a": {"value": _PARTY_A, "src": "《虚构项目审批表、合同.pdf》第1页"}}
+    apply_rule_guards(fields, files)
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert UNCLEAR_PIECE_NOTE in fields["contract_party_a"]["src"]
+
+
+def test_extract_node_passes_materials_to_the_guard(monkeypatch):
+    files = [_piece("审批表、合同", "1", "审批表", "诉讼审批表"), _piece("审批表、合同", "2-3", "合同", _CONTRACT_TEXT)]
+    party = {"value": "虚构甲方置业有限公司", "src": f"《{files[1]['filename']}》第1页"}
+    monkeypatch.setattr(nodes, "chat", AsyncMock(return_value={"contract_party_a": party}))
+    out = asyncio.run(nodes.extract_node({"files": files, "checklist": {}}))
+    assert out["extracted_fields"]["contract_party_a"]["value"] == "虚构甲方置业有限公司"
+
+
+def test_ocr_node_passes_materials_to_the_guard(monkeypatch):
+    contract = _piece("审批表、合同", "2-3", "合同", file_id="f" * 32)
+    monkeypatch.setattr(nodes.file_store, "get", lambda _id: b"pdf")
+    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, True, False)  # 读到的页、剩余页数、识别过、没有提前停
+    monkeypatch.setattr(nodes, "_ocr_for_targets", AsyncMock(return_value=read))
+    clauses = {"contract_party_a": {"value": "虚构甲方置业有限公司", "src": f"《{contract['filename']}》第1页"}}
+    monkeypatch.setattr(nodes, "_extract_clauses", AsyncMock(return_value=clauses))
+    out = asyncio.run(nodes.ocr_augment_node({"files": [contract], "extracted_fields": {}}))
+    assert out["extracted_fields"]["contract_party_a"]["value"] == "虚构甲方置业有限公司"
+
+
+def test_single_uploads_are_still_judged_by_filename():
+    # 旁边有拆出的材料也一样，名字相近也不误伤
+    pieces = [_piece("审批表", "1", "合同", _CONTRACT_TEXT)]
+    single = _single("虚构审批表.pdf", "审批表", "诉讼审批表")
+    assert _parties_after_guard([single], single["filename"]) == [None, None]
+    assert _parties_after_guard([*pieces, single], single["filename"]) == [None, None]
+
+
+def test_piece_names_ending_alike_are_not_mixed_up():
+    files = [_piece("材料", "1", "合同"), _piece("案件材料", "1", "审批表")]
+    assert src_with_piece_types("《案件材料(原1页).pdf》第1页", files) == "《审批表》第1页"
+    assert src_with_piece_types("《材料(原1页).pdf》第1页", files) == "《合同》第1页"
+
+
+# ── 签约日期是不是审批表的 ──────────────────────────────────────────────────────
+
+
+def test_sign_date_from_contract_piece_is_not_taken_for_approval():
+    contract = _piece("审批表、合同", "2-3", "合同", file_id="f" * 32)
+    contract["pages"] = [{"page": 1, "text": "甲方（盖章） 乙方（盖章） 签订日期"}, {"page": 3, "text": "附件"}]
+    fields = {
+        "contract_sign_date": {
+            "value": "2020年1月1日", "src": f"《{contract['filename']}》第3页（OCR识别，请核实）", "page": 3, "channel": "ocr",
+        },
+        "contract_party_b": {"value": "虚构乙方电梯有限公司", "src": "合同"},
+    }
+    assert not nodes._needs_signature_page(fields, [contract])
+    assert nodes._signature_target(fields, [contract]) == (contract, 3)
+    # 中性的合并文件名：出自拆出的审批表的，照样去合同签章页找
+    approval = _piece("案件材料", "1", "审批表", "诉讼审批表")
+    fields["contract_sign_date"] = {"value": "2020年1月1日", "src": f"《{approval['filename']}》签约时间"}
+    assert nodes._needs_signature_page(fields, [approval, contract])
+
+
+# ── 工商登记信息 ───────────────────────────────────────────────────────────────
+
+_STATEMENT = f"往来对账单\n客户 虚构甲方置业有限公司\n地址 {_ADDR}\n欠款 100000 元，另附营业执照"
+_LICENSE = f"营 业 执 照\n名称 虚构甲方置业有限公司\n住所 {_ADDR}\n法定代表人 虚构甲"
+
+
+@pytest.mark.parametrize("merged", ["审批表、合同、营业执照", "案件材料"])
+@pytest.mark.parametrize(("text", "kept"), [(_STATEMENT, None), (_LICENSE, _ADDR)])
+def test_registry_piece_is_recognised_by_its_own_title(merged, text, kept):
+    files = [_piece(merged, "5", "未知", text)]
+    fields = {
+        "defendant_name": {"value": "虚构甲方置业有限公司", "src": "审批表"},
+        "defendant_address": {"value": _ADDR, "src": f"《{files[0]['filename']}》"},
+    }
+    enrich_provenance(fields, files)
+    apply_registry_source_guard(fields, files)
+    assert fields["defendant_address"]["value"] == kept
+
+
+# ── 买卖 / 安装、一体化、战略合同补充协议 ─────────────────────────────────────────
+
+_DUAL_APPROVAL = (
+    "合同类型 买卖附带安装合同 买卖合同总额 4000000 已付款金额 3600000 未付款金额 400000 质保金 200000元 "
+    "安装合同总额 1000000 已付款金额 900000 未付款金额 100000 质保金 50000元 其他情况 无"
+)
+
+
+@pytest.mark.parametrize(("contract", "unpaid"), [
+    (_piece("虚构项目设备款诉讼材料", "2-9", "合同", "电梯安装合同\n甲方"), 100000),
+    (_piece("虚构项目设备款诉讼材料", "2-9", "合同"), 500000),  # 扫描件还没有正文：判断不了，不动
+    (_single("虚构项目设备合同.pdf", "合同"), 400000),  # 单独上传的照旧看文件名
+])
+def test_contract_kind_ignores_merged_filename(contract, unpaid):
+    fields = {"unpaid_amount": {"value": 500000, "src": "审批表"}}
+    apply_dual_contract_amounts(fields, [_single("审批表.pdf", "审批表", _DUAL_APPROVAL), contract])
+    assert fields["unpaid_amount"]["value"] == unpaid
+
+
+def test_integrated_contract_ignores_merged_filename():
+    assert not _is_integrated({}, [_piece("虚构一体化项目材料", "1", "审批表", "诉讼审批表"),
+                                   _piece("虚构一体化项目材料", "2-3", "合同", _CONTRACT_TEXT)])
+    assert _is_integrated({}, [_piece("案件材料", "2-3", "合同", "电梯设备及安装一体化合同")])
+    assert _is_integrated({}, [_single("虚构项目一体化合同.pdf", "合同")])
+
+
+def test_strategic_original_piece_is_not_a_supplement():
+    merged = "战略合同及补充协议"
+    assert not is_strategic_supplement(_piece(merged, "1-9", "战略合同", "虚构集团战略合作合同\n第十条 争议解决"))
+    assert is_strategic_supplement(_piece(merged, "10-11", "战略合同", "战略合作合同补充协议\n第十条 照旧"))
+
+
+@pytest.mark.parametrize("contract_name", ["安装合同.pdf", "虚构项目｜安装合同.pdf", "案件材料(原3-5页).pdf"])
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1)])  # 合同总排在审批表 / 战略合同后面：锚定先命中它们
+def test_party_cited_with_material_type_survives_the_second_guard(monkeypatch, contract_name, order):
+    files = [_single("审批表.pdf", "审批表", _APPROVAL_TEXT),
+             _single(contract_name, "合同", _CONTRACT_TEXT, file_id="c" * 32),
+             _single("战略合同.pdf", "战略合同", f"虚构集团战略合作合同\n适用于{_PARTY_A}", file_id="s" * 32)]
+    if "(原" in contract_name:
+        files[1]["origin"] = {"filename": "案件材料.pdf", "pages": [3]}
+    party = {"value": _PARTY_A, "src": f"《{contract_name}｜合同》第1页"}
+    approval = {"value": _BUYER, "src": "《审批表.pdf》合同买方名称"}
+    fields = _extract_then_read_on_demand(
+        monkeypatch, [files[i] for i in order], {"contract_party_a": party, "defendant_name": approval}, {})
+    assert fields["contract_party_a"]["value"] == _PARTY_A
+    assert fields["contract_party_a"]["src"] == f"《{contract_name}》第1页"
+
+
+def test_cited_material_type_keeps_review_mark_and_clause_number():
+    text = "第十二条 争议\n12.1 争议由项目所在地人民法院管辖解决"
+    files = [_single("审批表.pdf", "审批表", "政府验收时间 2020-08-03"), _single("合同.pdf", "合同", text)]
+    fields = {
+        "acceptance_latest_date": {"value": "2020年8月3日", "src": "《审批表.pdf｜审批表》政府验收时间（验收报告未识别，待核实）"},
+        "dispute_clause_text": {"value": "争议由项目所在地人民法院管辖解决", "src": "《合同.pdf｜合同》第十二条"},
+        "dispute_clause_location": {"value": "第十二条", "src": "《合同.pdf｜合同》"},
+    }
+    enrich_provenance(fields, files)
+    refine_clause_locations(fields, files)
+    assert "待核实" in fields["acceptance_latest_date"]["src"]
+    assert fields["dispute_clause_location"]["value"] == "第12.1条"

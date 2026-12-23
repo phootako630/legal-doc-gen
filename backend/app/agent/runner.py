@@ -20,13 +20,14 @@ from langgraph.types import Command, StateSnapshot
 from app import config
 from app.agent import checkpoint
 from app.agent.graph import get_graph
-from app.agent.state import CaseState, CaseStatus, PendingDecision
+from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
 from app.services.material_location import (
     find_material,
     locate_fields,
     locate_noted_fields,
+    merged_materials,
 )
 from app.services.word_material import find_word
 from app.services import (
@@ -191,6 +192,9 @@ async def _collect(run_id: str) -> CaseState:
         readiness=source.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
         material_locations=await _material_locations(run_id, values, validations, pending),
+        merged_materials=[
+            MergedMaterial(**m) for m in merged_materials(run_id, values.get("files") or [])
+        ],
     )
     run_log.log_event(
         "run_state",
@@ -319,7 +323,7 @@ async def _run_analyze(
     config = _config(run_id)
     run_log.set_run_id(run_id)
     # 上传接口已给同名材料编号；直接调用分析接口的旧客户端、eval 也在这里兜底（#121）
-    names, _ = unique_filenames([f.get("filename", "") for f in files])
+    names = unique_filenames([f.get("filename", "") for f in files])
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     # 线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上
     case_snapshot.start(run_id, files, internet_allowed, owner)

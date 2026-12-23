@@ -3,8 +3,10 @@
 # 供 v1 的 routers/extract.py 与 v2 的 agent/nodes.py 共用，避免重复实现。
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from app.services.acceptance_report import latest_approved_date
@@ -179,6 +181,44 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     return None
 
 
+def own_filename(f: dict) -> str:
+    """能说明这份材料是什么的文件名。从合并文件拆出的（带 origin）沿用整案的名字，说明不了，返回空串。"""
+    return "" if f.get("origin") else str(f.get("filename") or "")
+
+
+def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
+    """
+    按出处文字判断字段取自哪类材料时用：把拆出材料的文件名换成律师确认的类型（「《审批表》第1页」），单独上传的
+    文件名不动。合并文件名常写着「审批表、合同、检验报告」或只写「案件材料」，照原文匹配两头都会判错。
+    """
+    text = str(src or "")
+    pieces = [f for f in files if f.get("origin")]
+    # 长的先换：「材料(原1页).pdf」是「案件材料(原1页).pdf」的后半截
+    for f in sorted(pieces, key=lambda f: len(f["filename"]), reverse=True):
+        text = text.replace(f["filename"], f.get("identified_type") or "未知")
+    # 模型漏写「(原2-3页)」的说不清是哪一份：去掉。连书名号一起匹配，不碰名字相近的单独材料
+    for merged in {f["origin"]["filename"] for f in pieces}:
+        text = text.replace(f"《{merged}》", "")
+    return text
+
+
+# 拆出的材料里认不出出处写的是哪一份：没法判断是不是取自合同，值保留、交律师核对
+UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
+
+
+def _cites_unclear_piece(src: str, files: Sequence[dict]) -> bool:
+    """
+    有拆出的材料，而出处里没有任何一份材料的完整文件名（漏了 .pdf、括号成了全角、只写合并文件名等）。
+    后面带「｜类型」的算写清；单独上传的漏写扩展名也算，它的文件名就是自己的名字，照旧按文件名判断。
+    从「《」起比：单独的「合同.pdf」不能命中「《审批表、合同.pdf》」。
+    """
+    if not any(f.get("origin") for f in files):
+        return False
+    singles = [os.path.splitext(f["filename"])[0] for f in files if not f.get("origin")]
+    cited = [f"《{f['filename']}" for f in files] + [f"《{stem}》" for stem in singles]
+    return not any(name in src for name in cited)
+
+
 def mark_supplement_agreements(fields: dict, files: list[dict]) -> None:
     """
     上传材料里有补充协议时记下文件名（确认单（五）第 8 题）：起诉状据此加一句
@@ -204,14 +244,14 @@ _SALE_TITLE_RE = re.compile(r"供货|买卖|设备|采购|购销")
 
 def _case_contract_kind(files: list[dict]) -> str | None:
     """
-    本案合同是买卖还是安装：文件名与正文标题一起看，只出现一类字样才判；两类都有（「电梯设备安装合同」
+    本案合同是买卖还是安装：文件名与正文标题一起看（从合并文件拆出的不看文件名），只出现一类字样才判；两类都有（「电梯设备安装合同」
     「设计、供应及安装」）或都没有、合同不止一份时返回 None，不动审批表金额（#80 评审）。
     """
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     if len(contracts) != 1:
         return None
     f = contracts[0]
-    title = f"{f.get('filename', '')}{(f.get('text') or '')[:60]}"
+    title = f"{own_filename(f)}{(f.get('text') or '')[:60]}"
     sale, install = bool(_SALE_TITLE_RE.search(title)), "安装" in title
     if sale == install:
         return None
@@ -402,8 +442,8 @@ def _is_integrated(fields: dict, files: list[dict]) -> bool:
     if "一体化" in str((fields.get("contract_type") or {}).get("value") or ""):
         return True
     return any(
-        ("一体化" in f"{f.get('filename', '')}{f.get('text') or ''}" if f.get("identified_type") == "审批表"
-         else "一体化" in f"{f.get('filename', '')}{(f.get('text') or '')[:200]}")
+        ("一体化" in f"{own_filename(f)}{f.get('text') or ''}" if f.get("identified_type") == "审批表"
+         else "一体化" in f"{own_filename(f)}{(f.get('text') or '')[:200]}")
         for f in files
         if f.get("identified_type") in ("审批表", "合同")
     )
@@ -519,6 +559,16 @@ _REGISTRY_FILE_RE = re.compile(
 # 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
 _CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
 _SUMMARY_MARK = "AI 归纳，待核实"
+# 模型在付款条款归纳句末尾加的备注（「（合同扫描件暂未识别，其余付款节点待核实）」「（据审批表引述条款）」）：
+# 归纳句会写进起诉状，备注移到出处（#366）。只认括注里明说没读到、引述了哪条或出自审批表的；单独出现「待核实」「引述」
+# 「OCR」「扫描件」不算，「（工程量待核实后调整）」「（须经付款审批表确认）」是付款条件，保留。含「除外」，或以「支付」
+# 「付款」「确认」结尾的（「（据付款审批表支付）」）也按付款条件保留；「请律师确认」仍算备注。分不清的宁可留在归纳句里
+_SUMMARY_REMARK_RE = re.compile(
+    r"[（(【](?![^（）()【】]*(?:除外|(?:支付|付款|(?<!律师)确认)[）)】]))((?:"
+    r"[^（）()【】]*(?:(?:未|无法)能?(?:识别|读取|读到)|付款节点[^（）()【】]*待核实|引述[^（）()【】]*(?:条(?!件)|审批表)|审批表[^（）()【】]*引述)"
+    r"|(?:[根依]?据|摘自|引自|来自|出自|取自|来源)[^（）()【】，,；;]*审批表"
+    r")[^（）()【】]*)[）)】](?=[。.]?\s*$)"
+)
 
 
 def is_missing(fields: dict, key: str) -> bool:
@@ -600,9 +650,9 @@ STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，�
 
 
 def is_strategic_supplement(f: dict) -> bool:
-    """战略类材料里的补充协议：文件名或开头标题写着「补充协议 / 补充合同」。"""
+    """战略类材料里的补充协议：文件名（拆出的材料不看）或开头标题写着「补充协议 / 补充合同」。"""
     return f.get("identified_type") == "战略合同" and bool(
-        _STRATEGIC_SUPPLEMENT_RE.search(f"{f.get('filename', '')}{(f.get('text') or '')[:100]}")
+        _STRATEGIC_SUPPLEMENT_RE.search(f"{own_filename(f)}{(f.get('text') or '')[:100]}")
     )
 
 
@@ -987,11 +1037,14 @@ def strip_filename_from_locations(fields: dict) -> None:
             node["src"] = f"{names[0]}{src}"
 
 
-def apply_rule_guards(fields: dict) -> None:
+def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
     """
     抽取后按律师规则把关（确定性代码，不依赖模型是否照做）：
     - 合同当事人（`contract_party_a/b`）出处指向验收报告 / 审批表 → 清空，被告名称随之退回审批表「合同买方名称」；
-    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示。
+      出处是从合并文件拆出的材料时按它的类型认（`src_with_piece_types`），
+      认不出是哪一份的保留并标待核实（`UNCLEAR_PIECE_NOTE`）；
+    - 付款条款的 AI 归纳句不是合同原文 → src 标「AI 归纳，待核实」，审核页与起诉状都会提示；句末夹带的模型备注
+      移到出处，不写进起诉状。
     被告住址 / 法定代表人只用工商登记信息不在这里判：要看回原文锚定后实际命中的文件，由锚定之后的
     `apply_registry_source_guard` 做。
     """
@@ -1008,7 +1061,14 @@ def apply_rule_guards(fields: dict) -> None:
     # 审批表上的也不算（被告名称以合同盖章页甲方为准，律师反馈）。「诉讼流程」是审批表的文件名写法
     for key in ("contract_party_a", "contract_party_b"):
         node = fields.get(key)
-        if isinstance(node, dict) and re.search(r"报告|检验|审批|诉讼流程", str(node.get("src") or "")):
+        if not isinstance(node, dict):
+            continue
+        src = str(node.get("src") or "")
+        if UNCLEAR_PIECE_NOTE in src:
+            continue  # 按需识别后会再把关一次，那时锚定已把出处改成先命中的那份（常是审批表），不能据此清空
+        if node.get("value") and _cites_unclear_piece(src, files):
+            node["src"] = f"{src}；{UNCLEAR_PIECE_NOTE}"
+        elif re.search(r"报告|检验|审批|诉讼流程", src_with_piece_types(src, files)):
             fields[key] = {"value": None, "src": "按律师规则：合同当事人只取合同盖章页，验收报告 / 审批表上的单位不算"}
     # 验收日期取不到报告批准日期、退回审批表「政府验收时间」时：不是同一个日期口径，标待核实
     # 退回审批表由抽取提示词（prompt-a-extract.md）落实，律师未明确，待确认单（十一）第 18 题；
@@ -1021,19 +1081,25 @@ def apply_rule_guards(fields: dict) -> None:
     node = fields.get("payment_clause_summary")
     if isinstance(node, dict) and node.get("value"):
         src = str(node.get("src") or "")
+        while remark := _SUMMARY_REMARK_RE.search(str(node["value"])):
+            node["value"] = _SUMMARY_REMARK_RE.sub("", node["value"])
+            src = node["src"] = f"{src}（归纳时备注：{remark[1]}）"
         if _SUMMARY_MARK not in src:
             node["src"] = f"{src}（{_SUMMARY_MARK}）" if src else f"（{_SUMMARY_MARK}）"
 
 
-def _is_registry_file(file: dict) -> bool:
+def is_registry_file(file: dict) -> bool:
     """
     这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
     战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
     整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
+    从合并文件拆出的不看文件名，看它自己的标题（正文前 3 个非空行，去掉字间空格），认不出就不算。
     """
-    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(
-        _REGISTRY_FILE_RE.search(str(file.get("filename") or ""))
-    )
+    title = own_filename(file)
+    if file.get("origin"):
+        lines = [re.sub(r"\s+", "", ln) for ln in (file.get("text") or "").splitlines() if ln.strip()]
+        title = "\n".join(lines[:3])
+    return file.get("identified_type") not in _CASE_DOC_TYPES and bool(_REGISTRY_FILE_RE.search(title))
 
 
 # 工商材料里命中处前面这几个字内出现这些词：是变更记录（「住所变更 变更前：旧址 变更后：新址」）或历史 / 曾用信息，
@@ -1131,7 +1197,7 @@ def _registry_hit(key: str, value: object, files: list[dict], defendant_name: ob
     name = str(defendant_name or "").strip()
     found: RegistryHit | None = None
     for f in files:
-        if not _is_registry_file(f):
+        if not is_registry_file(f):
             continue
         texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
         for text in texts:
@@ -1157,7 +1223,7 @@ def apply_registry_source_guard(fields: dict, files: list[dict]) -> None:
     """
     被告住址 / 法定代表人只用工商登记信息（确认单第 5 题）：回原文锚定（`enrich_provenance`）之后调用，
     按值实际出现在哪份材料里判断，不信模型自报的出处文字（#60 约定）。
-    - 值是某份工商登记材料（`_is_registry_file`）上、写着被告名称的那一页上的当前登记项（`_registry_hit`、
+    - 值是某份工商登记材料（`is_registry_file`）上、写着被告名称的那一页上的当前登记项（`_registry_hit`、
       `registry_current_hit`：不算变更记录、主要人员、股东栏里的旧值，也不算原告或第三方的工商材料）才保留：
       合同与企查查截图写着同一地址时也保留。不直接用锚定的 `source_candidates`：候选只说值在哪份文件出现，
       分不出是不是当前登记项、是不是被告那一页；
@@ -1266,9 +1332,9 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 # 只有这两个字段的出处是代码写的计数说明（count_acceptance_units、nodes 的 VGE 计数）；别的字段出处里出现同样字样
 # （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
-# 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的「可能不全」提示。文字版报告数不出
-# 台数时保留的抽取台数常在审批表命中（多是签约台数），去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT,)
+# 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
+# 抽取台数常在审批表命中（多是签约台数），合同甲方也常先在审批表命中，去掉提醒就成了看似正常的值
+_KEPT_ON_RELOCATE = (UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
@@ -1308,6 +1374,16 @@ def _with_verified_source(src: str, prov) -> str:
     return src
 
 
+def _drop_cited_types(src: str, files: list[dict]) -> str:
+    """
+    模型有时照提示词里的材料标题（`build_combined_text`）把出处写成《文件名｜类型》：去掉类型，否则锚定认不出引用的是
+    哪份材料，会把出处改成先命中的另一份（常是审批表）。只去真实文件名后面的，文件名本身带「｜」的不动。
+    """
+    for name in filter(None, (f.get("filename") for f in files)):
+        src = re.sub(rf"(《{re.escape(name)})｜[^》]*》", r"\1》", src)
+    return src
+
+
 def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> None:
     """
     递归遍历 extracted_fields，为每个 FieldValue 补充**已验证**的出处信息：
@@ -1324,6 +1400,8 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     """
     if isinstance(data, dict):
         if "value" in data and "src" in data:
+            if data["src"]:
+                data["src"] = _drop_cited_types(str(data["src"]), files)
             prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text

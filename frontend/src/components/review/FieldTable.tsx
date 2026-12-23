@@ -22,6 +22,8 @@ interface FieldTableProps {
   selectedKey: string | null;
   /** 审核工作区（#246）：律师点某行（via 省略）或用 ↑ / ↓ 切换（via 为 keyboard，#258）时选中该字段 */
   onSelect: (key: string, via?: SelectVia) => void;
+  /** 来源页码下的补充说明：拆分过的合并文件注明原页码（lib/merged-page）；没有时返回 null */
+  pageNote?: (field: ReviewField) => string | null;
 }
 
 export function FieldTable({
@@ -32,6 +34,7 @@ export function FieldTable({
   onEditsChange,
   selectedKey,
   onSelect,
+  pageNote,
 }: FieldTableProps) {
   const [rows, setRows] = useState<ReviewField[]>(() =>
     buildReviewFields(extractedFields, validations).map((r) =>
@@ -157,6 +160,7 @@ export function FieldTable({
                   onFeedback={onFeedback}
                   selected={selectedKey === row.key}
                   onSelect={onSelect}
+                  pageNote={pageNote?.(row)}
                   ref={keyboard.rowRef(row.key)}
                 />
               ))}

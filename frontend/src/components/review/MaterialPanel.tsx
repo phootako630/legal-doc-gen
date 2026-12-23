@@ -9,8 +9,6 @@
 // 顶部标题条注明当前字段和它的值（panelFieldLabel / panelFieldValue），律师看 PDF 时不会跟丢是哪个字段的出处。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   boxesOnPage,
   openPdf,
@@ -27,10 +25,12 @@ import {
   type MaterialPageView,
   type MaterialPanelView,
 } from '@/lib/review-workspace';
-import type { HighlightBox } from '@/lib/types';
+import { mergedPageOfUrl } from '@/lib/merged-page';
+import type { HighlightBox, MergedMaterial } from '@/lib/types';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 import FieldHeading from './FieldHeading';
 import MaterialNotice from './MaterialNotice';
+import MaterialPageToolbar from './MaterialPageToolbar';
 import PanelContent from './PanelContent';
 import WordText from './WordText';
 
@@ -41,14 +41,19 @@ type DocLoad =
   | { kind: 'ok'; doc: PdfDocument }
   | { kind: 'error'; message: string };
 
-type MaterialPanelProps = { view: MaterialPanelView; fieldValue: string | null };
+type MaterialPanelProps = {
+  view: MaterialPanelView;
+  fieldValue: string | null;
+  /** 从合并文件拆出的材料：页码旁注明是合并文件的第几页（lib/merged-page） */
+  merged?: MergedMaterial[];
+};
 
-export default function MaterialPanel({ view, fieldValue }: MaterialPanelProps) {
+export default function MaterialPanel({ view, fieldValue, merged }: MaterialPanelProps) {
   const content =
     view.kind === 'page' ? (
-      <MaterialViewer view={view} />
+      <MaterialViewer view={view} merged={merged} />
     ) : (
-      <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} />} />
+      <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} merged={merged} />} />
     );
   const label = panelFieldLabel(view);
   if (!label) return content;
@@ -59,8 +64,13 @@ export default function MaterialPanel({ view, fieldValue }: MaterialPanelProps) 
   );
 }
 
-function MaterialViewer({ view }: { view: MaterialPageView }) {
-  if (!view.word) return <PdfViewer view={view} />;
+interface MaterialViewerProps {
+  view: MaterialPageView;
+  merged?: MergedMaterial[];
+}
+
+function MaterialViewer({ view, merged }: MaterialViewerProps) {
+  if (!view.word) return <PdfViewer view={view} merged={merged} />;
   return (
     <MaterialNotice notice={view.notice} notes={view.notes}>
       <WordText url={view.materialUrl} word={view.word} />
@@ -68,7 +78,7 @@ function MaterialViewer({ view }: { view: MaterialPageView }) {
   );
 }
 
-function PdfViewer({ view }: { view: MaterialPageView }) {
+function PdfViewer({ view, merged }: MaterialViewerProps) {
   const [load, setLoad] = useState<DocLoad>({ kind: 'loading' });
   useEffect(() => {
     setLoad({ kind: 'loading' });
@@ -94,6 +104,7 @@ function PdfViewer({ view }: { view: MaterialPageView }) {
         doc={load.doc}
         startPage={view.page}
         boxes={view.boxes}
+        mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
       />
     </MaterialNotice>
   );
@@ -103,11 +114,13 @@ function PageCanvas({
   doc,
   startPage,
   boxes,
+  mergedPage,
 }: {
   doc: PdfDocument;
   startPage: number;
   /** 字段所在页（startPage）上的高亮框；翻到别的页不显示 */
   boxes?: readonly HighlightBox[];
+  mergedPage: (page: number) => string | null;
 }) {
   const total = doc.numPages;
   const [page, setPage] = useState(Math.min(Math.max(startPage, 1), total));
@@ -154,30 +167,15 @@ function PageCanvas({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon-sm" aria-label="上一页" disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}>
-            <ChevronLeft />
-          </Button>
-          <span className="tabular-nums">材料第 {page} 页 / 共 {total} 页</span>
-          <Button variant="outline" size="icon-sm" aria-label="下一页" disabled={page >= total}
-            onClick={() => setPage((p) => p + 1)}>
-            <ChevronRight />
-          </Button>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon-sm" aria-label="缩小" disabled={zoom <= 0}
-            onClick={() => setZoom((z) => z - 1)}>
-            <Minus />
-          </Button>
-          <span className="w-10 text-center tabular-nums">{Math.round(ZOOMS[zoom] * 100)}%</span>
-          <Button variant="outline" size="icon-sm" aria-label="放大" disabled={zoom >= ZOOMS.length - 1}
-            onClick={() => setZoom((z) => z + 1)}>
-            <Plus />
-          </Button>
-        </div>
-      </div>
+      <MaterialPageToolbar
+        page={page}
+        total={total}
+        mergedNote={mergedPage(page)}
+        onPage={setPage}
+        zoomPercent={Math.round(ZOOMS[zoom] * 100)}
+        onZoomOut={zoom > 0 ? () => setZoom(zoom - 1) : undefined}
+        onZoomIn={zoom < ZOOMS.length - 1 ? () => setZoom(zoom + 1) : undefined}
+      />
       {page !== startPage && (
         <p className="text-xs text-muted-foreground">字段定位在材料第 {startPage} 页</p>
       )}

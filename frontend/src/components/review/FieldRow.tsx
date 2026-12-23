@@ -32,6 +32,8 @@ interface FieldRowProps {
   selected: boolean;
   /** 审核工作区（#246）：点这一行选中字段，右侧「材料」显示所在页 */
   onSelect: (key: string) => void;
+  /** 页码下的补充说明：材料拆自合并文件时注明「合并文件第 N 页」 */
+  pageNote?: string | null;
   /** 审核工作区键盘逐项核对（#258）：字段表据此把焦点移到这一行、回车开始编辑 */
   ref?: Ref<FieldRowHandle>;
 }
@@ -43,6 +45,7 @@ export function FieldRow({
   onFeedback,
   selected,
   onSelect,
+  pageNote,
   ref,
 }: FieldRowProps) {
   const displayValue = field.editedValue !== undefined ? field.editedValue : field.value;
@@ -175,6 +178,7 @@ export function FieldRow({
         ) : (
           <span className="text-xs text-muted-foreground/40">—</span>
         )}
+        {pageNote && <p className="mt-0.5 text-right text-xs text-muted-foreground">{pageNote}</p>}
       </td>
 
       {/* Badge */}

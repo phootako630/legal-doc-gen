@@ -249,6 +249,15 @@ class ConflictLocation(BaseModel):
     sources: list[ConflictSource] = []
 
 
+class MergedMaterial(BaseModel):
+    """从合并文件拆出的一份材料：审核页据此在「材料第 N 页」旁显示它是合并文件的第几页。"""
+
+    name: str  # 拆出的材料文件名（字段的 source_file 按它对上）
+    material: str | None = None  # 会话内的不透明材料引用；材料面板打不开时为 None
+    merged_name: str  # 合并文件名
+    pages: list[int]  # 这份材料的每一页是合并文件的第几页
+
+
 # 案件状态（#359）：不落盘，每次由 runner.read_case 按真实进度推出。analyzing 分析中（含处理断点作答），
 # pending 停在断点等律师选择，review 待审核，generated 已生成过起诉状，failed 流程没跑完（出错或被重启打断）
 CaseStatus = Literal["analyzing", "pending", "review", "generated", "failed"]
@@ -304,3 +313,4 @@ class CaseState(BaseModel):
             Field(discriminator="reason"),
         ],
     ] = {}
+    merged_materials: list[MergedMaterial] = []

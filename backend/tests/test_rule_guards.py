@@ -13,7 +13,7 @@ from app.services.derived_fields import _defendant_seat_court
 from app.services.extraction import (
     _CASE_DOC_TYPES,
     CODE_COUNT_MARK,
-    _is_registry_file,
+    is_registry_file,
     apply_registry_source_guard,
     apply_rule_guards,
     enrich_provenance,
@@ -102,7 +102,7 @@ def test_case_documents_with_registry_like_names_dropped(name, doc_type):
 )
 def test_registry_keywords_are_narrow(name):
     # 单独的「工商」不算：工商贸、工商业广场、工商银行；没有关键词的文件名也不算
-    assert not _is_registry_file(_file(name, "未知", ""))
+    assert not is_registry_file(_file(name, "未知", ""))
 
 
 @pytest.mark.parametrize(
@@ -494,7 +494,7 @@ def test_existing_reference_not_overwritten_and_idempotent():
 def test_rule_guards_leave_defendant_fields_to_anchored_check():
     # 锚定前的把关不再按模型自报的出处判断被告住址（出处会被锚定改写）
     fields = {"defendant_address": {"value": _ADDR, "src": "《AH9000001虚构建设有限公司诉讼审批表.pdf》买方单位地址"}}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["defendant_address"]["value"] == _ADDR
 
 
@@ -548,8 +548,8 @@ def test_payment_summary_marked_ai():
             "src": "《合同.pdf》第二十八章",
         }
     }
-    apply_rule_guards(fields)
-    apply_rule_guards(fields)  # 幂等
+    apply_rule_guards(fields, [])
+    apply_rule_guards(fields, [])  # 幂等
     assert fields["payment_clause_summary"]["src"].count("AI 归纳，待核实") == 1
 
 
@@ -618,7 +618,7 @@ def test_acceptance_date_from_approval_marked_uncertain():
     fields = {
         "acceptance_latest_date": {"value": "2022年12月26日", "src": "《审批表.pdf》政府验收时间"}
     }
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert "待核实" in fields["acceptance_latest_date"]["src"]
 
 

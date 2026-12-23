@@ -16,6 +16,9 @@ from app.config import SCANNED_PAGE_TEXT_THRESHOLD
 
 # 图片画过的面积占页面 ≥ 此比例 → 整页图（扫描仪有时把一页切成几条图片：按各图矩形的并集算，重叠处只算一次）
 FULL_PAGE_IMAGE_COVERAGE = 0.8
+# 没有文字层的页，图片画过的面积 ≥ 此比例就提醒律师「系统没有识别」：宁可多提醒，横着拍的照片放在竖版页上只占
+# 一半左右，也要提到；只排除页眉徽标、小印章。与上面认扫描文字层的「整页图」是两回事，不共用阈值
+NOTICE_IMAGE_COVERAGE = 0.2
 # 隐形 + 被图片盖住的字占全部字数 ≥ 此比例 → 扫描文字层
 SCAN_LAYER_SHARE = 0.5
 # 私有区字符 / 替换符 / 控制字符占全部字数 ≥ 此比例 → 乱码文字层
@@ -117,6 +120,11 @@ def _opaque_flags(
         if info.get("has-mask")
     }
     return [tuple(round(v, 1) for v in box) not in masked for box in image_boxes]
+
+
+def is_image_page(page: Any) -> bool:
+    """没有文字层的页是扫描图 / 照片，还是真正的空白页（或只有页眉徽标）。同步，调用方放专用线程池里跑。"""
+    return page_text_layer(page).image_coverage >= NOTICE_IMAGE_COVERAGE
 
 
 def page_text_layer(page: Any) -> PageTextLayer:

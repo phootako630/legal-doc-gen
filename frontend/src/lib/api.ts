@@ -9,6 +9,7 @@ import type {
   ValidationCheck,
   ExtractedFields,
   ParsedFile,
+  SplitPiece,
   CaseState,
   CaseSummary,
   FeedbackRequest,
@@ -76,12 +77,17 @@ async function caseError(res: Response, fallback: string): Promise<Error> {
   return res.status === 404 || res.status === 410 ? new CaseGoneError(err.message) : err;
 }
 
-/** 上传文件，返回解析结果 */
-export async function uploadFiles(files: File[], progressId: string): Promise<UploadResponse> {
+/** 上传文件，返回解析结果。takenNames：补传时已有材料的文件名，后端给同名的新材料编号 */
+export async function uploadFiles(
+  files: File[],
+  progressId: string,
+  takenNames: string[] = [],
+): Promise<UploadResponse> {
   const form = new FormData();
   files.forEach((f) => form.append('files', f));
   // 进度 id：后端按它隔离进度，多人同时上传时进度条互不串
   form.append('progress_id', progressId);
+  takenNames.forEach((n) => form.append('taken_names', n));
   const res = await safeFetch(`${BASE}/upload`, { method: 'POST', body: form });
   // 超过服务器上限时 nginx 直接返回 413（英文 HTML 页，没有 detail）：给中文提示
   if (res.status === 413) {
@@ -89,6 +95,32 @@ export async function uploadFiles(files: File[], progressId: string): Promise<Up
   }
   if (!res.ok) throw await extractError(res, '上传失败');
   return res.json() as Promise<UploadResponse>;
+}
+
+/**
+ * 按律师确认的划分拆分合并文件，返回拆出的各份材料。服务器暂存过的凭 file_id 取回；
+ * 没有暂存的（暂存开关关闭时的文字版 PDF）把浏览器里的文件再传一次。
+ */
+export async function splitMaterial(
+  material: ParsedFile,
+  file: File,
+  pieces: SplitPiece[],
+  takenNames: string[],
+): Promise<ParsedFile[]> {
+  const form = new FormData();
+  form.append(
+    'request',
+    JSON.stringify({
+      filename: material.filename,
+      pieces,
+      file_id: material.file_id ?? null,
+      taken_names: takenNames,
+    }),
+  );
+  if (!material.file_id) form.append('file', file);
+  const res = await safeFetch(`${BASE}/upload/split`, { method: 'POST', body: form });
+  if (!res.ok) throw await extractError(res, '拆分失败');
+  return ((await res.json()) as { files: ParsedFile[] }).files;
 }
 
 /** 查询某次上传的处理进度（上传期间轮询用；失败静默返回 null，不打断上传流程） */
@@ -177,6 +209,7 @@ export async function analyzeCase(
         scan_layer_pages: f.scan_layer_pages ?? [],
         file_id: f.file_id ?? null,
         source_id: f.source_id ?? null,
+        origin: f.origin ?? null,
       })),
       internet_allowed: internetAllowed,
     }),

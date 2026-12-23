@@ -29,7 +29,9 @@ expected.json：
       "decision_rounds": [{"payable_ratio": "100%"}],  选填，代替 decisions：每次断点按顺序原样提交一轮（线上案件快照导出）
       "as_of": "2025-03-01",                            选填：当作生成日（质保期是否届满、违约金暂计日按这天算）
       "internet_allowed": true,                         选填：默认 false；它会写进提示词，线上案件按律师当时的选择
-      "material_types": {"001.pdf": "审批表"},           选填：律师在上传页改过的材料类型
+      "material_types": {"001.pdf": "审批表"},           选填：律师在上传页改过、或拆分时定的材料类型
+      "material_origins": {"案件材料(原2-9页).pdf": {"filename": "案件材料.pdf", "pages": [2, 3, …]}},
+                                                         选填：从合并文件拆出的材料（线上案件快照导出）；规则不按它们的文件名判断内容
       "material_order": ["审批表.pdf", "001.pdf"],       选填：材料顺序（默认按文件名）；材料在提示词里按这个顺序排列
       "reminders": ["unpaid_total_match"],               选填：应出现的提醒类校验（needs_review）的 key；缺了基线门槛失败
       "fields": {

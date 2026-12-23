@@ -15,6 +15,7 @@ import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
 import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { useMaterialViewReporter } from '@/hooks/useMaterialViewReporter';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
+import { mergedPageOfField } from '@/lib/merged-page';
 import type { SelectVia } from '@/lib/material-view-report';
 import { materialPanelView, panelFieldValue, selectField } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
@@ -145,6 +146,7 @@ export function ReviewStep({
       onEditsChange={onEditsChange}
       selectedKey={selectedKey}
       onSelect={handleSelect}
+      pageNote={(f) => mergedPageOfField(current, f)}
       onFeedback={(f) =>
         openFeedback({
           key: f.key,

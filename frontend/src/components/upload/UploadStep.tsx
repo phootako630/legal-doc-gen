@@ -1,5 +1,5 @@
 // 第一步：上传案件材料
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -9,14 +9,15 @@ import { InternetToggle } from './InternetToggle';
 import { MaterialReview } from './MaterialReview';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
-import { uploadFiles, fetchUploadProgress } from '@/lib/api';
-import { newRequestKey } from '@/lib/request-key';
-import { materialStatus, withDetectedTypes } from '@/lib/materials';
-import {
-  ACCEPTED_FORMATS_LABEL, formatMB, mergeSelectedFiles, totalSizeError,
-} from '@/lib/upload-limits';
-import type { DocType, UploadResponse, UploadProgress } from '@/lib/types';
+import { useMaterialSplit } from '@/hooks/useMaterialSplit';
+import { useMaterialUpload } from '@/hooks/useMaterialUpload';
+import { materialStatus } from '@/lib/materials';
+import { ACCEPTED_FORMATS_LABEL, formatMB } from '@/lib/upload-limits';
+import type { DocType, UploadResponse } from '@/lib/types';
 import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
+
+// PDF.js 只在律师点「拆分」后才下载
+const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
 
 interface UploadStepProps {
   onDone: (result: UploadResponse, internetAllowed: boolean) => void;
@@ -26,81 +27,21 @@ interface UploadStepProps {
 }
 
 export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepProps) {
-  const [files, setFiles] = useState<File[]>([]);
+  const upload = useMaterialUpload();
+  const { files, pending, session, loading, updateMaterials } = upload;
+  const uploadResult = session?.result ?? null;
+  const split = useMaterialSplit(session, updateMaterials);
   const [internetAllowed, setInternetAllowed] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [uploadResult, setUploadResult] = useState<UploadResponse | null>(null);
-  const [progress, setProgress] = useState<UploadProgress | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  // 本次上传的进度 id：轮询只读自己这次上传的进度，多人同时上传互不干扰
-  const progressIdRef = useRef<string | null>(null);
 
+  // 选中的、已上传的、拆分好的都随文件列表：列表空了才没有可丢的
   const busy = files.length > 0;
   useEffect(() => {
     onBusyChange(busy);
     return () => onBusyChange(false);
   }, [busy, onBusyChange]);
 
-  // 上传期间每秒轮询后端进度；上传结束（loading 变 false）自动停止并清空
-  useEffect(() => {
-    if (loading) {
-      pollTimer.current = setInterval(async () => {
-        const pid = progressIdRef.current;
-        if (!pid) return;
-        const p = await fetchUploadProgress(pid);
-        // 轮询可能在上传请求返回后才响应，只在任务仍活跃时更新，避免残留旧进度
-        if (p?.active) setProgress(p);
-      }, 1000);
-    } else {
-      setProgress(null);
-    }
-    return () => {
-      if (pollTimer.current) clearInterval(pollTimer.current);
-      pollTimer.current = null;
-    };
-  }, [loading]);
-
-  const handleNewFiles = useCallback((incoming: File[]) => {
-    setFiles((prev) => mergeSelectedFiles(prev, incoming));
-    setError(null);
-    setUploadResult(null);
-  }, []);
-
-  const removeFile = useCallback((idx: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== idx));
-    setUploadResult(null);
-  }, []);
-
-  const handleSubmit = async () => {
-    if (files.length === 0) { setError('请至少上传一个文件'); return; }
-    const tooLarge = totalSizeError(files);
-    if (tooLarge) { setError(tooLarge); return; }
-    setLoading(true);
-    setError(null);
-    setUploadResult(null);
-    try {
-      const progressId = newRequestKey();
-      progressIdRef.current = progressId;
-      const result = await uploadFiles(files, progressId);
-      // 上传后先停在材料确认：律师核对每份文件的类型（认错可改）、看到解析失败的文件，再开始分析
-      setUploadResult({ ...result, files: withDetectedTypes(result.files) });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '上传失败，请重试');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const changeType = (idx: number, type: DocType) =>
-    setUploadResult((r) =>
-      r
-        ? {
-            ...r,
-            files: r.files.map((f, i) => (i === idx ? { ...f, identified_type: type } : f)),
-          }
-        : r,
-    );
+    updateMaterials((all) => all.map((f, i) => (i === idx ? { ...f, identified_type: type } : f)));
 
   // 按律师确认后的类型重算材料是否齐全，再进入分析
   const status = uploadResult ? materialStatus(uploadResult.files) : null;
@@ -130,21 +71,39 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
 
       <CardContent className="flex flex-col gap-5 pt-6">
         <BranchTableNotice onOpen={onOpenBranches} />
-        <FileDropzone onFiles={handleNewFiles} />
+        <FileDropzone onFiles={upload.addFiles} />
 
-        {files.length > 0 && <FileList files={files} onRemove={removeFile} />}
+        {files.length > 0 && <FileList files={files} onRemove={upload.removeFile} />}
 
-        {uploadResult && <MaterialReview files={uploadResult.files} onChangeType={changeType} />}
+        {uploadResult && (
+          <MaterialReview
+            files={uploadResult.files}
+            onChangeType={changeType}
+            onSplit={split.open}
+            onUndoSplit={split.undo}
+          />
+        )}
+        {split.target && (
+          <Suspense fallback={null}>
+            <MaterialSplitDialog
+              target={split.target}
+              submitting={split.submitting}
+              error={split.error}
+              onConfirm={split.confirm}
+              onClose={split.close}
+            />
+          </Suspense>
+        )}
 
         <InternetToggle checked={internetAllowed} onChange={setInternetAllowed} />
 
-        {loading && <UploadProgressPanel progress={progress} />}
+        {loading && <UploadProgressPanel progress={upload.progress} />}
 
         {/* 错误提示 */}
-        {error && (
+        {upload.error && (
           <div className="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/8 px-4 py-3 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+            <span>{upload.error}</span>
           </div>
         )}
 
@@ -186,7 +145,7 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
               : `已选择 ${files.length} 个文件，共 ${formatMB(files.reduce((n, f) => n + f.size, 0))}`}
           </p>
           <Button
-            onClick={uploadResult ? confirm : handleSubmit}
+            onClick={uploadResult && pending.length === 0 ? confirm : upload.submit}
             disabled={loading || files.length === 0}
             className="min-w-32 gap-2"
           >
@@ -199,7 +158,9 @@ export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepP
               <>
                 {!uploadResult
                   ? '上传并识别'
-                  : status?.canProceed
+                  : pending.length > 0
+                    ? `上传新增的 ${pending.length} 个文件`
+                    : status?.canProceed
                     ? '确认材料，开始分析'
                     : '材料不全，仍然分析'}
                 <ArrowRight className="h-4 w-4" />

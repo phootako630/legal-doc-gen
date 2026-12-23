@@ -92,11 +92,12 @@ export function buildReviewFields(
     const fv = raw[key];
     if (!fv || typeof fv !== 'object' || !('value' in (fv as object))) continue;
 
-    const { value, src, page, channel } = fv as {
+    const { value, src, page, channel, source_file } = fv as {
       value: string | number | null;
       src: string;
       page?: number | null;
       channel?: SourceChannel;
+      source_file?: string | null;
     };
     // 确定性冲突优先级最高（conflict > missing > ocr_uncertain > normal）
     const status: FieldStatus = conflictKeys.has(key)
@@ -108,6 +109,7 @@ export function buildReviewFields(
       value: value !== null ? String(value) : null,
       src: src ?? '',
       page: page ?? null,
+      source_file: source_file ?? null,
       channel,
       status,
       isEditing: false,

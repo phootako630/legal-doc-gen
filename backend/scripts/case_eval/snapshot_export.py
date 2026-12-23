@@ -5,7 +5,8 @@
 #   cache/llm|ocr/…       这个案件自己的模型调用返回（按运行清单取回；上传时的 OCR 不在清单里，按时间推断）
 #   branch_info.json      导出起诉状时的原告信息表
 #   expected.json         标准答案 = 律师最终确认的字段；律师改过的字段在 note 里写明系统交付值；
-#                         decision_rounds（每轮断点回答）、material_types（律师改过的材料类型）、material_order（上传顺序）、
+#                         decision_rounds（每轮断点回答）、material_types（律师改过、或拆分时定的材料类型）、
+#                         material_origins（拆出的材料来自哪份合并文件）、material_order（上传顺序）、
 #                         internet_allowed、as_of（导出那天）一并写入，回放时按律师当时的条件跑
 #   snapshot.json         溯源：run_id、代码版本、提示词哈希、模型、各项警告
 # 目录名只用日期与 run_id 前 8 位，不含当事人名称。
@@ -118,8 +119,11 @@ def export_case(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, Any]
             warnings.append("缺当时的原告信息表（已过保留期），回放用全局那份")
 
     fields, edited = _expected_fields(case["final"], case.get("delivered"))
+    # 从合并文件拆出的，类型是律师拆分时定的（或按它自己的标题认的），一律写上：文件名沿用合并文件的，
+    # 回放时按文件名重新认会认错
     types = {f["filename"]: f["identified_type"] for f in case.get("files") or []
-             if f.get("detected_type") and f.get("identified_type") != f.get("detected_type")}
+             if f.get("origin")
+             or (f.get("detected_type") and f.get("identified_type") != f.get("detected_type"))}
     generated = datetime.fromtimestamp(case.get("generated_at") or case.get("started_at") or 0, _CST)
     expected = {
         "title": f"线上案件 {started:%Y-%m-%d}（{run_id[:8]}，律师改过 {len(edited)} 个字段）",
@@ -133,6 +137,10 @@ def export_case(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, Any]
     }
     if types:
         expected["material_types"] = types
+    # 按文件名判断内容的规则不看拆出材料的文件名（extraction.own_filename），回放时要知道哪些是拆出的
+    origins = {f["filename"]: f["origin"] for f in case.get("files") or [] if f.get("origin")}
+    if origins:
+        expected["material_origins"] = origins
     _write_json(os.path.join(case_dir, "expected.json"), expected)
 
     current = case_snapshot.prompts_digest()

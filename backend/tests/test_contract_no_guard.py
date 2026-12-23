@@ -8,7 +8,7 @@ _SRC = "《虚构诉讼审批流程.pdf》合同号栏"
 
 def _guard(value, src=_SRC):
     fields = {"contract_no": {"value": value, "src": src}}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     return fields["contract_no"]
 
 
@@ -46,13 +46,13 @@ def test_guard_is_idempotent():
     # 抽取后与按需 OCR 后各跑一次：结果不变，说明不重复追加
     for value in ("AH9000001-虚构路项目", "XG-HT-2099-0731"):
         fields = {"contract_no": {"value": value, "src": _SRC}}
-        apply_rule_guards(fields)
+        apply_rule_guards(fields, [])
         once = dict(fields["contract_no"])
-        apply_rule_guards(fields)
+        apply_rule_guards(fields, [])
         assert fields["contract_no"] == once
 
 
 def test_missing_contract_no_untouched():
     fields = {"contract_no": {"value": None, "src": ""}}
-    apply_rule_guards(fields)
+    apply_rule_guards(fields, [])
     assert fields["contract_no"] == {"value": None, "src": ""}
