@@ -11,11 +11,13 @@ import type {
   ParsedFile,
   SplitPiece,
   CaseState,
+  CaseSummary,
   FeedbackRequest,
 } from './types';
-import { noteLoginRequired } from './auth-api';
+import type { SaveResult } from './auto-save';
 import { noteServerError } from './error-report';
 import type { GeneralFeedbackRequest } from './general-feedback';
+import { apiFetch, noteLoginRequired } from './page-account';
 
 const BASE = '/api';
 
@@ -24,7 +26,7 @@ const BASE = '/api';
 async function safeFetch(url: string, opts?: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, opts);
+    res = await apiFetch(url, opts);
   } catch {
     throw new Error('网络连接失败，请检查网络设置后重试');
   }
@@ -35,7 +37,7 @@ async function safeFetch(url: string, opts?: RequestInit): Promise<Response> {
 
 /** 进度轮询用：失败由调用方静默处理，但后端 5xx 仍上报（只报接口名与状态码） */
 async function pollFetch(url: string): Promise<Response> {
-  const res = await fetch(url);
+  const res = await apiFetch(url);
   noteServerError(url, res);
   return res;
 }
@@ -50,6 +52,29 @@ async function extractError(res: Response, fallback: string): Promise<Error> {
     // 忽略 JSON 解析失败
   }
   return new Error(`${fallback}（HTTP ${res.status}）`);
+}
+
+/** 提交被拒绝：案件在别处改过或断点已回答过；latest 是最新的案件 */
+export class CaseChangedError extends Error {
+  constructor(
+    message: string,
+    readonly latest: CaseState,
+  ) {
+    super(message);
+  }
+}
+
+/** 案件不存在或已到期清除：重试没有用 */
+export class CaseGoneError extends Error {}
+
+/** 案件类接口的出错响应 → 对应的错误 */
+async function caseError(res: Response, fallback: string): Promise<Error> {
+  if (res.status === 409) {
+    const body = (await res.json()) as { detail: string; case: CaseState };
+    return new CaseChangedError(body.detail, body.case);
+  }
+  const err = await extractError(res, fallback);
+  return res.status === 404 || res.status === 410 ? new CaseGoneError(err.message) : err;
 }
 
 /** 上传文件，返回解析结果。takenNames：补传时已有材料的文件名，后端给同名的新材料编号 */
@@ -203,24 +228,84 @@ export async function fetchAnalyzeResult(requestKey: string, signal?: AbortSigna
   return res.json() as Promise<CaseState>;
 }
 
+/** 本人发起、还没到期的案件，最新的在前 */
+export async function fetchCases(): Promise<CaseSummary[]> {
+  const res = await safeFetch(`${BASE}/cases`);
+  if (!res.ok) throw await extractError(res, '读取案件列表失败');
+  return res.json() as Promise<CaseSummary[]>;
+}
+
+const NOT_RUNNING: LlmProgress = {
+  active: false,
+  stage: '',
+  stage_index: 0,
+  total_stages: 0,
+  stage_elapsed_s: 0,
+};
+
+/**
+ * 查询分析中的案件跑到哪一步（从「我的案件」打开时轮询）；active 为 false 表示已经跑完或中断。
+ * 失败静默返回 null，下次再查；案件打不开了按跑完处理，由随后取案件时说明原因。
+ */
+export async function fetchCaseProgress(runId: string): Promise<LlmProgress | null> {
+  try {
+    const url = `${BASE}/case/${encodeURIComponent(runId)}/progress`;
+    const res = await safeFetch(url);
+    if (res.status === 404) return NOT_RUNNING;
+    return res.ok ? ((await res.json()) as LlmProgress) : null;
+  } catch {
+    return null;
+  }
+}
+
+const SAVE_TIMEOUT_MS = 20_000;
+
+/** 保存律师在审核页的全部修改；不抛错，结果交给自动保存（lib/auto-save.ts）处理 */
+export async function saveCaseEdits(
+  runId: string,
+  version: number,
+  edits: Record<string, string>,
+): Promise<SaveResult<CaseState>> {
+  // 断网时请求可能一直挂着：超时算没存上，好让律师看到提示并自动重试
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SAVE_TIMEOUT_MS);
+  try {
+    const res = await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}/edits`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version, edits }),
+      signal: ctrl.signal,
+    });
+    if (res.status === 401) return { type: 'login' };
+    if (!res.ok) throw await caseError(res, '保存失败');
+    return { type: 'saved', version: ((await res.json()) as { version: number }).version };
+  } catch (err) {
+    if (err instanceof CaseChangedError) return { type: 'conflict', latest: err.latest };
+    return { type: err instanceof CaseGoneError ? 'expired' : 'failed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 在断点处提交律师决定并恢复 agent；可能再次返回 pending，直至 pending=null */
 export async function resumeCase(
   runId: string,
   decisions: Record<string, string | number | null>,
+  version: number,
 ): Promise<CaseState> {
   const res = await safeFetch(`${BASE}/resume`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ run_id: runId, decisions }),
+    body: JSON.stringify({ run_id: runId, decisions, version }),
   });
-  if (!res.ok) throw await extractError(res, '恢复失败');
+  if (!res.ok) throw await caseError(res, '恢复失败');
   return res.json() as Promise<CaseState>;
 }
 
-/** 取回会话当前状态（刷新页面后继续上次的案件）；过期或不存在时抛中文错误 */
+/** 取回案件当前状态（刷新页面、从「我的案件」打开）；过期或不存在时抛 CaseGoneError */
 export async function fetchCase(runId: string, signal?: AbortSignal): Promise<CaseState> {
   const res = await safeFetch(`${BASE}/case/${encodeURIComponent(runId)}`, { signal });
-  if (!res.ok) throw await extractError(res, '取回上次的案件失败');
+  if (!res.ok) throw await caseError(res, '打开案件失败');
   return res.json() as Promise<CaseState>;
 }
 
@@ -251,17 +336,18 @@ export async function reportMaterialView(runId: string, field: string): Promise<
   }
 }
 
-/** 调用 LLM 生成起诉状全文 */
+/** 按模板生成起诉状全文；version 是律师看到的版本，别处改过时抛 CaseChangedError */
 export async function generateComplaint(
   validatedJson: ExtractedFields,
-  runId?: string, // 可选：关联 agent 会话，后端据此统计律师改动
+  runId: string,
+  version: number,
 ): Promise<GenerateResponse> {
   const res = await safeFetch(`${BASE}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ validated_json: validatedJson, run_id: runId }),
+    body: JSON.stringify({ validated_json: validatedJson, run_id: runId, version }),
   });
-  if (!res.ok) throw await extractError(res, '起诉状生成失败');
+  if (!res.ok) throw await caseError(res, '起诉状生成失败');
   return res.json() as Promise<GenerateResponse>;
 }
 

@@ -1,6 +1,8 @@
-// 工作台顶栏：当前页标题、案件标题（原告 与 被告 · 合同编号）、起诉状就绪度、紧凑步骤条与「意见反馈」按钮
+// 工作台顶栏：当前页标题、案件标题（原告 与 被告 · 合同编号）、起诉状就绪度、保存状态、紧凑步骤条与「意见反馈」按钮
 import { GeneralFeedbackDialog } from './GeneralFeedbackDialog';
+import { SaveIndicator } from './SaveIndicator';
 import { Stepper } from './Stepper';
+import type { SavePhase } from '@/lib/auto-save';
 import { caseTitle } from '@/lib/case-title';
 import { cn } from '@/lib/utils';
 import type { CaseState, FlowStep } from '@/lib/types';
@@ -13,6 +15,8 @@ interface AppTopBarProps {
   caseState?: CaseState | null;
   /** 律师在审核页的修改：案件标题按改后的值显示 */
   edits?: Record<string, string>;
+  /** 审核页的修改存上没有 */
+  savePhase?: SavePhase;
 }
 
 /**
@@ -34,7 +38,7 @@ function Readiness({ value }: { value: number }) {
   );
 }
 
-export function AppTopBar({ title, step, caseState, edits }: AppTopBarProps) {
+export function AppTopBar({ title, step, caseState, edits, savePhase }: AppTopBarProps) {
   const ct = caseState ? caseTitle(caseState.extracted_fields, edits) : null;
   // @container：步骤条按顶栏实际宽度切换紧凑样式（见 Stepper）；标题区 overflow-hidden 兜底，极窄时也不会被步骤条盖住
   return (
@@ -48,6 +52,7 @@ export function AppTopBar({ title, step, caseState, edits }: AppTopBarProps) {
           </p>
         )}
       </div>
+      {savePhase && <SaveIndicator phase={savePhase} />}
       {caseState && step === 'review' && (
         <Readiness value={caseState.readiness} />
       )}

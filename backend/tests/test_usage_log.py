@@ -28,6 +28,7 @@ def _request(token: str | None):
     return SimpleNamespace(
         state=SimpleNamespace(),
         cookies={auth_router.COOKIE_NAME: token} if token else {},
+        headers={},
         url=SimpleNamespace(path="/api/analyze"),
     )
 

@@ -1,14 +1,13 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
-// 左侧导航「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
+// 左侧导航「我的案件」「原告信息表」「账号管理」（仅管理员）切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
 import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
-import { useComplaintFlow } from '@/hooks/useComplaintFlow';
+import { Loader2, UserRoundCheck } from 'lucide-react';
+import { useComplaintFlow, type LeaveRisk } from '@/hooks/useComplaintFlow';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
-import { clearCaseSession, loadCaseSession } from '@/lib/case-session';
-import { ResumeCaseBanner } from '@/components/upload/ResumeCaseBanner';
 import { useAccountLink } from '@/hooks/useAccountLink';
 import { useAuth, type AuthState } from '@/hooks/useAuth';
 import { useLayoutTier } from '@/hooks/useReviewLayout';
@@ -18,7 +17,14 @@ import { LoginPage } from '@/components/auth/LoginPage';
 import { OfflinePage } from '@/components/auth/OfflinePage';
 import { AppSidebar, type AppView } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
+import { LeaveDialog } from '@/components/layout/LeaveDialog';
+import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { CaseNotices } from '@/components/cases/CaseNotices';
+import { ConflictNotices } from '@/components/cases/ConflictNotices';
+import { FailedCase } from '@/components/cases/FailedCase';
+import { MyCasesPage } from '@/components/cases/MyCasesPage';
+import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { ReviewStep } from '@/components/review/ReviewStep';
@@ -43,41 +49,75 @@ export default function App() {
 }
 
 function Workspace({ auth }: { auth: AuthState }) {
-  const flow = useComplaintFlow(auth.caseOwner);
+  const flow = useComplaintFlow(auth.caseOwner, auth.phase === 'ready');
   const tier = useLayoutTier();
   const link = useAccountLink();
   const [chosenView, setView] = useState<AppView>('flow');
   // 被取消管理员、或换成律师账号登录后，不停留在账号管理页
   const view = chosenView === 'accounts' && !auth.isAdmin ? 'flow' : chosenView;
-  // 页面打开时读一次：本标签页刷新前有未完成的案件，就在上传页问律师是否继续
-  const [savedCase, setSavedCase] = useState(() => loadCaseSession(auth.caseOwner));
-  useLeaveWarning(flow.step !== 'upload');
+  const [uploadBusy, setUploadBusy] = useState(false); // 有材料选好了、还没开始分析
+  const guard = useLeaveGuard();
+  useLeaveWarning(() => flow.hasUnsaved() || uploadBusy);
+
+  /** 案件有内容会丢时问律师，返回是否仍要离开；选留下就回到案件页，说明和保存状态都在那里 */
+  const confirmDiscard = async (risk: LeaveRisk) => {
+    const leave = await guard.ask(risk);
+    if (!leave) {
+      link.clear();
+      setView('flow');
+    }
+    return leave;
+  };
+  /** 离开当前案件前：等修改存上；会丢东西时问律师，返回是否可以离开 */
+  const canLeave = async () => {
+    if (uploadBusy) return guard.ask({ reason: 'upload' });
+    const risk = await flow.settle();
+    return risk === null || confirmDiscard(risk);
+  };
+  // 切换页面不关案件，只有选好未分析的材料会丢
+  const navigate = async (next: AppView) => {
+    if (next !== view && uploadBusy && !(await guard.ask({ reason: 'upload' }))) return;
+    if (next !== 'cases') flow.cancelOpen();
+    setView(next);
+  };
+  const leaveCase = async () => {
+    if (await canLeave()) flow.reset();
+  };
+  const leaveDialog = <LeaveDialog prompt={guard.prompt} />;
 
   if (link.token) {
     return (
-      <AccountLinkPage
-        key={link.token}
-        token={link.token}
-        signedInAs={auth.displayName}
-        hasOpenCase={flow.step !== 'upload' || savedCase !== null}
-        onSignOut={async () => {
-          await auth.logout();
-          // 退出前已提醒「没处理完的案件也会关闭」：即使接着用链接的是同一个人，也从头开始
-          flow.reset();
-          setSavedCase(null);
-        }}
-        onDone={(status) => {
-          link.clear();
-          setView('flow');
-          auth.enter(status);
-        }}
-        onLeave={link.clear}
-      />
+      <>
+        <AccountLinkPage
+          key={link.token}
+          token={link.token}
+          signedInAs={auth.displayName}
+          hasOpenCase={flow.step !== 'upload' || flow.restoring !== null}
+          onSignOut={async () => {
+            if (!(await canLeave())) return;
+            await auth.logout();
+            // 退出前已说明「页面上打开的案件会关闭」：即使接着用链接的是同一个人，也从头开始
+            flow.reset();
+          }}
+          onDone={(status) => {
+            link.clear();
+            setView('flow');
+            auth.enter(status);
+          }}
+          onLeave={link.clear}
+        />
+        {leaveDialog}
+      </>
     );
   }
   if (auth.phase === 'login') return <LoginPage notice={auth.notice} onLogin={auth.login} />;
 
-  const pageTitle = { flow: '起诉状生成', branches: '原告信息表', accounts: '账号管理' }[view];
+  const pageTitle = {
+    flow: '起诉状生成',
+    cases: '我的案件',
+    branches: '原告信息表',
+    accounts: '账号管理',
+  }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
   const workspaceReview = view === 'flow' && flow.step === 'review';
@@ -88,16 +128,23 @@ function Workspace({ auth }: { auth: AuthState }) {
       : flow.step === 'processing'
         ? 'max-w-4xl'
         : 'max-w-6xl';
+  const inCase = flow.step === 'review' || flow.step === 'preview';
+  // 停在断点时还没有可改的字段，不显示保存状态
+  const canEdit = workspaceReview && flow.caseState?.status !== 'pending';
 
   return (
     <TooltipProvider delay={300}>
     <div className="flex min-h-screen bg-background">
       <AppSidebar
         view={view}
-        onNavigate={setView}
+        onNavigate={(next) => void navigate(next)}
         isAdmin={auth.isAdmin}
         displayName={auth.authEnabled ? auth.displayName : null}
-        onLogout={auth.logout}
+        onLogout={async () => {
+          if (!(await canLeave())) return;
+          await auth.logout();
+          flow.discardLost();
+        }}
         collapsed={workspaceReview && tier !== 'wide'}
       />
 
@@ -105,11 +152,37 @@ function Workspace({ auth }: { auth: AuthState }) {
         <AppTopBar
           title={pageTitle}
           step={view === 'flow' ? flow.step : undefined}
-          caseState={view === 'flow' ? flow.caseState : null}
-          edits={flow.reviewEdits}
+          caseState={view === 'flow' && inCase ? flow.caseState : null}
+          edits={flow.edits}
+          savePhase={canEdit ? flow.save?.phase : undefined}
         />
+        {auth.switched && (
+          <div className="w-full max-w-6xl px-6 pt-6">
+            <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <UserRoundCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <p className="flex-1" role="alert">{auth.switched}</p>
+              <button
+                type="button"
+                onClick={auth.dismissSwitched}
+                className="shrink-0 font-medium underline underline-offset-2"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        )}
 
-      {view === 'branches' ? (
+      {view === 'cases' ? (
+        <main className="w-full max-w-6xl px-6 py-6">
+          <MyCasesPage
+            savedVersion={flow.save?.version}
+            onOpen={async (runId) => {
+              if (await flow.openCase(runId, confirmDiscard)) setView('flow');
+            }}
+            onBack={() => void navigate('flow')}
+          />
+        </main>
+      ) : view === 'branches' ? (
         <main className="w-full max-w-6xl px-6 py-6">
           <BranchTablePage isAdmin={auth.isAdmin} onBack={() => setView('flow')} />
         </main>
@@ -127,75 +200,73 @@ function Workspace({ auth }: { auth: AuthState }) {
           </div>
         )}
 
-        {flow.step === 'upload' && savedCase && (
-          <ResumeCaseBanner
-            saved={savedCase}
-            onResume={(caseState, edits) => {
-              setSavedCase(null);
-              flow.restoreCase(caseState, edits);
-            }}
-            onDiscard={() => {
-              clearCaseSession();
-              setSavedCase(null);
-            }}
-          />
+        {/* 刷新后直接回到案件：正在取回，或网络等原因没取到 */}
+        {flow.restoring === 'loading' && (
+          <p className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在打开案件…
+          </p>
+        )}
+        {flow.restoring === 'failed' && (
+          <div className="flex gap-3">
+            <Button onClick={flow.retryRestore}>重试</Button>
+            <Button variant="outline" onClick={() => setView('cases')}>查看我的案件</Button>
+          </div>
         )}
 
-        {flow.step === 'upload' && (
+        {flow.step === 'upload' && !flow.restoring && (
+          <>
+          <UnfinishedCasesNotice onOpen={() => void navigate('cases')} />
           <div className="grid items-start gap-5 lg:grid-cols-[1fr_300px]">
           <UploadStep
-            onDone={(result, internetAllowed) => {
-              setSavedCase(null);
-              flow.setUploadResult(result, internetAllowed);
-              flow.goToStep('processing');
-            }}
-            onOpenBranches={() => setView('branches')}
+            onDone={flow.startAnalysis}
+            onOpenBranches={() => void navigate('branches')}
+            onBusyChange={setUploadBusy}
           />
           <div className="lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
             <UploadGuide />
           </div>
           </div>
+          </>
         )}
 
-        {flow.step === 'processing' && flow.uploadResult && flow.analyzeKey && (
+        <ConflictNotices notices={flow.conflicts} onDismiss={flow.dismissConflict} />
+        {flow.step === 'processing' && flow.source && (
           <ProcessingStep
-            uploadResult={flow.uploadResult}
-            internetAllowed={flow.internetAllowed}
-            analyzeKey={flow.analyzeKey}
-            onDone={(result) => {
-              flow.setCaseState(result);
-              flow.goToStep('review');
-            }}
+            source={flow.source}
+            onDone={flow.loadCase}
+            onReupload={() => void leaveCase()}
           />
         )}
+        {flow.step === 'processing' && flow.caseState?.status === 'failed' && (
+          <FailedCase onReupload={() => void leaveCase()} />
+        )}
 
+        {inCase && flow.caseState && <CaseNotices caseState={flow.caseState} save={flow.save} />}
         {flow.step === 'review' && flow.caseState && (
           <ReviewStep
+            key={flow.caseSeq}
             caseState={flow.caseState}
-            edits={flow.reviewEdits}
-            onEditsChange={flow.setReviewEdits}
-            onCaseStateChange={flow.setCaseState}
-            // 按钮写的是「返回上传」：直接回上传页。若用 goBack 会退到处理页，
-            // 同一请求编号的分析会立刻原样返回，又跳回审核页，看起来像按钮失灵
-            onBack={() => flow.goToStep('upload')}
-            onDone={(complaintText) => {
-              flow.setComplaintText(complaintText);
-              flow.goToStep('preview');
-            }}
+            edits={flow.edits}
+            onEditsChange={flow.setEdits}
+            onAnswer={flow.answer}
+            onGenerate={flow.generate}
+            onBack={() => void leaveCase()}
           />
         )}
 
         {flow.step === 'preview' && flow.complaintText && (
           <PreviewStep
             complaintText={flow.complaintText}
-            onBack={flow.goBack}
-            onReset={flow.reset}
+            onBack={flow.backToReview}
+            onNewCase={() => void leaveCase()}
           />
         )}
       </main>
       )}
       </div>
     </div>
+    {leaveDialog}
     </TooltipProvider>
   );
 }

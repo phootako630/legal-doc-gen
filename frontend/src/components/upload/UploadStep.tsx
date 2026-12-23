@@ -1,5 +1,5 @@
 // 第一步：上传案件材料
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -22,14 +22,23 @@ const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
 interface UploadStepProps {
   onDone: (result: UploadResponse, internetAllowed: boolean) => void;
   onOpenBranches: () => void;
+  /** 有材料选好了、还没开始分析：离开页面会丢 */
+  onBusyChange: (busy: boolean) => void;
 }
 
-export function UploadStep({ onDone, onOpenBranches }: UploadStepProps) {
+export function UploadStep({ onDone, onOpenBranches, onBusyChange }: UploadStepProps) {
   const upload = useMaterialUpload();
   const { files, pending, session, loading, updateMaterials } = upload;
   const uploadResult = session?.result ?? null;
   const split = useMaterialSplit(session, updateMaterials);
   const [internetAllowed, setInternetAllowed] = useState(true);
+
+  // 选中的、已上传的、拆分好的都随文件列表：列表空了才没有可丢的
+  const busy = files.length > 0;
+  useEffect(() => {
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
 
   const changeType = (idx: number, type: DocType) =>
     updateMaterials((all) => all.map((f, i) => (i === idx ? { ...f, identified_type: type } : f)));

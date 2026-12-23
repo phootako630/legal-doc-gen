@@ -38,6 +38,7 @@ def isolated_case_storage(tmp_path, monkeypatch):
     yield
     # 进行中的分析任务属于测试自己的事件循环，跨测试复用会出错，清空
     runner._inflight.clear()
+    runner._running.clear()
     # 每个测试可能用过不同的事件循环；关闭连接放到新循环里做
     asyncio.run(reset_graph())
     assert checkpoint._saver is None

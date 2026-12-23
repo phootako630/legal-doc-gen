@@ -1,10 +1,9 @@
 // 第四步：预览与下载——左侧 A4 预览起诉状全文（高亮标记着色），右侧吸顶面板：提醒计数、图例、下载 Word 与返回
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Loader2, Download, ArrowLeft, RotateCcw } from 'lucide-react';
+import { Loader2, Download, ArrowLeft, FilePlus2 } from 'lucide-react';
 import { ComplaintPreview } from './ComplaintPreview';
 import { PreviewMarksPanel } from './PreviewMarksPanel';
-import { ResetConfirmDialog } from './ResetConfirmDialog';
 import { buildComplaintHtml, downloadAsWord } from '@/lib/html-doc-generator';
 import { complaintFileName } from '@/lib/complaint-filename';
 import { countComplaintMarks } from '@/lib/complaint-marks';
@@ -12,12 +11,12 @@ import { countComplaintMarks } from '@/lib/complaint-marks';
 interface PreviewStepProps {
   complaintText: string;
   onBack: () => void;
-  onReset: () => void;
+  /** 开始新案件：当前案件仍在「我的案件」里 */
+  onNewCase: () => void;
 }
 
-export function PreviewStep({ complaintText, onBack, onReset }: PreviewStepProps) {
+export function PreviewStep({ complaintText, onBack, onNewCase }: PreviewStepProps) {
   const [downloading, setDownloading] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
   const marks = countComplaintMarks(complaintText);
 
   const handleDownload = () => {
@@ -66,20 +65,18 @@ export function PreviewStep({ complaintText, onBack, onReset }: PreviewStepProps
             </Button>
             <Button
               variant="ghost"
-              onClick={() => setConfirmReset(true)}
+              onClick={onNewCase}
               disabled={downloading}
               className="gap-1.5 text-muted-foreground hover:text-foreground"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              重新开始
+              <FilePlus2 className="h-3.5 w-3.5" />
+              开始新案件
             </Button>
           </div>
         </div>
 
         <PreviewMarksPanel marks={marks} />
       </aside>
-
-      <ResetConfirmDialog open={confirmReset} onOpenChange={setConfirmReset} onConfirm={onReset} />
     </div>
   );
 }

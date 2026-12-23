@@ -11,6 +11,9 @@
 # 幂等：analyze_keys 记录「请求编号（Idempotency-Key）→ 会话」，同一编号的重复分析请求
 # 直接返回已有会话，不再重跑 OCR / LLM（见 runner.run_analyze_once）。随会话一起过期清除。
 #
+# 我的案件（#359）：run_meta 除创建时间、发起账号外，还存律师在审核页的修改、版本号、上次生成起诉状时的版本号与时间。
+# 修改含案件内容，按案件数据处理：同库同权限、随登记一起到期删除，不进运行日志。
+#
 # 律师反馈：feedback 表存律师在审核页提交的字段反馈（分类 + 可选文字说明）；general_feedback 表存
 # 页头「意见反馈」按钮提交的意见反馈（#324：分类、所在步骤、账号、可空的会话号、说明）。文字说明可能
 # 含案件内容，属案件数据：与 checkpoint 同库同权限，随会话一起过期清除（没有会话号的按提交时间），
@@ -18,9 +21,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 import uuid
+from dataclasses import dataclass
 
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -35,6 +40,37 @@ _loop: asyncio.AbstractEventLoop | None = None
 # 初始化锁同样按事件循环各建一把，防止并发的首批请求各开一个连接
 _init_lock: asyncio.Lock | None = None
 _init_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+# run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
+# generated_version 为空即还没生成过起诉状
+_ADDED_COLUMNS = {
+    "owner": "TEXT",
+    "version": "INTEGER NOT NULL DEFAULT 0",
+    "edits": "TEXT",
+    "generated_version": "INTEGER",
+    "generated_at": "REAL",
+}
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """一个案件的会话登记。"""
+
+    run_id: str
+    created_at: float
+    owner: str | None
+    version: int
+    edits: dict[str, str]  # 律师的修改：字段 key → 改后的值
+    generated_version: int | None
+
+    @property
+    def expires_at(self) -> float:
+        return self.created_at + config.CASE_RETENTION_DAYS * 86400
+
+    @property
+    def changed_since_generated(self) -> bool:
+        return self.generated_version is not None and self.version > self.generated_version
 
 
 def _lock_for(loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
@@ -65,13 +101,13 @@ async def get_saver() -> AsyncSqliteSaver:
             await conn.execute("PRAGMA journal_mode=WAL")  # 读写互不阻塞，崩溃后更安全
             await conn.execute(
                 "CREATE TABLE IF NOT EXISTS run_meta "
-                "(thread_id TEXT PRIMARY KEY, created_at REAL NOT NULL, owner TEXT)"
+                "(thread_id TEXT PRIMARY KEY, created_at REAL NOT NULL)"
             )
-            # 旧库没有 owner 列（按账号隔离案件之前建的）：补上，旧会话 owner 为空
             async with conn.execute("PRAGMA table_info(run_meta)") as cur:
                 columns = {row[1] async for row in cur}
-            if "owner" not in columns:
-                await conn.execute("ALTER TABLE run_meta ADD COLUMN owner TEXT")
+            for name, spec in _ADDED_COLUMNS.items():
+                if name not in columns:
+                    await conn.execute(f"ALTER TABLE run_meta ADD COLUMN {name} {spec}")
             # fingerprint：请求内容的摘要，防止同一编号被误用于另一组材料
             await conn.execute(
                 "CREATE TABLE IF NOT EXISTS analyze_keys "
@@ -162,6 +198,91 @@ async def accessible(run_id: str, user: str | None) -> bool:
     )
 
 
+_RECORD_COLUMNS = "thread_id, created_at, owner, version, edits, generated_version"
+
+
+def _record(row: tuple) -> RunRecord:
+    run_id, created_at, owner, version, edits, generated_version = row
+    return RunRecord(
+        run_id, created_at, owner, version, json.loads(edits) if edits else {}, generated_version
+    )
+
+
+async def load_run(run_id: str) -> RunRecord | None:
+    """案件的登记；没登记过（或已到期清除）为 None。不判断归属与是否到期。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        f"SELECT {_RECORD_COLUMNS} FROM run_meta WHERE thread_id = ?", (run_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return _record(row) if row else None
+
+
+async def list_runs(user: str | None) -> list[RunRecord]:
+    """
+    该账号发起、还没到期的案件，最新的在前。没有记录账号的旧会话谁都能凭编号打开（见 can_access），
+    但不知道是谁的，不列给任何账号；未开启登录（user 为空）时列出全部。
+    """
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        f"SELECT {_RECORD_COLUMNS} FROM run_meta "
+        "WHERE created_at >= ? AND (? IS NULL OR owner = ?) ORDER BY created_at DESC",
+        (_cutoff(None), user, user),
+    ) as cur:
+        return [_record(row) async for row in cur]
+
+
+async def _update_run(
+    run_id: str, user: str | None, version: int | None, assignments: str, args: tuple
+) -> bool:
+    """
+    核对与写入放在同一条 UPDATE 里：归属、没到期、版本一致都满足才写，返回是否写入（version 为空不核对版本）。
+    全进程共用一个连接，checkpointer 也在上面提交，「先查再写」的两条语句之间会插进别人的提交；
+    单条语句不会被插队，两处同时保存只有一处写得进去。
+    """
+    await get_saver()
+    assert _conn is not None
+    cur = await _conn.execute(
+        f"UPDATE run_meta SET {assignments} WHERE thread_id = ? AND created_at >= ? "
+        "AND (? IS NULL OR owner IS NULL OR owner = ?) AND (? IS NULL OR version = ?)",
+        (*args, run_id, _cutoff(None), user, user, version, version),
+    )
+    updated = cur.rowcount == 1
+    await cur.close()
+    await _conn.commit()
+    return updated
+
+
+async def save_edits(run_id: str, user: str | None, version: int, edits: dict[str, str]) -> bool:
+    """存下律师的全部修改，版本加一；版本已变、到期或不是本人的案件则不写，返回 False。"""
+    return await _update_run(
+        run_id,
+        user,
+        version,
+        "edits = ?, version = version + 1",
+        (json.dumps(edits, ensure_ascii=False),),
+    )
+
+
+async def mark_generated(run_id: str, user: str | None, version: int | None) -> bool:
+    """
+    记下这个版本生成过起诉状；条件同 save_edits。version 为空是升级前就开着的旧页面：它不知道服务器上存的修改，
+    已有修改时记成早一个版本，让案件显示「之后又改过」，提醒律师用最新内容重新生成。
+    """
+    generated = "?" if version is not None else "CASE WHEN edits IS NULL THEN version ELSE version - 1 END"
+    args = (version, time.time()) if version is not None else (time.time(),)
+    return await _update_run(
+        run_id, user, version, f"generated_version = {generated}, generated_at = ?", args
+    )
+
+
+async def bump_version(run_id: str) -> None:
+    """断点作答已被接受：版本加一，别处还停在旧断点的页面随之失效（调用方已核对版本，见 runner.run_resume）。"""
+    await _update_run(run_id, None, None, "version = version + 1", ())
+
+
 async def is_expired(run_id: str, retention_days: float | None = None) -> bool:
     """会话是否已超过保留期。没有登记记录的视为未过期（由 checkpoint 是否存在另行判断）。"""
     await get_saver()
@@ -190,7 +311,7 @@ async def expired_run_ids(retention_days: float | None = None) -> list[str]:
 
 
 async def purge_expired(retention_days: float | None = None) -> int:
-    """删除超过保留期的会话（checkpoint + 登记 + 两种反馈），返回删除数量。"""
+    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
     saver = await get_saver()
     assert _conn is not None
     cutoff = _cutoff(retention_days)
@@ -201,6 +322,15 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM analyze_keys WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
+    # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
+    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._run_analyze）
+    async with _conn.execute(
+        "SELECT thread_id FROM checkpoints UNION SELECT thread_id FROM writes "
+        "EXCEPT SELECT thread_id FROM run_meta"
+    ) as cur:
+        unregistered = [row[0] async for row in cur]
+    for thread_id in unregistered:
+        await saver.adelete_thread(thread_id)
     # 兜底：会话登记已不在的过期编号 / 反馈也一并清掉；没有会话号的意见反馈按提交时间清除
     await _conn.execute("DELETE FROM analyze_keys WHERE created_at < ?", (cutoff,))
     await _conn.execute("DELETE FROM feedback WHERE created_at < ?", (cutoff,))

@@ -48,7 +48,7 @@ export function apiName(url: string): ClientApi {
   if (path.endsWith('/progress')) return 'progress';
   if (path === 'branches' || path.startsWith('branches/')) return 'branches';
   if (path.startsWith('auth/')) return 'auth';
-  if (path.startsWith('case/')) return 'case';
+  if (path === 'cases' || path.startsWith('case/')) return 'case';
   if (path === 'general-feedback') return 'general_feedback';
   const known: ClientApi[] = [
     'upload',
