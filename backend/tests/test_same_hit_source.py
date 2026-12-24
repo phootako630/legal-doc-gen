@@ -179,3 +179,29 @@ def test_derived_field_without_cited_upstream_records_no_cite_field():
     fields = {"contract_party_a": {"value": _NAME, "src": "律师确认修改"}}
     apply_derived_fields(fields)
     assert CITE_FIELD not in fields["defendant_name"]
+
+
+def _seal_files() -> list[dict]:
+    """两份合同都在封面写着甲方名称，盖章的页在后面：甲第 3 页、乙第 2 页（上传顺序：甲、乙）。"""
+    return [
+        _scan(_SALE, "合同", [f"买方：{_NAME}", "价格表", f"买方（盖章）：{_NAME}"]),
+        _scan(_INSTALL, "合同", [f"甲方：{_NAME}", f"甲方（盖章）：{_NAME}"]),
+    ]
+
+
+def test_candidates_keep_the_seal_spot_of_a_src_without_file():
+    # 出处只写「合同签章页」、两份合同同等命中（#398 评审）：每份候选都照 #353 跳到它的盖章页，
+    # 不是只有锚定挑的那一份跳盖章页、另一份跳封面
+    fields = {"contract_party_a": {"value": _NAME, "src": "合同签章页"}}
+    enrich_provenance(fields, _seal_files())
+    assert fields["contract_party_a"]["page"] == 3
+    out = locate_noted_fields(_RUN, fields, _seal_files(), [], set())
+    assert [(c["name"], c["page"]) for c in out["contract_party_a"]["candidates"]] == [(_SALE, 3), (_INSTALL, 2)]
+
+
+def test_candidates_without_seal_spot_still_take_the_first_hit():
+    # 出处写的不是签章类位置（「合同首页」）：候选照旧取各自第一处命中
+    fields = {"contract_party_a": {"value": _NAME, "src": "合同首页"}}
+    enrich_provenance(fields, _seal_files())
+    out = locate_noted_fields(_RUN, fields, _seal_files(), [], set())
+    assert [(c["name"], c["page"]) for c in out["contract_party_a"]["candidates"]] == [(_SALE, 1), (_INSTALL, 1)]

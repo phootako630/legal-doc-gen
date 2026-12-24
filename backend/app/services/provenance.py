@@ -107,6 +107,17 @@ def _cites_seal_spot(src: str | None) -> bool:
     return bool(_SEAL_SPOT_RE.search(spots)) and not SRC_PAGE_RE.search(spots)
 
 
+def src_citing(src: str | None, filename: str) -> str:
+    """
+    把出处改写成写的是 filename 这一份，给同等命中的其他候选材料重新锚定用（material_location，#398 评审）。
+    签章类位置（_cites_seal_spot）一并带上，这一份照样按 #353 取有盖章字样的页，与锚定选中的那份同一口径；
+    别的位置描述不带：在这里起作用的只有页码，而那是出处写的那一份的页码，不是这一份的。
+    """
+    parts = _SRC_SPLIT_RE.split(src or "")
+    spots = parts[0] + (parts[2] if len(parts) >= 3 else "")
+    return f"《{filename}》{spots if _cites_seal_spot(src) else ''}"
+
+
 def _has_seal_words(text: str) -> bool:
     """页文字里有没有盖章字样（「甲方（盖章）」「签章：」「（章）」）。"""
     return bool(_SEAL_WORD_RE.search(_SPACE_RE.sub("", text)))

@@ -44,7 +44,7 @@ from app.services.extraction import SRC_FILE_BY_SYSTEM
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import cited_file_page, resolve_provenance
+from app.services.provenance import cited_file_page, resolve_provenance, src_citing
 from app.services.word_material import is_word, word_location, word_ref_of
 
 
@@ -311,7 +311,8 @@ def _is_same_hit(node: Any) -> bool:
 def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
     """
     同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
-    片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径；
+    出处写签章类位置的照样取盖章页，见 provenance.src_citing）。
     出处里的文件名是锚定改写或补上的（模型写的文件不在候选里、或没写文件，节点带 SRC_FILE_BY_SYSTEM，#354）时，
     那份只是按上传顺序挑的，同样没有 chosen。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
@@ -338,7 +339,8 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
         if is_chosen:
             page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
         else:
-            prov = resolve_provenance(node["value"], f"《{name}》", [file], field_value_kind(key))
+            # 出处写签章类位置的，带上它重新锚定（src_citing）：与锚定选中的那份一样取盖章页，不跳封面
+            prov = resolve_provenance(node["value"], src_citing(node.get("src"), name), [file], field_value_kind(key))
             page, anchor, literal = prov.page, prov.matched_text, prov.anchor_literal
         if word:
             # Word（#247）：显示解析文字、标出这一份里的命中位置，口径同单一定位
