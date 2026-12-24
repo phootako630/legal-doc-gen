@@ -49,9 +49,11 @@ describe('版式', () => {
 describe('标记', () => {
   /** 着色的片段：[底色, 显示文字] */
   const marks = (text: string) =>
-    [...render({ kind: 'body', text }).matchAll(/<mark class="[^"]*?bg-(\w+)-100[^"]*">(.*?)<\/mark>/g)].map(
-      (m) => [m[1], visible(m[2])],
-    );
+    [
+      ...render({ kind: 'body', text }).matchAll(
+        /<mark class="[^"]*?bg-(\w+)-100[^"]*">(.*?)<\/mark>/g,
+      ),
+    ].map((m) => [m[1], visible(m[2])]);
 
   it('填写内容、缺失、冲突、待核实各有颜色，显示文字去掉标记本身', () => {
     const text =

@@ -66,17 +66,20 @@
   --spacing-header: 3.5rem;
 }
 
-/* 起诉状里的数字和英文用系统自带的 Times New Roman；限定字符范围，中文引号、省略号等仍用仿宋，与 Word 一致 */
+/* 起诉状里的数字和英文用系统自带的 Times New Roman；限定字符范围，中文引号、省略号和「·」「×」「°」「±」等仍用仿宋，
+   与 Word 一致（w:hint="eastAsia" 时这些符号走中文字体，见 complaint_docx.py 的 _add_run）；「¥」用 Times New Roman */
 @font-face {
   font-family: "Complaint Latin";
   src: local("Times New Roman"), local("TimesNewRomanPSMT"), local("Liberation Serif");
-  unicode-range: U+0000-024F;
+  unicode-range: U+0000-00A0, U+00A2-00A3, U+00A5-00A6, U+00A9, U+00AB-00AC, U+00AE, U+00B5, U+00BB, U+00C0-00D6,
+    U+00D8-00F6, U+00F8-024F;
 }
 @font-face {
   font-family: "Complaint Latin";
   font-weight: bold;
   src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"), local("Liberation Serif Bold");
-  unicode-range: U+0000-024F;
+  unicode-range: U+0000-00A0, U+00A2-00A3, U+00A5-00A6, U+00A9, U+00AB-00AC, U+00AE, U+00B5, U+00BB, U+00C0-00D6,
+    U+00D8-00F6, U+00F8-024F;
 }
 
 @layer components {

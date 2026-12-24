@@ -26,7 +26,7 @@ interface AppSidebarProps {
   /** 当前账号显示的名字；开启登录时才有账号区 */
   displayName?: string | null;
   onLogout?: () => Promise<void>;
-  /** 收成图标栏（审核工作区较窄宽度下，把宽度让给字段表与材料面板） */
+  /** 收成图标栏（审核工作区、预览页较窄宽度下，把宽度让给正文） */
   collapsed?: boolean;
 }
 

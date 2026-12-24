@@ -31,7 +31,10 @@ export function Stepper({ currentStep }: StepperProps) {
           const isDone = idx < currentIdx;
           const isActive = idx === currentIdx;
           return (
-            <li key={step.key} className={cn('flex items-center gap-2', !isActive && 'max-sm:hidden')}>
+            <li
+              key={step.key}
+              className={cn('flex items-center gap-2', !isActive && 'max-sm:hidden')}
+            >
               <span
                 aria-current={isActive ? 'step' : undefined}
                 title={isActive ? undefined : step.label}
@@ -58,7 +61,10 @@ export function Stepper({ currentStep }: StepperProps) {
               {idx < STEPS.length - 1 && (
                 <span
                   aria-hidden
-                  className={cn('h-px w-6 @max-[60rem]:w-3 max-sm:hidden', idx < currentIdx ? 'bg-primary' : 'bg-border')}
+                  className={cn(
+                    'h-px w-6 @max-[60rem]:w-3 max-sm:hidden',
+                    idx < currentIdx ? 'bg-primary' : 'bg-border',
+                  )}
                 />
               )}
             </li>
