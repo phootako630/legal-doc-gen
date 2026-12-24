@@ -1,4 +1,4 @@
-// 表格里一条都没有时：说明是没收到、还是被筛掉了，并给出下一步
+// 表格里一条都没有时：说明是没有登记、还是被筛掉了，并给出下一步
 import { FileSearch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,7 +19,8 @@ interface RegisterEmptyProps {
   onAdd: () => void;
 }
 
-export function RegisterEmpty({ filters, currentMonth, busy, onPeriod, onClear, onAdd }: RegisterEmptyProps) {
+export function RegisterEmpty(props: RegisterEmptyProps) {
+  const { filters, currentMonth, busy, onPeriod, onClear, onAdd } = props;
   const thisMonth = oneMonth(currentMonth);
   return (
     <div className="flex flex-col items-center gap-3 py-12 text-center">

@@ -7,6 +7,9 @@ import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { fromLocalDate, toLocalDate, weekday } from '@/lib/short-time';
 
+/** 日历从 2000 年 1 月开始，与后端 register_store 的 _validate 允许的最早年份一致 */
+const FIRST_MONTH = new Date(2000, 0);
+
 interface DatePickerProps {
   /** 指向说明这是什么日期的文字 */
   labelledBy: string;
@@ -66,7 +69,7 @@ export function DatePicker({ labelledBy, value, today, onChange }: DatePickerPro
           components={{ DayButton }}
           captionLayout="dropdown"
           className="[--cell-size:--spacing(9)]"
-          startMonth={new Date(last.getFullYear() - 3, 0)}
+          startMonth={FIRST_MONTH}
           endMonth={last}
           today={last}
           disabled={{ after: last }}

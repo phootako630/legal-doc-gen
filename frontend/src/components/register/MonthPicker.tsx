@@ -1,5 +1,5 @@
 // 选看哪几个月收到的登记：左边快捷选项，右边按年翻的十二个月，每个月写着收到几件；点两个月可以看一段时间
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
@@ -21,13 +21,17 @@ interface MonthPickerProps {
   currentMonth: string;
   /** 每个月收到几件 */
   counts: Map<string, number>;
+  /** 写着月份的按钮 */
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   onChange: (period: Period) => void;
 }
 
-function MonthGrid({ year, period, currentMonth, counts, onPick }: Omit<MonthPickerProps, 'onChange'> & {
+interface MonthGridProps extends Pick<MonthPickerProps, 'period' | 'currentMonth' | 'counts'> {
   year: number;
   onPick: (month: string) => void;
-}) {
+}
+
+function MonthGrid({ year, period, currentMonth, counts, onPick }: MonthGridProps) {
   const [from, to] = period.kind === 'months' ? [period.from, period.to] : ['', ''];
   return (
     <div className="grid grid-cols-3 gap-1">
@@ -43,7 +47,7 @@ function MonthGrid({ year, period, currentMonth, counts, onPick }: Omit<MonthPic
             type="button"
             disabled={future}
             aria-pressed={edge || inside}
-            aria-label={`${year}年${i + 1}月${future ? '' : `，收到 ${count} 件`}`}
+            aria-label={`${year}年${i + 1}月${future ? '' : `，登记 ${count} 件`}`}
             onClick={() => onPick(month)}
             className={cn(
               'flex h-14 w-20 flex-col items-center justify-center rounded-md text-sm transition-colors outline-none',
@@ -66,16 +70,17 @@ function MonthGrid({ year, period, currentMonth, counts, onPick }: Omit<MonthPic
   );
 }
 
-/** 前后翻一个月。到头时仍能停住焦点：连着按到本月，焦点不会丢 */
-function Step({ label, disabled, onClick, children }: {
+/** 前后翻一个月、一年。到头时仍能停住焦点：连着按到本月、今年，焦点不会丢 */
+function Step({ label, size = 'icon', disabled, onClick, children }: {
   label: string;
+  size?: 'icon' | 'icon-sm';
   disabled: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
   return (
     <Button
-      size="icon"
+      size={size}
       variant="ghost"
       aria-label={label}
       disabled={disabled}
@@ -88,12 +93,12 @@ function Step({ label, disabled, onClick, children }: {
   );
 }
 
-export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPickerProps) {
+export function MonthPicker(props: MonthPickerProps) {
+  const { period, currentMonth, counts, triggerRef, onChange } = props;
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(0);
   /** 这次打开后先点的那个月：再点一个就是一段时间 */
   const [first, setFirst] = useState<string | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const thisYear = Number(currentMonth.slice(0, 4));
   const single = singleMonth(period);
 
@@ -111,7 +116,7 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
   const backToCurrent = () => {
     onChange(oneMonth(currentMonth));
     // 按钮随即消失，焦点要有去处
-    trigger.current?.focus();
+    triggerRef.current?.focus();
   };
 
   return (
@@ -121,7 +126,7 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
       </Step>
       <Popover open={open} onOpenChange={toggle}>
         <PopoverTrigger
-          ref={trigger}
+          ref={triggerRef}
           aria-label={`选收到月份，现在看的是${periodLabel(period)}`}
           render={<Button variant="ghost" className="h-9 px-2 text-xl font-semibold" />}
         >
@@ -152,15 +157,14 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
                 <ChevronLeft />
               </Button>
               <span aria-live="polite" className="font-medium tabular-nums">{year}年</span>
-              <Button
+              <Step
                 size="icon-sm"
-                variant="ghost"
-                aria-label="下一年"
+                label="下一年"
                 disabled={year >= thisYear}
                 onClick={() => setYear(year + 1)}
               >
                 <ChevronRight />
-              </Button>
+              </Step>
             </div>
             <MonthGrid {...{ year, period, currentMonth, counts }} onPick={pick} />
             <p aria-live="polite" className="text-xs text-muted-foreground">

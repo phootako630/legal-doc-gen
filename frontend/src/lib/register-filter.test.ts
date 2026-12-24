@@ -121,12 +121,12 @@ describe('筛选', () => {
     expect(ids({ period: { kind: 'all' } })).toHaveLength(entries.length);
   });
 
-  it('一条都没有时，分清是被筛掉了还是没收到', () => {
+  it('一条都没有时，分清是被筛掉了还是没有登记', () => {
     const title = (change: Partial<RegisterFilters>) =>
       emptyTitle({ ...defaultFilters(TODAY), ...change });
-    expect(title({})).toBe('2026年12月没有收到起诉要求');
+    expect(title({})).toBe('2026年12月没有登记');
     expect(title({ tab: 'check' })).toBe('没有符合条件的登记');
-    expect(title({ query: ' ' })).toBe('2026年12月没有收到起诉要求');
+    expect(title({ query: ' ' })).toBe('2026年12月没有登记');
     expect(title({ period: { kind: 'all' } })).toBe('还没有登记');
     expect(title({ period: { kind: 'reassign' } })).toBe('没有要改派的登记了');
   });
@@ -159,6 +159,19 @@ describe('筛选', () => {
     expect(counts({})).toEqual([4, 1, 1, 0, 0, 2]);
     expect(counts({ tab: 'check' })).toEqual([4, 1, 1, 0, 0, 2]);
     expect(counts({ person: '虚构甲律师' })).toEqual([2, 1, 1, 0, 0, 0]);
+  });
+
+  it('同名的带着账号名：同一账号只列一项，选他时指派的、经办的都在', () => {
+    const name = '虚构戊（a）';
+    const same = [
+      entry({ id: 'given', assignee: { username: 'a', name, active: true } }),
+      entry({ id: 'done', status: 'generated', lawyer: name }),
+      entry({ id: 'other', status: 'generated', lawyer: '虚构戊（b）' }),
+    ];
+    const options = personOptions(same, ANYONE).map((o) => o.value);
+    expect(options.filter((v) => v.startsWith('虚构戊'))).toEqual([name, '虚构戊（b）']);
+    const { shown } = applyFilters(same, { ...defaultFilters(TODAY), person: name }, TODAY);
+    expect(shown.map((e) => e.id)).toEqual(['given', 'done']);
   });
 
   it('律师选项：每个名字一项，已停用的标明；正选着的人不在表里了也留着', () => {

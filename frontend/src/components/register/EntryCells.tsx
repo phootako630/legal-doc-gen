@@ -23,7 +23,11 @@ export function StatusBadge({ status, label }: { status: RegisterStatus; label: 
 }
 
 /** 收到邮件的日期；超过 OVERDUE_DAYS 天没开始的，下面写明收到多少天了 */
-export function Received({ day, today, overdue }: { day: string; today: string; overdue: boolean }) {
+export function Received({ day, today, overdue }: {
+  day: string;
+  today: string;
+  overdue: boolean;
+}) {
   return (
     <>
       {shortDay(day, today)}

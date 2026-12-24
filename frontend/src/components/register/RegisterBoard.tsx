@@ -1,5 +1,5 @@
 // 起诉登记表的主体：工具栏、提醒、筛选、表格、导入比对、没登记的案件，以及各项操作
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRegisterTable } from '@/hooks/useRegisterTable';
 import {
   earlierUnfinished,
@@ -17,7 +17,13 @@ import {
   saveImport,
   unlinkCases,
 } from '@/lib/register-api';
-import { countByMonth, coversDay, monthOfDay, personOptions } from '@/lib/register-filter';
+import {
+  countByMonth,
+  coversDay,
+  monthOfDay,
+  personOptions,
+  type Period,
+} from '@/lib/register-filter';
 import { ImportPreview } from './ImportPreview';
 import { RegisterDialogs, type Opened } from './RegisterDialogs';
 import { RegisterEmpty } from './RegisterEmpty';
@@ -41,6 +47,18 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
   const currentMonth = monthOfDay(today);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+
+  // 「清除筛选」和空状态里的按钮点完就消失，焦点要有去处
+  const searchInput = useRef<HTMLInputElement>(null);
+  const monthButton = useRef<HTMLButtonElement>(null);
+  const clearFilters = () => {
+    view.clear();
+    searchInput.current?.focus();
+  };
+  const showPeriod = (period: Period) => {
+    view.change({ period });
+    monthButton.current?.focus();
+  };
 
   const shown = view.table.getRowModel().rows.map((r) => r.id);
 
@@ -69,6 +87,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           counts={countByMonth(entries)}
           shown={shown.length}
           busy={busy}
+          monthRef={monthButton}
           onPeriod={(period) => view.change({ period })}
           onRefresh={() => void run(async () => {})}
           onAdd={() => setOpened({ kind: 'add' })}
@@ -93,8 +112,9 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           filters={filters}
           tabs={view.tabs}
           people={personOptions(entries, filters.person)}
+          searchRef={searchInput}
           onChange={view.change}
-          onClear={view.clear}
+          onClear={clearFilters}
         />
         <RegisterTable
           table={view.table}
@@ -105,8 +125,8 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
               filters={filters}
               currentMonth={currentMonth}
               busy={busy}
-              onPeriod={(period) => view.change({ period })}
-              onClear={view.clear}
+              onPeriod={showPeriod}
+              onClear={clearFilters}
               onAdd={() => setOpened({ kind: 'add' })}
             />
           }

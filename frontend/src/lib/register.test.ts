@@ -81,7 +81,24 @@ describe('指派律师', () => {
       detail: '经办，指派给 虚构甲律师',
       warn: false,
     });
-    expect(line('虚构乙律师', left)?.detail).toBe('经办，指派给 虚构乙律师（已停用）');
+    expect(line('虚构甲律师', left)).toEqual({
+      name: '虚构甲律师',
+      detail: '经办，指派给 虚构乙律师（已停用）',
+      warn: true,
+    });
+    expect(line('虚构乙律师', left)).toEqual({
+      name: '虚构乙律师',
+      detail: '经办，账号已停用',
+      warn: true,
+    });
+  });
+
+  it('同名的带着账号名：本人办理写「经办」，同名的另一位办理写明指派给谁', () => {
+    const assignee = { username: 'a', name: '虚构丁（a）', active: true };
+    const detail = (lawyer: string) =>
+      personLines({ ...entry(assignee, 'in_progress'), lawyer })?.detail;
+    expect(detail('虚构丁（a）')).toBe('经办');
+    expect(detail('虚构丁（b）')).toBe('经办，指派给 虚构丁（a）');
   });
 
   it('只提醒改派没完成的', () => {

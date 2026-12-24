@@ -1,5 +1,5 @@
-// 按状态筛选：每个状态写着件数，前面的圆点与表格里状态的颜色一致；没有这个状态的，圆点是空心的
-import type { StatusTab } from '@/lib/register-filter';
+// 按状态筛选：每个状态写着件数，前面有颜色的圆点；没有这个状态的，圆点是空心的。「已完成」合了三种状态，一律绿点
+import type { StatusCount, StatusTab } from '@/lib/register-filter';
 import { cn } from '@/lib/utils';
 
 const DOT: Record<Exclude<StatusTab, 'all'>, string> = {
@@ -11,7 +11,7 @@ const DOT: Record<Exclude<StatusTab, 'all'>, string> = {
 };
 
 interface StatusTabsProps {
-  tabs: { key: StatusTab; label: string; count: number }[];
+  tabs: StatusCount[];
   value: StatusTab;
   onChange: (tab: StatusTab) => void;
 }

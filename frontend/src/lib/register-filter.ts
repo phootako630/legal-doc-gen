@@ -28,6 +28,13 @@ export const STATUS_TABS: { key: StatusTab; label: string; statuses: RegisterSta
   { key: 'done', label: '已完成', statuses: ['generated', 'external', 'ignored'] },
 ];
 
+/** 状态筛选里的一项，写着件数 */
+export interface StatusCount {
+  key: StatusTab;
+  label: string;
+  count: number;
+}
+
 /** 律师下拉框的两个特殊选项；姓名里没有冒号，不会与它们相同 */
 export const ANYONE = '';
 export const NOT_ASSIGNED = ':none';
@@ -119,11 +126,11 @@ export function defaultFilters(today: string): RegisterFilters {
 export const isNarrowed = ({ tab, query, person }: RegisterFilters) =>
   tab !== 'all' || query.trim() !== '' || person !== ANYONE;
 
-/** 一条都没有时怎么说：是被筛掉了，还是这段时间没收到 */
+/** 一条都没有时怎么说：是被筛掉了，还是这段时间没有登记。不说没收到：可能是漏登 */
 export function emptyTitle(filters: RegisterFilters): string {
   if (isNarrowed(filters)) return '没有符合条件的登记';
   const { period } = filters;
-  if (period.kind === 'months') return `${periodLabel(period)}没有收到起诉要求`;
+  if (period.kind === 'months') return `${periodLabel(period)}没有登记`;
   return period.kind === 'all' ? '还没有登记' : `没有${periodLabel(period)}登记了`;
 }
 
@@ -154,7 +161,7 @@ export function applyFilters(entries: RegisterEntry[], filters: RegisterFilters,
   const pool = inPeriod(entries, period, today).filter(
     (e) => hasText(e, query) && hasPerson(e, person),
   );
-  const tabs = STATUS_TABS.map(({ key, label }) => ({
+  const tabs: StatusCount[] = STATUS_TABS.map(({ key, label }) => ({
     key,
     label,
     count: pool.filter(inTab(key)).length,

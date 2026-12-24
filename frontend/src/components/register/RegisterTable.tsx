@@ -25,7 +25,9 @@ const COLUMNS: { id: string; label: string; className?: string }[] = [
   { id: 'note', label: '备注', className: 'min-w-40' },
 ];
 
-function HeadCell({ table, id, label, className }: (typeof COLUMNS)[number] & { table: RegisterTableModel }) {
+type HeadCellProps = (typeof COLUMNS)[number] & { table: RegisterTableModel };
+
+function HeadCell({ table, id, label, className }: HeadCellProps) {
   const column = table.getColumn(id);
   const sorted = column?.getIsSorted();
   return (
@@ -70,7 +72,8 @@ interface RegisterTableProps extends EntryActions {
   empty: React.ReactNode;
 }
 
-export function RegisterTable({ table, today, busy, empty, onCheck, ...actions }: RegisterTableProps) {
+export function RegisterTable(props: RegisterTableProps) {
+  const { table, today, busy, empty, onCheck, ...actions } = props;
   const rows = table.getRowModel().rows;
   return (
     <DataTable>

@@ -6,7 +6,7 @@ interface AssigneeSelectProps {
   label: string;
   value: string;
   lawyers: Lawyer[];
-  /** 排在律师前面的选项，如「不指派」「请选择」 */
+  /** 排在 lawyers 前面的选项，如「不指派」「请选择」；登记表的筛选按名字，不按账号，全部选项都写在这里 */
   others: { value: string; label: string }[];
   onChange: (value: string) => void;
   className?: string;

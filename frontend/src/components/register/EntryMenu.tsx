@@ -17,7 +17,8 @@ interface EntryMenuProps extends Omit<EntryActions, 'onCheck'> {
   busy: boolean;
 }
 
-export function EntryMenu({ entry, today, busy, onEdit, onMark, onUnlink, onDelete }: EntryMenuProps) {
+export function EntryMenu(props: EntryMenuProps) {
+  const { entry, today, busy, onEdit, onMark, onUnlink, onDelete } = props;
   const marked = entry.status === 'external' || entry.status === 'ignored';
   const marks: RowAction[] = marked
     ? [

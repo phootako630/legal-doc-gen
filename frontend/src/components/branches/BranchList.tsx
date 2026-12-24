@@ -5,7 +5,7 @@ import type { BranchEntry } from '@/lib/types';
 
 export function BranchList({ entries }: { entries: BranchEntry[] }) {
   return (
-    <DataTable className="table-fixed">
+    <DataTable className="min-w-180 table-fixed">
       {/* 列宽按内容定：信用代码 18 位不换行，给固定宽度；「法定代表人 / 负责人」表头较长，给足宽度并允许换行，免得压到「住所地」 */}
       <TableHeader>
         <TableRow>

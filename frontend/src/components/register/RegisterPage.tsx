@@ -1,5 +1,6 @@
 // 「起诉登记表」页（仅管理员，#392）：登记收到的起诉要求，对照系统里做没做过。看不到别人案件的内容
-import { Loader2, TriangleAlert } from 'lucide-react';
+import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useRegister } from '@/hooks/useRegister';
 import { RegisterBoard } from './RegisterBoard';
 
@@ -29,10 +30,22 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
       )}
       {/* 一直留着：读屏软件只念已有的 status 里新出现的字；没有内容时不占位置 */}
       <p role="status" className="text-sm text-status-ok empty:sr-only">{notice}</p>
-      {data ? (
-        <RegisterBoard data={data} busy={busy} run={run} />
-      ) : (
-        !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      {data && <RegisterBoard data={data} busy={busy} run={run} />}
+      {/* 第一次没读到，表格上方的「刷新」还没有。重试时 error 先清空，所以也看 busy，按钮不会中途消失、丢掉焦点 */}
+      {!data && (error || busy) && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          focusableWhenDisabled
+          onClick={() => void run(async () => {})}
+          className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+        >
+          <RefreshCw className={busy ? 'animate-spin' : undefined} />
+          刷新
+        </Button>
+      )}
+      {!data && !error && !busy && (
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
       )}
     </div>
   );

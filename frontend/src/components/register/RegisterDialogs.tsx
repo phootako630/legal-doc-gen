@@ -28,7 +28,8 @@ interface RegisterDialogsProps {
   onClose: () => void;
 }
 
-export function RegisterDialogs({ opened, data, busy, run, isShown, onClose }: RegisterDialogsProps) {
+export function RegisterDialogs(props: RegisterDialogsProps) {
+  const { opened, data, busy, run, isShown, onClose } = props;
   const { entries, lawyers, today } = data;
 
   const save = async (values: EntryValues, allowDuplicate: boolean) => {

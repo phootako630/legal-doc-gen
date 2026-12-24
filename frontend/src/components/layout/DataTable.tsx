@@ -25,7 +25,10 @@ export function EmptyCell() {
   return <span className="text-muted-foreground">—</span>;
 }
 
-export function DataTable({ className, children }: { className?: string; children: React.ReactNode }) {
+export function DataTable({ className, children }: {
+  className?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <Table

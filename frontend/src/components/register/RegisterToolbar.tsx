@@ -14,6 +14,8 @@ interface RegisterToolbarProps {
   /** 现在显示几条，也就是导出几条 */
   shown: number;
   busy: boolean;
+  /** 月份按钮 */
+  monthRef: React.RefObject<HTMLButtonElement | null>;
   onPeriod: (period: Period) => void;
   onRefresh: () => void;
   onAdd: () => void;
@@ -35,6 +37,7 @@ export function RegisterToolbar(props: RegisterToolbarProps) {
         period={period}
         currentMonth={currentMonth}
         counts={counts}
+        triggerRef={props.monthRef}
         onChange={props.onPeriod}
       />
       <div className="flex flex-wrap items-center gap-2">

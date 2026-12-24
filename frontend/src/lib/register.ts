@@ -111,14 +111,18 @@ export function assigneeChoices(lawyers: Lawyer[], current: Assignee | null): La
 }
 
 /** 「律师」一列写谁：有人办了写经办律师，没有的写指派律师；warn 是指派给了已停用的账号 */
-export function personLines(e: RegisterEntry): { name: string; detail: string; warn: boolean } | null {
+export function personLines(
+  e: RegisterEntry,
+): { name: string; detail: string; warn: boolean } | null {
   const { lawyer, assignee } = e;
   const warn = assignee?.active === false;
   if (!lawyer) {
     if (!assignee) return null;
     return { name: assignee.name, detail: warn ? '已指派，账号已停用' : '已指派', warn };
   }
-  if (!assignee || (assignee.name === lawyer && !warn)) return { name: lawyer, detail: '经办', warn };
+  // 几个账号同名时，两处的名字都带账号名，名字相同就是同一个人
+  if (!assignee || assignee.name === lawyer)
+    return { name: lawyer, detail: warn ? '经办，账号已停用' : '经办', warn };
   return { name: lawyer, detail: `经办，指派给 ${assigneeName(assignee)}`, warn };
 }
 
