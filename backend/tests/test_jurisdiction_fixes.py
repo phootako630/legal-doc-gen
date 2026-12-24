@@ -7,6 +7,7 @@
 # 5. 从条款截分会名：泛称（任一 / 所属分会）、列了几个分会的不并进机构名，抽取值只有总会名时带上条款里的分会；
 # 6. 开发区、园区等功能区不拼成法院名，名称本身含「市」字的区市不拆错（#364）；
 # 7. 名称里另含「市 / 县 / 旗」字、像营区街区的正式区县照常推，省名漏写「省」字等开头清理干净（#371）。
+# 8. 律师把「管辖法院（辖区）」填成法院全称时，管辖句、「法院辖区」半句、致送都不重复写「人民法院」（#426）。
 # 全部虚构数据。
 import pytest
 
@@ -943,3 +944,56 @@ def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
 
     mark_dispute_absent(fields, out["files"])
     assert DISPUTE_ABSENT_NOTE not in str(fields.get("dispute_clause_text", {}).get("src") or "")
+
+
+_SITE = "南京市雨花台区虚构路88号"
+_SIGN = "南京市虚构路1号"
+# 争议条款 → 管辖句的写法（{seat} 是「法院辖区」半句里的写法，{court} 是法院名）
+_COURT_SENTENCES = [
+    ("向工程所在地人民法院提起诉讼。", f"因工程所在地为{_SITE}，属{{seat}}辖区，故原告向{{court}}提起诉讼。"),
+    ("向交货地点人民法院提起诉讼。", f"因交货地点为{_SITE}，属{{seat}}辖区，故原告向{{court}}提起诉讼。"),
+    ("向合同签订地人民法院提起诉讼。", f"合同签订地为{_SIGN}，故原告向{{court}}提起诉讼。"),
+    ("向原告所在地人民法院提起诉讼。", "故原告向{court}提起诉讼。"),
+    ("协商解决。", "依据《中华人民共和国民事诉讼法》第二十四条，故原告向{court}提起诉讼。"),
+]
+
+
+@pytest.mark.parametrize(("dispute", "sentence"), _COURT_SENTENCES)
+@pytest.mark.parametrize(
+    ("filled", "court", "seat"),
+    [
+        # 只填地名、没填：写法不变，地名里的空格也照旧
+        ("南京市雨花台区", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市 雨花台区", "南京市 雨花台区人民法院", "南京市 雨花台区法院"),
+        ("南京市中级", "南京市中级人民法院", "南京市中级法院"),
+        (None, "【待补充】人民法院", "【待补充】法院"),
+        # 市、区、县、旗的法院：写不写「人民」都与只填地名相同
+        ("南京市雨花台区人民法院", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市雨花台区法院", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("昆山市法院", "昆山市人民法院", "昆山市法院"),
+        ("沛县法院", "沛县人民法院", "沛县法院"),
+        ("虚构旗法院", "虚构旗人民法院", "虚构旗法院"),
+        # 夹了空白、换行或看不见的字符
+        ("南京市雨花台区 人民法院", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市雨花台区\n法 院\u200b", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        # 其他法院全称照写
+        ("南京市中级人民法院", "南京市中级人民法院", "南京市中级人民法院"),
+        ("虚构市第一人民法院", "虚构市第一人民法院", "虚构市第一人民法院"),
+        ("上海铁路运输法院", "上海铁路运输法院", "上海铁路运输法院"),
+        ("南京海事法院", "南京海事法院", "南京海事法院"),
+        ("上海知识产权法院", "上海知识产权法院", "上海知识产权法院"),
+        ("杭州互联网法院", "杭州互联网法院", "杭州互联网法院"),
+    ],
+)
+def test_court_name_not_repeated(dispute, sentence, filled, court, seat):
+    fields = {
+        "dispute_clause_text": {"value": f"发生争议，{dispute}", "src": "《虚构合同.pdf》第3页"},
+        "project_site": {"value": _SITE, "src": "《虚构合同.pdf》第1页"},
+        "delivery_place": {"value": _SITE, "src": "《虚构合同.pdf》第1页"},
+        "contract_sign_place": {"value": _SIGN, "src": "《虚构合同.pdf》第4页"},
+        "court_district": {"value": filled, "src": "律师人工确认修改"},
+    }
+    out = apply_derived_fields(fields)
+    assert out["jurisdiction_text"]["value"] == sentence.format(court=court, seat=seat)
+    assert out["addressee"]["value"] == court
+    assert out["court_district"]["value"] == filled  # 审核页上律师填的原值不改

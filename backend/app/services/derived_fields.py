@@ -50,6 +50,7 @@ from app.services.payment_nodes import (
     owed_stages,
     parse_payment_stages,
 )
+from app.services.register_match import strip_invisible
 from app.services.validators import parse_amount, parse_date, parse_qty
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
@@ -3240,30 +3241,47 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     return f"【系统按验收报告安装地点「{install}」推断，待核实】"
 
 
+# 市、区、县、旗名后直接写「法院」或「人民法院」；中级法院、「第一人民法院」与铁路运输、海事等专门法院不匹配
+_LOCAL_COURT_RE = re.compile(r"(.*[市区县旗])(?:人民)?法院")
+
+
+def _with_court_suffix(court: str, suffix: str = "人民法院") -> str:
+    """
+    管辖法院（辖区）的值 → 文书里的法院名，不重复写「人民法院」（#426）。只填地名的直接加后缀；
+    「雨花台区法院」「雨花台区人民法院」与填「雨花台区」写法相同；其他以「法院」结尾的全称照写。
+    判断时不计空白与看不见的字符。后缀传「法院」用于「属……法院辖区」半句。
+    """
+    name = re.sub(r"\s+", "", strip_invisible(court))
+    if not name.endswith("法院"):
+        return court + suffix
+    local = _LOCAL_COURT_RE.fullmatch(name)
+    return local[1] + suffix if local else name
+
+
 def jurisdiction_text_field(fields: dict) -> dict:
     """争议条款之后的管辖句（第 13 题、补 6 的各种写法 + 工程所在地的模板原句）。"""
     mode, _, note = _jurisdiction(fields)
     if mode == "strategic":
         return {"value": None, "src": note}
-    court = _str_value(fields, "court_district") or _MISSING
+    district = _str_value(fields, "court_district") or _MISSING
+    court = _with_court_suffix(district)
     if mode == "arbitration":
         body = arbitration_institution(fields) or _MISSING
         text = f"故申请人向{body}提请仲裁。"
     elif mode in ("site", "delivery"):
         place, label = _site_place(fields, mode == "delivery")
+        seat = _with_court_suffix(district, "法院")
         text = (
-            f"因{label}为{place or _MISSING}，属{court}法院辖区"
-            f"{_inferred_court_note(fields, place)}，故原告向{court}人民法院提起诉讼。"
+            f"因{label}为{place or _MISSING}，属{seat}辖区"
+            f"{_inferred_court_note(fields, place)}，故原告向{court}提起诉讼。"
         )
     elif mode == "general":
-        text = (
-            f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}人民法院提起诉讼。"
-        )
+        text = f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}提起诉讼。"
     elif mode == "sign_place":
         place = _sign_place(fields)[0] or _MISSING
-        text = f"合同签订地为{place}，故原告向{court}人民法院提起诉讼。"
+        text = f"合同签订地为{place}，故原告向{court}提起诉讼。"
     else:
-        text = f"故原告向{court}人民法院提起诉讼。"
+        text = f"故原告向{court}提起诉讼。"
     return {
         "value": text,
         "src": note + "（管辖句由系统按律师规则生成，待核实）",
@@ -3283,7 +3301,7 @@ def addressee_field(fields: dict) -> dict:
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
     court = _str_value(fields, "court_district")
     if court:
-        return {"value": f"{court}人民法院", "src": note}
+        return {"value": _with_court_suffix(court), "src": note}
     return {"value": f"{_MISSING}人民法院", "src": note or "请律师填写受理法院"}
 
 
