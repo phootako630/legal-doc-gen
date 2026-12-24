@@ -96,7 +96,7 @@ def test_ambiguous_split_is_left_to_lawyer(period):
     fields = _case(period, payable_ratio="100%")
     out = apply_derived_fields(fields)
     assert out["claim_amount"]["value"] == "50000"
-    assert "质保期未识别" in out["claim_amount"]["src"] and "待核实" in out["claim_amount"]["src"]
+    assert "分不清是几" in out["claim_amount"]["src"] and "待核实" in out["claim_amount"]["src"]
     text = render_complaint(fields)
     assert "质保期已经届满" not in text and "案涉电梯质保期【待补充】" in text
     # 欠款就是质保金时起算日留空，由律师填写
@@ -108,4 +108,48 @@ def test_ambiguous_split_is_left_to_lawyer(period):
         retention_clause_text="预留合同金额5%的质保金，质保期满后无息返还",
     )
     start = apply_derived_fields(debt)["penalty_start_date"]
-    assert start["value"] is None and "未识别出质保期" in start["src"]
+    assert start["value"] is None and "分不清是几" in start["src"]
+
+
+@pytest.mark.parametrize("retention", [None, "0.00"])
+@pytest.mark.parametrize(
+    ("period", "reason"),
+    [
+        ("13.1 24个月", "质保期数字中间有空白，分不清是几"),
+        ("1 2年", "质保期数字中间有空白，分不清是几"),
+        ("永久", "质保期未识别"),
+        (None, "质保期未识别"),
+    ],
+)
+def test_lawyer_ratio_below_full_claim_is_flagged(period, reason, retention):
+    """未付质保金没读到（或为 0），律师选了 95%，质保期又读不出：诉请写全额但要标待核实，不能不作声。"""
+    fields = _case(period, retention_unpaid_amount=retention, retention_ratio="5%")
+    fields["payable_ratio"] = {"value": "95%", "src": "律师确认"}
+    claim = apply_derived_fields(fields)["claim_amount"]
+    assert claim["value"] == "50000"
+    assert "合同总价 × 95% − 已付 = 45000" in claim["src"] and reason in claim["src"] and "待核实" in claim["src"]
+    assert "合同款¥⚠️ 待核实：50000元；" in render_complaint(fields)
+
+
+def test_lawyer_ratio_without_acceptance_date_is_flagged():
+    # 质保期读得出、缺验收日期：同样推不出届满日
+    fields = _case("24个月", retention_unpaid_amount=None, acceptance_latest_date=None)
+    fields["payable_ratio"] = {"value": "95%", "src": "律师确认"}
+    claim = apply_derived_fields(fields)["claim_amount"]
+    assert claim["value"] == "50000"
+    assert "验收日期或质保期未识别" in claim["src"] and "待核实" in claim["src"]
+
+
+def test_stage_matched_ratio_rounding_is_not_flagged():
+    # 比例由付款节点匹配得出（差额只是四舍五入）：质保期读不出也不标
+    fields = _case(
+        "永久",
+        total_amount="1,234,567.00",
+        paid_amount="1,000,000.00",
+        unpaid_amount="172,900.00",
+        retention_unpaid_amount=None,
+        payment_clause_text="3.1 电梯验收合格后30日内，甲方支付至合同总价的95%。3.2 余款5%为质保金，质保期满后无息返还。",
+    )
+    out = apply_derived_fields(fields)
+    assert out["payable_ratio"]["value"] == "95%"
+    assert out["claim_amount"]["value"] == "172,900.00" and "待核实" not in out["claim_amount"]["src"]

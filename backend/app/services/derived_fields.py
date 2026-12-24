@@ -2224,21 +2224,22 @@ def _warranty_src(fields: dict) -> str:
     return str(_node(fields, "warranty_period").get("src") or "").split(UNKNOWN_MATERIAL_LEAD)[0]
 
 
-def _warranty_months(fields: dict) -> int | None:
+def _warranty_months(fields: dict) -> tuple[int | None, str]:
     """
-    质保期折成月数（二年 = 24），读不出返回 None；推算质保金起算日与质保期到期日共用。
+    质保期折成月数（二年 = 24），返回 (月数, 说明)；读不出时月数为 None，数字断开、分不清的另有说明。
+    推算质保金起算日与质保期到期日共用。
     数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
     前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
     """
     m = _PERIOD_TEXT_RE.search(_str_value(fields, "warranty_period") or "")
     if not m:
-        return None
+        return None, ""
     prefix, number, unit = m.groups()
     whole = re.sub(r"\s", "", number)
     n = _cn_int(whole)
     if whole != number and (prefix or unit == "年" or not 10 <= (n or 0) <= 99):
-        return None
-    return (n * 12 if unit == "年" else n) if n else None
+        return None, "质保期数字中间有空白，分不清是几"
+    return ((n * 12 if unit == "年" else n) if n else None), ""
 
 
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
@@ -2248,9 +2249,9 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     按工作日计）时不推算（#37 复审：律师的例子不能推广到所有返还条件）。
     """
     period_text = _str_value(fields, "warranty_period") or ""
-    months = _warranty_months(fields)
+    months, unclear = _warranty_months(fields)
     if not months:
-        return None, "欠款为质保金，但未识别出质保期，无法推定起算日"
+        return None, f"欠款为质保金，但{unclear or '未识别出质保期'}，无法推定起算日"
     period_src = _warranty_src(fields)
     if _NON_ACCEPTANCE_START_RE.search(period_src + period_text):
         return None, "质保期不是自验收合格之日起算，系统不推算，请律师填写起算日"
@@ -2382,6 +2383,9 @@ def _basis(fields: dict, keys: tuple[tuple[str, str], ...]) -> str:
     return f"（依据：{'；'.join(parts)}）" if parts else ""
 
 
+_RATIO_BASIS = (
+    ("合同总价", "total_amount"), ("已付", "paid_amount"), ("支付至比例", "payable_ratio"), ("未付款", "unpaid_amount"),
+)
 _WARRANTY_BASIS = (("最晚验收合格日", "acceptance_latest_date"), ("质保期", "warranty_period"))
 
 
@@ -2393,7 +2397,9 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
       比例没定时 = 未付款 − 未付质保金；少于审批表未付款才采用，标待核实。算出来没有到期欠款时
       金额为 None（不自动写正额诉请），说明请律师确认；
     - 质保期已届满、读不到或不自验收起算 → 审批表未付款；欠款含质保金时说明为什么没扣。已届满时即使律师
-      在质保金断点选了低于 100% 的比例也按全额（#143 评审：质保金已到期），应付金额因与比例不符标待核实。
+      在质保金断点选了低于 100% 的比例也按全额（#143 评审：质保金已到期），应付金额因与比例不符标待核实；
+    - 质保期读不到或不自验收起算，未付质保金也没读到（或为 0），但按律师选定的比例算出来少于未付款 → 仍是
+      审批表未付款，说明原因、标待核实（PR #430 评审）。
     其余情况就是审批表未付款，说明为 None。
     """
     node = fields.get("claim_amount")
@@ -2406,9 +2412,19 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
     if ratio is not None and ratio >= 100 and is_lawyer_confirmed(fields.get("payable_ratio")):
         return unpaid, None  # 律师选定支付至 100%：全额诉请
     retention = parse_amount(_str_value(fields, "retention_unpaid_amount")) or 0
+    by_ratio = round(total * ratio / 100 - paid, 2) if total and paid is not None and ratio is not None else None
     expiry, why = _warranty_expiry(fields)
     if expiry is None or expiry <= _today():
         if retention <= 0.005:
+            # 只看律师选的比例：按付款节点匹配出的比例本来就由「已付 + 未付」算出，差的只是四舍五入
+            picked = is_lawyer_confirmed(fields.get("payable_ratio")) and by_ratio is not None
+            if expiry is None and picked and by_ratio < unpaid - 0.01:
+                return unpaid, (
+                    f"律师选定支付至 {ratio:g}%，合同总价 × {ratio:g}% − 已付 = {_plain_number(by_ratio)}，"
+                    f"少于审批表未付款 {_plain_number(unpaid)}，差额可能是未到期的质保金；但{why}，"
+                    f"推不出质保期是否届满，按未付款金额全额起诉，请律师核对"
+                    f"{_basis(fields, _RATIO_BASIS + _WARRANTY_BASIS)}，待核实"
+                )
             return unpaid, None
         if expiry is None:
             return unpaid, (
@@ -2420,13 +2436,10 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
             f"{_basis(fields, _WARRANTY_BASIS)}"
         )
     until = f"质保期至 {_cn_date(expiry)} 才届满{why}"
-    if total and paid is not None and ratio is not None and ratio < 100:
-        due = round(total * ratio / 100 - paid, 2)
+    if by_ratio is not None and ratio < 100:
+        due = by_ratio
         formula = f"合同总价 × {ratio:g}% − 已付 = {_plain_number(due)}"
-        keys = (
-            ("合同总价", "total_amount"), ("已付", "paid_amount"), ("支付至比例", "payable_ratio"),
-            ("未付款", "unpaid_amount"),
-        )
+        keys = _RATIO_BASIS
     elif retention > 0.005:
         due = round(unpaid - retention, 2)
         formula = f"审批表未付款 {_plain_number(unpaid)} − 未付质保金 {_plain_number(retention)} = {_plain_number(due)}"
@@ -2573,9 +2586,9 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     """
     accepted = parse_date(_str_value(fields, "acceptance_latest_date"))
     period_text = _str_value(fields, "warranty_period") or ""
-    months = _warranty_months(fields)
+    months, unclear = _warranty_months(fields)
     if not accepted or not months:
-        return None, "验收日期或质保期未识别"
+        return None, unclear or "验收日期或质保期未识别"
     start = _warranty_src(fields) + period_text
     note = ""
     if _NON_ACCEPTANCE_START_RE.search(start):
