@@ -818,10 +818,20 @@ def _unverified_note(fields: dict, key: str, label: str) -> str:
     return f"（{label}待核实）" if _str_value(fields, key) and "待核实" in src else ""
 
 
+def is_arbitration_application(fields: dict) -> bool:
+    """文书类型是仲裁申请书（含律师在审核页改的）；留空、认不出时按民事起诉状。模板措辞与下面的称谓共用。"""
+    return _str_value(fields, "document_kind") == "仲裁申请书"
+
+
+def _party_terms(fields: dict) -> tuple[str, str]:
+    """系统写出的句子里对方、我方的称谓，与文书模板一致：被告 / 原告，仲裁申请书写被申请人 / 申请人（#412）。"""
+    return ("被申请人", "申请人") if is_arbitration_application(fields) else ("被告", "原告")
+
+
 def handover_text_field(fields: dict) -> dict:
     """
     「案涉电梯___，被告应按合同约定支付至…」：
-    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」
+    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」（称谓见 _party_terms）
     （确认单（五）第 6 题；移交条款、付款条款都没读到时按移交被告写，标待核实）；合同付款条件提到「结算」
     才加「并办理结算」（补充确认单第 5 题；付款条款没读到时不加，标待核实）。「结算」只看字面，
     不区分是否为本次欠款对应节点的付款条件。
@@ -829,10 +839,10 @@ def handover_text_field(fields: dict) -> dict:
     clause = _str_value(fields, "payment_clause_text") or ""
     handover = _str_value(fields, "handover_clause_text") or ""
     to_property = any(_handover_to_property(t) for t in (handover, clause))
-    target = "物业" if to_property else "被告"
+    target = "物业" if to_property else _party_terms(fields)[0]
     read = (handover or clause) and not _empty_with(fields, CONTRACT_UNCLEAR_HINT, "handover_clause_text")
     basis = "合同约定移交物业" if to_property else (
-        "合同未约定移交物业" if read else "未识别到移交条款，按移交被告写，待核实"
+        "合同未约定移交物业" if read else f"未识别到移交条款，按移交{target}写，待核实"
     )
     basis += _unverified_note(fields, "handover_clause_text", "移交条款")
     basis += _unverified_note(fields, "payment_clause_text", "付款条款")
@@ -1177,7 +1187,8 @@ def interest_term_field(fields: dict) -> dict:
 
 def breach_clause_sentence_field(fields: dict) -> dict:
     """
-    约定违约金时在违约段落前引用违约条款：「依据合同第11.4条约定，……。」（第三轮第 4 题）。
+    约定违约金时在违约段落前引用违约条款：「依据合同第11.4条约定，……。」（第三轮第 4 题）；
+    原文的甲方 / 乙方换成文书里的称谓（确认单（五）第 13 题，见 _party_terms）。
     没有违约金约定时为空串：模板中这一句整句不出现，不算待补充。
     """
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
@@ -1190,12 +1201,13 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     clause = _str_value(fields, "breach_clause_text")
     raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
     text, dropped = _strip_repeated_clause_no(raw, location)
-    src = "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实"
+    defendant, plaintiff = _party_terms(fields)
+    src = f"按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成{defendant} / {plaintiff}），待核实"
     if dropped:
         # 引用的原文与条款原文不完全一致：出处写明去掉了什么（归一化与原文区分开）
         src += f"（原文开头「{dropped}」与引用条款号重复，未重复写）"
     return {
-        "value": f"依据合同{location}约定，{_to_litigant_terms(text)}。",
+        "value": f"依据合同{location}约定，{text.replace('甲方', defendant).replace('乙方', plaintiff)}。",
         "src": src,
         "channel": "text",
     }
@@ -1254,11 +1266,6 @@ def finest_clause_no(location: str | None) -> str | None:
     if not found or "及" in location or "、" in location:
         return location
     return f"第{found[-1]}条"
-
-
-def _to_litigant_terms(text: str) -> str:
-    """引用违约条款时把合同当事人称谓换成诉讼称谓：甲方 → 被告、乙方 → 原告（第 13 题）。"""
-    return text.replace("甲方", "被告").replace("乙方", "原告")
 
 
 # 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
@@ -3574,6 +3581,7 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("price_term", price_term_field, True),
     ("elevator_qty_contract", elevator_qty_contract_field, True),
     ("elevator_qty", elevator_qty_field, True),
+    ("document_kind", document_kind_field, False),  # 移交句、违约条款引用按它选称谓，须在两者之前
     ("handover_text", handover_text_field, False),
     # 诉请金额依赖支付至比例；违约金、措辞、算式、应付金额又依赖诉请金额（#138）
     ("payable_ratio", payable_ratio_field, False),
@@ -3593,7 +3601,6 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("supplement_sentence", supplement_sentence_field, True),
     ("paid_note", paid_note_field, True),
     ("unpaid_note", unpaid_note_field, True),
-    ("document_kind", document_kind_field, False),
     ("court_district", court_district_field, False),
     ("jurisdiction_text", jurisdiction_text_field, False),
     ("addressee", addressee_field, False),
