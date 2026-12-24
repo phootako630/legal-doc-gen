@@ -130,7 +130,7 @@ describe('可选句字段的空值', () => {
 
   it('可选句为 null（约定了但没识别出）仍算缺失，提醒律师补', () => {
     const fields = {
-      penalty_cap: { value: null, src: '合同约定了上限，但写法无法完整识别，请律师填写' },
+      penalty_cap: { value: null, src: '合同约定了上限，但写法无法完整识别，请律师填写整句（如「最高不超过……」）' },
     } as unknown as ExtractedFields;
     expect(statusOf(fields, 'penalty_cap')).toBe('missing');
   });
