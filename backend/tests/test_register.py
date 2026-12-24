@@ -274,7 +274,10 @@ def test_admin_gets_the_agreed_items_and_nothing_else(model):
     _add()
     case = _case(model, generate=True)
     _case(model, OTHER_NO, defendant_name="虚构另一家有限公司", generate=True)
-    text = json.dumps(_register(), ensure_ascii=False)
+    register = _register()
+    # 可以指派的账号名单本来就要给管理员看；其余地方只有姓名，没有账号名
+    assert {"username": "jia", "name": "虚构甲律师"} in register.pop("lawyers")
+    text = json.dumps(register, ensure_ascii=False)
     assert set(_register()["unregistered"][0]) == {
         "ref", "contract_no", "defendant", "project_site", "lawyer", "started_at", "generated_at",
     }
@@ -586,7 +589,7 @@ def test_import_limit_counts_rows_with_content_only(monkeypatch):
 def test_import_header_is_not_fooled_by_similar_columns(header):
     [row] = _preview(_xlsx([["虚构左边一列", DEFENDANT, NO, _day()]], header=header))["rows"]
     assert (row["kind"], row["values"]) == (
-        "add", {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day(), "note": ""},
+        "add", {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day(), "note": "", "assignee": None},
     )
 
 
@@ -636,9 +639,10 @@ def test_export_has_the_chosen_rows_and_can_be_imported_again(model):
     started, generated = (
         datetime.fromtimestamp(entry[k], CN_TZ).strftime("%Y-%m-%d %H:%M") for k in ("started_at", "generated_at")
     )
-    assert rows[2] == (DEFENDANT, NO, _day(), "已生成起诉状", "虚构甲律师", started, generated, "=1+1")
-    assert [c or "" for c in rows[1][3:]] == ["未开始", "", "", "", ""]
-    assert sheet["H3"].data_type == "s"  # 不当公式
+    assert (rows[0][3], rows[2][3]) == ("指派律师", None)
+    assert rows[2][:3] + rows[2][4:] == (DEFENDANT, NO, _day(), "已生成起诉状", "虚构甲律师", started, generated, "=1+1")
+    assert [c or "" for c in rows[1][3:]] == ["", "未开始", "", "", "", ""]
+    assert sheet["I3"].data_type == "s"  # 不当公式
     assert {r["kind"] for r in _preview(res.content)["rows"]} == {"same"}
 
 

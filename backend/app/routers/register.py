@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.agent import register_sync
 from app.routers.auth import current_user, require_admin
-from app.services import auth_store, register_excel, register_store
+from app.services import register_excel, register_store
 from app.services.register_match import (
     CaseBrief,
     EntryView,
@@ -28,6 +28,7 @@ from app.services.register_match import (
     strip_invisible,
     unregistered,
 )
+from app.services.register_people import Lawyers
 from app.services.register_store import EntryInput, ImportItem
 
 router = APIRouter(prefix="/register", dependencies=[Depends(require_admin)])
@@ -55,12 +56,22 @@ class CandidateItem(CaseItem):
     counted_on: CountedOn | None  # 这个案件现在算在哪条登记上；没算在任何一条上为空
 
 
+class LawyerItem(BaseModel):
+    username: str
+    name: str  # 姓名；几个账号同名时带上账号名
+
+
+class AssigneeItem(LawyerItem):
+    active: bool  # False：账号已停用，要改派
+
+
 class EntryItem(BaseModel):
     id: str
     defendant: str
     contract_no: str
     received_on: date
     note: str
+    assignee: AssigneeItem | None  # 指派律师
     status: Status
     lawyer: str | None
     project_site: str | None
@@ -77,6 +88,7 @@ class EntryItem(BaseModel):
 class RegisterResponse(BaseModel):
     today: date
     entries: list[EntryItem]
+    lawyers: list[LawyerItem]  # 可以指派的账号
     unregistered: list[CaseItem]  # 生成过起诉状、却没对上任何登记的案件
     synced: bool  # False：案件信息没能全部更新，状态可能不是最新
 
@@ -90,15 +102,23 @@ class EntryValues(BaseModel):
     contract_no: str = Field(max_length=1000)
     received_on: date
     note: str = Field(default="", max_length=5000)
+    assignee: str | None = Field(default=None, max_length=100)  # 指派律师的账号；编辑时不带这一项的保留原来的
 
-    @field_validator("defendant", "contract_no", "note", mode="before")
+    @field_validator("defendant", "contract_no", "note", "assignee", mode="before")
     @classmethod
     def _drop_invisible(cls, value: object) -> object:
         """先去掉看不见的字符再校验：不成对的代理字符过不了长度校验，报错时响应也编不成 UTF-8，只会返回 500。"""
         return strip_invisible(value, keep="\n\t") if isinstance(value, str) else value
 
     def to_input(self) -> EntryInput:
-        return EntryInput(self.defendant, self.contract_no, self.received_on, self.note)
+        return EntryInput(
+            self.defendant,
+            self.contract_no,
+            self.received_on,
+            self.note,
+            self.assignee or None,
+            keep_assignee="assignee" not in self.model_fields_set,
+        )
 
 
 class AddRequest(EntryValues):
@@ -143,6 +163,7 @@ class ImportRowItem(BaseModel):
     targets: list[ImportTargetItem]
     message: str
     can_add: bool  # 可以选「新增一条」
+    assignee_text: str | None  # 表格里写的指派律师认不准是谁，要管理员选
 
 
 class ImportPreview(BaseModel):
@@ -193,37 +214,40 @@ def _duplicate(exc: register_store.DuplicateEntry) -> JSONResponse:
     return JSONResponse({"detail": str(exc), "duplicate": True}, status_code=409)
 
 
-def _names() -> dict[str, str]:
-    return {u.username: u.shown_name for u in auth_store.list_users()}
-
-
-def _case_item(c: CaseBrief, names: dict[str, str]) -> CaseItem:
+def _case_item(c: CaseBrief, lawyers: Lawyers) -> CaseItem:
     return CaseItem(
         ref=c.ref,
         contract_no=c.contract_no,
         defendant=c.defendant,
         project_site=c.project_site,
-        lawyer=names.get(c.owner, c.owner) if c.owner else None,
+        lawyer=lawyers.shown(c.owner) if c.owner else None,
         started_at=c.started_at,
         generated_at=c.generated_at,
     )
 
 
-def _candidate_item(c: CaseBrief, view: RegisterView, names: dict[str, str]) -> CandidateItem:
+def _candidate_item(c: CaseBrief, view: RegisterView, lawyers: Lawyers) -> CandidateItem:
     on = view.counted_on(c.ref)
     counted_on = CountedOn(received_on=on.received_on, note=on.note) if on else None
-    return CandidateItem(**_case_item(c, names).model_dump(), counted_on=counted_on)
+    return CandidateItem(**_case_item(c, lawyers).model_dump(), counted_on=counted_on)
 
 
-def _entry_item(view: EntryView, whole: RegisterView, names: dict[str, str]) -> EntryItem:
+def _assignee_item(username: str, lawyers: Lawyers) -> AssigneeItem:
+    return AssigneeItem(
+        username=username, name=lawyers.label(username), active=lawyers.is_active(username)
+    )
+
+
+def _entry_item(view: EntryView, whole: RegisterView, lawyers: Lawyers) -> EntryItem:
     e = view.entry
-    case = _case_item(view.case, names) if view.case else None
+    case = _case_item(view.case, lawyers) if view.case else None
     return EntryItem(
         id=e.id,
         defendant=e.defendant,
         contract_no=e.contract_no,
         received_on=e.received_on,
         note=e.note,
+        assignee=_assignee_item(e.assignee, lawyers) if e.assignee else None,
         status=view.status,
         lawyer=case.lawyer if case else None,
         project_site=case.project_site if case else None,
@@ -231,24 +255,21 @@ def _entry_item(view: EntryView, whole: RegisterView, names: dict[str, str]) -> 
         generated_at=case.generated_at if case else None,
         overdue=view.overdue,
         linked=any(c.linked_entry == e.id for c in whole.assigned.get(e.id, [])),
-        candidates=[_candidate_item(c, whole, names) for c in view.candidates],
+        candidates=[_candidate_item(c, whole, lawyers) for c in view.candidates],
         updated_at=e.updated_at,
-        updated_by=names.get(e.updated_by, e.updated_by) if e.updated_by else None,
+        updated_by=lawyers.shown(e.updated_by) if e.updated_by else None,
         version=e.version,
     )
 
 
-def _entry_items(view: RegisterView, names: dict[str, str]) -> list[EntryItem]:
-    return [_entry_item(v, view, names) for v in view.entries]
-
-
 def _load() -> RegisterResponse:
     now = time.time()
-    view, names = register_store.load_view(now), _names()
+    view, lawyers = register_store.load_view(now), Lawyers.load()
     return RegisterResponse(
         today=cn_date(now),
-        entries=_entry_items(view, names),
-        unregistered=[_case_item(c, names) for c in unregistered(view)],
+        entries=[_entry_item(v, view, lawyers) for v in view.entries],
+        lawyers=[LawyerItem(username=u, name=n) for u, n in lawyers.assignable()],
+        unregistered=[_case_item(c, lawyers) for c in unregistered(view)],
         synced=True,
     )
 
@@ -328,7 +349,11 @@ def dismiss_case(entry_id: str, req: CaseRefRequest, user: User) -> None:
 
 def _values(v: EntryInput) -> EntryValues:
     return EntryValues(
-        defendant=v.defendant, contract_no=v.contract_no, received_on=v.received_on, note=v.note
+        defendant=v.defendant,
+        contract_no=v.contract_no,
+        received_on=v.received_on,
+        note=v.note,
+        assignee=v.assignee,
     )
 
 
@@ -362,6 +387,7 @@ async def preview_import(file: UploadFile = File(...)) -> ImportPreview:
                 ],
                 message=r.message,
                 can_add=r.can_add,
+                assignee_text=r.assignee_text,
             )
             for r in rows
         ],
@@ -380,7 +406,7 @@ def save_import(req: ImportRequest, user: User) -> ImportResult:
 @router.post("/export")
 def export_entries(req: ExportRequest) -> Response:
     """导出页面上筛选出的登记，按显示的顺序。"""
-    rows = register_excel.export_rows(register_store.load_view(), req.ids, _names())
+    rows = register_excel.export_rows(register_store.load_view(), req.ids, Lawyers.load())
     filename = f"起诉登记表_{cn_date(time.time()).isoformat()}.xlsx"
     return Response(
         content=register_excel.to_xlsx(rows),

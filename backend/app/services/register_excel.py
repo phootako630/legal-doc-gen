@@ -23,6 +23,7 @@ from app.services.register_match import (
     normalize_key,
     strip_invisible,
 )
+from app.services.register_people import Lawyers
 from app.services.register_store import EntryInput, RegisterError, clean_input, list_entries
 
 MAX_IMPORT_ROWS = 2000
@@ -33,6 +34,7 @@ FIELD_LABELS = {
     "contract_no": "合同编号",
     "received_on": "收到邮件日期",
     "note": "备注",
+    "assignee": "指派律师",
 }
 # 表头按关键词认：各人的写法略有出入（「买方名称」「合同号」「收件日期」）。排在前面的先找
 _HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -40,6 +42,8 @@ _HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
     "contract_no": ("合同编号", "合同号"),
     "received_on": ("收到邮件日期", "收到", "收件", "来件", "邮件日期", "邮件时间"),
     "note": ("备注",),
+    # 不认「经办律师」：导出的文件里那一列是系统按实际发起案件的人填的
+    "assignee": ("指派律师", "承办律师", "分配律师"),
 }
 # 含这些字样的列不是要找的：「原告公司名称」「被告地址」「原合同编号」「是否收到原件」「收件人」
 _NOT_HEADER: dict[str, tuple[str, ...]] = {
@@ -47,6 +51,7 @@ _NOT_HEADER: dict[str, tuple[str, ...]] = {
     "contract_no": ("原合同",),
     "received_on": ("是否", "原件", "收件人"),
     "note": (),
+    "assignee": ("电话", "联系", "日期", "时间"),
 }
 _DATE_RE = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?")
 
@@ -65,6 +70,7 @@ class ImportTarget:
     received_on: date
     values: EntryInput
     changes: list[tuple[str, str, str]]
+    lawyer_unclear: bool = False  # 表格里写的指派律师认不准，也不是这条现在指派的人
 
 
 @dataclass
@@ -73,6 +79,7 @@ class ImportRow:
     表格里的一行。add：没登记过；update：同一编号同一天登记过一条、内容不同；same：一模一样，不用动；error：不能导入。
     choose：由管理员选。编号登记过但收到日期不同，可能是日期写错，也可能是再次要求起诉；或同一天登记过几条，
     看不出改的是哪一条。
+    assignee_text：表格里写的指派律师认不准是哪个账号（对不上、对上几个，或已停用），要管理员选；空为不用选。
     can_add：可以选「新增一条」；同一编号同一天已有登记的不行，保存时会被拒绝。
     """
 
@@ -82,6 +89,21 @@ class ImportRow:
     targets: list[ImportTarget] = field(default_factory=list)
     message: str = ""
     can_add: bool = False
+    assignee_text: str | None = None
+
+
+@dataclass
+class _Parsed:
+    """读出来的一行。lawyer 是表格里写的指派律师，能认准的账号已填进 values.assignee。"""
+
+    row: int
+    values: EntryInput
+    lawyer: str
+
+    @property
+    def content(self) -> tuple[EntryInput, str]:
+        """比两行内容是否相同：认不准的名字也要比。"""
+        return self.values, "" if self.values.assignee else normalize_key(self.lawyer)
 
 
 def _text(value: object) -> str:
@@ -124,35 +146,55 @@ def _match_header(row: list[object]) -> dict[str, int] | None:
     return cols if {"defendant", "contract_no", "received_on"} <= cols.keys() else None
 
 
-def _changes(entry: Entry, new: EntryInput) -> list[tuple[str, str, str]]:
+def _changes(entry: Entry, new: EntryInput, lawyers: Lawyers) -> list[tuple[str, str, str]]:
+    def shown(key: str, value: object) -> str:
+        if key == "assignee":
+            return lawyers.label(str(value)) if value else ""
+        return str(value)
+
     return [
-        (label, str(getattr(entry, key)), str(getattr(new, key)))
+        (label, shown(key, getattr(entry, key)), shown(key, getattr(new, key)))
         for key, label in FIELD_LABELS.items()
         if getattr(entry, key) != getattr(new, key)
     ]
 
 
-def _target(entry: Entry, values: EntryInput) -> ImportTarget:
-    # 表格里备注留空不等于要删掉已有的备注：导入只补充
-    merged = replace(values, note=values.note or entry.note)
-    return ImportTarget(entry.id, entry.version, entry.received_on, merged, _changes(entry, merged))
+def _target(entry: Entry, data: _Parsed, lawyers: Lawyers) -> ImportTarget:
+    # 写的就是现在指派的人（含已停用的、与别人同名的），算没改
+    kept = entry.assignee is not None and lawyers.is_written_as(entry.assignee, data.lawyer)
+    # 表格里备注、指派律师留空不等于要删掉已有的：导入只补充
+    merged = replace(
+        data.values,
+        note=data.values.note or entry.note,
+        assignee=entry.assignee if kept else data.values.assignee or entry.assignee,
+    )
+    unclear = bool(data.lawyer) and not kept and data.values.assignee is None
+    changes = _changes(entry, merged, lawyers)
+    return ImportTarget(entry.id, entry.version, entry.received_on, merged, changes, unclear)
 
 
-def _compare(row: int, values: EntryInput, registered: list[Entry]) -> ImportRow:
+def _compare(data: _Parsed, registered: list[Entry], lawyers: Lawyers) -> ImportRow:
     """registered 是编号相同的已有登记。"""
-    targets = [_target(e, values) for e in registered]
+    row, values = data.row, data.values
+    unclear = data.lawyer if data.lawyer and values.assignee is None else None
+    targets = [_target(e, data, lawyers) for e in registered]
     if not targets:
-        return ImportRow(row, "add", values, can_add=True)
+        return ImportRow(row, "add", values, can_add=True, assignee_text=unclear)
     same_day = [t for t in targets if t.received_on == values.received_on]
-    if any(not t.changes for t in same_day):
+    if any(not t.changes and not t.lawyer_unclear for t in same_day):
         return ImportRow(row, "same", values)
     if len(same_day) == 1:
-        return ImportRow(row, "update", values, same_day)
+        [target] = same_day
+        return ImportRow(
+            row, "update", values, same_day, assignee_text=unclear if target.lawyer_unclear else None
+        )
     # 同一天有几条时不按其余的行去猜：备注留空的行对哪条都算没改，猜错了就改到另一条上
-    return ImportRow(row, "choose", values, targets, can_add=not same_day)
+    return ImportRow(row, "choose", values, targets, can_add=not same_day, assignee_text=unclear)
 
 
-def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[ImportRow]:
+def compare_file(
+    filename: str, content: bytes, existing: list[Entry], lawyers: Lawyers
+) -> list[ImportRow]:
     """逐行与已有登记比对，不保存。认不出表头时抛 ValueError。"""
     rows = read_rows(filename, content)
     for i, header in enumerate(rows[:10]):  # 表头一般在前几行（上面可能有标题行）
@@ -163,13 +205,14 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
         raise ValueError("未找到表头：表格需包含「被告名称」「合同编号」「收到邮件日期」三列")
 
     result: list[ImportRow] = []
-    parsed: list[tuple[int, EntryInput]] = []
+    parsed: list[_Parsed] = []
     for n, data in enumerate(rows[i + 1 :], start=i + 2):
         cells = {k: data[c] if c < len(data) else None for k, c in cols.items()}
         if not any(cell_text(v) for v in cells.values()):
             continue
         if len(result) + len(parsed) == MAX_IMPORT_ROWS:  # 只计有内容的行：表格后面常有只带格式的空行
             raise ValueError(f"一次最多导入 {MAX_IMPORT_ROWS} 行，请分几次导入")
+        lawyer = strip_invisible(_text(cells.get("assignee"))).strip()
         try:
             values = clean_input(
                 EntryInput(
@@ -177,17 +220,19 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
                     _text(cells["contract_no"]),
                     _parse_date(cells["received_on"]),
                     _text(cells.get("note")),
+                    lawyers.find(lawyer),
                 )
             )
-            parsed.append((n, values))
+            parsed.append(_Parsed(n, values, lawyer))
         except RegisterError as exc:
             result.append(ImportRow(n, "error", message=str(exc)))
 
     by_no: dict[str, list[Entry]] = defaultdict(list)
     for e in existing:
         by_no[normalize_key(e.contract_no)].append(e)
-    keys = {n: (normalize_key(v.contract_no), v.received_on) for n, v in parsed}
-    compared = [_compare(n, v, by_no.get(keys[n][0], [])) for n, v in parsed]
+    keys = {p.row: (normalize_key(p.values.contract_no), p.values.received_on) for p in parsed}
+    contents = {p.row: p.content for p in parsed}
+    compared = [_compare(p, by_no.get(keys[p.row][0], []), lawyers) for p in parsed]
     # 同一编号同一天可以有几条登记，表格里的行（含没改的）不能比登记多；没登记过的只新增一条。没改的先算
     used: dict[tuple[str, date], list[ImportRow]] = defaultdict(list)
     for r in sorted(compared, key=lambda r: r.kind != "same"):
@@ -196,7 +241,7 @@ def compare_file(filename: str, content: bytes, existing: list[Entry]) -> list[I
         if r.kind == "same" or len(rows_before) < max(same_day, 1):
             rows_before.append(r)
             result.append(r)
-        elif r.values not in [b.values for b in rows_before]:
+        elif contents[r.row] not in [contents[b.row] for b in rows_before]:
             message = (
                 f"合同编号、收到日期相同的登记只有 {same_day} 条，表格里的行更多，请删去多余的"
                 if same_day > 1
@@ -210,7 +255,7 @@ async def compare_upload(filename: str, content: bytes) -> list[ImportRow]:
     """compare_file 与登记库里现有的比对，在 _IMPORT_POOL 里跑。"""
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        _IMPORT_POOL, lambda: compare_file(filename, content, list_entries())
+        _IMPORT_POOL, lambda: compare_file(filename, content, list_entries(), Lawyers.load())
     )
 
 
@@ -218,28 +263,33 @@ def _time_text(ts: float | None) -> str:
     return datetime.fromtimestamp(ts, CN_TZ).strftime("%Y-%m-%d %H:%M") if ts else ""
 
 
-def _lawyer(view: EntryView, names: dict[str, str]) -> str:
+def _handler(view: EntryView, lawyers: Lawyers) -> str:
     owner = view.case.owner if view.case else None
-    return names.get(owner, owner) if owner else ""
+    return lawyers.shown(owner) if owner else ""
 
 
-# 导出的列：表头、宽度、取值（names 是账号 → 显示的名字）。前三列和备注能再导入，其余是系统填的
-EXPORT_COLUMNS: list[tuple[str, int, Callable[[EntryView, dict[str, str]], str]]] = [
+def _assignee(view: EntryView, lawyers: Lawyers) -> str:
+    return lawyers.label(view.entry.assignee) if view.entry.assignee else ""
+
+
+# 导出的列：表头、宽度、取值。FIELD_LABELS 里的几列能再导入，其余是系统填的
+EXPORT_COLUMNS: list[tuple[str, int, Callable[[EntryView, Lawyers], str]]] = [
     (FIELD_LABELS["defendant"], 40, lambda v, _: v.entry.defendant),
     (FIELD_LABELS["contract_no"], 20, lambda v, _: v.entry.contract_no),
     (FIELD_LABELS["received_on"], 16, lambda v, _: v.entry.received_on.isoformat()),
+    (FIELD_LABELS["assignee"], 14, _assignee),
     ("状态", 16, lambda v, _: STATUS_LABELS[v.status]),
-    ("经办律师", 14, _lawyer),
+    ("经办律师", 14, _handler),
     ("开始时间", 18, lambda v, _: _time_text(v.case.started_at if v.case else None)),
     ("生成时间", 18, lambda v, _: _time_text(v.case.generated_at if v.case else None)),
     (FIELD_LABELS["note"], 40, lambda v, _: v.entry.note),
 ]
 
 
-def export_rows(view: RegisterView, ids: list[str], names: dict[str, str]) -> list[list[str]]:
+def export_rows(view: RegisterView, ids: list[str], lawyers: Lawyers) -> list[list[str]]:
     """ids 这些登记的导出内容，按 ids 的顺序；已删除的跳过。"""
     by_id = {v.entry.id: v for v in view.entries}
-    return [[text(by_id[i], names) for _, _, text in EXPORT_COLUMNS] for i in ids if i in by_id]
+    return [[text(by_id[i], lawyers) for _, _, text in EXPORT_COLUMNS] for i in ids if i in by_id]
 
 
 def to_xlsx(rows: list[list[str]]) -> bytes:
@@ -249,6 +299,7 @@ def to_xlsx(rows: list[list[str]]) -> bytes:
     """
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.utils import get_column_letter
 
     book = Workbook()
     sheet = book.active
@@ -259,8 +310,8 @@ def to_xlsx(rows: list[list[str]]) -> bytes:
             safe = ILLEGAL_CHARACTERS_RE.sub("", strip_invisible(text, keep="\n\t"))
             cell = sheet.cell(row=r, column=c, value=safe)
             cell.data_type = "s"  # 一律按文字写：以 = 开头的内容不当公式执行
-    for col, (_, width, _) in zip("ABCDEFGH", EXPORT_COLUMNS):
-        sheet.column_dimensions[col].width = width
+    for col, (_, width, _) in enumerate(EXPORT_COLUMNS, start=1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
