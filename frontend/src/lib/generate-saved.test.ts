@@ -57,7 +57,7 @@ it('先收下正在输入的、存完，再用存好的内容和它的版本号�
   expect(await t.run()).toEqual({
     type: 'done',
     version: 4,
-    complaintText: '正文：{"a":"刚输入的"}',
+    complaint: '正文：{"a":"刚输入的"}',
   });
   expect(t.sent).toEqual([{ version: 4, edits: { a: '刚输入的' } }]);
 });

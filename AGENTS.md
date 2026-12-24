@@ -35,7 +35,7 @@
 依赖与版本以 `frontend/package.json`、`backend/requirements.txt` 为准；以下是从清单看不出的选择：
 
 - 前端单页 Stepper，无路由；agent 进展经 SSE / fetch stream 推送
-- Word 导出：前端 `lib/html-doc-generator.ts` 把起诉状全文生成 Word 兼容 HTML 的 .doc（不用 docx 库）；正文由后端 `services/complaint_renderer.py` 按 `prompts/complaint-template.md` 填槽
+- Word 文件：正文由后端 `services/complaint_renderer.py` 按 `prompts/complaint-template.md` 填槽，`complaint_layout.py` 分段（哪一行是什么段落只在这里判断），`complaint_docx.py` 用 python-docx 排成原生 `.docx`；`/api/generate` 把全文、分段和 docx 一次返回，前端点「下载」只保存已拿到的文件、不再发请求，不引入 docx 库
 - LLM：OpenAI SDK 调 DeepSeek，DeepSeek 不可用时改用 DashScope 的 qwen；OCR：DashScope Qwen 多模态（RapidOCR 备用方案只在 `ocr_engine.py` 注释里）
 - 后端 uvicorn 单进程：登录锁定、限流等状态在进程内存；案件状态（checkpoint、上传文件）落盘 `backend/data/`（SQLite + 文件），不引入业务数据库
 
@@ -49,7 +49,7 @@
 
 ## 不在范围内（后续迭代）
 
-业务数据库（PostgreSQL）、比「律师 / 管理员」更细的账号权限分级（管理员只多出账号管理和原告信息表更新，同样只能访问自己发起的案件；账号凭邀请链接开通，见 [ADR 0001](docs/adr/0001-invite-only-accounts.md)）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
+业务数据库（PostgreSQL）、比「律师 / 管理员」更细的账号权限分级（管理员只多出账号管理、原告信息表更新和起诉登记表，同样只能打开自己发起的案件，别人的案件只在登记表上看到做没做，见 [ADR 0002](docs/adr/0002-admins-see-progress-not-cases.md)；账号凭邀请链接开通，见 [ADR 0001](docs/adr/0001-invite-only-accounts.md)）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
 
 ## Agent skills
 

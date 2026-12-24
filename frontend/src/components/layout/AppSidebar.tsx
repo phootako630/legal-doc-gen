@@ -1,17 +1,19 @@
-// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有账号管理）、账号区与使用声明。
+// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有起诉登记表、账号管理）、账号区与使用声明。
 // 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
-import { Building2, FileText, FolderOpen, Info, Users } from 'lucide-react';
+import { Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
+import { OVERDUE_DAYS } from '@/lib/register';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
 
-export type AppView = 'flow' | 'cases' | 'branches' | 'accounts';
+export type AppView = 'flow' | 'cases' | 'branches' | 'register' | 'accounts';
 
 const NAV: { key: AppView; label: string; icon: typeof FileText; adminOnly?: boolean }[] = [
   { key: 'flow', label: '起诉状生成', icon: FileText },
   { key: 'cases', label: '我的案件', icon: FolderOpen },
   { key: 'branches', label: '原告信息表', icon: Building2 },
+  { key: 'register', label: '起诉登记表', icon: ClipboardList, adminOnly: true },
   { key: 'accounts', label: '账号管理', icon: Users, adminOnly: true },
 ];
 
@@ -19,10 +21,12 @@ interface AppSidebarProps {
   view: AppView;
   onNavigate: (view: AppView) => void;
   isAdmin: boolean;
+  /** 起诉登记表里收到超过 OVERDUE_DAYS 天仍没开始的件数 */
+  overdueCount: number;
   /** 当前账号显示的名字；开启登录时才有账号区 */
   displayName?: string | null;
   onLogout?: () => Promise<void>;
-  /** 收成图标栏（审核工作区较窄宽度下，把宽度让给字段表与材料面板） */
+  /** 收成图标栏（审核工作区、预览页较窄宽度下，把宽度让给正文） */
   collapsed?: boolean;
 }
 
@@ -30,10 +34,14 @@ const DISCLAIMER =
   'v1.0 内部版 · 仅供内部律师团队使用。生成内容须经人工复核后方可使用，不构成法律意见。';
 
 const navFor = (isAdmin: boolean) => NAV.filter((n) => isAdmin || !n.adminOnly);
+/** 入口旁的提醒：只有起诉登记表有 */
+const reminderOf = (key: AppView, count: number) =>
+  key === 'register' && count > 0 ? `${count} 件超过 ${OVERDUE_DAYS} 天没开始` : null;
+const COUNT = 'rounded-full bg-red-600 text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {
   if (props.collapsed) return <CollapsedSidebar {...props} />;
-  const { view, onNavigate, isAdmin, displayName, onLogout } = props;
+  const { view, onNavigate, isAdmin, overdueCount, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-sidebar shrink-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
@@ -60,6 +68,16 @@ export function AppSidebar(props: AppSidebarProps) {
           >
             <Icon className="h-4 w-4" />
             {label}
+            {reminderOf(key, overdueCount) && (
+              <span
+                role="img"
+                aria-label={reminderOf(key, overdueCount) ?? undefined}
+                title={reminderOf(key, overdueCount) ?? undefined}
+                className={cn(COUNT, 'ml-auto min-w-5 px-1.5 text-xs leading-5')}
+              >
+                {overdueCount}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -73,7 +91,8 @@ export function AppSidebar(props: AppSidebarProps) {
 }
 
 /** 图标栏：功能入口只留图标；账号区收成账号图标菜单，使用声明放进提示图标 */
-function CollapsedSidebar({ view, onNavigate, isAdmin, displayName, onLogout }: AppSidebarProps) {
+function CollapsedSidebar(props: AppSidebarProps) {
+  const { view, onNavigate, isAdmin, overdueCount, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center bg-sidebar text-sidebar-foreground">
       <div className="flex h-header w-full items-center justify-center border-b border-sidebar-border">
@@ -87,16 +106,21 @@ function CollapsedSidebar({ view, onNavigate, isAdmin, displayName, onLogout }: 
             type="button"
             onClick={() => onNavigate(key)}
             aria-current={view === key ? 'page' : undefined}
-            aria-label={label}
-            title={label}
+            aria-label={[label, reminderOf(key, overdueCount)].filter(Boolean).join('，')}
+            title={[label, reminderOf(key, overdueCount)].filter(Boolean).join('，')}
             className={cn(
-              'flex h-9 w-9 items-center justify-center rounded-md transition-colors',
+              'relative flex h-9 w-9 items-center justify-center rounded-md transition-colors',
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
             )}
           >
             <Icon className="h-4 w-4" />
+            {reminderOf(key, overdueCount) && (
+              <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-[10px] leading-4')}>
+                {overdueCount}
+              </span>
+            )}
           </button>
         ))}
       </nav>

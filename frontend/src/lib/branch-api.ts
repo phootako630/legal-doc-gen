@@ -1,33 +1,11 @@
 // 原告信息表 API 客户端：查看 / 下载（所有人）与预览、保存、回退（须管理员角色，后端校验）
 import type { BranchEntry, BranchHistoryItem, BranchPreview, BranchTable } from './types';
-import { noteServerError } from './error-report';
-import { apiFetch, noteLoginRequired } from './page-account';
+import { request } from './request';
 
 const BASE = '/api/branches';
 
 /** 下载当前表的地址（浏览器直接打开即下载 .xlsx） */
 export const BRANCH_EXPORT_URL = `${BASE}/export`;
-
-async function request<T>(url: string, opts: RequestInit, fallback: string): Promise<T> {
-  let res: Response;
-  try {
-    res = await apiFetch(url, opts);
-  } catch {
-    throw new Error('网络连接失败，请检查网络设置后重试');
-  }
-  noteLoginRequired(res);
-  noteServerError(url, res);
-  if (!res.ok) {
-    let detail: unknown;
-    try {
-      detail = ((await res.json()) as { detail?: unknown }).detail;
-    } catch {
-      // 忽略 JSON 解析失败
-    }
-    throw new Error(typeof detail === 'string' ? detail : `${fallback}（HTTP ${res.status}）`);
-  }
-  return res.json() as Promise<T>;
-}
 
 export function fetchBranchTable(): Promise<BranchTable> {
   return request<BranchTable>(BASE, {}, '读取原告信息表失败');

@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from app.services.excel_rows import cell_text, read_rows
 from app.services.validators import validate_credit_code
 
 # 表中各列的字段名 → 中文列名（导出 Excel 用同一套表头，律师改完可直接传回）
@@ -68,14 +69,8 @@ def normalize_name(name: str) -> str:
     return re.sub(r"\s+", "", name or "").translate(_HALF_TO_FULL)
 
 
-def _clean(value: object) -> str:
-    text = "" if value is None else str(value).strip()
-    # xlrd 把纯数字单元格读成浮点（如电话 83679974.0），去掉多余的 .0
-    return text[:-2] if re.fullmatch(r"\d+\.0", text) else text
-
-
 def normalize_entry(raw: dict[str, object]) -> dict[str, str]:
-    entry = {key: _clean(raw.get(key)) for key, _ in COLUMNS}
+    entry = {key: cell_text(raw.get(key)) for key, _ in COLUMNS}
     entry["name"] = normalize_name(entry["name"])
     entry["credit_code"] = entry["credit_code"].replace(" ", "").upper()
     return entry
@@ -84,37 +79,11 @@ def normalize_entry(raw: dict[str, object]) -> dict[str, str]:
 # ── 解析 Excel ──────────────────────────────────────────────────────────────
 
 
-def _read_rows(filename: str, content: bytes) -> list[list[object]]:
-    """读出第一个非空工作表的所有行。支持 .xls（WPS/老版 Excel）与 .xlsx。"""
-    lower = filename.lower()
-    try:
-        if lower.endswith(".xls"):
-            import xlrd
-
-            book = xlrd.open_workbook(file_contents=content)
-            for sheet in book.sheets():
-                if sheet.nrows:
-                    return [sheet.row_values(r) for r in range(sheet.nrows)]
-            return []
-        if lower.endswith(".xlsx"):
-            from openpyxl import load_workbook
-
-            book = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-            for sheet in book.worksheets:
-                rows = [list(r) for r in sheet.iter_rows(values_only=True)]
-                if any(any(c not in (None, "") for c in r) for r in rows):
-                    return rows
-            return []
-    except Exception as e:  # 损坏文件、加密文件等：给出明确中文错误，不静默失败
-        raise ValueError(f"无法读取表格文件：{e}") from e
-    raise ValueError("仅支持 .xls 或 .xlsx 格式的表格")
-
-
 def _match_header(row: list[object]) -> dict[str, int] | None:
     """在一行里找各列位置；认出「名称」和「信用代码」两列才算表头。"""
     cols: dict[str, int] = {}
     for idx, cell in enumerate(row):
-        text = re.sub(r"\s+", "", _clean(cell))
+        text = re.sub(r"\s+", "", cell_text(cell))
         for key, words in _HEADER_KEYWORDS.items():
             if key not in cols and any(w in text for w in words):
                 cols[key] = idx
@@ -124,7 +93,7 @@ def _match_header(row: list[object]) -> dict[str, int] | None:
 
 def parse_table(filename: str, content: bytes) -> list[dict[str, str]]:
     """Excel → 规范化后的条目列表（跳过空行）。找不到表头时抛 ValueError。"""
-    rows = _read_rows(filename, content)
+    rows = read_rows(filename, content)
     for i, row in enumerate(rows[:10]):  # 表头一般在前几行（上面可能有标题行）
         cols = _match_header(row)
         if cols is None:

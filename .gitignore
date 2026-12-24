@@ -49,6 +49,7 @@ backend/data/uploads/
 backend/data/snapshots/
 backend/data/daily_summary/
 backend/data/auth.sqlite*
+backend/data/register.sqlite*
 
 # Claude Code 运行时文件
 .claude/scheduled_tasks.lock

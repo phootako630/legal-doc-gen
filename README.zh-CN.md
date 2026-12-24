@@ -34,9 +34,10 @@
 - **agent 图**：一个案件依次经过固定节点：
   1. `approval_ocr`：扫描审批表 OCR。
   2. `intake`：清点上传了哪些材料，纯代码。
-  3. `extract`：LLM 结构化抽取字段。
-  4. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
-  5. `qty_check`、`retention`、`validate`：问律师的断点。
+  3. `case_contract`：有几份合同、其中有扫描件时，识别各份扫描合同开头几页，按合同编号对照审批表认本案合同，之后各步只看它；认不准时不取扫描合同的内容，留空请律师核对。
+  4. `extract`：LLM 结构化抽取字段。
+  5. `ocr_augment`、`report_ocr`、`signature_ocr`、`contract_scan`：扫描合同与报告逐页 OCR，找到所需条款即停；签约日期被印章遮挡时对签署栏专门再识别一次；读设备清单。
+  6. `qty_check`、`retention`、`validate`：问律师的断点。
 
   每个断点都是 LangGraph 的 `interrupt`，案件状态 checkpoint 到 SQLite，律师作答、刷新或稍后回来，agent 都从原处继续。
 - **分工**：LLM 只把值和条款原文从材料里读出来，其余全部由确定性 Python 代码完成：
@@ -45,7 +46,7 @@
   - 执行律师确认的填写规则；
   - 起诉状模板填槽。
 
-  前端把填好的模板转成 Word 文件。律师在审核页每改一处，同一套校验立即重算（`POST /api/validate`，不调模型）。
+  填好的起诉状由后端排成 Word 文件，和网页预览的内容一起返回。律师在审核页每改一处，同一套校验立即重算（`POST /api/validate`，不调模型）。
 - **外部服务**：LLM 用 DeepSeek，备用 Qwen；OCR 用 DashScope 的 Qwen 多模态。API Key 只放服务器。
 
 详见 [系统架构](#系统架构) 与 [数据流](#数据流agent-会话--human-in-the-loop)。
@@ -89,9 +90,10 @@
 | 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。扫描件和文字版 PDF 可在审核工作区查看（文字版 PDF 与扫描件一样暂存 7 天）。修改自动保存在服务器，刷新页面直接回到案件；同一案件在两处打开时，旧页面不会覆盖新内容 |
 | 我的案件 | 列出本人发起、还没清除的案件：被告、项目、发起时间、状态（分析中 / 等您选择 / 待审核 / 已生成起诉状 / 分析失败）和几天后清除。换电脑、关掉浏览器后重新登录，点开就能接着做。分析在后台进行，不用等在进度页：可以离开去上传、审核别的案件，每个账号最多同时分析 2 个，结束时右下角提醒；分析失败的可以「重新分析」，从中断处接着跑，不用重新上传。案件只有发起的账号能看到，7 天后到期，不能再打开（线上案件快照另行保留 180 天，见下） |
 | 审核工作区 | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出已读取 / 未读取的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。这是唯一的审核界面，没有开关可退回旧页面 |
-| 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
+| 起诉状导出 | 预览页标出「N 处待补充」。下载的是原生 Word 文件（`.docx`），版式按律师自己写的诉状排，保留黄色高亮，方便最后复核。预览的字体、缩进、空行和落款位置与它基本一致。文件随预览一起返回，断网时也能下载；登录过期后可能要先重新登录，之后直接下载，不用重新生成 |
 | 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；管理员可上传新版或回退历史版本 |
-| 登录与账号 | 管理员在「账号管理」页生成邀请链接，律师点开后自己设密码，之后用手机号登录（不开放注册，不发短信）；忘记密码由管理员发重设链接。7 天免登录，律师可自行改密码，连续输错密码会锁定。只有「律师」「管理员」两种角色：管理员可邀请、停用账号和更新原告信息表，看不到其他律师的案件 |
+| 登录与账号 | 管理员在「账号管理」页生成邀请链接，律师点开后自己设密码，之后用手机号登录（不开放注册，不发短信）；忘记密码由管理员发重设链接。7 天免登录，律师可自行改密码，连续输错密码会锁定。只有「律师」「管理员」两种角色：管理员可邀请、停用账号，更新原告信息表和维护起诉登记表，打不开其他律师的案件 |
+| 起诉登记表 | 管理员登记律所收到的起诉要求（可粘贴附件文件名，可导入 / 导出 Excel），系统按合同编号标出谁在做、什么时候生成了起诉状，收到超过 3 天没开始的标红。只显示合同编号、被告、项目、经办律师和时间，不显示案件内容 |
 | 运维 | 运行日志只记字段名、耗时、token 和账号名，不记案件内容。在此基础上：<br>• 按账号统计使用量，查看律师反馈（审核页的字段反馈，以及任何一步都能点页头「意见反馈」提交的意见反馈）<br>• 按配置的单价统计每案 / 每节点 / 每模型的成本，错误按固定类别统计，律师在断点停留时长与放弃率<br>• 每天在服务器上写运行小结，超过阈值的项单列「需要关注」（分析中断、OCR 失败率、改用备用模型、启用付费 key、Key 连通性）；配了发信邮箱时另发一封每日反馈汇总邮件给维护者（小结 + 前一天的意见反馈 + 字段反馈与近 7 天统计，字段反馈不带说明原文）<br>• 前端上报浏览器报错与接口 5xx（只报错误类型和所在步骤，不报错误原文）<br>GitHub Actions 审批后自动部署。健康检查分存活（`/healthz`）和就绪（`/readyz`：数据库读写、磁盘余量、Key 已配置）两层，新版本不就绪自动回滚 |
 | 线上案件快照 | 每个案件留一份快照：上传的原件、LLM / OCR 调用的返回、断点处的问题与律师回答、交给律师的字段与校验结论、律师最终确认的字段。保留 180 天，目录 0700、文件 0600，写快照失败不影响律师的流程。用途：<br>• 导出成 eval 案卷，在开发者电脑上零费用严格回放，律师的最终版本就是标准答案<br>• 直接统计抽取质量：哪些字段律师最常改、静默错误、confidence 与改动率是否对得上、断点是否总选同一个候选 |
 
@@ -101,8 +103,8 @@
 
 | | |
 |---|---|
-| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod；审核工作区用 PDF.js（`pdfjs-dist`）；Word 导出为 Word 兼容 HTML（`.doc`，不用 docx 库） |
-| 后端 | FastAPI（Python 3.10+）+ PyMuPDF（PDF）+ python-docx（Word） |
+| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod；审核工作区用 PDF.js（`pdfjs-dist`） |
+| 后端 | FastAPI（Python 3.10+）+ PyMuPDF（PDF）+ python-docx（读 Word 材料、生成起诉状 `.docx`） |
 | Agent 编排 | LangGraph（状态图 + `interrupt` 断点 + SQLite checkpoint；只用图和检查点，不引入 LangChain 本体） |
 | OCR | Qwen 多模态（阿里云 DashScope 国际站，默认 `qwen3.8-flash`；可配付费备用 key） |
 | LLM | DeepSeek API（`deepseek-flash`，2026-10-17 起官方指向 V4.1-Flash-1017；通过 OpenAI SDK 调用，启用结构化输出） |
@@ -130,7 +132,7 @@ flowchart TB
     subgraph Browser["浏览器 · React SPA（登录页 + 单页 Stepper）"]
         LG["登录 / 改密码 / 开通账号"]
         S1["Step 1 上传"] --> S2["Step 2 智能分析"] --> S3["Step 3 审核确认"] --> S4["Step 4 预览下载"]
-        S4 --> DOCX["html-doc-generator<br/>浏览器端生成 Word（.doc），保留黄色高亮"]
+        S4 --> DOCX["下载 Word<br/>保存 /api/generate 已返回的 .docx，不再发请求"]
         S3 --> MP["审核工作区材料面板（PDF.js）"]
         BR["原告信息表页面"]
     end
@@ -143,14 +145,14 @@ flowchart TB
             RU["POST /api/upload"]
             RA["POST /api/analyze/start（幂等，受理即返回，可带断点）"]
             RR["POST /api/resume（断点恢复）<br/>GET /api/cases · GET /api/case/{run_id}（我的案件）<br/>POST /api/case/{run_id}/reanalyze（重新分析）<br/>PUT /api/case/{run_id}/edits（自动保存）"]
-            RG["POST /api/generate（模板渲染）"]
+            RG["POST /api/generate（模板渲染 + .docx）"]
             RB["/api/branches/*（原告信息表）"]
             RF["POST /api/feedback（字段反馈）<br/>POST /api/general-feedback（意见反馈）"]
             RV["POST /api/validate（改字段后重算校验）"]
             RM["GET /api/case/{run_id}/material/*（审核工作区）<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph 状态图"]
-                N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
+                N0["approval_ocr 扫描审批表 OCR"] --> N1["intake 清点"] --> N1b["case_contract 按编号认本案合同"] --> N2["extract 抽取"] --> N3["ocr_augment 扫描合同按需 OCR"]
                 N3 --> N4["report_ocr 扫描报告 OCR"] --> N4b["signature_ocr 签署栏识别"] --> N5["contract_scan 设备清单 / VGE"]
                 N5 --> N6["qty_check 台数断点"] --> N7["retention 质保金断点"] --> N8["validate 校验（冲突断点）"]
             end
@@ -161,13 +163,13 @@ flowchart TB
                 ANC["anchoring / provenance / doc_search"]
                 VAL["validators / confidence"]
                 DER["derived_fields 律师规则"]
-                REND["complaint_renderer 模板填槽"]
+                REND["complaint_renderer 模板填槽<br/>complaint_layout / complaint_docx 分段、排成 Word"]
                 RC["review_checks 改字段后重算"]
                 MH["material_highlight / word_material 命中位置"]
                 BT["branch_table / branch_registry"]
             end
 
-            DB[("data/ 卷：checkpoints.sqlite · uploads/（扫描件 + 文字版 PDF，7 天）· snapshots/（180 天）<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
+            DB[("data/ 卷：checkpoints.sqlite · uploads/（扫描件 + 文字版 PDF，7 天）· snapshots/（180 天）<br/>auth.sqlite · register.sqlite · branch_info.json · run_log.jsonl")]
         end
     end
 
@@ -231,8 +233,8 @@ sequenceDiagram
     BE-->>FE: validations（面板与冲突标记和起诉状一致）
     律师->>FE: 点击生成
     FE->>BE: POST /api/generate（最终字段）
-    BE->>CODE: complaint_renderer 模板填槽（非 LLM）
-    BE-->>FE: complaint_text（填空处带高亮标记）
+    BE->>CODE: complaint_renderer 模板填槽（非 LLM），complaint_docx 排成 .docx
+    BE-->>FE: complaint_text（填空处带高亮标记）+ 分段 + .docx
     FE-->>律师: 预览 + 下载 Word
 ```
 
@@ -279,7 +281,7 @@ legal-doc-gen/
 │       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）
 │       ├── hooks/                   # useComplaintFlow、useLiveValidations、useFieldKeyboard、useReviewLayout 等
 │       └── lib/                     # 接口调用、审核字段与分组、审核工作区、PDF / Word 材料、
-│                                    # 即时校验、错误上报、html-doc-generator（Word 导出）
+│                                    # 即时校验、错误上报、complaint-docx（Word 下载）
 │
 ├── backend/                         # Python FastAPI 后端
 │   ├── app/
@@ -291,7 +293,8 @@ legal-doc-gen/
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
-│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
+│   │       ├── complaint_renderer  complaint_layout  complaint_docx（全文 → 分段 → .docx）
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup（预留）
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress

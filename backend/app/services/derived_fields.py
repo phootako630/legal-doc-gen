@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -817,10 +818,20 @@ def _unverified_note(fields: dict, key: str, label: str) -> str:
     return f"（{label}待核实）" if _str_value(fields, key) and "待核实" in src else ""
 
 
+def is_arbitration_application(fields: dict) -> bool:
+    """文书类型是仲裁申请书（含律师在审核页改的）；留空、认不出时按民事起诉状。模板措辞与下面的称谓共用。"""
+    return _str_value(fields, "document_kind") == "仲裁申请书"
+
+
+def _party_terms(fields: dict) -> tuple[str, str]:
+    """系统写出的句子里对方、我方的称谓，与文书模板一致：被告 / 原告，仲裁申请书写被申请人 / 申请人（#412）。"""
+    return ("被申请人", "申请人") if is_arbitration_application(fields) else ("被告", "原告")
+
+
 def handover_text_field(fields: dict) -> dict:
     """
     「案涉电梯___，被告应按合同约定支付至…」：
-    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」
+    合同约定移交给（甲方指定的）物业 / 物业单位的写「已全部移交物业」，否则写「已全部移交被告」（称谓见 _party_terms）
     （确认单（五）第 6 题；移交条款、付款条款都没读到时按移交被告写，标待核实）；合同付款条件提到「结算」
     才加「并办理结算」（补充确认单第 5 题；付款条款没读到时不加，标待核实）。「结算」只看字面，
     不区分是否为本次欠款对应节点的付款条件。
@@ -828,9 +839,10 @@ def handover_text_field(fields: dict) -> dict:
     clause = _str_value(fields, "payment_clause_text") or ""
     handover = _str_value(fields, "handover_clause_text") or ""
     to_property = any(_handover_to_property(t) for t in (handover, clause))
-    target = "物业" if to_property else "被告"
+    target = "物业" if to_property else _party_terms(fields)[0]
+    read = (handover or clause) and not _empty_with(fields, CONTRACT_UNCLEAR_HINT, "handover_clause_text")
     basis = "合同约定移交物业" if to_property else (
-        "合同未约定移交物业" if handover or clause else "未识别到移交条款，按移交被告写，待核实"
+        "合同未约定移交物业" if read else f"未识别到移交条款，按移交{target}写，待核实"
     )
     basis += _unverified_note(fields, "handover_clause_text", "移交条款")
     basis += _unverified_note(fields, "payment_clause_text", "付款条款")
@@ -862,22 +874,45 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
     return _empty_with(fields, OCR_BUDGET_HINT, *keys)
 
 
+def _contract_unclear(fields: dict, *keys: str) -> str:
+    """这些字段因分不清本案合同而没取时的原因，页数也用完了的一并写上；不是这种情况返回空串。"""
+    if not _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
+        return ""
+    return f"{CONTRACT_UNCLEAR_HINT}（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else CONTRACT_UNCLEAR_HINT
+
+
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
 # 审批表等材料只引述了合同条款、没取得合同原文时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下
 # 「合同未约定」的结论，起诉状【待补充】后写明原因（#366）
 CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
 
+# 材料里有多份合同、按编号认不准本案那一份时，没取的合同字段出处里带这句（services/clause_source.py 写入，#369）：
+# 条款可能就在没取的那份里，不下「合同未约定」的结论，起诉状【待补充】后写明原因
+CONTRACT_UNCLEAR_HINT = "材料里有多份合同，分不清哪一份是本案合同"
+# 「另有类型不明的材料」提醒的开头（clause_source.mark_unknown_materials 追加在出处末尾），读出处里的条款说明时去掉
+UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
+
 
 def _breach_unread(fields: dict) -> dict | None:
-    """违约条款没读到（页数用完，或只有审批表引述）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
+    """违约条款没读到（页数用完、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
+    if _breach_contract_unread(fields):
+        return {"value": None, "src": _breach_contract_unread(fields)}
     if unread_by_budget(fields, *keys):
         return {"value": None, "src": _BREACH_UNREAD_SRC}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, *keys):
         src = f"审批表等材料引述了违约条款，未取得该条款的合同原文（{CLAUSE_QUOTED_HINT}），请查看合同材料"
         return {"value": None, "src": src}
     return None
+
+
+def _breach_contract_unread(fields: dict) -> str:
+    """有多份合同、分不清本案合同而没取违约条款时的出处说明（#369）；不是这种情况返回空串。"""
+    keys = ("breach_interest_rate_text", "breach_clause_text")
+    if unclear := _contract_unclear(fields, *keys):
+        return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
+    return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
@@ -1152,7 +1187,8 @@ def interest_term_field(fields: dict) -> dict:
 
 def breach_clause_sentence_field(fields: dict) -> dict:
     """
-    约定违约金时在违约段落前引用违约条款：「依据合同第11.4条约定，……。」（第三轮第 4 题）。
+    约定违约金时在违约段落前引用违约条款：「依据合同第11.4条约定，……。」（第三轮第 4 题）；
+    原文的甲方 / 乙方换成文书里的称谓（确认单（五）第 13 题，见 _party_terms）。
     没有违约金约定时为空串：模板中这一句整句不出现，不算待补充。
     """
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
@@ -1160,17 +1196,18 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     term = _rate_term(fields)
     if not _breach_is_penalty(fields, term):
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
-        return {"value": "", "src": src or "合同未约定违约金，不引用违约条款"}
+        return {"value": "", "src": src or _breach_contract_unread(fields) or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     clause = _str_value(fields, "breach_clause_text")
     raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
     text, dropped = _strip_repeated_clause_no(raw, location)
-    src = "按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成被告 / 原告），待核实"
+    defendant, plaintiff = _party_terms(fields)
+    src = f"按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成{defendant} / {plaintiff}），待核实"
     if dropped:
         # 引用的原文与条款原文不完全一致：出处写明去掉了什么（归一化与原文区分开）
         src += f"（原文开头「{dropped}」与引用条款号重复，未重复写）"
     return {
-        "value": f"依据合同{location}约定，{_to_litigant_terms(text)}。",
+        "value": f"依据合同{location}约定，{text.replace('甲方', defendant).replace('乙方', plaintiff)}。",
         "src": src,
         "channel": "text",
     }
@@ -1229,11 +1266,6 @@ def finest_clause_no(location: str | None) -> str | None:
     if not found or "及" in location or "、" in location:
         return location
     return f"第{found[-1]}条"
-
-
-def _to_litigant_terms(text: str) -> str:
-    """引用违约条款时把合同当事人称谓换成诉讼称谓：甲方 → 被告、乙方 → 原告（第 13 题）。"""
-    return text.replace("甲方", "被告").replace("乙方", "原告")
 
 
 # 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
@@ -1540,6 +1572,26 @@ def _is_periodic_rate(text: str | None) -> bool:
     return bool(_tied_periods(text, _RATE_RE))
 
 
+# 计算周期紧挨着比率的简写（「年化6%」「年6%」「日利万分之五」「年利息6%」「季度利率1.5%」），_PERIOD_RE 认不出。只用于利息：
+# 写成违约金的这类写法现在按没有计算周期处理，要不要改与违约金周期判断一并定（#334）。单位前面是数字、「个」「之」的不算
+# （「逾期30日5%」「自逾期之日利息按5%」）
+_SHORT_RATE_PERIOD_RE = re.compile(rf"(?<![{_CN_NUM}\d个之])[日月年周季]度?(?:化|利|率|费率|罚息|\d)")
+# 百分数是在参照利率上调整（「同类贷款基准利率上浮30%」「银行同期存款利率的150%」），不是漏了周期的费率
+_REFERENCE_RATE_RE = re.compile(r"[上下]浮|基准利率|存款利率|利率的[\d百]")
+
+
+def _ratio_without_period(rate: str) -> bool:
+    """
+    约定逾期利息的费率是比率、却看不出按日还是按年计：漏了计算周期（「欠款的万分之五」），或周期认不出
+    （「每迟付一日按欠款的1%」）。周期认法同违约金（_is_periodic_rate），另认开头就写着周期的（「每日，按欠款的万分之五」，
+    照抄不会丢周期）与 _SHORT_RATE_PERIOD_RE 的简写。先去掉上限说法：「5000元，最高不超过合同总价的5%」的 5% 不是费率，
+    「欠款的万分之五，最高不超过年利率24%」的「年利率」不是费率的周期。在参照利率上调整的（_REFERENCE_RATE_RE）不算。
+    """
+    text = _CAP_PHRASE_RE.sub("", re.sub(r"\s+", "", rate))
+    has_period = _is_periodic_rate(text) or _PERIOD_RE.match(text) or _SHORT_RATE_PERIOD_RE.search(text)
+    return bool(_RATE_RE.search(text)) and not has_period and not _REFERENCE_RATE_RE.search(text)
+
+
 def _is_periodic_amount(text: str | None) -> bool:
     """按期计付的固定金额（「每逾期一日支付违约金100元」「100元/日」），不是一次性总额。"""
     return bool(_tied_periods(text, _YUAN_RE))
@@ -1550,12 +1602,18 @@ def _is_periodic(text: str | None) -> bool:
 
 
 PenaltyPeriod = Literal["按期", "认不出", "无"]
+_STANDARD_RE = re.compile(rf"{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern}")  # 计付标准：比率或金额
+# 「逾期一日按欠款的1%」漏写「每」（#400）：「逾期（付款）+ 恰好一日 / 一天」，同一分句前面没有「每」，同一句里往后先遇到的数字
+# 就是标准（「一次性」也含数字「一」，不命中）。可能是按日计，也可能只是触发条件，分不清不算金额。只用于归一（NFKC）后的文字
+_OVERDUE_ONE_DAY_RE = re.compile(
+    rf"(?:^|[,;。])[^,;。每]*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*[一壹1]{_QTY_NOTE}?[日天][^{_CN_NUM}\d;。]*?({_STANDARD_RE.pattern})"
+)
 
 
 def _penalty_period(fields: dict) -> PenaltyPeriod:
     """
     甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
-    但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
+    但写着「每……日 / 周 / 月 / 年」「逾期一日按……」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
     都没有 →「无」。
 
     条款原文里与费率 / 金额对上的周期只有不带「每」的新写法（「逐日」「以日为单位」「按逾期天数」「一月一计」，
@@ -1571,6 +1629,14 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     if any(_BASIC_PERIOD_RE.search(p) for p in tied):
         return "按期"
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
+        return "认不出"
+    # 律师改过违约金金额的不改判，免得填的金额不写进诉请。抽出了标准时，「逾期一日」后面的要与它相同，否则是乙方等别处的；
+    # 抽出的费率不一定逐字照抄，先归一全角 / 半角、空白和千分位逗号再比
+    own, text = (re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", t or "")) for t in (rate, clause))
+    standards = _STANDARD_RE.findall(own)
+    if not is_lawyer_confirmed(fields.get("penalty_amount")) and any(
+        not standards or m.group(1) in standards for m in _OVERDUE_ONE_DAY_RE.finditer(f"{own};{text}")
+    ):
         return "认不出"
     return "无"
 
@@ -1623,7 +1689,7 @@ def _per_item_penalty(fields: dict) -> bool:
 
 def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
     """
-    违约条款写了具体计付标准、系统却没识别出费率：先按一年期 LPR 写，标待核实，出处带条款原文所在
+    违约条款写了具体计付标准、系统却没识别出费率或认不出计算周期：先按一年期 LPR 写，标待核实，出处带条款原文所在
     文件页码，提醒律师按原文核对（确认单（九）第 4 题选 C：「优先按照 LPR 输出，提示办案律师核实」）。
     """
     result = {
@@ -1633,8 +1699,9 @@ def _unrecognized_standard_lpr(fields: dict, reason: str) -> dict:
         # 合同确有约定标准：条款里的上限仍照合同写进诉请（确认单（八）第 3 题，#183 评审），见 penalty_cap_field
         "unrecognized_standard": True,
     }
-    # 出处带条款所在文件与页码：src 里没写页码时用节点上的 page（#183 评审）
-    return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
+    # 出处带条款所在文件与页码：src 里没写页码时用节点上的 page（#183 评审）；没有条款原文时用费率的出处
+    key = "breach_clause_text" if _str_value(fields, "breach_clause_text") else "breach_interest_rate_text"
+    return _with_cite(result, fields, key)
 
 
 def _unrecognized_amount_only(fields: dict) -> bool:
@@ -1650,10 +1717,12 @@ def _unrecognized_amount_only(fields: dict) -> bool:
 
 def interest_basis_field(fields: dict) -> dict:
     """
-    合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。
+    合同有甲方逾期付款的利率约定就用约定（待核实措辞），否则 LPR 常规话术。约定的比率看不出计算周期的，违约金、利息都
+    先按一年期 LPR 写、标待核实，不照抄（确认单（九）第 4 题）。
     违约金为固定金额 / 一次性比例时不按利率计算（诉请直接写金额，见 penalty_amount_field）。
     """
     breach = _str_value(fields, "breach_interest_rate_text")
+    is_penalty = _breach_is_penalty(fields)
     loan = loan_rate_reference(fields)
     if loan == LOAN_RATE_PLAIN:
         return {"value": LPR_INTEREST_BASIS, "src": _loan_rate_src(fields), "channel": "text"}
@@ -1673,33 +1742,41 @@ def interest_basis_field(fields: dict) -> dict:
             "value": "不适用（违约金按每日固定金额计算，诉请写金额与起算日）",
             "src": "按律师规则：合同约定按日计付的固定金额违约金，不按利率计算",
         }
-    if _breach_is_penalty(fields) and _penalty_period(fields) == "无" and _per_item_penalty(fields):
+    if is_penalty and _penalty_period(fields) == "无" and _per_item_penalty(fields):
         # 按笔 / 按次触发的违约金（#306 待律师确认）：不算一次性金额、不套 LPR，计付标准留【待补充】
         result = {"value": None, "src": _PER_ITEM_SRC}
         return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
-    if _breach_is_penalty(fields) and _penalty_period(fields) == "认不出":
+    if is_penalty and _penalty_period(fields) == "认不出":
         # 写着「每……日 / 周 / 月 / 年」或违约按期计算，系统却认不出确切周期或费率（#293）：不当一次性违约金算金额。
         # 每期固定金额（没有比率、只有金额）同下面按周 / 月 / 年计的固定金额，写法待律师确认，留【待补充】（补充答复 Q6）
         if _unrecognized_amount_only(fields):
             result = {
                 "value": None,
-                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」等字样），但系统识别不出确切的计算周期，"
+                "src": "合同违约条款约定了固定金额，可能是按期计付（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），"
+                "但系统识别不出确切的计算周期，"
                 "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
             }
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
         return _unrecognized_standard_lpr(
-            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率"
+            fields,
+            "合同违约条款写有可能是按期计算的字样（如「每……日 / 周 / 月 / 年」「逾期一日……」），但系统识别不出确切的计算周期或费率",
         )
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」
-    if _breach_is_penalty(fields) and not _is_periodic_rate(breach):
+    if is_penalty and not _is_periodic_rate(breach):
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
             # 按周 / 月 / 年计的每期固定金额（按日的已由 is_daily_amount_penalty 处理）：写法待律师确认（补充答复 Q6）
             return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}
         # 条款按日 / 周 / 月 / 年计违约金，但费率没抽出来：先按 LPR 写、标待核实（确认单（九）第 4 题）
         return _unrecognized_standard_lpr(fields, "合同按日 / 周 / 月 / 年计违约金，但未识别出约定费率")
+    rate_edited = is_lawyer_confirmed(fields.get("breach_interest_rate_text"))  # 律师填的违约利率照用
+    if breach and not is_penalty and not rate_edited and _ratio_without_period(breach):
+        return _unrecognized_standard_lpr(
+            fields,
+            f"合同约定了甲方逾期付款的计付标准（「{breach}」），但没带计算周期，或系统识别不出确切的计算周期（按日 / 周 / 月 / 年计）",
+        )
     if breach:
         return {
             "value": breach,
@@ -1757,14 +1834,37 @@ def _cut_unbalanced_close(text: str) -> str:
     return text
 
 
+# 「不超过30日」「不超过30（三十）日」「不超过一年」是期限，不是限额
+_WITHIN_PERIOD_RE = re.compile(rf"不得?超过{_PERIOD_QTY}{_QTY_NOTE}?个?(?:自然|日历|工作)?{_PERIOD_UNIT}")
+# 整个分句就是一个限额：只有一个比率 / 金额、写在最后（可跟「为限」），前面没有费率、没有「按」；「的标准」「支付利息」这类收尾不取
+_WHOLE_LIMIT_RE = re.compile(
+    rf"((?:(?!分之|{_REFERENCE_RATE_RE.pattern})[^\d按元厘])*?(?:{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern})(?:为限)?)"
+    r"[）)】\]]?(?:的?(?:标准|利息|违约金))*(?:(?:支付|计)\D*)?"
+)
+
+
+def _limits_in_rate(rate: str) -> str | None:
+    """
+    抽出的费率自带的限额，原样取出（「每日最高不超过1000元」「累计不超过合同总价的5%」），几个用逗号连起来，写在括号里的去掉括号。
+    整个分句就是限额的才取；有限额说法却取不干净的（与费率连写、金额分档的门槛、没写数字）返回 None，不猜；没有限额说法返回空串。
+    """
+    text = _WITHIN_PERIOD_RE.sub("", re.sub(r"\s+", "", rate))
+    # 含限额的括号按逗号切开，右括号由 _WHOLE_LIMIT_RE 去掉
+    text = re.sub(rf"[（(【\[](?=[^（(）)]*?(?:{_CAP_PHRASE_RE.pattern}))", "，", text)
+    parts = [p for ps in _sentence_parts(text) for p in ps if _CAP_PHRASE_RE.search(p)]
+    limits = [_WHOLE_LIMIT_RE.fullmatch(p) for p in parts]
+    return "，".join(m.group(1) for m in limits if m) if all(limits) else None
+
+
 def penalty_cap_field(fields: dict) -> dict:
     """
     诉请括号「……计至实际付清之日止」后补写合同约定的上限（新案卷核对：律师诉状写
     「按每日万分之二的利率计算至实际付清之日止，最高不超过安装费总额的10%」）。
     只在按合同约定费率计付时写；一次性 / 按日固定金额、LPR 常规话术不写；律师已把上限写进
     计算标准时不重复。确认单（八）第 3 题：照写上限比例，不换算成金额。
+    先按 LPR 写的，抽出的费率整句被换掉，它自带的限额照抄，取不干净的留给律师；费率里没有限额才从条款原文里找「最高……」。
     """
-    none = {"value": "", "src": "合同违约条款未约定上限，或不按合同费率计算"}
+    none = {"value": "", "src": _breach_contract_unread(fields) or "合同违约条款未识别到上限，或不按合同费率计算"}
     basis = _node(fields, "interest_rate_basis")
     basis_value = str(basis.get("value") or "")
     # 合同写了计付标准、只是费率没识别出、先按 LPR 写的（确认单（九）第 4 题）：合同约定的上限仍照写，
@@ -1776,18 +1876,25 @@ def penalty_cap_field(fields: dict) -> dict:
         or not basis_value
         or (basis_value == LPR_INTEREST_BASIS and not unrecognized_standard)
         or "最高" in basis_value
+        or (unrecognized_standard and _limits_in_rate(basis_value) != "")  # 律师把 LPR 改成了带限额的标准
     ):
         return none
+    unclear = {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写整句（如「最高不超过……」）"}
+    src = "按合同违约条款约定的上限，待核实"
+    if unrecognized_standard:
+        src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
+        limits = _limits_in_rate(_str_value(fields, "breach_interest_rate_text") or "")
+        if limits is None:
+            return unclear
+        if limits:
+            return {"value": f"，{limits}", "src": src, "channel": "text"}
     for key in ("breach_clause_text", "breach_interest_rate_text"):
         text = re.sub(r"\s+", "", _str_value(fields, key) or "")
         m = _CAP_RE.search(text)
         if m and m.group(0)[-1].isdigit() and text[m.end() : m.end() + 1] in (",", "，"):
             # 数字后紧跟逗号又不像千分位（「1,5」）：分不清上限写到哪，宁缺勿造
-            return {"value": None, "src": "合同约定了上限，但写法无法完整识别，请律师填写"}
+            return unclear
         if m:
-            src = "按合同违约条款约定的上限，待核实"
-            if unrecognized_standard:
-                src = "按合同违约条款约定的上限（约定费率未识别、先按一年期 LPR 写），待核实：请按条款原文核对"
             return {"value": f"，{_cut_unbalanced_close(m.group(0))}", "src": src, "channel": "text"}
     return none
 
@@ -2102,6 +2209,11 @@ def _retention_unparsed_deadline(clause: str) -> bool:
     return bool(_TIME_UNIT_RE.search(rest))
 
 
+def _warranty_src(fields: dict) -> str:
+    """质保期的出处（抽取时在里面注明起算点），去掉末尾的提醒：其中的文件名（如《移交单》）不是起算点。"""
+    return str(_node(fields, "warranty_period").get("src") or "").split(UNKNOWN_MATERIAL_LEAD)[0]
+
+
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     """
     欠款为质保金：到期日 = 质保期满日 + 质保金返还期限（条款写「质保期满后无息返还」时为 0）。
@@ -2113,7 +2225,7 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     n = _cn_int(m.group(1)) if m else None
     if not n:
         return None, "欠款为质保金，但未识别出质保期，无法推定起算日"
-    period_src = str(_node(fields, "warranty_period").get("src") or "")
+    period_src = _warranty_src(fields)
     if _NON_ACCEPTANCE_START_RE.search(period_src + period_text):
         return None, "质保期不是自验收合格之日起算，系统不推算，请律师填写起算日"
     clause = _str_value(fields, "retention_clause_text") or ""
@@ -2440,7 +2552,7 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     n = _cn_int(m.group(1)) if m else None
     if not accepted or not n:
         return None, "验收日期或质保期未识别"
-    start = str(_node(fields, "warranty_period").get("src") or "") + period_text
+    start = _warranty_src(fields) + period_text
     note = ""
     if _NON_ACCEPTANCE_START_RE.search(start):
         # 起算点也提到验收 / 合格证（如「获得检验合格证并正式移交甲方之日起」）：按最晚验收日推算；
@@ -2787,7 +2899,12 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     unread。
     争议条款列了诉讼、仲裁两种方式却明确没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）；
     写了选择却定位不到选中项、或判断不了是否已选的，按条款全文判断，同样提示核对（见 dispute_choice.classify_choice）。
+    律师改过文书类型、与条款推出的不同时以律师为准（_kind_changed_note）：改成仲裁的返回 arbitration；改成诉讼的
+    返回 named、法院为空（同「点名了法院却截不出名字」，管辖句只写向哪个法院起诉）。只看合同本身怎么约定的用
+    _jurisdiction_core。
     """
+    if changed := _kind_changed_note(fields):
+        return "arbitration" if is_arbitration_application(fields) else "named", None, changed
     mode, court, note = _jurisdiction_core(fields)
     note_text = dispute_choice_note(fields)
     if note_text and mode != "strategic":
@@ -2795,8 +2912,34 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     return mode, court, note
 
 
+def _kind_changed_note(fields: dict) -> str | None:
+    """
+    律师定的文书类型与争议条款推出的不同时的出处说明，否则 None（#414；战略合同没读到的不算）。法院和仲裁机构不猜，
+    只用律师填的。系统抽取的机构被律师更正后，分不清系统原来推的是什么，所以说明里不写「改为」「与系统推出的不同」；
+    也不能以「律师」开头，否则推出的值会被当成律师改过的（lawyer_source）、不再随依据刷新。
+    """
+    if not is_lawyer_confirmed(fields.get("document_kind")):
+        return None
+    mode = _jurisdiction_core(fields)[0]
+    arbitration = is_arbitration_application(fields)
+    if mode == "strategic" or arbitration == (mode == "arbitration"):
+        return None
+    if arbitration:
+        kind, key, label = "定为仲裁申请书", "arbitration_institution", "「仲裁机构」"
+    else:
+        kind, key, label = "确定、不是仲裁申请书", "court_district", "「管辖法院（辖区）」"
+    todo = f"按律师填写的{label}写" if _filled_by_lawyer(fields, key) else f"系统不代为推定，请律师填写{label}"
+    return f"文书类型由律师{kind}，{todo}，待核实"
+
+
+def _filled_by_lawyer(fields: dict, key: str) -> bool:
+    """律师填了值；律师清空的不算。"""
+    return is_lawyer_confirmed(fields.get(key)) and _str_value(fields, key) is not None
+
+
 def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     """
+    只按合同判，律师改过文书类型的见 _jurisdiction；律师改成仲裁后填的机构也不算合同约定的。
     按顺序取第一个命中的方式：战略合同转引（#126）→ 仲裁（条款含「仲裁」，或仲裁机构只在附录、条款没写法院；
     机构名以仲裁委员会 / 仲裁院 / 仲裁中心或其「××分会」结尾；补充确认单第 6 题）→ 条款指向附录 / 附件却没拿到
     仲裁机构（appendix：法院留空交律师）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
@@ -2820,8 +2963,12 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     # 分包合同专用条件第 19 条 + 附录一「仲裁机构」）
     # 条款写明了选哪一项而选中的不是仲裁：抽取的机构来自没选的那一项，不拿来兜底（#167 评审）
     body = _compact(_str_value(fields, "arbitration_institution")) or ""
+    by_lawyer = _filled_by_lawyer(fields, "arbitration_institution")
+    if by_lawyer and is_arbitration_application(fields) and is_lawyer_confirmed(fields.get("document_kind")):
+        body = ""  # 律师改成仲裁后填的机构，不是合同约定的（#414）；只改机构、或改成起诉状的照旧，不猜法院
     if _ARBITRATION_BODY_NAME_RE.search(body) and "法院" not in dispute and not picked:
-        return "arbitration", None, f"合同约定仲裁机构「{body}」，改为仲裁申请书，待核实"
+        basis = "按律师填写的仲裁机构" if by_lawyer else "合同约定仲裁机构"
+        return "arbitration", None, f"{basis}「{body}」，改为仲裁申请书，待核实"
     # 条款把争议解决交给附录 / 附件，却没拿到可用的仲裁机构（附录没读到，或机构名认不出）：看不出约定的是诉讼
     # 还是仲裁，不按「未约定地点」去推被告住所地法院，管辖交律师；文书类型暂按民事起诉状（document_kind_field）
     if "法院" not in dispute and _refers_dispute_to_appendix(dispute):
@@ -2862,6 +3009,8 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
             return ("general", *_defendant_seat_court(fields, "合同未约定争议解决方式"))
         # 其余（页数上限、扫描件未识别、OCR 不可用、没有合同文件、出处为空）都证明不了合同已读完：
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
+        if unclear := _contract_unclear(fields, "dispute_clause_text"):
+            return "unread", None, f"{unclear}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
         return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
@@ -2988,8 +3137,15 @@ def dispute_not_agreed(fields: dict) -> bool:
     """
     合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句
     （新案件核对：系统原来按工程所在地推成了别的法院；只认 DISPUTE_ABSENT_NOTE 标记，#176 评审）。
+    合同约没约定与律师改成什么文书、填什么机构无关（#414）：机构是律师填的，看有没有抽到条款位置，抽到的（如专用条件
+    第 19 条，机构写在附录里）保留那半句；其余用 _jurisdiction_core 判断。
     """
-    return not _str_value(fields, "dispute_clause_text") and _jurisdiction(fields)[0] == "general"
+    node = _node(fields, "dispute_clause_text")
+    if _str_value(fields, "dispute_clause_text") or DISPUTE_ABSENT_NOTE not in str(node.get("src") or ""):
+        return False
+    if _filled_by_lawyer(fields, "arbitration_institution") and not node.get("strategic_ref"):
+        return not _str_value(fields, "dispute_clause_location")
+    return _jurisdiction_core(fields)[0] == "general"
 
 
 def court_district_field(fields: dict) -> dict:
@@ -3001,11 +3157,16 @@ def court_district_field(fields: dict) -> dict:
 
 def arbitration_institution(fields: dict) -> str | None:
     """
-    仲裁机构全称：优先 LLM 抽取值，否则从争议条款截取（去掉前面的动词）。
+    仲裁机构全称：律师填的直接用；否则优先 LLM 抽取值，再从争议条款截取（去掉前面的动词）。
     条款写明了选哪一项时以选中项为准：选中项里写了机构就用它；没写时抽取值须出现在选中项里才用，
     否则不填（抽取值可能来自没选的那一项，#167 评审），交律师补。
+    律师改了文书类型才成为仲裁的，只用律师填的，抽取值和条款里的都不用（#414）。
     """
     name = _compact(_str_value(fields, "arbitration_institution"))
+    if _filled_by_lawyer(fields, "arbitration_institution"):
+        return name
+    if _kind_changed_note(fields):
+        return None
     dispute, picked = _dispute_selection(fields)
     if picked:
         # 抽取值在选中项里出现，名称边界最可靠；否则从选中项截（仲裁委员会 / 仲裁院 / 仲裁中心），
@@ -3115,7 +3276,9 @@ def addressee_field(fields: dict) -> dict:
     mode, _, note = _jurisdiction(fields)
     if mode == "arbitration":
         body = arbitration_institution(fields)
-        return {"value": body or _MISSING, "src": "合同约定的仲裁机构，待核实"}
+        by_lawyer = _filled_by_lawyer(fields, "arbitration_institution")
+        basis = "按律师填写的「仲裁机构」写" if by_lawyer else "合同约定的仲裁机构"
+        return {"value": body or _MISSING, "src": _kind_changed_note(fields) or f"{basis}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
     court = _str_value(fields, "court_district")
@@ -3416,7 +3579,9 @@ def _refined_payment_location(fields: dict) -> dict:
 
 
 def _payment_unread(fields: dict) -> dict | None:
-    """付款条款因扫描识别页数用完没读到（#85 评审），或只有审批表引述（#366）：起诉状付款段落的【待补充】带上原因。"""
+    """付款条款没取到的原因：分不清本案合同（#369）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
+    if unclear := _contract_unclear(fields, "payment_clause_text", "payment_clause_summary"):
+        return {"value": None, "src": f"{unclear}，付款条款未取，请查看本案合同"}
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):
@@ -3465,6 +3630,7 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("price_term", price_term_field, True),
     ("elevator_qty_contract", elevator_qty_contract_field, True),
     ("elevator_qty", elevator_qty_field, True),
+    ("document_kind", document_kind_field, False),  # 移交句、违约条款引用按它选称谓，须在两者之前
     ("handover_text", handover_text_field, False),
     # 诉请金额依赖支付至比例；违约金、措辞、算式、应付金额又依赖诉请金额（#138）
     ("payable_ratio", payable_ratio_field, False),
@@ -3484,7 +3650,6 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
     ("supplement_sentence", supplement_sentence_field, True),
     ("paid_note", paid_note_field, True),
     ("unpaid_note", unpaid_note_field, True),
-    ("document_kind", document_kind_field, False),
     ("court_district", court_district_field, False),
     ("jurisdiction_text", jurisdiction_text_field, False),
     ("addressee", addressee_field, False),

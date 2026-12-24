@@ -18,9 +18,11 @@ import re
 
 from app.services.derived_fields import (
     CLAUSE_QUOTED_HINT,
+    CONTRACT_UNCLEAR_HINT,
     OCR_BUDGET_HINT,
     apply_derived_fields,
     dispute_not_agreed,
+    is_arbitration_application,
     is_daily_amount_penalty,
     is_lump_sum_penalty,
 )
@@ -256,7 +258,7 @@ def _contacts_display(contacts: object) -> str:
 # 不是填空，不标注、不高亮
 _WORDING_KEYS = {"contract_action", "price_term", "plaintiff_rep_label", "interest_term", "debt_term"}
 # 可有可无的句子 / 括注（违约条款引用、已付与欠款的比例或算式）：规则判定不需要时为空，
-# 渲染为空串，不算【待补充】，也不计入就绪度
+# 渲染为空串，不算【待补充】，也不计入就绪度（上限值为 None 是认不全、不是不需要，见 _annotate）
 _OPTIONAL_KEYS = {
     "breach_clause_sentence",
     "paid_note",
@@ -267,7 +269,8 @@ _OPTIONAL_KEYS = {
     "contract_total_breakdown",  # 一体化合同括注设备款 + 安装款（确认单（六）第 6 题）
 }
 
-# 约定仲裁时整篇改为仲裁申请书（律师补充确认单第 6 题）。只替换模板的固定文字，不动填入的值；
+# 约定仲裁时整篇改为仲裁申请书（律师补充确认单第 6 题）。只替换模板的固定文字，不动填入的值
+# （值里系统写出的称谓由 derived_fields._party_terms 选，照抄的原文不改）。
 # 按顺序替换，「原、被告」须先于单独的「原告」「被告」。
 _ARBITRATION_TERMS: list[tuple[str, str]] = [
     ("民 事 起 诉 状", "仲 裁 申 请 书"),
@@ -301,7 +304,7 @@ def to_arbitration_template(template: str) -> str:
 
 # 主字段缺失时改用的字段：付款条款默认写 AI 归纳，没有归纳时退回合同原文（律师确认单第 8 题）
 _FALLBACK_KEYS = {"payment_clause_summary": "payment_clause_text"}
-# 填空值的包裹标记（mark_fills=True 时）：前端据此把填空处标黄（律师确认单第 19 题）
+# 填空值的包裹标记（mark_fills=True 时）：网页预览和 Word 文件据此把填空处标黄（律师确认单第 19 题）
 FILL_OPEN, FILL_CLOSE = "⟦", "⟧"
 # 审核阶段的提示字样：冲突标记包住整个填空值，待核实标记写在值前面；导出 Word 时去掉（complaint_docx）
 CONFLICT_OPEN, CONFLICT_CLOSE = "【高亮冲突：", "】"
@@ -340,8 +343,13 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     # 按整理后的文字判缺失，正文不能留空：值里只有空白或看不见的字符；条款摘录另会去掉编号和末尾标点，只剩这些也算
     base = "" if value is None else _base_display(key, value)
     if not base:
+        if key == "penalty_cap" and value is None:
+            return f"，上限为{_MISSING_MARK}"  # 合同约定了上限、写法认不全（penalty_cap_field）：留给律师，不悄悄少写
         if key in _OPTIONAL_KEYS:
-            return ""  # 规则判定此句不需要
+            return ""  # 规则判定此句不需要，或律师清空
+        if CONTRACT_UNCLEAR_HINT in src:
+            limit = f"；{OCR_BUDGET_HINT}，可能未读到" if OCR_BUDGET_HINT in src else ""
+            return f"{_MISSING_MARK}（{CONTRACT_UNCLEAR_HINT}，请核对{limit}）"
         if OCR_BUDGET_HINT in src:
             # 页数用完没读到：说明原因，免得律师当成「合同没约定」（#71）
             return f"{_MISSING_MARK}（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）"
@@ -349,6 +357,8 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
             return f"{_MISSING_MARK}（未取得该条款的合同原文，请查看合同）"
         return _MISSING_MARK  # 缺失：字面提示，留给律师手填
 
+    if key == "penalty_cap":
+        base = "，" + base.lstrip("，, ")  # 律师填写时常不写开头的逗号
     if key in conflict_keys:
         return f"{CONFLICT_OPEN}{base}{CONFLICT_CLOSE}"
     if _uncertain_src(src):
@@ -402,8 +412,7 @@ def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:
     if dispute_not_agreed(fields):
         # 合同没有争议条款：只写依民诉法第二十四条的管辖句，不写「依据案涉合同【待补充】约定，【待补充】。」
         template = template.replace(_DISPUTE_CITE, "")
-    kind = fields.get("document_kind")
-    if isinstance(kind, dict) and kind.get("value") == "仲裁申请书":
+    if is_arbitration_application(fields):
         template = to_arbitration_template(template)
     return fields, template
 

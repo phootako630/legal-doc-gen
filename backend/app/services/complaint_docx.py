@@ -43,6 +43,7 @@ class _Style:
     size_pt: int = _BODY_PT
 
 
+# 网页预览照这张表和下面的 _COURT_SUFFIX 排版，改的时候和前端 lib/complaint-paragraph.ts 一起改
 _STYLES: dict[ParagraphKind, _Style] = {
     "title": _Style(align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=24),
     "party": _Style(bold=True),

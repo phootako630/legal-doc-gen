@@ -21,6 +21,7 @@ export LC_ALL=C.UTF-8 LANG=C.UTF-8
   RUN_LOG_PATH="$DATA/run_log.jsonl" \
   DAILY_SUMMARY_DIR="$DATA/daily_summary" \
   AUTH_DB_PATH="$DATA/auth.sqlite" \
+  REGISTER_DB_PATH="$DATA/register.sqlite" \
   nohup uvicorn app.main:app --port 8000 >"$DATA/backend.log" 2>&1 &
 )
 (

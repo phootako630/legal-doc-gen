@@ -1,4 +1,4 @@
-// 前端编码约定测试：文件命名、文件头职责注释、不用 docx 库生成 Word（规则原先只写在文档里）
+// 前端编码约定测试：文件命名、文件头职责注释、前端不引入 docx 库（规则原先只写在文档里）
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -40,7 +40,7 @@ describe('前端编码约定', () => {
     expect(bad).toEqual([]);
   });
 
-  it('Word 导出走 html-doc-generator，不引入 docx 库', () => {
+  it('Word 文件由后端生成，前端不引入 docx 库', () => {
     const pkg = JSON.parse(readFileSync(join(SRC, '..', 'package.json'), 'utf8'));
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
     expect(Object.keys(deps).filter((d) => /^docx($|-)/.test(d))).toEqual([]);

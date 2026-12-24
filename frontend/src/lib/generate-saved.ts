@@ -7,24 +7,24 @@ import type { CaseState } from './types';
 /** 一直边生成边改时最多提交几次，免得没完没了 */
 const MAX_ATTEMPTS = 3;
 
-interface GenerateOptions {
+interface GenerateOptions<T> {
   saver: Pick<AutoSave, 'state' | 'flush'>;
   /** 案件还开着、内容没换过：离开了，或保存时发现别处改过而载入了最新内容，都为 false */
   isCurrent: () => boolean;
   /** 收下正在输入的内容（会同步交给 saver） */
   collectDraft: () => void;
-  /** 用这些修改生成，返回起诉状全文；版本不是最新时抛 CaseChangedError */
-  request: (saved: Edits, version: number) => Promise<string>;
+  /** 用这些修改生成，返回生成好的起诉状；版本不是最新时抛 CaseChangedError */
+  request: (saved: Edits, version: number) => Promise<T>;
 }
 
 /** done 已生成；changed 在别处改过，没有生成；left 案件已离开或已载入最新内容，不用再处理 */
-export type GenerateOutcome =
-  | { type: 'done'; complaintText: string; version: number }
+export type GenerateOutcome<T> =
+  | { type: 'done'; complaint: T; version: number }
   | { type: 'changed'; latest: CaseState }
   | { type: 'left' };
 
 /** 存完修改后生成；存不上、请求失败、一直在改时抛中文错误 */
-export async function generateSaved(options: GenerateOptions): Promise<GenerateOutcome> {
+export async function generateSaved<T>(options: GenerateOptions<T>): Promise<GenerateOutcome<T>> {
   const { saver, isCurrent, collectDraft, request } = options;
   let rejected: { version: number; latest: CaseState } | null = null;
   for (let attempt = 1; ; attempt++) {
@@ -41,8 +41,8 @@ export async function generateSaved(options: GenerateOptions): Promise<GenerateO
       throw new Error('生成期间内容一直在修改，暂时没有生成。修改已保存，请改完后再点一次');
     }
     try {
-      const complaintText = await request(saved, version);
-      return isCurrent() ? { type: 'done', complaintText, version } : { type: 'left' };
+      const complaint = await request(saved, version);
+      return isCurrent() ? { type: 'done', complaint, version } : { type: 'left' };
     } catch (err) {
       if (!isCurrent()) return { type: 'left' };
       if (!(err instanceof CaseChangedError)) throw err;

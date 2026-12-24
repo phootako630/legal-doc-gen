@@ -20,6 +20,7 @@ def isolated_case_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(file_store, "UPLOAD_DIR", str(tmp_path / "uploads"))
     # 运行日志也写临时目录，不往真实 backend/data 里追加（也不触发按天切分）
     monkeypatch.setattr(run_log, "RUN_LOG_PATH", str(tmp_path / "run_log.jsonl"))
+    monkeypatch.setattr(config, "REGISTER_DB_PATH", str(tmp_path / "register.sqlite"))
     # 账号库同样隔离；登录默认关闭（与本地开发一致），登录相关测试自行开启
     monkeypatch.setattr(config, "AUTH_DB_PATH", str(tmp_path / "auth.sqlite"))
     monkeypatch.setattr(config, "AUTH_ENABLED", False)

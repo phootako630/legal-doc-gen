@@ -20,7 +20,7 @@ from functools import partial
 from langgraph.types import Command, StateSnapshot
 
 from app import config
-from app.agent import checkpoint
+from app.agent import checkpoint, register_sync
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
 from app.services.error_category import error_types, lawyer_reason
@@ -265,6 +265,8 @@ async def purge_expired_cases() -> None:
         await _log_abandoned()
     except Exception as exc:  # noqa: BLE001 — 统计失败不能挡住保留期清理
         run_log.log_event("abandoned_scan_error", error=type(exc).__name__)
+    # 起诉登记表（#392）：先抄下到期案件最后的状态，再清除案件；抄不下来也照常清除，保留期优先
+    await register_sync.sync()
     try:
         runs = await checkpoint.purge_expired()
         files = await asyncio.to_thread(file_store.purge_expired)
@@ -275,6 +277,7 @@ async def purge_expired_cases() -> None:
         run_log.log_event("purge", runs=runs, files=files, logs=logs, calls=calls, snapshots=snapshots)
     except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
         run_log.log_event("purge_error", error=type(exc).__name__)
+    await register_sync.purge()
 
 
 async def purge_account_links() -> None:

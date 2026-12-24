@@ -39,9 +39,10 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
 - **Agent graph.** One case runs through a fixed set of nodes:
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
-  3. `extract`: the LLM extracts fields as structured output.
-  4. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
-  5. `qty_check`, `retention`, `validate`: lawyer breakpoints.
+  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract. If no single contract can be identified, nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
+  4. `extract`: the LLM extracts fields as structured output.
+  5. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
+  6. `qty_check`, `retention`, `validate`: lawyer breakpoints.
 
   Each breakpoint is a LangGraph `interrupt`. The case state is checkpointed to SQLite, so the lawyer can answer, refresh or come back later, and the agent resumes from the same point.
 - **Division of labour.** The LLM only reads values and clause text out of the materials. Deterministic Python code does everything else:
@@ -50,7 +51,7 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
   - applying the lawyer-confirmed drafting rules;
   - filling the complaint template.
 
-  The frontend turns the filled template into a Word file. Edits on the review page re-run the same checks immediately (`POST /api/validate`, no model calls).
+  The backend lays the filled complaint out as a Word file and returns it together with the web preview. Edits on the review page re-run the same checks immediately (`POST /api/validate`, no model calls).
 - **External services.** DeepSeek is the LLM, with Qwen as the fallback. Qwen multimodal via DashScope does the OCR. API keys stay on the server.
 
 Details: [System architecture](#system-architecture) and [Data flow](#data-flow-agent-session--human-in-the-loop).
@@ -106,9 +107,10 @@ Details: [Evaluation](#evaluation).
 | Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits are saved to the server automatically, and a refresh goes straight back to the case. When a case is open in two places, the older page cannot overwrite newer content. |
 | My cases | Lists the cases the lawyer started that have not been purged yet: defendant, project, start time, status (analysing / waiting for your choice / to review / complaint generated / analysis failed) and days until purge. After switching computers or closing the browser, the lawyer signs in and carries on from the list. Analysis runs in the background: the lawyer can leave the progress page to upload or review other cases, each account can have 2 analyses running at once, and a notice appears at the bottom right when one ends. A failed analysis can be re-run from where it stopped, without uploading again. Only the account that started a case can see it; it expires after 7 days and can no longer be opened (production case snapshots are kept separately for 180 days, see below). |
 | Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
-| Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
+| Complaint export | The preview shows how many blanks still need filling. The download is a native Word file (`.docx`), laid out like the lawyers' own complaints, with the yellow highlights kept for a final check. The preview uses closely matching fonts, indents, blank lines and signature placement. The file arrives together with the preview, so downloading works offline; after the login expires the lawyer may have to sign in again first, and can then download it without regenerating. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin role. |
-| Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts and update the plaintiff table, but cannot see other lawyers' cases. |
+| Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts, update the plaintiff table and maintain the filing register, but cannot open other lawyers' cases. |
+| Filing register (起诉登记表) | Admins record each filing request the firm receives (paste the attachment's file name, or import / export Excel). The system matches cases by contract number and shows who is working on it and when the complaint was generated; requests not started after 3 days are highlighted. It shows only the contract number, defendant, project, lawyer and times, never case contents. |
 | Operations | The run log records field keys, timings, tokens and account names, never case content. On top of it:<br>• usage per account, and a list of lawyer feedback (field feedback from the review page, and general feedback sent from the header button on any step)<br>• cost per case / node / model (from configured unit prices), fixed error categories, how long lawyers wait at breakpoints and how often they abandon<br>• a daily summary written on the server, with alerts when thresholds are crossed (failed analyses, OCR failure rate, model fallbacks, paid-key use, key connectivity); when a sending mailbox is configured, a daily feedback digest email to the maintainer (the summary, the previous day's general feedback, field feedback without the lawyers' comments, and 7-day field feedback counts)<br>• browser errors and API 5xx reported from the frontend (error type and step only, never the message text)<br>GitHub Actions deploys after approval. Health checks are split into liveness (`/healthz`) and readiness (`/readyz`: database read/write, free disk, keys configured), and a deploy that is not ready rolls back automatically. |
 | Production case snapshots | Each case keeps a snapshot: the uploaded originals, the recorded LLM / OCR responses, each breakpoint's question and the lawyer's answer, the fields and validation results handed to the lawyer, and the fields the lawyer finally confirmed. Kept for 180 days, directories 0700 and files 0600; a failed snapshot write never affects the lawyer's flow. Uses:<br>• export as eval cases and replay them strictly on a developer laptop at no cost, with the lawyer's final version as the expected answer<br>• extraction-quality statistics straight from the snapshots: which fields lawyers change most, silent errors, whether confidence tracks the edit rate, and whether a breakpoint always gets the same answer |
 
@@ -118,8 +120,8 @@ Details: [Evaluation](#evaluation).
 
 | | |
 |---|---|
-| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod; PDF.js (`pdfjs-dist`) for the review workspace; Word export as Word-compatible HTML (`.doc`, no docx library) |
-| Backend | FastAPI (Python 3.10+) + PyMuPDF (PDF) + python-docx (Word) |
+| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod; PDF.js (`pdfjs-dist`) for the review workspace |
+| Backend | FastAPI (Python 3.10+) + PyMuPDF (PDF) + python-docx (reads Word materials, generates the complaint `.docx`) |
 | Agent orchestration | LangGraph (state graph + `interrupt` breakpoints + SQLite checkpoint; graph and checkpoints only, no full LangChain) |
 | OCR | Qwen multimodal via Alibaba Cloud DashScope (international), default `qwen3.8-flash`, with an optional paid backup key |
 | LLM | DeepSeek API (`deepseek-flash`, served by V4.1-Flash-1017 since 2026-10-17; via the OpenAI SDK with structured output) |
@@ -147,7 +149,7 @@ flowchart TB
     subgraph Browser["Browser · React SPA (login page + single-page stepper)"]
         LG["Login / change password / activate account"]
         S1["Step 1 Upload"] --> S2["Step 2 AI processing"] --> S3["Step 3 Review"] --> S4["Step 4 Preview & download"]
-        S4 --> DOCX["html-doc-generator<br/>Word (.doc) generated in the browser, highlights kept"]
+        S4 --> DOCX["Word download<br/>saves the .docx returned by /api/generate, no new request"]
         S3 --> MP["Review workspace material panel (PDF.js)"]
         BR["Plaintiff info table page"]
     end
@@ -160,14 +162,14 @@ flowchart TB
             RU["POST /api/upload"]
             RA["POST /api/analyze/start (idempotent, returns once accepted, may pause)"]
             RR["POST /api/resume (resume breakpoint)<br/>GET /api/cases · GET /api/case/{run_id} (my cases)<br/>POST /api/case/{run_id}/reanalyze (re-run a failed analysis)<br/>PUT /api/case/{run_id}/edits (autosave)"]
-            RG["POST /api/generate (template render)"]
+            RG["POST /api/generate (template render + .docx)"]
             RB["/api/branches/* (plaintiff info table)"]
             RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
             RV["POST /api/validate (re-check after edits)"]
             RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph state graph"]
-                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
+                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N1b["case_contract: pick the contract by its number"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
                 N3 --> N4["report_ocr: scanned reports"] --> N4b["signature_ocr: signature block"] --> N5["contract_scan: equipment list / VGE"]
                 N5 --> N6["qty_check: count breakpoint"] --> N7["retention: retention breakpoint"] --> N8["validate (conflict breakpoint)"]
             end
@@ -178,13 +180,13 @@ flowchart TB
                 ANC["anchoring / provenance / doc_search"]
                 VAL["validators / confidence"]
                 DER["derived_fields: lawyer rules"]
-                REND["complaint_renderer: template fill"]
+                REND["complaint_renderer: template fill<br/>complaint_layout / complaint_docx: paragraphs, Word file"]
                 RC["review_checks: re-check after edits"]
                 MH["material_highlight / word_material: highlight positions"]
                 BT["branch_table / branch_registry"]
             end
 
-            DB[("data/ volume: checkpoints.sqlite · uploads/ (scans + text PDFs, 7 days) · snapshots/ (180 days)<br/>auth.sqlite · branch_info.json · run_log.jsonl")]
+            DB[("data/ volume: checkpoints.sqlite · uploads/ (scans + text PDFs, 7 days) · snapshots/ (180 days)<br/>auth.sqlite · register.sqlite · branch_info.json · run_log.jsonl")]
         end
     end
 
@@ -248,8 +250,8 @@ sequenceDiagram
     BE-->>FE: validations (panel and conflict marks match the complaint)
     Lawyer->>FE: Click generate
     FE->>BE: POST /api/generate (final fields)
-    BE->>CODE: complaint_renderer template fill (no LLM)
-    BE-->>FE: complaint_text (filled slots marked for highlight)
+    BE->>CODE: complaint_renderer template fill (no LLM), complaint_docx lays out the .docx
+    BE-->>FE: complaint_text (filled slots marked for highlight) + paragraphs + .docx
     FE-->>Lawyer: Preview + Word download
 ```
 
@@ -296,7 +298,7 @@ legal-doc-gen/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
 │       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
 │       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
-│                                    # live validation, error reporting, html-doc-generator (Word export)
+│                                    # live validation, error reporting, complaint-docx (Word download)
 │
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
@@ -308,7 +310,8 @@ legal-doc-gen/
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
-│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
+│   │       ├── complaint_renderer  complaint_layout  complaint_docx (complaint text → paragraphs → .docx)
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup (placeholder)
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
