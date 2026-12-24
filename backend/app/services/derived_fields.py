@@ -3243,17 +3243,22 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
 
 # 市、区、县、旗名后直接写「法院」或「人民法院」；中级法院、「第一人民法院」与铁路运输、海事等专门法院不匹配
 _LOCAL_COURT_RE = re.compile(r"(.*[市区县旗])(?:人民)?法院")
+# 值里已写明法院：有「法院」「法庭」，或以简称「中院」「高院」结尾。前面混进「法院」、最后仍是地名的
+# （从条款截出的「法院或虚构市」）不算，照旧加后缀
+_HAS_COURT_RE = re.compile(r"法[院庭](?!.*[市区县旗]$)|[中高]院$")
+_COURT_TAIL = "。，、；：．,.;: \u3000"  # 填写值末尾不带进文书的标点；空格防「雨花台区 。」留下尾随空格
 
 
-def _with_court_suffix(court: str, suffix: str = "人民法院") -> str:
+def _court_in_text(district: str, suffix: str = "人民法院") -> str:
     """
-    管辖法院（辖区）的值 → 文书里的法院名，不重复写「人民法院」（#426）。只填地名的直接加后缀；
-    「雨花台区法院」「雨花台区人民法院」与填「雨花台区」写法相同；其他以「法院」结尾的全称照写。
+    管辖法院（辖区）的值 → 文书里的法院名，不重复写「人民法院」（#426）。只填地名的加后缀；「雨花台区法院」
+    「雨花台区人民法院」与填「雨花台区」写法相同；其他写明了法院的照写，简称不展开（「虚构市中院」：有的市
+    不止一个中院，展开会写错）。末尾标点、「法院辖区」的「辖区」不带进文书；只剩标点的按没填。
     判断时不计空白与看不见的字符。后缀传「法院」用于「属……法院辖区」半句。
     """
-    name = re.sub(r"\s+", "", strip_invisible(court))
-    if not name.endswith("法院"):
-        return court + suffix
+    name = re.sub(r"\s+", "", strip_invisible(district)).rstrip(_COURT_TAIL).removesuffix("辖区")
+    if not _HAS_COURT_RE.search(name):
+        return (district.rstrip(_COURT_TAIL) or _MISSING) + suffix
     local = _LOCAL_COURT_RE.fullmatch(name)
     return local[1] + suffix if local else name
 
@@ -3264,15 +3269,15 @@ def jurisdiction_text_field(fields: dict) -> dict:
     if mode == "strategic":
         return {"value": None, "src": note}
     district = _str_value(fields, "court_district") or _MISSING
-    court = _with_court_suffix(district)
+    court = _court_in_text(district)
     if mode == "arbitration":
         body = arbitration_institution(fields) or _MISSING
         text = f"故申请人向{body}提请仲裁。"
     elif mode in ("site", "delivery"):
         place, label = _site_place(fields, mode == "delivery")
-        seat = _with_court_suffix(district, "法院")
+        court_in_seat = _court_in_text(district, "法院")
         text = (
-            f"因{label}为{place or _MISSING}，属{seat}辖区"
+            f"因{label}为{place or _MISSING}，属{court_in_seat}辖区"
             f"{_inferred_court_note(fields, place)}，故原告向{court}提起诉讼。"
         )
     elif mode == "general":
@@ -3301,7 +3306,7 @@ def addressee_field(fields: dict) -> dict:
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
     court = _str_value(fields, "court_district")
     if court:
-        return {"value": _with_court_suffix(court), "src": note}
+        return {"value": _court_in_text(court), "src": note}
     return {"value": f"{_MISSING}人民法院", "src": note or "请律师填写受理法院"}
 
 

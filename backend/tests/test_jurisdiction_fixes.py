@@ -983,6 +983,20 @@ _COURT_SENTENCES = [
         ("南京海事法院", "南京海事法院", "南京海事法院"),
         ("上海知识产权法院", "上海知识产权法院", "上海知识产权法院"),
         ("杭州互联网法院", "杭州互联网法院", "杭州互联网法院"),
+        # 法院名后还有括注、法庭，或写简称：照写，简称不展开
+        ("南京市雨花台区人民法院（虚构法庭）",) * 3,
+        ("南京市雨花台区人民法院虚构人民法庭",) * 3,
+        ("虚构人民法庭",) * 3,
+        ("虚构市中院",) * 3,
+        ("虚构省高院",) * 3,
+        # 末尾的标点、「法院辖区」的「辖区」不带进文书；只剩标点的按没填
+        ("南京市雨花台区。", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市雨花台区 。", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市雨花台区人民法院。", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("南京市雨花台区人民法院辖区", "南京市雨花台区人民法院", "南京市雨花台区法院"),
+        ("上海铁路运输法院，", "上海铁路运输法院", "上海铁路运输法院"),
+        ("上海铁路运输法院辖区", "上海铁路运输法院", "上海铁路运输法院"),
+        ("。", "【待补充】人民法院", "【待补充】法院"),
     ],
 )
 def test_court_name_not_repeated(dispute, sentence, filled, court, seat):
@@ -997,3 +1011,11 @@ def test_court_name_not_repeated(dispute, sentence, filled, court, seat):
     assert out["jurisdiction_text"]["value"] == sentence.format(court=court, seat=seat)
     assert out["addressee"]["value"] == court
     assert out["court_district"]["value"] == filled  # 审核页上律师填的原值不改
+
+
+def test_place_after_stray_court_word_keeps_suffix():
+    # 从争议条款截出的辖区里混进「法院」二字、最后仍是地名的，照旧加后缀
+    clause = {"value": "发生争议，提交法院或虚构市人民法院诉讼。", "src": "《虚构合同.pdf》第3页"}
+    out = apply_derived_fields({"dispute_clause_text": clause})
+    assert out["court_district"]["value"] == "法院或虚构市"
+    assert out["addressee"]["value"] == "法院或虚构市人民法院"

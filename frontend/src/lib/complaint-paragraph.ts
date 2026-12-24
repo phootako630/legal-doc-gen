@@ -77,7 +77,7 @@ const COURT_SUFFIX = '人民法院';
 
 /**
  * 受理机构一段里的片段拆成 [不划线, 划线, 不划线]：法院只划地名、「人民法院」不划，仲裁机构整个名称划；
- * 待核实的 ⚠️ 不是名称，也不划
+ * 不以「人民法院」结尾的法院划整个名称（系统现状，律师未明确）；待核实的 ⚠️ 不是名称，也不划
  */
 export function splitUnderline(text: string): [string, string, string] {
   const icon = text.startsWith(UNCERTAIN_ICON) ? UNCERTAIN_ICON : '';

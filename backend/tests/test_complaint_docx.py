@@ -254,10 +254,14 @@ def test_docx_addressee_with_stray_whitespace(value):
     [
         (_fields(), "南京市雨花台区人民法院", "南京市雨花台区"),
         (_arbitration_fields(), "南京仲裁委员会", "南京仲裁委员会"),
+        *(
+            (_fields(court_district={"value": name, "src": "律师人工确认修改"}), name, name)
+            for name in ("上海铁路运输法院", "南京市雨花台区人民法院（虚构法庭）")
+        ),
     ],
 )
 def test_docx_addressee_underlined(fields, text, underlined):
-    # 律师写法：法院只在地名下划线，仲裁机构整个名称下划线
+    # 律师写法：法院只在地名下划线，仲裁机构整个名称下划线；不以「人民法院」结尾的法院划整个名称是系统现状
     document, _ = _build(fields)
     paras = document.paragraphs
     p = paras[next(i for i, x in enumerate(paras) if x.text == "此致") + 1]
