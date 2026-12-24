@@ -6,6 +6,7 @@ import pytest
 from app.services import derived_fields
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
+from app.services.validators import parse_amount
 
 _SPLIT = [
     "2\n4个月",
@@ -138,6 +139,29 @@ def test_lawyer_ratio_without_acceptance_date_is_flagged():
     claim = apply_derived_fields(fields)["claim_amount"]
     assert claim["value"] == "50000"
     assert "验收日期或质保期未识别" in claim["src"] and "待核实" in claim["src"]
+
+
+@pytest.mark.parametrize(
+    ("period", "edits", "amount", "flagged"),
+    [
+        (None, {"warranty_period": "24个月"}, "45000", True),
+        ("永久", {"warranty_period": "24个月"}, "45000", True),
+        ("13.1 24个月", {"warranty_period": "24个月"}, "45000", True),
+        (None, {"unpaid_amount": "40000", "paid_amount": "60000"}, "40000", True),
+        (None, {"payable_ratio": "100%"}, "50000", False),
+    ],
+)
+def test_claim_follows_lawyer_edits_on_review(period, edits, amount, flagged):
+    """诉请金额的说明不能让它看起来像律师填的：律师在审核页改了质保期、未付款、比例，诉请金额要跟着重推。"""
+    fields = _case(period, retention_unpaid_amount=None)
+    fields["payable_ratio"] = {"value": "95%", "src": "律师确认"}
+    assert apply_derived_fields(fields)["claim_amount"]["value"] == "50000"
+    for key, value in edits.items():
+        fields[key] = {"value": value, "src": "律师人工确认修改"}
+    claim = apply_derived_fields(fields)["claim_amount"]
+    assert parse_amount(claim["value"]) == float(amount)
+    assert ("待核实" in claim["src"]) is flagged
+    assert (f"合同款¥⚠️ 待核实：{amount}元；" in render_complaint(fields)) is flagged
 
 
 def test_stage_matched_ratio_rounding_is_not_flagged():
