@@ -41,7 +41,7 @@ def test_arbitration_clause_changed_to_complaint(kind):
     fields = _case(ARBITRATE, document_kind=kind)
     assert _written(fields) == (COMPLAINT, "故原告向【待补充】人民法院提起诉讼。", "【待补充】人民法院")
     src = apply_derived_fields(fields)["court_district"]["src"]
-    assert "文书类型已由律师改过" in src and "请律师填写「管辖法院（辖区）」" in src
+    assert "文书类型由律师确定、不是仲裁申请书" in src and "请律师填写「管辖法院（辖区）」" in src
 
 
 @pytest.mark.parametrize("dispute", [LITIGATE, UNPICKED, "协商解决", "争议解决方式见附录一。"])
@@ -133,3 +133,46 @@ def test_changing_back_with_institution_left_does_not_guess_court():
 def test_filled_court_source_says_so():
     fields = apply_derived_fields(_case(ARBITRATE, document_kind=COMPLAINT, court_district="南京市雨花台区"))
     assert "按律师填写的「管辖法院（辖区）」写" in fields["addressee"]["src"]
+
+
+# 合同已读完、没有争议条款；附录抽到仲裁机构、有条款位置的见 IN_APPENDIX
+ABSENT = {"dispute_clause_text": {"value": None, "src": DISPUTE_ABSENT_NOTE}}
+IN_APPENDIX = ABSENT | {
+    "dispute_clause_location": _node("专用条件第19条"),
+    "arbitration_institution": _node("虚构仲裁委员会"),
+}
+INSTITUTION = {"arbitration_institution": _node("虚构市仲裁委员会", LAWYER)}
+
+
+@pytest.mark.parametrize("kind", [None, APPLICATION, COMPLAINT])
+def test_cite_does_not_depend_on_lawyer_edits(kind):
+    # 「依据案涉合同……约定」半句只看合同：律师填机构、改文书类型都不让它出现或消失
+    edits = INSTITUTION | ({"document_kind": _node(kind, LAWYER)} if kind else {})
+    assert "依据案涉合同" not in render_complaint(apply_derived_fields(ABSENT) | edits)
+    assert "依据案涉合同专用条件第19条约定" in render_complaint(apply_derived_fields(IN_APPENDIX) | edits)
+
+
+def test_source_does_not_claim_kind_was_changed():
+    # 系统本来就推为仲裁，律师更正机构并确认类型
+    fields = apply_derived_fields(IN_APPENDIX)
+    assert fields["document_kind"]["value"] == APPLICATION
+    fields = apply_derived_fields(fields | INSTITUTION | {"document_kind": _node(APPLICATION, LAWYER)})
+    for key in ("jurisdiction_text", "addressee"):
+        assert "虚构市仲裁委员会" in fields[key]["value"]
+        assert "按律师填写的「仲裁机构」写" in fields[key]["src"] and "不同" not in fields[key]["src"]
+
+
+@pytest.mark.parametrize("base", [IN_APPENDIX, {"dispute_clause_text": _node(ARBITRATE)}])
+def test_corrected_institution_source_is_lawyer(base):
+    before = apply_derived_fields(base)
+    assert before["addressee"]["src"] == "合同约定的仲裁机构，待核实"
+    fields = apply_derived_fields(before | INSTITUTION)
+    assert fields["addressee"]["value"] == "虚构市仲裁委员会"
+    assert fields["addressee"]["src"] == "按律师填写的「仲裁机构」写，待核实"
+    assert "合同约定仲裁机构" not in fields["jurisdiction_text"]["src"]
+
+
+def test_unresolved_strategic_reference_stays_missing():
+    fields = _case("本合同争议的解决方式按战略合作协议执行。", document_kind=APPLICATION, arbitration_institution="虚构市仲裁委员会")
+    fields = apply_derived_fields(fields)
+    assert fields["jurisdiction_text"]["value"] is None and fields["addressee"]["value"] is None
