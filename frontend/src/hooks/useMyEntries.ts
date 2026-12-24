@@ -20,7 +20,11 @@ export function useMyEntries(signedIn: boolean, changed: string): MyEntriesState
   const [state, setState] = useState<Pick<MyEntriesState, 'data' | 'error'>>(NOTHING);
   // 先后发出的请求不一定按顺序返回，退出后才返回的也不要：只用最后一次的结果
   const latest = useRef(0);
+  // 退出后不再发请求，否则后端要求登录，登录页会误报「登录已过期」。用 ref 不直接看 signedIn：
+  // 退出前发出的登记表请求晚到时，调用的是当时的回调，那里的 signedIn 还是 true
+  const active = useRef(false);
   const reload = useCallback(async () => {
+    if (!active.current) return;
     const seq = ++latest.current;
     try {
       const data = await fetchMyEntries();
@@ -31,6 +35,7 @@ export function useMyEntries(signedIn: boolean, changed: string): MyEntriesState
   }, []);
 
   useEffect(() => {
+    active.current = signedIn; // 要在 reload 之前写
     if (signedIn) void reload();
   }, [signedIn, changed, reload]);
   useEffect(() => {

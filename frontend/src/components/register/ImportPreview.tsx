@@ -9,6 +9,7 @@ import {
   defaultChoice,
   importItems,
   KEEP_ASSIGNEE,
+  newAssigneeName,
   targetLabel,
   undecidedRows,
   type AssigneeChoices,
@@ -99,12 +100,14 @@ function AssigneePicker({ row, choice, lawyers, picked, undecided, onPick }: {
   );
 }
 
-function RowDetail({ row, choice, children }: {
+function RowDetail({ row, choice, lawyers, children }: {
   row: ImportRow;
   choice: ImportChoice;
+  lawyers: Lawyer[];
   children: React.ReactNode;
 }) {
   const target = chosenTarget(row, choice);
+  const assignee = newAssigneeName(row, choice, lawyers);
   return (
     <div className="min-w-0 flex-1">
       <p className="break-words font-medium">
@@ -112,6 +115,11 @@ function RowDetail({ row, choice, children }: {
         {row.values ? `${row.values.defendant}（${row.values.contract_no}）` : row.message}
       </p>
       {row.values && <p className="text-xs text-muted-foreground">{row.values.received_on} 收到</p>}
+      {assignee && (
+        <p className="mt-1 break-words text-muted-foreground">
+          指派律师：<span className="font-medium text-foreground">{assignee}</span>
+        </p>
+      )}
       {target?.changes.map((c) => (
         <p key={c.label} className="mt-1 break-words text-muted-foreground">
           {c.label}：<span className="line-through">{c.old || '（空）'}</span>
@@ -154,7 +162,7 @@ export function ImportPreview({ preview, lawyers, saving, onConfirm, onCancel }:
                 <span className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-xs ${kind.className}`}>
                   {kind.label}
                 </span>
-                <RowDetail row={row} choice={choice}>
+                <RowDetail row={row} choice={choice} lawyers={lawyers}>
                   <AssigneePicker
                     row={row}
                     choice={choice}

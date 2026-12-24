@@ -263,6 +263,18 @@ export function assigneeUndecided(row: ImportRow, choice: ImportChoice, assignee
   return !!row.assignee_text && !!choice && choice.kind !== 'skip' && !assignees.has(row.row);
 }
 
+/** 选了新增、且认出了律师的行：会指派给谁，确认前要让管理员看到。更新的已列出「旧 → 新」，认不出的由管理员选 */
+export function newAssigneeName(
+  row: ImportRow,
+  choice: ImportChoice,
+  lawyers: Lawyer[],
+): string | null {
+  const username = row.values?.assignee;
+  if (choice?.kind !== 'add' || !username) return null;
+  // 登记表是在这个账号开通前读取的，名单里还没有：显示账号名，不能当作没指派
+  return lawyers.find((l) => l.username === username)?.name ?? username;
+}
+
 /** 还不能保存的行数：没选怎么处理，或没选指派给谁 */
 export function undecidedRows(
   rows: ImportRow[],
