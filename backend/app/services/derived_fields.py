@@ -2052,11 +2052,10 @@ _DUE_AFTER_ACCEPTANCE_RE = re.compile(
 _DEADLINE_RE = re.compile(
     r"(?:[0-9]+|[零一二两三四五六七八九十百]+)\s*个?\s*(?:工作日|日历日|自然日|日|天|月)"
 )
-# 质保期：「二年」「2年」「24个月」「贰年」
-_PERIOD_TEXT_RE = re.compile(r"([0-9]+|[零一二两三四五六七八九十贰叁]+)\s*个?\s*(年|月)")
-# 月数中间断开：「2 4个月」「二十 四个月」「二 十四个月」（见 _warranty_months）
-_SPLIT_MONTHS_RE = re.compile(
-    r"(?<![\d.第])(?:\d\s+\d|(?:[一二两三四五六七八九贰叁]\s*)?十\s*[一二三四五六七八九]?)(?=\s*个?\s*月)"
+# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _warranty_months 判断
+_CN_PERIOD = "[零一二两三四五六七八九十贰叁]+"
+_PERIOD_TEXT_RE = re.compile(
+    rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
 )
 
 
@@ -2228,15 +2227,18 @@ def _warranty_src(fields: dict) -> str:
 def _warranty_months(fields: dict) -> int | None:
     """
     质保期折成月数（二年 = 24），读不出返回 None；推算质保金起算日与质保期到期日共用。
-    月数中间断行或夹空格时接成一个两位数（「2\\n4个月」是 24 个月，#407）。字段只写期限本身，前一个数按十位算、不当
-    序号；万一接错，质保期只会偏长，诉请金额按未到期扣减时标待核实。年数不接（「1 2年」照旧读 2 年）：质保期很少到十年。
+    数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
+    前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
     """
-    text = _SPLIT_MONTHS_RE.sub(
-        lambda m: re.sub(r"\s", "", m.group()), _str_value(fields, "warranty_period") or ""
-    )
-    m = _PERIOD_TEXT_RE.search(text)
-    n = _cn_int(m.group(1)) if m else None
-    return (n * 12 if m.group(2) == "年" else n) if m and n else None
+    m = _PERIOD_TEXT_RE.search(_str_value(fields, "warranty_period") or "")
+    if not m:
+        return None
+    prefix, number, unit = m.groups()
+    whole = re.sub(r"\s", "", number)
+    n = _cn_int(whole)
+    if whole != number and (prefix or unit == "年" or not 10 <= (n or 0) <= 99):
+        return None
+    return (n * 12 if unit == "年" else n) if n else None
 
 
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:

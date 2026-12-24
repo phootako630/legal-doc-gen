@@ -16,8 +16,11 @@ _SPLIT = [
     "二\n十四个月",
     "二 十 四个月",
     "自验收合格之日起2\n4个月",
+    "２\n4个月",  # 全角数字
+    "２4个月",
+    "2\n４个月",
 ]
-_WHOLE = ["24个月", "24 个月", "24\n个月", "24月", "二十四个月", "二年", "2年", "2 年", "2\n年", "贰年", "两年"]
+_WHOLE = ["24个月", "24 个月", "24\n个月", "24月", "２４个月", "二十四个月", "二年", "2年", "2 年", "2\n年", "贰年", "两年"]
 
 
 @pytest.fixture(autouse=True)
@@ -68,22 +71,41 @@ def test_retention_start_date_uses_whole_number(period):
 @pytest.mark.parametrize(
     ("period", "expiry"),
     [
-        # 两个本来独立的数不接，照旧读后一个
-        ("1 2年", "2028年1月10日"),
-        ("2025 2年", "2028年1月10日"),
-        ("1 24个月", "2028年1月10日"),
-        ("一 二年", "2028年1月10日"),
-        ("一 二十四个月", "2028年1月10日"),
-        ("第2 24个月", "2028年1月10日"),
         ("第2条 12个月", "2027年1月10日"),
-        ("第2 6个月", "2026年7月10日"),
-        ("第二 十八个月", "2027年7月10日"),
-        ("2025 6个月", "2026年7月10日"),
-        ("4.2 6个月", "2026年7月10日"),
+        ("2、12个月", "2027年1月10日"),
+        ("13.1 二年", "2028年1月10日"),  # 阿拉伯数字与中文数字不会是同一个数断开的
         ("十二个月", "2027年1月10日"),
         ("十八个月", "2027年7月10日"),
         ("6个月", "2026年7月10日"),
     ],
 )
-def test_separate_numbers_are_not_joined(period, expiry):
+def test_unsplit_period_is_read_as_before(period, expiry):
     assert expiry in apply_derived_fields(_case(period))["claim_amount"]["src"]
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        "二\n四个月", "十\n五年", "1\n5年", "1 2年", "一 二年",
+        "1 2 0个月", "1 20个月", "1 24个月", "一 二十四个月", "0 6个月", "2025 6个月", "2025 2年",
+        "第2 6个月", "第 2 6个月", "第2 24个月", "第二 十八个月", "4.2 6个月", "13．1 6个月",
+    ],
+)
+def test_ambiguous_split_is_left_to_lawyer(period):
+    """分不清是断开的一个数还是两个数：不取后一段，按读不出质保期处理，诉请金额标待核实，不断言已届满。"""
+    fields = _case(period, payable_ratio="100%")
+    out = apply_derived_fields(fields)
+    assert out["claim_amount"]["value"] == "50000"
+    assert "质保期未识别" in out["claim_amount"]["src"] and "待核实" in out["claim_amount"]["src"]
+    text = render_complaint(fields)
+    assert "质保期已经届满" not in text and "案涉电梯质保期【待补充】" in text
+    # 欠款就是质保金时起算日留空，由律师填写
+    debt = _case(
+        period,
+        unpaid_amount="5,000.00",
+        paid_amount="95,000.00",
+        breach_clause_text="甲方逾期付款的，每逾期一日应向乙方支付违约金100元",
+        retention_clause_text="预留合同金额5%的质保金，质保期满后无息返还",
+    )
+    start = apply_derived_fields(debt)["penalty_start_date"]
+    assert start["value"] is None and "未识别出质保期" in start["src"]
