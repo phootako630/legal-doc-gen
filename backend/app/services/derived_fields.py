@@ -442,14 +442,21 @@ def _cite(fields: dict, key: str) -> dict:
     return out
 
 
+# 派生节点上记沿用了哪个上游字段的出处（#354）：上游值同等命中几份材料时，材料面板按上游列出全部候选，
+# 不跳到出处前缀里写的那一份（material_location.locate_noted_fields）
+CITE_FIELD = "cite_field"
+
+
 def _with_cite(result: dict, fields: dict, key: str) -> dict:
     """
     把上游字段 key 的「《文件名》第N页；」前缀与页码补到派生结果上（见 `_cite`）：被告 / 原告名称等「以合同为准」
     的派生值据此在审核页显示出自哪份合同哪一页，回原文核对来源时也优先查该合同（#113，出处可追溯）。
-    上游出处没写文件名时不加前缀、不带页码。
+    加了前缀时另记上游字段 key（`CITE_FIELD`）。上游出处没写文件名时不加前缀、不带页码、不记 key。
     """
     cite = _cite(fields, key)
     result["src"] = cite["prefix"] + result["src"]
+    if cite["prefix"]:
+        result[CITE_FIELD] = key
     if "page" in cite:
         result["page"] = cite["page"]
     return result
