@@ -2018,19 +2018,19 @@ _CN_PERIOD = "[零一二两三四五六七八九十贰叁]+"
 _PERIOD_TEXT_RE = re.compile(
     rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
 )
-# 不是单写几年或几个月的（#432）：有年有月、带「半」、带小数（含「1. 5年」），或后面还接着零头、没写完（「1年零15天」「1年6个」）
+# 不是单写几年或几个月的（#432）：有年有月、两段相加、带「半」、带小数（含「1. 5年」），或后面还接着零头（「1年零15天」「1年6个」）
 _PERIOD_REMAINDER = rf"[零又加另]?(?:\d+|{_CN_PERIOD})(?:[天日周个]|$)"
 _COMBINED_PERIOD_RE = re.compile(
-    rf"年.*月|月.*年|[年月]半|半个?[年月]|\d[.．]\d+个?[年月]|(?<![\d.．])\d+\s*[.．]\s*[5５]年"
-    rf"|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.S
+    rf"年.*月|月.*年|[\d年月].*[加再延+＋].*[年月]|[年月]半|半个?[年月]|\d[.．]\d+个?[年月]"
+    rf"|(?<![\d.．])\d+\s*[.．]\s*[5５]年|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.S
 )
 # 其中认得的写法：「一年六个月」「一年零六个月」「一年半」「1.5年」「半年」，以及重复写一遍用的「一年」「12个月」
 _PERIOD_FORM_RE = re.compile(
     rf"(\d+|{_CN_PERIOD})(?:(年半(?![个年月数价])|[.．][5５]年)|年(?:([零又加另]?)(\d+|{_CN_PERIOD})个?月)?)"
     rf"|(\d+|{_CN_PERIOD})个?月|半年"
 )
-# 「2025年8月1日」「2025年8月」
-_DATE = r"\d{4}\s*年\s*\d+\s*月(?:\s*\d+\s*日)?"
+# 「2025年8月1日」「2025年8月」「次年7月31日」
+_DATE = r"(?:\d{4}|[次当每])\s*年\s*\d+\s*月(?:\s*\d+\s*日)?"
 
 
 def _today() -> date:
@@ -2201,13 +2201,15 @@ def _warranty_src(fields: dict) -> str:
 def _combined_months(text: str) -> int | None:
     """
     「一年六个月」「一年半」「1.5年」「半年」折成月数（#432）；同一期限写两遍的（「一年（12个月）」）不相加。只认
-    _PERIOD_FORM_RE 的几种写法，各处折出来相同才采用；数字中间有空白，或去掉这几种写法后还剩别的年、月、零头，返回 None。
+    _PERIOD_FORM_RE 的几种写法，各处折出来相同才采用，其余返回 None。
     """
     compact = re.sub(r"\s", "", text)
     rest = _PERIOD_FORM_RE.sub("#", compact)
-    if re.search(rf"[\d.．]\s+[\d.．]|{_CN_PERIOD}(?<!零)\s+{_CN_PERIOD}", text) or re.search(
-        rf"[年月半]|[第点.．上下个大每前]#|#{_PERIOD_REMAINDER}", rest
-    ):
+    # 还剩别的年、月、「半」；「次月」「当年」「每个月」「年限」「年检」「年度」不是期限
+    other = re.search(r"(?<![次当每按])(?<!每个)[年月](?![限检度])|半", rest)
+    # 期限只是一段话的后半截（「第一年」「每半年」「次年8月」「1+1年」），后面还有零头，或几处相加
+    partial = re.search(rf"[第点.．上下个大每前加+＋]#|年度?#|#{_PERIOD_REMAINDER}|#.*[加再延+＋].*#", rest)
+    if other or partial or re.search(rf"[\d.．]\s+[\d.．]|{_CN_PERIOD}(?<!零)\s+{_CN_PERIOD}", text):  # 数字中间有空白
         return None
     # 有连接字的是相加，「一年零12个月」这类 12 个月以上的分不清；没有连接字的「一年12个月」当成写了两遍，两个数须相同
     found: set[int] = set()
@@ -2619,10 +2621,9 @@ _CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项�
 # 分期返还的期限：「满1年」「满二年」「期满2年后」「2年期满后」
 # 「2年免费维修保养期期满后」：期限与「期满」之间可隔几个字（不跨标点、不跨百分比）
 # 「满一年六个月」「满一年半」「满1.5年」整段取出（#432）；「满一年六个月内」分不清是满一年后六个月内还是满一年半，连「内」取出
-# 分不清是序号、条款号还是小数的不取：前面紧接「3.」的（「13.2.5年」），句首「2.5年」的小数部分（可能是第 2 项、5 年）
-_STAGE_NUM = r"(?:(?<![0-9])(?<![0-9][.．])[0-9]+(?:(?<![。；;：:\n][0-9])[.．][0-9]+)?|[一二两三四五六七八九十]+)"
-# 年后面的零头：「零六个月」「半个月」「半年」「六个半月」，连同后面的「内」「以内」「的期限内」
-_STAGE_TAIL = rf"[\s零又加另]*{_STAGE_NUM}?\s*(?:个\s*半?\s*月|半\s*个?\s*[年月])(?:[^，。；;,后起\d]{{0,3}}内)?"
+_STAGE_NUM = r"(?:[0-9][0-9.．]*|[一二两三四五六七八九十]+)"
+# 年后面的零头：「零六个月」「6月后」「半个月」「半年」「六个半月」，连同后面的「内」「以内」「的期限内」
+_STAGE_TAIL = rf"[\s零又加另]*{_STAGE_NUM}?\s*(?:个\s*半?\s*月|半\s*个?\s*[年月]|月(?=后|时|内|期满|之日))(?:[^，。；;,后起\d]{{0,3}}内)?"
 _STAGE_PERIOD = rf"{_STAGE_NUM}\s*(?:个月|年(?:{_STAGE_TAIL}|\s*半(?![数价]))?)"
 _STAGE_PERIOD_RE = re.compile(rf"满\s*({_STAGE_PERIOD})|({_STAGE_PERIOD})[^，。；;,%％\d]{{0,10}}?期满")
 _INT_TO_CN = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
@@ -2641,9 +2642,10 @@ def _stage_period_labels(fields: dict) -> list[str]:
     """质保金条款里各期返还的期限，按出现顺序：「满1年…满2年」→ ["满一年", "满二年"]。"""
     labels = []
     for m in _STAGE_PERIOD_RE.finditer(_str_value(fields, "retention_clause_text") or ""):
+        if re.search(r"[.．]", m[2] or ""):  # 「2.5年期满后」：两年半，还是第 2 项的 5 年？分不清，各期都不取，交律师
+            return []
         period = re.sub(r"\s", "", m[1] or m[2])
-        single = re.fullmatch(r"([^年.．]+)(年|个月)", period)  # 几年几个月的照条款原文写
-        if single:
+        if single := re.fullmatch(r"([^年.．]+)(年|个月)", period):  # 几年几个月的照条款原文写
             period = _INT_TO_CN.get(_cn_int(single[1]) or 0, single[1]) + single[2]
         labels.append(f"满{period}")
     return labels
