@@ -256,33 +256,28 @@ def test_model_cited_file_hit_after_ocr_is_chosen_without_changing_src():
     ]
 
 
-def test_party_cited_contract_hit_after_ocr_keeps_its_seal_page():
-    # 合同当事人按模型写的合同核对（#384）：模型写「《买卖合同》签章页」，买卖合同是扫描件，封面与第 3 页盖章处都有名称；
-    # 第一次锚定只有文字版安装合同命中。补读后改按买卖合同核对，页码照 #353 取盖章页（第 3 页），不跳封面；
-    # 被告名称沿用它，同样是第 3 页（PR #434 评审 Spec 建议 2）
+def test_party_cited_contract_hit_after_ocr_is_chosen_at_its_seal_page():
+    # 合同当事人同样按 A（PR #434 维护者决定）：模型写「《买卖合同》签章页」，买卖合同是扫描件，封面与第 3 页盖章处都有
+    # 名称；第一次锚定只有文字版安装合同命中，出处改写成它。补读后两份同等命中：出处与状态保持第一次锚定的结论（文字版
+    # 安装合同、不标待核实），不改到扫描的买卖合同；候选里买卖合同标「系统所选」排第一，页码照 #353 取盖章页（第 3 页），
+    # 被告名称列出的候选同样如此
     before, after = _mixed_before_after([f"买方：{_NAME}", "价格表", f"买方（盖章）：{_NAME}"])
     fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》签章页"}}
     enrich_provenance(fields, before)
-    assert fields["contract_party_a"]["src"].startswith(f"《{_INSTALL}》")
+    first = dict(fields["contract_party_a"])
+    assert first["src"].startswith(f"《{_INSTALL}》") and not _uncertain_src(first["src"])
     enrich_provenance(fields, after)
     node = fields["contract_party_a"]
-    assert (node["source_file"], node["page"]) == (_SALE, 3)
-    # 取自扫描件：出处带 OCR 标记、标待核实，与一开始就读得到买卖合同时相同（#384 的结果，complaint-rules 第 11 行）
-    assert node["src"].startswith(f"《{_SALE}》（OCR识别，请核实）") and _uncertain_src(node["src"])
+    assert (node["src"], node["page"], node["channel"]) == (first["src"], 1, "text")
+    assert not _uncertain_src(node["src"])
+    assert node["source_file"] is None and set(node["source_candidates"]) == {_SALE, _INSTALL}
     apply_derived_fields(fields)
-    assert fields["defendant_name"]["page"] == 3
-
-
-def test_party_cited_contract_hit_after_ocr_is_checked_in_that_contract():
-    # 合同当事人（#384：只在出处写的那份合同里核对）：模型写的买卖合同补读后命中，按它核对，不再同等命中两份
-    before, after = _before_after_ocr()
-    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》买方盖章处"}}
-    enrich_provenance(fields, before)
-    assert fields["contract_party_a"]["src"].startswith(f"《{_INSTALL}》")
-    enrich_provenance(fields, after)
-    node = fields["contract_party_a"]
-    assert node["source_file"] == _SALE and node["source_candidates"] == [_SALE]
-    assert node["src"].startswith(f"《{_SALE}》") and node["verified"] is True
+    out = locate_noted_fields(_RUN, fields, after, [], set())
+    for key in ("contract_party_a", "defendant_name"):
+        assert [(c["name"], c["chosen"], c.get("page")) for c in out[key]["candidates"]] == [
+            (_SALE, True, 3),
+            (_INSTALL, False, None),
+        ], key
 
 
 @pytest.mark.parametrize("ocr_later", [False, True])

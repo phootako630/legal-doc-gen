@@ -1374,11 +1374,11 @@ def _is_anchored(key: str | None, node: dict) -> bool:
 
 # 字段节点上记模型原本在出处里写的文件名与位置描述（#354，#397 评审，PR #434 维护者决定）：src 里的文件名被锚定改写或
 # 补上（模型写的文件没命中、没写文件）时记下，没写文件记 None；位置描述（provenance.cited_spots，如「签章页」「第5页」）
-# 改写时随原文件名一并去掉，另记一份。用在：
-#   - 同等命中几份材料时，模型写的那份在候选里才标「系统所选」并排第一，按模型写的位置取页；否则系统挑的那份（多为按
-#     上传顺序，也可能是第一次锚定时唯一的命中）不标（material_location._same_hit_candidates）。出处与状态不因此改回：
-#     模型写的扫描件补读后才命中时，字段仍用第一次锚定命中的那份，不因补读从正常变成待核实（维护者决定，选 A）；
-#   - 合同当事人按模型写的那份合同核对（_resolve_party，#384「合同甲方只取合同本身」），页码按模型写的位置取（#353 / #120）。
+# 改写时随原文件名一并去掉，另记一份。
+# 只用在材料面板：同等命中几份材料时，模型写的那份在候选里才标「系统所选」并排第一，按模型写的位置取页；否则系统挑的那份
+# （多为按上传顺序，也可能是第一次锚定时唯一的命中）不标（material_location._same_hit_candidates）。字段本身不因此改回：
+# 模型写的扫描件补读后才命中时，出处、通道、待核实状态都保持第一次锚定的结论（维护者决定，选 A），合同当事人也一样
+# （_resolve_party 不再找模型写的那份）。
 # 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以记下后就留着；节点整个换掉（按需读取用新读到的
 # 值覆盖）时随之消失，重新按模型写的出处判断
 SRC_FILE_CITED_BY_MODEL = "src_file_cited_by_model"
@@ -1399,7 +1399,7 @@ def model_cited_file(node: dict) -> str | None:
 
 
 def model_cited_src(node: dict) -> str:
-    """模型原本写的出处（文件名 + 位置描述），按它锚定；出处没被改写过、或升级前的节点，就是现在的 src。"""
+    """模型原本写的出处（文件名 + 位置描述），材料面板给模型写的那份候选取页用；出处没被改写过、或升级前的节点，就是现在的 src。"""
     if SRC_FILE_CITED_BY_MODEL not in node:
         return str(node.get("src") or "")
     name = node[SRC_FILE_CITED_BY_MODEL]
@@ -1483,22 +1483,23 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
       材料上的单位，标「原文未找到」；其余按实际命中的材料把关。
     """
     value, src = node.get("value"), node.get("src")
-    # 按模型原本写的那份找（model_cited_file，#354）：出处里的文件是上一次锚定改写 / 补上的时，不当作模型写的那份，
-    # 否则 OCR 补读后再锚定，同等命中几份合同会变成只命中系统按上传顺序挑的那一份。在那份里按模型原本写的位置取页
-    # （model_cited_src）：改写时去掉了「签章页」「第5页」，只用现在的 src 会跳封面（PR #434 评审）
-    cited_name, cited_src = model_cited_file(node), model_cited_src(node)
+    # 出处里的文件是上一次锚定改写 / 补上的（#354）时，不当作模型写的那份去找，也不改去找模型原本写的那份：
+    # OCR 补读后再锚定，同等命中几份合同照旧同等命中（否则会变成只命中系统按上传顺序挑的那一份）；模型写的扫描合同补读后才
+    # 命中时，出处、状态也保持第一次锚定的结论（PR #434 维护者决定，选 A），模型写的那份只在材料面板候选里标「系统所选」
+    rewritten = SRC_FILE_CITED_BY_MODEL in node or node.get(_SRC_FILE_BY_SYSTEM)
+    cited_name = None if rewritten else _src_filename(str(src or ""))
     cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
-    groups = [([f for f in cited if f in contracts], cited_src), (contracts, src)]  # （材料，锚定用的出处）
-    for group, at in groups:
-        prov = resolve_provenance(value, at, group)
+    groups = [[f for f in cited if f in contracts], contracts]
+    for group in groups:
+        prov = resolve_provenance(value, src, group)
         if prov.anchor_quality != "exact":
-            prov = resolve_provenance(value, at, _beside_party_title(key, value, group))
+            prov = resolve_provenance(value, src, _beside_party_title(key, value, group))
         if prov.filename is not None:
             return prov, True
     others = [f for f in files if f not in contracts]
-    for group, at in [*groups, ([f for f in cited if f in others], cited_src)]:
-        prov = resolve_provenance(value, at, group)
+    for group in [*groups, [f for f in cited if f in others]]:
+        prov = resolve_provenance(value, src, group)
         if prov.filename is not None:
             return prov, False
     if resolve_provenance(value, src, [f for f in others if f.get("identified_type") == "审批表"]).filename:
