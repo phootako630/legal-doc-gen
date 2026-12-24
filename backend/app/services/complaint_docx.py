@@ -109,7 +109,8 @@ def _add_text(p: DocxParagraph, para: Paragraph, style: _Style) -> None:
     for text, filled in _segments(para.text):
         pieces = [(text, False)]
         if para.kind == "addressee":
-            # 律师写法：法院只在地名下划线，仲裁机构整个名称下划线
+            # 律师写法：法院只在地名下划线，仲裁机构整个名称下划线。
+            # 不以「人民法院」结尾的法院划整个名称（系统现状，律师未明确）
             place = text.removesuffix(_COURT_SUFFIX)
             pieces = [(place, True), (text[len(place) :], False)]
         for piece, underline in pieces:

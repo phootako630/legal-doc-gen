@@ -32,6 +32,25 @@ def test_cleared_court_says_which_field_to_fill():
         assert "待核实" in src
 
 
+@pytest.mark.parametrize("value", ["。", "，、 "])
+def test_court_with_only_punctuation_counts_as_unfilled(value):
+    # 只剩标点的文书里按没填写【待补充】（#426），出处也要按没填说明
+    court = {"court_district": _node(value, LAWYER)}
+    fields = apply_derived_fields(_case(LITIGATE, project_site="南京市雨花台区虚构路88号") | court)
+    kind_changed = apply_derived_fields(_case(ARBITRATE, document_kind="民事起诉状") | court)
+    for key in ("jurisdiction_text", "addressee"):
+        assert "【待补充】人民法院" in fields[key]["value"] and fields[key]["src"].startswith(ASK_COURT)
+        assert "【待补充】人民法院" in kind_changed[key]["value"]
+        assert "系统不代为推定，请律师填写「管辖法院（辖区）」" in kind_changed[key]["src"]
+
+
+def test_full_court_name_is_not_asked_again():
+    fields = apply_derived_fields(_case(LITIGATE, court_district="南京市雨花台区人民法院"))
+    assert fields["addressee"]["value"] == "南京市雨花台区人民法院"
+    for key in ("jurisdiction_text", "addressee"):
+        assert "请律师确定管辖法院" not in fields[key]["src"]
+
+
 def test_court_not_inferred_keeps_its_own_reason():
     # 本来就推不出辖区的，出处已写原因，不说「系统原来的推定依据」
     fields = apply_derived_fields(_case(LITIGATE))

@@ -124,7 +124,7 @@ def _extract_then_read_on_demand(monkeypatch, files: list[dict], extracted: dict
     monkeypatch.setattr(nodes, "chat", AsyncMock(return_value={"defendant_name": _buyer(files), **extracted}))
     monkeypatch.setattr(nodes, "_extract_clauses", read_clauses)
     monkeypatch.setattr(nodes.file_store, "get", lambda _id: b"pdf")
-    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, True, False)  # 读到的页、剩余页数、识别过、没有提前停
+    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, [], False)  # 读到的页、剩余页数、识别失败的页、没有提前停
     monkeypatch.setattr(nodes, "_ocr_for_targets", AsyncMock(return_value=read))
 
     async def go():
@@ -187,7 +187,7 @@ def test_extract_node_passes_materials_to_the_guard(monkeypatch):
 def test_ocr_node_passes_materials_to_the_guard(monkeypatch):
     contract = _piece("审批表、合同", "2-3", "合同", file_id="f" * 32)
     monkeypatch.setattr(nodes.file_store, "get", lambda _id: b"pdf")
-    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, True, False)  # 读到的页、剩余页数、识别过、没有提前停
+    read = ([{"page": 1, "text": _CONTRACT_TEXT}], 10, [], False)  # 读到的页、剩余页数、识别失败的页、没有提前停
     monkeypatch.setattr(nodes, "_ocr_for_targets", AsyncMock(return_value=read))
     clauses = {"contract_party_a": {"value": "虚构甲方置业有限公司", "src": f"《{contract['filename']}》第1页"}}
     monkeypatch.setattr(nodes, "_extract_clauses", AsyncMock(return_value=clauses))

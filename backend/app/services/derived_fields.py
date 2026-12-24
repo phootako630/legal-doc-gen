@@ -34,6 +34,7 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
+from app.services.clause_no import finest_clause_no, single_article_no, strip_repeated_clause_no
 from app.services.cn_numerals import cn_int as _cn_int
 # 争议条款选项识别在 dispute_choice（#184 拆出）
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
@@ -41,6 +42,7 @@ from app.services.doc_search import refers_to_strategic
 from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
+from app.services.page_reads import page_failures
 from app.services.payment_nodes import (
     PaymentStage,
     case_payment_section,
@@ -50,6 +52,7 @@ from app.services.payment_nodes import (
     owed_stages,
     parse_payment_stages,
 )
+from app.services.register_match import strip_invisible
 from app.services.validators import parse_amount, parse_date, parse_qty
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
@@ -891,6 +894,14 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
     return _empty_with(fields, OCR_BUDGET_HINT, *keys)
 
 
+def unread_by_failure(fields: dict, *keys: str) -> str:
+    """这些字段都没有值，且是因识别失败、上传材料取不到才没读到的：返回哪几页没有读到（页数也用完的一并写上）；不是这种情况返回空串。"""
+    if any(_node(fields, k).get("value") not in (None, "") for k in keys):
+        return ""
+    failed = next(filter(None, (page_failures(_node(fields, k).get("src")) for k in keys)), "")
+    return f"{failed}（{OCR_BUDGET_HINT}）" if failed and unread_by_budget(fields, *keys) else failed
+
+
 def _contract_unclear(fields: dict, *keys: str) -> str:
     """这些字段因分不清本案合同而没取时的原因，页数也用完了的一并写上；不是这种情况返回空串。"""
     if not _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
@@ -912,7 +923,7 @@ UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
 
 
 def _breach_unread(fields: dict) -> dict | None:
-    """违约条款没读到（页数用完、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
+    """违约条款没读到（页数用完、识别失败、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if _breach_contract_unread(fields):
         return {"value": None, "src": _breach_contract_unread(fields)}
@@ -925,10 +936,13 @@ def _breach_unread(fields: dict) -> dict | None:
 
 
 def _breach_contract_unread(fields: dict) -> str:
-    """有多份合同、分不清本案合同而没取违约条款时的出处说明（#369）；不是这种情况返回空串。"""
+    """分不清本案合同而没取违约条款（#369），或合同有页识别失败、没读到违约条款（#406）时的出处说明；都不是返回空串。
+    页数用完、只有审批表引述的在 `_breach_unread` 里判断。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if unclear := _contract_unclear(fields, *keys):
         return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
+    if failed := unread_by_failure(fields, *keys):
+        return f"{failed}，违约条款未读到，不能认定合同未约定，请查看合同材料"
     return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
@@ -1217,7 +1231,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     clause = _str_value(fields, "breach_clause_text")
     raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
-    text, dropped = _strip_repeated_clause_no(raw, location)
+    text, dropped = strip_repeated_clause_no(raw, location)
     defendant, plaintiff = _party_terms(fields)
     src = f"按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成{defendant} / {plaintiff}），待核实"
     if dropped:
@@ -1232,61 +1246,6 @@ def breach_clause_sentence_field(fields: dict) -> dict:
         "src": src,
         "channel": "text",
     }
-
-
-# 引用位置只是单一条款号（「第9.2条」「第十一条」）时取出条款号
-_SINGLE_LOCATION_RE = re.compile(r"第\s*(\d+(?:[.．]\d+)*|[一二三四五六七八九十百零〇两]+)\s*条")
-# 条款正文常见的开头词：条号后面接这些词才算条款开头。只收不会接在数字后面当单位、数量的词——
-# 「自」（9 自然日）、「对」（9 对）、「本」（9 本）、「（」（9（九）日）、裸「合同」（合同日）都不收；
-# 「每 / 当 / 在 / 如 / 因」只收违约条款里的常见搭配，排除「9.2 每平方米」「9 当日内」「9 在建工程」
-# 「9 如数支付」「9 因素」这类数量、期限写法
-_CLAUSE_START = (
-    r"(?:甲方|乙方|双方|任何一方|任一方|一方|买方|卖方|需方|供方|购货方|采购方|发包|承包|业主"
-    r"|除|如(?!数)|若|因(?!素)|凡|当(?![日月年天])|在(?!建)|每(?:逾期|延期|迟延|延迟|拖延|延误|日|天)"
-    r"|本合同|本协议|本条|逾期|违约)"
-)
-
-
-def _strip_repeated_clause_no(text: str, location: str) -> tuple[str, str]:
-    """
-    违约条款原文开头带着与引用位置相同的条款号（「9.2 除不可抗力……」「第9.2条 甲方……」）时去掉，
-    免得写成「依据合同第9.2条约定，9.2 除不可抗力……」（#282）。正面判断：条号（可带「条」，或写成「第X条」）
-    加可选分隔（空白、顿号、点、冒号）之后，只有正文以条款常见开头词（甲方、除、如、逾期……）起头时才去掉；
-    其余一律原样保留（「9 工作日内」「9.2亿元」「9. 5万元」「第9条约定的款项」），宁可重复写条号也不删原文。
-    开头是别的号（「9.21」「9.2.1」）、位置不是单一条款号（「第11.3条及第2条」、【待补充】）时同样不动。
-    返回（引用的原文, 去掉的条号原文）；没去掉时第二项为空串。
-    """
-    m = _SINGLE_LOCATION_RE.fullmatch(location.strip())
-    if not m:
-        return text, ""
-    no = m.group(1)
-    no_re = r"[.．]".join(re.escape(part) for part in re.split(r"[.．]", no))
-    numbered = rf"第\s*{no_re}\s*条"
-    if no[0].isdigit():
-        numbered = rf"(?:{numbered}|{no_re}(?:\s*条)?)"
-    head = text.lstrip()
-    hit = re.match(rf"({numbered})[\s、.．:：]*(?={_CLAUSE_START})", head)
-    return (head[hit.end():], hit.group(1).strip()) if hit else (text, "")
-
-
-# 「第十条第10.2条」「第10.2条」「10.2条」：取最细一级的数字编号
-_DOTTED_CLAUSE_RE = re.compile(r"(\d+(?:\.\d+)+)\s*(?:条|款|项)?")
-
-
-def finest_clause_no(location: str | None) -> str | None:
-    """
-    条款号只写最细一级（确认单（五）第 13 题）：「第十条第10.2条」→「第10.2条」。
-    没有「10.2」这类分级编号的（如「第十一条第4款」）、引用几处的（带「及」「、」）原样保留，不猜层级。
-    现状：不核对上下级是不是同一条（「第十四条第13.1条」→「第13.1条」），「第10.2款」「第10.2项」也写成「第10.2条」，
-    「第十条第10.2条第3款」只留「第10.2条」，用「和」「与」、逗号等连着几处的只留最后一个分级编号
-    （「第7.6条和第7.8条」→「第7.8条」）；与 clause_location 的口径不同，待统一（#292）。
-    """
-    if not location:
-        return location
-    found = _DOTTED_CLAUSE_RE.findall(location)
-    if not found or "及" in location or "、" in location:
-        return location
-    return f"第{found[-1]}条"
 
 
 # 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
@@ -1813,16 +1772,19 @@ def interest_basis_field(fields: dict) -> dict:
         return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款另有利率约定，但未识别出费率")
     clause = _str_value(fields, "breach_clause_text") or ""
     if clause:
-        # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款
+        # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款；
+        # 有页识别失败时一并写明：条款跨页，计付标准可能就在那一页（#406 评审）
+        failed = page_failures(_node(fields, "breach_interest_rate_text").get("src"))
+        tail = f"；{failed}，计付标准可能写在没读到的页" if failed else ""
         if _CLAUSE_STANDARD_RE.search(clause):
             # 原文写了具体计付标准（「十分之一」「万分之三」「5%」「每日100元」），只是没抽成利率：
             # 先按 LPR 写、标待核实（确认单（九）第 4 题）
-            return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率")
+            return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率" + tail)
         # 原文没写具体标准（「应支付逾期付款利息」「利率由双方另行协商」）：按常规话术写 LPR（#130），标待核实
         return _with_cite(
             {
                 "value": LPR_INTEREST_BASIS,
-                "src": "常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）",
+                "src": f"常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）{tail}",
                 "channel": "text",
             },
             fields,
@@ -2066,8 +2028,11 @@ _DUE_AFTER_ACCEPTANCE_RE = re.compile(
 _DEADLINE_RE = re.compile(
     r"(?:[0-9]+|[零一二两三四五六七八九十百]+)\s*个?\s*(?:工作日|日历日|自然日|日|天|月)"
 )
-# 质保期：「二年」「2年」「24个月」「贰年」
-_PERIOD_TEXT_RE = re.compile(r"([0-9]+|[零一二两三四五六七八九十贰叁]+)\s*个?\s*(年|月)")
+# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _warranty_months 判断
+_CN_PERIOD = "[零一二两三四五六七八九十贰叁]+"
+_PERIOD_TEXT_RE = re.compile(
+    rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
+)
 
 
 def _today() -> date:
@@ -2115,7 +2080,7 @@ def needs_warranty_period(fields: dict) -> bool:
     固定金额计（违约条款还没读到，或已确认按日计）——这时起算日要用验收日 + 质保期推算（补充答复 Q6）。
     其他情形不为取自引述的质保期多识别页：读到就换成合同的，没读到保留引述、标待核实。
     为真时 `nodes.ocr_augment_node` 把质保期列为扫描合同的 OCR 目标、找到才停（`nodes._ocr_targets`）；
-    页数用完仍没读到时质保期出处写页数上限提示（`nodes._mark_ocr_budget_hit`）。
+    页数用完、识别失败仍没读到时质保期出处写明原因（`nodes._mark_clauses_unread`）。
     """
     has_period = _str_value(fields, "warranty_period") and not _node(fields, "warranty_period").get("quoted")
     if has_period or not _debt_is_retention(fields):
@@ -2235,6 +2200,24 @@ def _warranty_src(fields: dict) -> str:
     return str(_node(fields, "warranty_period").get("src") or "").split(UNKNOWN_MATERIAL_LEAD)[0]
 
 
+def _warranty_months(fields: dict) -> tuple[int | None, str]:
+    """
+    质保期折成月数（二年 = 24），返回 (月数, 说明)；读不出时月数为 None，数字断开、分不清的另有说明。
+    推算质保金起算日与质保期到期日共用。
+    数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
+    前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
+    """
+    m = _PERIOD_TEXT_RE.search(_str_value(fields, "warranty_period") or "")
+    if not m:
+        return None, ""
+    prefix, number, unit = m.groups()
+    whole = re.sub(r"\s", "", number)
+    n = _cn_int(whole)
+    if whole != number and (prefix or unit == "年" or not 10 <= (n or 0) <= 99):
+        return None, "质保期数字中间有空白，分不清是几"
+    return ((n * 12 if unit == "年" else n) if n else None), ""
+
+
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     """
     欠款为质保金：到期日 = 质保期满日 + 质保金返还期限（条款写「质保期满后无息返还」时为 0）。
@@ -2242,10 +2225,9 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     按工作日计）时不推算（#37 复审：律师的例子不能推广到所有返还条件）。
     """
     period_text = _str_value(fields, "warranty_period") or ""
-    m = _PERIOD_TEXT_RE.search(period_text)
-    n = _cn_int(m.group(1)) if m else None
-    if not n:
-        return None, "欠款为质保金，但未识别出质保期，无法推定起算日"
+    months, why = _warranty_months(fields)
+    if not months:
+        return None, f"欠款为质保金，但{why or '未识别出质保期'}，无法推定起算日"
     period_src = _warranty_src(fields)
     if _NON_ACCEPTANCE_START_RE.search(period_src + period_text):
         return None, "质保期不是自验收合格之日起算，系统不推算，请律师填写起算日"
@@ -2268,7 +2250,6 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
         return None, "质保金返还期限按工作日计或有多个期限，系统不推算，请律师填写起算日"
     if _retention_unparsed_deadline(clause):
         return None, "质保金返还条款写了期限但系统无法确定，请律师填写起算日"
-    months = n * 12 if m.group(2) == "年" else n
     due = _add_months(accepted, months)
     grace_note = ""
     if grace:
@@ -2378,6 +2359,9 @@ def _basis(fields: dict, keys: tuple[tuple[str, str], ...]) -> str:
     return f"（依据：{'；'.join(parts)}）" if parts else ""
 
 
+_RATIO_BASIS = (
+    ("合同总价", "total_amount"), ("已付", "paid_amount"), ("支付至比例", "payable_ratio"), ("未付款", "unpaid_amount"),
+)
 _WARRANTY_BASIS = (("最晚验收合格日", "acceptance_latest_date"), ("质保期", "warranty_period"))
 
 
@@ -2389,7 +2373,9 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
       比例没定时 = 未付款 − 未付质保金；少于审批表未付款才采用，标待核实。算出来没有到期欠款时
       金额为 None（不自动写正额诉请），说明请律师确认；
     - 质保期已届满、读不到或不自验收起算 → 审批表未付款；欠款含质保金时说明为什么没扣。已届满时即使律师
-      在质保金断点选了低于 100% 的比例也按全额（#143 评审：质保金已到期），应付金额因与比例不符标待核实。
+      在质保金断点选了低于 100% 的比例也按全额（#143 评审：质保金已到期），应付金额因与比例不符标待核实；
+    - 质保期读不到或不自验收起算，未付质保金也没读到（或为 0），但按律师选定的比例算出来少于未付款 → 仍是
+      审批表未付款，说明原因、标待核实（PR #430 评审）。
     其余情况就是审批表未付款，说明为 None。
     """
     node = fields.get("claim_amount")
@@ -2402,9 +2388,23 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
     if ratio is not None and ratio >= 100 and is_lawyer_confirmed(fields.get("payable_ratio")):
         return unpaid, None  # 律师选定支付至 100%：全额诉请
     retention = parse_amount(_str_value(fields, "retention_unpaid_amount")) or 0
+    by_ratio, by_ratio_text = None, ""  # 按支付至比例算出的到期欠款与算式
+    if total and paid is not None and ratio is not None:
+        by_ratio = round(total * ratio / 100 - paid, 2)
+        by_ratio_text = f"合同总价 × {ratio:g}% − 已付 = {_plain_number(by_ratio)}"
     expiry, why = _warranty_expiry(fields)
     if expiry is None or expiry <= _today():
         if retention <= 0.005:
+            # 只看律师选的比例：按付款节点匹配出的比例本来就由「已付 + 未付」算出，差的只是四舍五入
+            picked = is_lawyer_confirmed(fields.get("payable_ratio")) and by_ratio is not None
+            if expiry is None and picked and by_ratio < unpaid - 0.01:
+                # 不能以「律师」开头：会被 is_lawyer_src 当成律师填的诉请金额，律师再改质保期、未付款时不重推
+                return unpaid, (
+                    f"按律师规则：律师选定支付至 {ratio:g}%，{by_ratio_text}，"
+                    f"少于审批表未付款 {_plain_number(unpaid)}，差额可能是未到期的质保金；但{why}，"
+                    f"推不出质保期是否届满，按未付款金额全额起诉，请律师核对"
+                    f"{_basis(fields, _RATIO_BASIS + _WARRANTY_BASIS)}，待核实"
+                )
             return unpaid, None
         if expiry is None:
             return unpaid, (
@@ -2416,13 +2416,8 @@ def claim_amount_value(fields: dict) -> tuple[float | None, str | None]:
             f"{_basis(fields, _WARRANTY_BASIS)}"
         )
     until = f"质保期至 {_cn_date(expiry)} 才届满{why}"
-    if total and paid is not None and ratio is not None and ratio < 100:
-        due = round(total * ratio / 100 - paid, 2)
-        formula = f"合同总价 × {ratio:g}% − 已付 = {_plain_number(due)}"
-        keys = (
-            ("合同总价", "total_amount"), ("已付", "paid_amount"), ("支付至比例", "payable_ratio"),
-            ("未付款", "unpaid_amount"),
-        )
+    if by_ratio is not None and ratio < 100:
+        due, formula, keys = by_ratio, by_ratio_text, _RATIO_BASIS
     elif retention > 0.005:
         due = round(unpaid - retention, 2)
         formula = f"审批表未付款 {_plain_number(unpaid)} − 未付质保金 {_plain_number(retention)} = {_plain_number(due)}"
@@ -2569,10 +2564,9 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     """
     accepted = parse_date(_str_value(fields, "acceptance_latest_date"))
     period_text = _str_value(fields, "warranty_period") or ""
-    m = _PERIOD_TEXT_RE.search(period_text)
-    n = _cn_int(m.group(1)) if m else None
-    if not accepted or not n:
-        return None, "验收日期或质保期未识别"
+    months, why = _warranty_months(fields)
+    if not accepted or not months:
+        return None, why or "验收日期或质保期未识别"
     start = _warranty_src(fields) + period_text
     note = ""
     if _NON_ACCEPTANCE_START_RE.search(start):
@@ -2581,7 +2575,7 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
         if not _ACCEPTANCE_START_RE.search(start):
             return None, "质保期不是自验收合格之日起算"
         note = "（合同起算点还含移交等条件，按验收日推算）"
-    return _add_months(date(*accepted), n * 12 if m.group(2) == "年" else n), note
+    return _add_months(date(*accepted), months), note
 
 
 def _cn_date(d: date) -> str:
@@ -2589,8 +2583,8 @@ def _cn_date(d: date) -> str:
 
 
 # 质保期条款位置：抽取时写在 warranty_period 的出处里（「《安装合同.pdf》第13.1条（OCR识别）」
-# 「第2条第（6）项」）；「第8页」不是条款号
-_CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项章])+")
+# 「第2条第（6）项」），后面可紧跟没写「第」的分级编号（「第六条6.1款」）；「第8页」不是条款号
+_CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项章])+(?:\d+(?:\.\d+)+\s*[条款项]?)?")
 # 分期返还的期限：「满1年」「满二年」「期满2年后」「2年期满后」
 # 「2年免费维修保养期期满后」：期限与「期满」之间可隔几个字（不跨标点、不跨百分比）
 _STAGE_PERIOD_RE = re.compile(
@@ -2606,10 +2600,7 @@ def _warranty_clause_location(fields: dict) -> str | None:
     # 去掉起算点说明、OCR 提示等较长的括注（其中的「满6个月」等不是条款号）；「(6)」这类编号保留
     src = re.sub(r"[（(][^（()）]{4,}[）)]", "", src)
     m = _CLAUSE_LOC_RE.search(src)
-    if not m:
-        return None
-    dotted = _DOTTED_CLAUSE_RE.match(src, m.end())  # 「第六条6.1款」：章条号后紧跟的分级编号
-    return finest_clause_no(m.group(0) + (dotted.group(0) if dotted else ""))
+    return finest_clause_no(m.group(0)) if m else None
 
 
 def _stage_period_labels(fields: dict) -> list[str]:
@@ -2946,10 +2937,12 @@ def _kind_changed_note(fields: dict) -> str | None:
     if mode == "strategic" or arbitration == (mode == "arbitration"):
         return None
     if arbitration:
-        kind, key, label = "定为仲裁申请书", "arbitration_institution", "「仲裁机构」"
+        kind, label = "定为仲裁申请书", "「仲裁机构」"
+        filled = _filled_by_lawyer(fields, "arbitration_institution")
     else:
-        kind, key, label = "确定、不是仲裁申请书", "court_district", "「管辖法院（辖区）」"
-    todo = f"按律师填写的{label}写" if _filled_by_lawyer(fields, key) else f"系统不代为推定，请律师填写{label}"
+        kind, label = "确定、不是仲裁申请书", "「管辖法院（辖区）」"
+        filled = _filled_by_lawyer(fields, "court_district") and _filled_court(fields)
+    todo = f"按律师填写的{label}写" if filled else f"系统不代为推定，请律师填写{label}"
     return f"文书类型由律师{kind}，{todo}，待核实"
 
 
@@ -3032,7 +3025,9 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
         if unclear := _contract_unclear(fields, "dispute_clause_text"):
             return "unread", None, f"{unclear}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
-        return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
+        failed = unread_by_failure(fields, "dispute_clause_text")
+        why = f"{failed}，" if failed else ""
+        return "unread", None, f"{why}合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))
@@ -3261,6 +3256,41 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     return f"【系统按验收报告安装地点「{install}」推断，待核实】"
 
 
+# 市、区、县、旗名后直接写「法院」或「人民法院」；中级法院、「第一人民法院」与铁路运输、海事等专门法院不匹配
+_LOCAL_COURT_RE = re.compile(r"(.*[市区县旗])(?:人民)?法院")
+# 值里已写明法院：有「法院」「法庭」，或以简称「中院」「高院」结尾。前面混进「法院」、最后仍是地名的
+# （从条款截出的「法院或虚构市」）不算，照旧加后缀；「辖区」的「区」不是地名
+_HAS_COURT_RE = re.compile(r"法[院庭](?!.*(?<!辖)[市区县旗]$)|[中高]院$")
+_COURT_TAIL = "。，、；：．,.;: \u3000"  # 填写值末尾不带进文书的标点；空格防「雨花台区 。」留下尾随空格
+# 法院名后的「辖区」「管辖」「（辖区）」「所辖区域」等说明。紧跟法院名、一直到末尾都是才整段去掉，夹着别的字就
+# 一个字也不去：只按结尾截，会把「法院管辖区」截成「法院管」。组 1 是法庭括注的右括号，要留下
+_AREA_WORD = "[的所管]*辖[的区域范围内]*"
+_COURT_AREA_RE = re.compile(
+    rf"(?<=[法中高]院|法庭)([）)]?)[{_COURT_TAIL}]*(?:{_AREA_WORD}|[（(]{_AREA_WORD}[）)])$"
+)
+
+
+def _court_in_text(district: str, suffix: str = "人民法院") -> str:
+    """
+    管辖法院（辖区）的值 → 文书里的法院名，不重复写「人民法院」（#426）。只填地名的加后缀；「雨花台区法院」
+    「雨花台区人民法院」与填「雨花台区」写法相同；其他写明了法院的照写，简称不展开（「虚构市中院」：有的市
+    不止一个中院，展开会写错）。末尾标点、法院名后的「辖区」「管辖」等说明不带进文书；只剩标点的按没填。
+    判断时不计空白与看不见的字符；写明法院的，文书里也去掉，只填地名的保留。
+    后缀传「法院」用于「属……法院辖区」半句。
+    """
+    name = re.sub(r"\s+", "", strip_invisible(district)).rstrip(_COURT_TAIL)
+    name = _COURT_AREA_RE.sub(r"\1", name)
+    if not _HAS_COURT_RE.search(name):
+        return (district.rstrip(_COURT_TAIL) or _MISSING) + suffix
+    local = _LOCAL_COURT_RE.fullmatch(name)
+    return local[1] + suffix if local else name
+
+
+def _filled_court(fields: dict) -> str | None:
+    """「管辖法院（辖区）」填的值，去掉末尾标点；空的、只剩标点的按没填（None），文书与出处都用这一个判断。"""
+    return (_str_value(fields, "court_district") or "").rstrip(_COURT_TAIL) or None
+
+
 def _no_arbitration_body_note(fields: dict) -> str:
     """arbitration_institution 取不到机构时的出处：抽取到了却没采用的写明，免得与审核页「仲裁机构」一栏显示的值对不上。"""
     name = _str_value(fields, "arbitration_institution")
@@ -3273,8 +3303,9 @@ def _court_note(fields: dict, district: str | None, note: str) -> str:
     """
     管辖句、致送的出处：系统推得出辖区（district）而「管辖法院（辖区）」是空的，说明律师清空了，先写缺哪一栏，
     免得推定依据看起来像已经填好（#422）。推不出的，note 里已写明原因；辖区已填的，不再请律师确定管辖法院。
+    「填没填」与文书用同一个判断（_filled_court）。
     """
-    if _str_value(fields, "court_district"):
+    if _filled_court(fields):
         return note.replace("，请律师确定管辖法院", "")
     if district is None:
         return note
@@ -3287,7 +3318,8 @@ def jurisdiction_text_field(fields: dict) -> dict:
     if mode == "strategic":
         return {"value": None, "src": note}
     note = _court_note(fields, district, note)
-    court = _str_value(fields, "court_district") or _MISSING
+    filled = _filled_court(fields) or _MISSING
+    court = _court_in_text(filled)
     if mode == "arbitration":
         body = arbitration_institution(fields) or _MISSING
         if body == _MISSING and not _kind_changed_note(fields):  # 律师改过文书类型的，note 里已写请填写仲裁机构
@@ -3297,21 +3329,20 @@ def jurisdiction_text_field(fields: dict) -> dict:
         place, label = _site_place(fields, mode == "delivery")
         if not place:
             note = f"「{'交货地点' if mode == 'delivery' else '工程地点'}」未填，请律师填写；{note}"
+        court_in_seat = _court_in_text(filled, "法院")
         text = (
-            f"因{label}为{place or _MISSING}，属{court}法院辖区"
-            f"{_inferred_court_note(fields, place)}，故原告向{court}人民法院提起诉讼。"
+            f"因{label}为{place or _MISSING}，属{court_in_seat}辖区"
+            f"{_inferred_court_note(fields, place)}，故原告向{court}提起诉讼。"
         )
     elif mode == "general":
-        text = (
-            f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}人民法院提起诉讼。"
-        )
+        text = f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}提起诉讼。"
     elif mode == "sign_place":
         place = _sign_place(fields)[0]
         if not place:
             note = f"「合同签订地（盖章页）」未填，请律师填写；{note}"
-        text = f"合同签订地为{place or _MISSING}，故原告向{court}人民法院提起诉讼。"
+        text = f"合同签订地为{place or _MISSING}，故原告向{court}提起诉讼。"
     else:
-        text = f"故原告向{court}人民法院提起诉讼。"
+        text = f"故原告向{court}提起诉讼。"
     return {
         "value": text,
         "src": note + "（管辖句由系统按律师规则生成，待核实）",
@@ -3331,8 +3362,8 @@ def addressee_field(fields: dict) -> dict:
         return {"value": body or _MISSING, "src": _kind_changed_note(fields) or f"{basis}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
-    court = _str_value(fields, "court_district") or _MISSING
-    return {"value": f"{court}人民法院", "src": _court_note(fields, district, note) or "请律师填写受理法院"}
+    court = _court_in_text(_filled_court(fields) or _MISSING)
+    return {"value": court, "src": _court_note(fields, district, note) or "请律师填写受理法院"}
 
 
 # ── 付款比例（质保金）────────────────────────────────────────────────────────
@@ -3445,7 +3476,12 @@ def _case_payment(fields: dict) -> tuple[str | None, str | None]:
 _LOC_NOTE_RE = re.compile(r"\s*[（(](?![一二三四五六七八九十\d]{1,3}[）)])[^（()）]*[）)]\s*$")
 
 
-_LOC_SINGLE_RE = re.compile(r"第\s*(\d{1,2}(?:[.．]\d{1,2})?)\s*条")
+def _payment_location(fields: dict) -> str:
+    """付款条款位置，去掉末尾的附注括号。"""
+    loc = _str_value(fields, "payment_clause_location") or ""
+    while _LOC_NOTE_RE.search(loc):
+        loc = _LOC_NOTE_RE.sub("", loc)
+    return loc.strip()
 
 
 def _concatenated_parent(fields: dict) -> str | None:
@@ -3456,15 +3492,11 @@ def _concatenated_parent(fields: dict) -> str | None:
     「第3条」且条款原文开头保留了父标题「3.1 ……」。位置须是单一条款（去掉末尾附注括号后整串就是「第X条」
     「第X.Y条」）：「第3.1条及第3.2条」「第3.1条第（二）款」不算（#177 评审）。
     """
-    loc = _str_value(fields, "payment_clause_location") or ""
-    while _LOC_NOTE_RE.search(loc):
-        loc = _LOC_NOTE_RE.sub("", loc)
-    m = _LOC_SINGLE_RE.fullmatch(loc.strip())
-    if not m:
+    loc_no = (single_article_no(_payment_location(fields)) or "").replace("．", ".")
+    if not loc_no:
         return None
-    loc_no = m.group(1).replace("．", ".")
     nos = item_numbers(_case_payment(fields)[0])
-    if "." in loc_no:
+    if loc_no.count(".") == 1:
         parent = loc_no
     elif nos and nos[0].startswith(f"{loc_no}.") and nos[0].count(".") == 1:
         parent = nos[0]  # 条款原文开头的父标题「3.1 设备合同付款方式：」
@@ -3491,10 +3523,7 @@ def _stage_label(fields: dict, no: str) -> str:
         if parent and flat.startswith(parent) and flat != parent:
             return f"{section}第{parent}.{flat[len(parent):]}条"
         return f"{section}第{no}条"
-    loc = _str_value(fields, "payment_clause_location") or ""
-    while _LOC_NOTE_RE.search(loc):
-        loc = _LOC_NOTE_RE.sub("", loc)
-    loc = loc.strip()
+    loc = _payment_location(fields)
     return f"{loc}{section}第{no}项" if loc.startswith("第") else f"{section}第{no}项"
 
 
@@ -3599,7 +3628,7 @@ def payment_cite_location_field(fields: dict) -> dict | None:
     }
 
 
-_TOP_ARTICLE_RE = re.compile(r"^第\s*(\d{1,2})\s*条")
+_TOP_ARTICLE_RE = re.compile(r"第\s*(\d{1,2})\s*条")
 _SUB_ARTICLE_RE = re.compile(r"第\s*(\d{1,2}(?:[.．]\d{1,2}){1,3})\s*条")
 
 
@@ -3607,12 +3636,20 @@ def _refined_payment_location(fields: dict) -> dict:
     """
     付款条款位置只写到「第4条」、而付款条款原文的出处写的是「第4.2条」时，用更细的「第4.2条」（#127：
     律师写「依据合同第4.2条项下约定」）。只在原文出处的编号以位置的编号开头时替换（4 → 4.2），否则照旧。
+    位置去掉末尾附注括号后须整个就是一个「第X条」：「第4条及第6条」「第4条第3款」「第4条（二）」还写着别处或款项，
+    换掉就丢了，照旧写抽取的位置（#423）。已知例外：括号里写的是条款内容时（「第4条（第3款）」）仍当附注去掉、照旧细化。
+    出处里有不止一个不同的子项编号时（「第四条第4.1条、第4.2条」）也不替换，只取一个会丢掉其余的（#427）。
     """
     node = dict(_node(fields, "payment_clause_location"))
-    top = _TOP_ARTICLE_RE.match(str(node.get("value") or "").strip())
+    loc = str(node.get("value") or "")
+    while _LOC_NOTE_RE.search(loc):
+        loc = _LOC_NOTE_RE.sub("", loc)
+    top = _TOP_ARTICLE_RE.fullmatch(loc.strip())
     text_src = re.sub(r"《[^》]*》", "", str(_node(fields, "payment_clause_text").get("src") or ""))
     sub = _SUB_ARTICLE_RE.search(text_src)
     if not top or not sub or re.split(r"[.．]", sub.group(1))[0] != top.group(1):
+        return node
+    if len({no.replace("．", ".") for no in _SUB_ARTICLE_RE.findall(text_src)}) > 1:
         return node
     refined = f"第{sub.group(1)}条"
     node["value"] = refined
@@ -3627,9 +3664,11 @@ def _refined_payment_location(fields: dict) -> dict:
 
 
 def _payment_unread(fields: dict) -> dict | None:
-    """付款条款没取到的原因：分不清本案合同（#369）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
+    """付款条款没取到的原因：分不清本案合同（#369）、识别失败（#406）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
     if unclear := _contract_unclear(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{unclear}，付款条款未取，请查看本案合同"}
+    if failed := unread_by_failure(fields, "payment_clause_text", "payment_clause_summary"):
+        return {"value": None, "src": f"{failed}，付款条款未读到，请查看合同材料"}
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):

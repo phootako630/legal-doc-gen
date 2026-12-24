@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from app.services.cn_numerals import CN_NUMERAL_CHARS, cn_int
+from app.services.clause_no import clause_parts, find_clause_parts
 from app.services.validators import DATE_PATTERN, date_from_match, parse_date
 
 AnchorQuality = Literal["exact", "fuzzy", "none"]
@@ -182,156 +182,7 @@ def _qty_of(raw: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-# ── 条款号匹配 ────────────────────────────────────────────────────────────────
-# 条款位置是系统拼的写法（「第四条第4.1条」「第二条第2.2款」「第五条5.1及第一条」），原文写的是「第四条」标题与
-# 行首「4.1 甲方……」，按字面找不到。取出各级条款号，到原文里找「条款编号」形态的同一个号：
-#   - 「第N条 / 款 / 项」（中文或阿拉伯数字）；
-#   - 行首的「N.」「N、」「N 汉字」、中文标题「四、」；
-#   - 多级号「4.1」：「第4.1条」，或位于行首，或后面紧跟顿号、句点、冒号、空白、汉字；同一行内后面第一个非空白字是
-#     「万 / 元 / % / 米 / 年 / 月 / 日」等单位的不算（「4.1 万元」「4.1 米」是金额、数量，行首的也一样），单位字后面
-#     还紧接别的汉字的是条款标题（「4.1 日常维护」「4.1 台数及型号」），照算条号（`_unit_follows`）。前后连着别的数字
-#     或小数点的不算（日期「2024.4.1」、「4.1.2」里的 4.1）。
-# 最细一级的号必须找到；写成中文数字的条号（「第四条」）也要找到同一个条号。
-_CLAUSE_TOKEN_RE = re.compile(rf"第?(\d+(?:\.\d+)+)[条款项]?|第([{CN_NUMERAL_CHARS}\d]+)[条款项]")
-# 组合位置：「第五条5.1及第一条」按「及」后面跟着条号的地方切开；「第二条（合同价格及付款方式）」不切
-_CLAUSE_PART_SPLIT_RE = re.compile(r"及(?=[^及]*第)")
-# 去掉条号后剩下的字里不许再有数字、「第」「章」「节」：「第（2）项」「第十九章」这类认不出的写法整段按字面核对
-_CLAUSE_LEFTOVER_BAD_RE = re.compile(r"[\d第章节]")
-_CLAUSE_PUNCT_RE = re.compile(r"[（）()【】〔〕\[\]、，,。.:：;；\s“”\"'‘’《》]")
-_ARTICLE_IN_TEXT_RE = re.compile(rf"第\s*([{CN_NUMERAL_CHARS}\d]+)\s*[条款项]")
-_CN_HEADING_RE = re.compile(rf"(?m)^[ \t　]*([{CN_NUMERAL_CHARS}]+)[ \t　]*、")
-_UNIT_AFTER_NO = "万元%‰台年月日天个倍号米亿千百"
-
-
-@dataclass(frozen=True)
-class _ClauseNo:
-    """条款位置值里的一个条号：nums 是各级数字（「4.1」→ (4, 1)），cn 表示值里写的是中文数字条号。"""
-
-    nums: tuple[int, ...]
-    cn: bool = False
-
-
-def _spans_other_contract(value: str) -> bool:
-    """
-    条款位置是不是跨了另一份合同（「第2条及战略合同第10条」「第2条及框架协议第10条」）：主合同条号与战略 / 框架
-    合同条号在两份文件里，逐页核对不了。只看条款位置里有没有「战略」「框架」字样，与争议条款原文是否只转引
-    战略合同（doc_search.refers_to_strategic）不是一回事。
-    """
-    return ("战略" in value or "框架" in value) and len(_CLAUSE_PART_SPLIT_RE.split(value)) > 1
-
-
-def _clause_parts(raw: str) -> list[tuple[list[_ClauseNo], str]] | None:
-    """
-    把条款位置拆成各段（「及」连接的组合位置），每段取出条号与条号后面的说明文字（「第一条总则」的「总则」）。
-    取不出条号、或剩下的字里还有认不出的编号时返回 None（调用方按字面核对）。条号前面的文件名（「战略合同」
-    「分包合同专用条件」）不核对：来源文件由锚定按页定。
-    """
-    value = _strip_all_ws(raw)
-    if _spans_other_contract(value):
-        return None  # 按字面（同改动前）
-    parts = []
-    for part in _CLAUSE_PART_SPLIT_RE.split(value):
-        tokens = list(_CLAUSE_TOKEN_RE.finditer(part))
-        if not tokens:
-            return None
-        nos = []
-        for m in tokens:
-            if m.group(1):
-                nos.append(_ClauseNo(tuple(int(x) for x in m.group(1).split("."))))
-            else:
-                n = cn_int(m.group(2))
-                if n is None:
-                    return None
-                nos.append(_ClauseNo((n,), cn=not m.group(2).isdigit()))
-        after_first = _CLAUSE_TOKEN_RE.sub("", part[tokens[0].start() :])
-        if _CLAUSE_LEFTOVER_BAD_RE.search(_CLAUSE_TOKEN_RE.sub("", part)):
-            return None
-        parts.append((nos, _CLAUSE_PUNCT_RE.sub("", after_first)))
-    return parts
-
-
-def _is_finest(nums: tuple[int, ...], others: list[tuple[int, ...]]) -> bool:
-    """nums 是不是最细一级：不是 others 里别的条号的上级（「4」是「4.1」的上级）。"""
-    return not any(len(o) > len(nums) and o[: len(nums)] == nums for o in others)
-
-
-def _required(nos: list[_ClauseNo]) -> list[tuple[int, ...]]:
-    """要在原文里找到的条号：最细一级，加上写成中文数字的条号；按值里的顺序。"""
-    all_nums = [o.nums for o in nos]
-    out: list[tuple[int, ...]] = []
-    for no in nos:
-        if (_is_finest(no.nums, all_nums) or no.cn) and no.nums not in out:
-            out.append(no.nums)
-    return out
-
-
-def _unit_follows(text: str, end: int) -> bool:
-    """
-    多级号后面（同一行内跳过空白）是不是单位：「4.1米」「4.1 %」「4.1 万元」是数量，不是条号（在行首也一样）。
-    不跨换行（「4.1\n日常维护」的下一行是条款标题）；单位字后面还紧接别的汉字时是标题的头一个字，不算单位
-    （「台数及型号」「日常维护」「月度付款」「年度」），紧接的是另一个单位字（「万元」「个月」）仍算单位。
-    """
-    line_end = text.find("\n", end)
-    rest = text[end : line_end if line_end != -1 else len(text)].lstrip(" \t　")
-    if not rest or rest[0] not in _UNIT_AFTER_NO:
-        return False
-    following = rest[1:2]
-    return not ("一" <= following <= "鿿" and following not in _UNIT_AFTER_NO)
-
-
-def _find_clause_no(nums: tuple[int, ...], text: str) -> int | None:
-    """条号 nums 以条款编号的形态出现在 text（已 NFKC）里的位置；没有返回 None。"""
-    if len(nums) == 1:
-        n = nums[0]
-        for m in _ARTICLE_IN_TEXT_RE.finditer(text):
-            if cn_int(m.group(1)) == n:
-                return m.start()
-        for m in _CN_HEADING_RE.finditer(text):
-            if cn_int(m.group(1)) == n:
-                return m.start(1)
-        m = re.search(rf"(?m)^[ \t　]*({n})(?:[、.:](?![ \t]?\d)|[ \t　]+(?=[一-鿿]))", text)
-        return m.start(1) if m else None
-    body = r"[ \t]?\.[ \t]?".join(str(x) for x in nums)
-    for m in re.finditer(rf"(?<![\d.])(第[ \t　]*)?{body}(?!\d)(?![ \t]?\.[ \t]?\d)", text):
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        nxt = text[m.end() : m.end() + 1]
-        if m.group(1):
-            # 「第4.1 条」「第 4.1 条」：同一行内跳过空白再看是不是条 / 款 / 项（不跨换行）
-            ok = text[m.end() :].lstrip(" \t　")[:1] in ("条", "款", "项")
-        else:
-            ok = not _unit_follows(text, m.end()) and (
-                text[line_start : m.start()].strip() == ""
-                or nxt in ("", "、", ".", ":", " ", "\t", "\n", "　")
-                or "一" <= nxt <= "鿿"
-            )
-        if ok:
-            return m.start()
-    return None
-
-
-def _match_clause_no(
-    parts: list[tuple[list[_ClauseNo], str]], page: str, document: str
-) -> int | None:
-    """
-    条款位置在这一页命中的位置：第一段最细一级的条号要在这一页（页码按它定）；其余条号（中文数字条号、
-    组合位置的后几段）与条号后面的说明文字在同一份文件里找到即可（「第五条及第一条」两条常在不同页）。
-    """
-    page_n = unicodedata.normalize("NFKC", page)
-    doc_n = unicodedata.normalize("NFKC", document)
-    doc_stripped = _strip_all_ws(document)
-    first = _required(parts[0][0])
-    finest_first = next((n for n in first if _is_finest(n, first)), first[0])
-    pos = _find_clause_no(finest_first, page_n)
-    if pos is None:
-        return None
-    for nos, note in parts:
-        if note and note not in doc_stripped:
-            return None
-        if any(_find_clause_no(n, doc_n) is None for n in _required(nos) if n != finest_first):
-            return None
-    return pos
-
-
+# ── 条款位置 ──────────────────────────────────────────────────────────────────
 def document_for(kind: ValueKind, pages: Iterable[dict]) -> str | None:
     """
     条款位置（kind="clause_no"）核对时要的同一份文件全文：各页文字按换行拼起来，作为 `anchor_value` 的
@@ -429,7 +280,7 @@ def anchor_value(
     见 `_same_but_whitespace`。
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
-    kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`_match_clause_no`）→ exact：
+    kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`clause_no.find_clause_parts`）→ exact：
     第一段最细一级的条号要在 source_text 这一页，其余条号在 document_text（同一份文件全文，缺省为这一页）里；
     条号核对不中时再按字面兜底，只做第 1、3 步（精确子串 → exact，去空白后包含 → fuzzy），不做金额 / 日期等价。
     取不出条号的（「关于本战略合同争议的解决」）照上面三步按字面核对。
@@ -449,9 +300,9 @@ def anchor_value(
             return AnchorResult(hit=False, quality="none")
         return AnchorResult(True, "exact", raw_value, pos)
 
-    parts = _clause_parts(raw_value) if kind == "clause_no" else None
+    parts = clause_parts(raw_value) if kind == "clause_no" else None
     if parts is not None:
-        pos = _match_clause_no(parts, source_text, document_text or source_text)
+        pos = find_clause_parts(parts, source_text, document_text or source_text)
         if pos is not None:
             return AnchorResult(True, "exact", raw_value, pos)
         # 条号核对不中时按字面兜底（只做第 1、4 步，不做金额 / 日期等价）：原文就写着这几个字（「第4.1\n条」被断行）
