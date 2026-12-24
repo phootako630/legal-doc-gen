@@ -3,6 +3,7 @@ import asyncio
 
 import pytest
 
+from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import PAYABLE_FROM_STAGES, apply_derived_fields
 from app.services.payment_nodes import match_cumulative, owed_stages, parse_payment_stages
 from app.services.validators import check_payment_progress
@@ -334,6 +335,40 @@ def test_location_not_refined_when_numbers_disagree():
     fields = _period_case()
     fields["payment_clause_text"]["src"] = "《第4.9条工程合同.pdf》付款条款"
     assert apply_derived_fields(fields)["payment_cite_location"]["value"] == "第4条"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "第4条及第6条",
+        "第4条、第6条",
+        "第4条及第6条（付款方式）",
+        "第4条第3款",
+        "第4条第（二）款",
+        "第4条（二）",  # 括号里是编号，不是附注
+        "第4条（二）（付款方式）",
+        "第4条4.1、4.2",
+    ],
+)
+def test_location_with_other_content_is_not_replaced(location):
+    # 位置里还写着别的条或款项：整个换成「第4.2条」会丢内容，照旧写抽取的位置（#423）
+    fields = _period_case()
+    fields["payment_clause_location"]["value"] = location
+    loc = apply_derived_fields(fields)["payment_cite_location"]
+    assert loc["value"] == location
+    assert "更具体" not in loc["src"]
+    assert f"依据合同{location}约定，" in render_complaint(fields)
+
+
+@pytest.mark.parametrize(
+    "location", ["第4条", " 第 4 条 ", "第4条（付款方式）", "第4条 (付款条件)", "第4条（付款方式）（OCR识别，请核实）"]
+)
+def test_single_article_location_with_note_is_still_refined(location):
+    fields = _period_case()
+    fields["payment_clause_location"]["value"] = location
+    loc = apply_derived_fields(fields)["payment_cite_location"]
+    assert loc["value"] == "第4.2条"
+    assert "比抽取的位置「第" in loc["src"]
 
 
 def test_unmatched_ratio_fallback_explains_why_and_flags_review():

@@ -3502,7 +3502,7 @@ def payment_cite_location_field(fields: dict) -> dict | None:
     }
 
 
-_TOP_ARTICLE_RE = re.compile(r"^第\s*(\d{1,2})\s*条")
+_TOP_ARTICLE_RE = re.compile(r"第\s*(\d{1,2})\s*条")
 _SUB_ARTICLE_RE = re.compile(r"第\s*(\d{1,2}(?:[.．]\d{1,2}){1,3})\s*条")
 
 
@@ -3510,9 +3510,14 @@ def _refined_payment_location(fields: dict) -> dict:
     """
     付款条款位置只写到「第4条」、而付款条款原文的出处写的是「第4.2条」时，用更细的「第4.2条」（#127：
     律师写「依据合同第4.2条项下约定」）。只在原文出处的编号以位置的编号开头时替换（4 → 4.2），否则照旧。
+    位置去掉末尾附注括号后须整个就是一个「第X条」：「第4条及第6条」「第4条第3款」「第4条（二）」还写着别处或款项，
+    换掉就丢了，照旧写抽取的位置（#423）。
     """
     node = dict(_node(fields, "payment_clause_location"))
-    top = _TOP_ARTICLE_RE.match(str(node.get("value") or "").strip())
+    loc = str(node.get("value") or "")
+    while _LOC_NOTE_RE.search(loc):
+        loc = _LOC_NOTE_RE.sub("", loc)
+    top = _TOP_ARTICLE_RE.fullmatch(loc.strip())
     text_src = re.sub(r"《[^》]*》", "", str(_node(fields, "payment_clause_text").get("src") or ""))
     sub = _SUB_ARTICLE_RE.search(text_src)
     if not top or not sub or re.split(r"[.．]", sub.group(1))[0] != top.group(1):
