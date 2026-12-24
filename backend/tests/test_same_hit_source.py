@@ -1,11 +1,14 @@
 # 多份材料同等命中时「系统所选」与派生字段的材料定位（#354）：
 #   - 模型出处写的文件不在同等命中的候选里、或出处没写文件时，锚定改写 / 补上的那份只是按上传顺序挑的，
-#     不标「系统所选」（extraction.SRC_FILE_BY_SYSTEM、material_location._same_hit_candidates）；
+#     不标「系统所选」；模型写的文件补读后才命中的，改回标它（extraction.SRC_FILE_CITED_BY_MODEL、
+#     material_location._same_hit_candidates）；
 #   - 派生字段（被告名称等）沿用的上游字段同等命中时，材料面板按上游列出全部候选，不跳到出处前缀写的那一份
 #     （derived_fields.CITE_FIELD、material_location.locate_noted_fields）。
 # 整条链（抽取 → 锚定 → 派生 → 定位）见 test_material_field_notes.py。材料、名称均为虚构。
+import pytest
+
 from app.services.derived_fields import CITE_FIELD, apply_derived_fields
-from app.services.extraction import SRC_FILE_BY_SYSTEM, enrich_provenance
+from app.services.extraction import SRC_FILE_CITED_BY_MODEL, enrich_provenance
 from app.services.material_location import locate_noted_fields
 
 _NAME = "虚构梧桐电梯工程有限公司"
@@ -45,18 +48,18 @@ def _party_a(src: str) -> dict:
 
 
 def test_cited_file_outside_candidates_is_marked_as_picked_by_system():
-    # 模型写的是联系单（没有这个名称）：锚定把出处改成按上传顺序的第一份（买卖合同），记下这是系统改写的
+    # 模型写的是联系单（没有这个名称）：锚定把出处改成按上传顺序的第一份（买卖合同），记下模型原本写的是联系单
     node = _party_a(f"《{_NOTICE}》第1页")
     assert node["src"].startswith(f"《{_SALE}》")
     assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
-    assert node[SRC_FILE_BY_SYSTEM] is True
+    assert node[SRC_FILE_CITED_BY_MODEL] == _NOTICE
 
 
 def test_src_without_file_is_marked_as_picked_by_system():
-    # 出处只写「合同盖章页」：锚定补上的文件同样是按上传顺序挑的
+    # 出处只写「合同盖章页」：锚定补上的文件同样是按上传顺序挑的，记下模型没写文件
     node = _party_a("合同盖章页")
     assert node["src"].startswith(f"《{_SALE}》")
-    assert node[SRC_FILE_BY_SYSTEM] is True
+    assert SRC_FILE_CITED_BY_MODEL in node and node[SRC_FILE_CITED_BY_MODEL] is None
 
 
 def _contract_no(src: str) -> dict:
@@ -72,17 +75,17 @@ def test_cited_file_among_candidates_is_not_marked():
     node = _contract_no(f"《{_INSTALL}》第2页")["contract_no"]
     assert node["src"].startswith(f"《{_INSTALL}》第2页")
     assert set(node["source_candidates"]) == {_SALE, _INSTALL} and node["source_file"] is None
-    assert SRC_FILE_BY_SYSTEM not in node
+    assert SRC_FILE_CITED_BY_MODEL not in node
 
 
 def test_mark_survives_second_anchoring():
-    # OCR 补读后再锚定一次：这时 src 已是第一次改写的买卖合同，看上去像模型写的。标记仍须留着，合同当事人也不能
+    # OCR 补读后再锚定一次：这时 src 已是第一次改写的买卖合同，看上去像模型写的。记下的联系单仍须留着，合同当事人也不能
     # 因此只在买卖合同里找（extraction._resolve_party），仍同等命中两份合同
     fields = {"contract_party_a": {"value": _NAME, "src": f"《{_NOTICE}》第1页"}}
     enrich_provenance(fields, _files())
     enrich_provenance(fields, _files())
     node = fields["contract_party_a"]
-    assert node[SRC_FILE_BY_SYSTEM] is True
+    assert node[SRC_FILE_CITED_BY_MODEL] == _NOTICE
     assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
     assert node["src"].startswith(f"《{_SALE}》")
 
@@ -92,7 +95,7 @@ def test_mark_dropped_when_value_is_cleared():
     enrich_provenance(fields, _files())
     fields["contract_party_a"]["value"] = None
     enrich_provenance(fields, _files())
-    assert SRC_FILE_BY_SYSTEM not in fields["contract_party_a"]
+    assert SRC_FILE_CITED_BY_MODEL not in fields["contract_party_a"]
 
 
 def _locations(src: str, validations: list[dict] | None = None, located: set[str] | None = None) -> tuple[dict, dict]:
@@ -205,3 +208,94 @@ def test_candidates_without_seal_spot_still_take_the_first_hit():
     enrich_provenance(fields, _seal_files())
     out = locate_noted_fields(_RUN, fields, _seal_files(), [], set())
     assert [(c["name"], c["page"]) for c in out["contract_party_a"]["candidates"]] == [(_SALE, 1), (_INSTALL, 1)]
+
+
+def _before_after_ocr() -> tuple[list[dict], list[dict]]:
+    """
+    第一次锚定时买卖合同（先上传）还没 OCR、没有文字，只有安装合同命中；按需 OCR 补读后两份都写着甲方名称与合同编号。
+    """
+    after = _files()[:2]
+    before = [{**after[0], "pages": []}, after[1]]
+    return before, after
+
+
+def test_model_cited_file_hit_after_ocr_is_chosen_first():
+    # 模型写的是买卖合同（#397 评审 Spec 1，构造）：第一次锚定只有安装合同命中，出处被改写成安装合同；补读后买卖合同
+    # 也命中，它是模型写的、在候选里，标「系统所选」并排第一，出处也改回买卖合同
+    before, after = _before_after_ocr()
+    fields = {"contract_no": {"value": _NO, "src": f"《{_SALE}》第1页"}}
+    enrich_provenance(fields, before)
+    assert fields["contract_no"]["src"].startswith(f"《{_INSTALL}》")
+    enrich_provenance(fields, after)
+    node = fields["contract_no"]
+    assert node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
+    assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
+    out = locate_noted_fields(_RUN, fields, after, [], set())
+    assert [(c["name"], c["chosen"], c["page"]) for c in out["contract_no"]["candidates"]] == [
+        (_SALE, True, 1),
+        (_INSTALL, False, 2),
+    ]
+
+
+def test_party_cited_contract_hit_after_ocr_is_checked_in_that_contract():
+    # 合同当事人（#384：只在出处写的那份合同里核对）：模型写的买卖合同补读后命中，按它核对，不再同等命中两份
+    before, after = _before_after_ocr()
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》买方盖章处"}}
+    enrich_provenance(fields, before)
+    assert fields["contract_party_a"]["src"].startswith(f"《{_INSTALL}》")
+    enrich_provenance(fields, after)
+    node = fields["contract_party_a"]
+    assert node["source_file"] == _SALE and node["source_candidates"] == [_SALE]
+    assert node["src"].startswith(f"《{_SALE}》") and node["verified"] is True
+
+
+@pytest.mark.parametrize("ocr_later", [False, True])
+def test_party_cited_correctly_is_unchanged_across_two_anchorings(ocr_later):
+    # 正常情况（出处本身写对了合同）：两次锚定都只在出处写的安装合同里核对，不加记号；买卖合同先读到还是补读后才读到都一样
+    before, after = _before_after_ocr()
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_INSTALL}》第2页"}}
+    for files in ([before, after] if ocr_later else [after, after]):
+        enrich_provenance(fields, files)
+        node = fields["contract_party_a"]
+        assert node["source_file"] == _INSTALL and node["source_candidates"] == [_INSTALL]
+        assert node["src"].startswith(f"《{_INSTALL}》第2页") and node["page"] == 2
+        assert not {"src_file_by_system", SRC_FILE_CITED_BY_MODEL} & node.keys()
+
+
+def test_node_from_before_upgrade_keeps_old_behaviour():
+    # 升级前 checkpoint 里的节点只有布尔记号 src_file_by_system、没记模型写的是哪份：照旧不认出处里的文件是模型写的，
+    # 再锚定仍同等命中两份合同、都不标「系统所选」，也不补记新键
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》（OCR识别，请核实）", "src_file_by_system": True}}
+    enrich_provenance(fields, _files())
+    node = fields["contract_party_a"]
+    assert node["src_file_by_system"] is True and SRC_FILE_CITED_BY_MODEL not in node
+    assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
+    out = locate_noted_fields(_RUN, fields, _files(), [], set())
+    assert [c["chosen"] for c in out["contract_party_a"]["candidates"]] == [False, False]
+
+
+_BREACH = "甲方逾期付款的，每日按欠款的万分之五支付违约金。"
+
+
+@pytest.mark.parametrize("ocr_later", [False, True])
+def test_derived_field_keeps_model_choice_of_upstream(ocr_later):
+    # 两份合同用同一个模板、违约条款逐字同等命中，模型写的是买卖合同（在候选里）：逾期利息计算标准沿用违约条款的出处，
+    # 材料面板列出的候选第一份是买卖合同、标「系统所选」（#397 评审 Spec 2）。ocr_later：买卖合同补读后才命中（Spec 1）
+    files = [
+        _scan(_SALE, "合同", ["买卖合同", _BREACH]),
+        _scan(_INSTALL, "合同", ["安装合同", "价格表", _BREACH]),
+    ]
+    fields = {
+        "breach_clause_text": {"value": _BREACH, "src": f"《{_SALE}》第2页第八条"},
+        "breach_interest_rate_text": {"value": None, "src": ""},
+    }
+    for anchored in ([{**files[0], "pages": []}, files[1]], files) if ocr_later else (files,):
+        enrich_provenance(fields, anchored)
+    apply_derived_fields(fields)
+    assert fields["interest_rate_basis"][CITE_FIELD] == "breach_clause_text"
+    out = locate_noted_fields(_RUN, fields, files, [], set())
+    assert out["interest_rate_basis"]["source"] == "rule"
+    assert [(c["name"], c["chosen"], c["page"]) for c in out["interest_rate_basis"]["candidates"]] == [
+        (_SALE, True, 2),
+        (_INSTALL, False, 3),
+    ]

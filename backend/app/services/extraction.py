@@ -1371,12 +1371,33 @@ def _is_anchored(key: str | None, node: dict) -> bool:
     return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
-# 字段节点上的标记（#354）：src 里的文件名是锚定改写或补上的（模型写的文件没命中、没写文件），不是模型写的。
-# 同等命中几份材料时，这份是系统挑的（多为按上传顺序，也可能是第一次锚定时唯一的命中），不是模型按原文写的，
-# 审核页不标「系统所选」（material_location._same_hit_candidates）。
-# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以标记一经写上就留着；
-# 节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
-SRC_FILE_BY_SYSTEM = "src_file_by_system"
+# 字段节点上记模型原本在出处里写的文件名（#354，#397 评审）：src 里的文件名被锚定改写或补上（模型写的文件没命中、没写文件）
+# 时记下，没写文件记 None。同等命中几份材料时，模型写的那份在候选里才标「系统所选」并排第一，否则系统挑的那份（多为
+# 按上传顺序，也可能是第一次锚定时唯一的命中）不标（material_location._same_hit_candidates）；合同当事人也按它找
+# 出处写的那份合同（_resolve_party，#384）。
+# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以记下后就留着；模型写的文件补读后才命中时，
+# 第二次锚定改回取它（enrich_provenance）。节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
+SRC_FILE_CITED_BY_MODEL = "src_file_cited_by_model"
+# 升级前的记号：只记了「出处里的文件是系统改写的」（True），没记模型写的是哪份。checkpoint 里的旧节点照旧当作
+# 模型写的文件认不出（model_cited_file 返回 None），再锚定时保留它、不补记新键
+_SRC_FILE_BY_SYSTEM = "src_file_by_system"
+
+
+def model_cited_file(node: dict) -> str | None:
+    """模型原本在出处里写的文件名（见 SRC_FILE_CITED_BY_MODEL）；没写文件、或升级前的节点认不出时为 None。"""
+    if SRC_FILE_CITED_BY_MODEL in node:
+        return node[SRC_FILE_CITED_BY_MODEL]
+    if node.get(_SRC_FILE_BY_SYSTEM):
+        return None
+    return _src_filename(str(node.get("src") or ""))
+
+
+def _citing_file(src: str, filename: str) -> str:
+    """把 src 里第一个《文件名》换成 filename（没有就补在开头），位置描述原样保留。"""
+    written = _src_filename(src)
+    if written is None:
+        return f"《{filename}》{src}"
+    return src.replace(f"《{written}》", f"《{filename}》", 1)
 
 
 def _with_verified_source(src: str, prov) -> str:
@@ -1456,9 +1477,9 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
       材料上的单位，标「原文未找到」；其余按实际命中的材料把关。
     """
     value, src = node.get("value"), node.get("src")
-    # 出处里的文件是上一次锚定改写 / 补上的（SRC_FILE_BY_SYSTEM，#354）时不当作模型写的那份：否则 OCR 补读后再锚定，
-    # 同等命中几份合同会变成只命中系统按上传顺序挑的那一份
-    cited_name = None if node.get(SRC_FILE_BY_SYSTEM) else _src_filename(str(src or ""))
+    # 按模型原本写的那份找（model_cited_file，#354）：出处里的文件是上一次锚定改写 / 补上的时，不当作模型写的那份，
+    # 否则 OCR 补读后再锚定，同等命中几份合同会变成只命中系统按上传顺序挑的那一份
+    cited_name = model_cited_file(node)
     cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     groups = [[f for f in cited if f in contracts], contracts]
@@ -1488,7 +1509,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
       confidence —— 由确定性软信号加权得出的 0-100 分（仅供 UI 排序/默认展开）
       src     —— 改为实际命中的文件（模型没写文件名时补上）；原文找不到时追加「原文未找到，待核实」
       source_file / verified —— 实际命中的文件名（未命中为 None）与是否命中，供规则直接读取（#60）
-      src_file_by_system —— src 的文件名由这里改写 / 补上时为 True（见 SRC_FILE_BY_SYSTEM，#354）
+      src_file_cited_by_model —— src 的文件名由这里改写 / 补上时，记下模型原本写的文件名（见 SRC_FILE_CITED_BY_MODEL）
 
     值保守保留（不因未命中而硬删，避免误删有效值），但未命中一定标「待核实」：
     审核页与起诉状据此提醒律师，不会把模型编造的值当作「正常」写进文书。
@@ -1501,7 +1522,13 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             if key in _CONTRACT_PARTY_KEYS:
                 prov, confirmed = _resolve_party(key, data, files)
             else:
-                prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
+                kind = field_value_kind(key)
+                prov = resolve_provenance(data.get("value"), data.get("src"), files, kind)
+                cited_by_model = model_cited_file(data)
+                if cited_by_model and cited_by_model != prov.filename and cited_by_model in prov.candidates:
+                    # 模型写的文件补读后也同等命中（第一次锚定时出处被改写成别的那份）：改回按它打破平局
+                    src_by_model = _citing_file(str(data.get("src") or ""), cited_by_model)
+                    prov = resolve_provenance(data.get("value"), src_by_model, files, kind)
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["anchor_literal"] = prov.anchor_literal
@@ -1527,10 +1554,12 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 data["source_candidates"] = list(prov.candidates)
                 data["source_file"] = prov.filename if len(prov.candidates) <= 1 else None
                 data["verified"] = prov.filename is not None
-                if prov.filename is not None and cited != prov.filename:
-                    data[SRC_FILE_BY_SYSTEM] = True
+                # 头一次改写时记下模型写的文件名，之后保留；升级前的旧记号也留着（见 _SRC_FILE_BY_SYSTEM）
+                rewritten = prov.filename is not None and cited != prov.filename
+                if rewritten and SRC_FILE_CITED_BY_MODEL not in data and not data.get(_SRC_FILE_BY_SYSTEM):
+                    data[SRC_FILE_CITED_BY_MODEL] = cited
             else:
-                for k in ("source_file", "source_candidates", "verified", SRC_FILE_BY_SYSTEM):
+                for k in ("source_file", "source_candidates", "verified", SRC_FILE_CITED_BY_MODEL, _SRC_FILE_BY_SYSTEM):
                     data.pop(k, None)
             return
         for k, v in data.items():

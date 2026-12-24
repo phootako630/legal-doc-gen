@@ -40,7 +40,7 @@ from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
 from app.services.derived_fields import CITE_FIELD, derived_source
 from app.services.conflict_options import source_fields_of
-from app.services.extraction import SRC_FILE_BY_SYSTEM
+from app.services.extraction import model_cited_file
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
@@ -313,14 +313,12 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
     片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径；
     出处写签章类位置的照样取盖章页，见 provenance.src_citing）。
-    出处里的文件名是锚定改写或补上的（模型写的文件不在候选里、或没写文件，节点带 SRC_FILE_BY_SYSTEM，#354）时，
-    那份只是按上传顺序挑的，同样没有 chosen。
+    出处里的文件名是锚定改写或补上的（#354）时，按模型原本写的文件判断（extraction.model_cited_file）：它在候选里就标 chosen、
+    排第一（锚定已改回按它打破平局）；不在候选里、没写文件、或升级前的节点认不出时，出处里那份只是系统挑的，同样没有 chosen。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
     """
     names = list(dict.fromkeys(node["source_candidates"]))
-    chosen, _ = cited_file_page(str(node.get("src") or ""))
-    if node.get(SRC_FILE_BY_SYSTEM):
-        chosen = None
+    chosen = model_cited_file(node)
     if chosen in names:
         names.remove(chosen)
         names.insert(0, chosen)
