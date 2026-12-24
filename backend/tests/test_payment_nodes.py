@@ -371,6 +371,27 @@ def test_single_article_location_with_note_is_still_refined(location):
     assert "比抽取的位置「第" in loc["src"]
 
 
+@pytest.mark.parametrize(
+    "cited",
+    ["第四条第4.1条、第4.2条", "第4.1条及第4.2条", "第4.1条至第4.3条", "第4.1条及第6.2条", "第4．1条、第4.2条"],
+)
+def test_location_not_refined_when_source_cites_several_sub_items(cited):
+    # 付款条款原文出自几个子项：只取第一个会丢掉其余的，照旧写「第4条」（#427）
+    fields = _period_case()
+    fields["payment_clause_text"]["src"] = f"《虚构安装合同.pdf》{cited}（OCR识别，请核实）"
+    loc = apply_derived_fields(fields)["payment_cite_location"]
+    assert loc["value"] == "第4条"
+    assert "更具体" not in loc["src"]
+
+
+@pytest.mark.parametrize("cited", ["第4.2条（见第4.2条）", "第4.2条、第4．2条", "第四条第4.2条"])
+def test_location_refined_when_source_repeats_one_sub_item(cited):
+    # 同一编号重复出现（全角点与半角点算同一编号）仍是一处，照样细化
+    fields = _period_case()
+    fields["payment_clause_text"]["src"] = f"《虚构安装合同.pdf》{cited}"
+    assert apply_derived_fields(fields)["payment_cite_location"]["value"] == "第4.2条"
+
+
 def test_unmatched_ratio_fallback_explains_why_and_flags_review():
     # 已付 40% + 欠款 50% = 90%，节点累计 40/95/100% 对不上：退回条款位置时写明原因、标待核实（#132 评审）
     fields = _period_case()

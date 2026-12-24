@@ -3511,7 +3511,8 @@ def _refined_payment_location(fields: dict) -> dict:
     付款条款位置只写到「第4条」、而付款条款原文的出处写的是「第4.2条」时，用更细的「第4.2条」（#127：
     律师写「依据合同第4.2条项下约定」）。只在原文出处的编号以位置的编号开头时替换（4 → 4.2），否则照旧。
     位置去掉末尾附注括号后须整个就是一个「第X条」：「第4条及第6条」「第4条第3款」「第4条（二）」还写着别处或款项，
-    换掉就丢了，照旧写抽取的位置（#423）。
+    换掉就丢了，照旧写抽取的位置（#423）。已知例外：括号里写的是条款内容时（「第4条（第3款）」）仍当附注去掉、照旧细化。
+    出处里有不止一个不同的子项编号时（「第四条第4.1条、第4.2条」）也不替换，只取一个会丢掉其余的（#427）。
     """
     node = dict(_node(fields, "payment_clause_location"))
     loc = str(node.get("value") or "")
@@ -3521,6 +3522,8 @@ def _refined_payment_location(fields: dict) -> dict:
     text_src = re.sub(r"《[^》]*》", "", str(_node(fields, "payment_clause_text").get("src") or ""))
     sub = _SUB_ARTICLE_RE.search(text_src)
     if not top or not sub or re.split(r"[.．]", sub.group(1))[0] != top.group(1):
+        return node
+    if len({no.replace("．", ".") for no in _SUB_ARTICLE_RE.findall(text_src)}) > 1:
         return node
     refined = f"第{sub.group(1)}条"
     node["value"] = refined
