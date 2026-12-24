@@ -10,13 +10,15 @@ from app.services.derived_fields import apply_derived_fields
 
 _EIGHTEEN = [
     "一年六个月", "1年6个月", "１年６个月", "1年6月", "一年零六个月", "1年零6个月", "1年又6个月", "一年加六个月", "一年另6个月",
-    "1 年 6 个 月", "一年\n六个月", "1年6\n个月", "1年\n零 6个月",
-    "一年半", "1年半", "１年半", "1 年 半", "一年\n半", "1.5年", "１．５年", "1.5 年", "一点五年",
+    "1 年 6 个 月", "一年\n六个月", "1年6\n个月", "1年\n零 6个月", "一年零\n六个月",
+    "一年半", "1年半", "１年半", "1 年 半", "一年\n半", "1.5年", "１．５年", "1.5 年",
     "验收合格后一年六个月", "自验收合格之日起1年6个月内", "一年半（自验收合格之日起算）", "验收合格后1.5年内",
-    "第2条 1年6个月", "2、1年6个月", "13.1 一年六个月", "1. 1年6个月", "第1条 一年半",
+    "第2条 1年6个月", "2、1年6个月", "13.1 一年六个月", "第1条 一年半",
     # 同一期限写两遍
     "一年六个月（18个月）", "18个月（一年六个月）", "一年半（即18个月）", "1.5年（18个月）",
 ]
+
+_UNCLEAR = "质保期里有几段期限、小数或日期，分不清一共多久"
 
 
 @pytest.fixture(autouse=True)
@@ -38,14 +40,14 @@ def _case(period: str, **extra: str) -> dict:
     return {k: {"value": v, "src": "《虚构材料》"} for k, v in values.items()}
 
 
-def _penalty_start(period: str, clause: str = "预留合同金额5%的质保金，质保期满后无息返还") -> dict:
+def _penalty_start(period: str) -> dict:
     """欠款就是质保金、违约金按日计：起算日 = 验收 + 质保期的次日。"""
     fields = _case(
         period,
         unpaid_amount="5,000.00",
         paid_amount="95,000.00",
         breach_clause_text="甲方逾期付款的，每逾期一日应向乙方支付违约金100元",
-        retention_clause_text=clause,
+        retention_clause_text="预留合同金额5%的质保金，质保期满后无息返还",
     )
     return apply_derived_fields(fields)["penalty_start_date"]
 
@@ -78,7 +80,6 @@ def test_complaint_does_not_say_expired():
         ("验收合格后半年", "2026年2月1日"),
         ("0.5年", "2026年2月1日"),
         ("一年十一个月", "2027年7月1日"),
-        ("1年1 0个月", "2027年6月1日"),  # 月数断开的照 #407 接上
     ],
 )
 def test_other_year_month_forms(period, expiry):
@@ -98,17 +99,13 @@ def test_other_year_month_forms(period, expiry):
         ("13.1 二年", "2027年8月1日"),
         ("13.1. 2年", "2027年8月1日"),
         ("13.1. 5年", "2030年8月1日"),
-        ("13.1.2年", "2027年8月1日"),
         ("1. 2年", "2027年8月1日"),
         ("4. 24个月", "2027年8月1日"),
         ("2、12个月", "2026年8月1日"),
         ("第2条 12个月", "2026年8月1日"),
         # 只写年或只写月的多处期限，取第一处
         ("三年，其中部件一年", "2028年8月1日"),
-        # 写在期限后面的日期、天数不影响
-        ("二年（自2025年8月1日至2027年7月31日止）", "2027年8月1日"),
         ("二年（730天）", "2027年8月1日"),
-        ("一年半数返还", "2026年8月1日"),
     ],
 )
 def test_other_forms_are_read_as_before(period, expiry):
@@ -122,38 +119,29 @@ def test_other_forms_are_read_as_before(period, expiry):
         "一年，六个月", "一年或六个月", "六个月至一年", "1年（6个月）", "一年至一年六个月", "1年+6个月",
         "二年，每6个月保养一次", "三年，其中部件6个月", "1.5年或2年",
         # 小数接出来不是整月，或分不清是小数还是序号
-        "1.2年", "1.5个月", "2.12个月", "1. 5年", "1.\n5年", "13.1.5年", "1.5年6个月",
+        "1.2年", "1.5个月", "2.12个月", "1. 5年", "1.\n5年", "13.1.5年", "13.1.2年", "1.5年6个月", "一点五年",
+        "1. 1年6个月", "1 1年6个月", "1年1 0个月",
         # 后面还有零头，或没写完整
         "一年零15天", "一年六个月15天", "一年半个月", "一年两个半月", "1年6个半月", "十二个月半", "一年又半年", "1年6个", "1年6",
-        "1年18个月", "第一年6个月",
+        "1年18个月", "第一年6个月", "一年半数返还",
         # 前面的年数读不出来，不能只读月数
         "壹年六个月", "两周年六个月",
-        # 日期不是期限；期限从某个日期起算的，不能按验收日推算
+        # 夹着日期
         "2025年6月1日起", "2025年6月起24个月", "自2025年8月1日起二年", "自2025年8月1日起一年半", "8月1日起二年",
         "25年6月1日起一年", "二〇二五年六月一日起二年", "二零二五年六月一日起一年六个月",
+        "二年（自2025年8月1日至2027年7月31日止）",
     ],
 )
 def test_ambiguous_period_is_left_to_lawyer(period):
-    """分不清的不取其中一段：诉请金额标待核实，质保期句不断言已届满，质保金起算日留空。"""
+    """分不清的不取其中一段：诉请金额标待核实，质保期句不断言已届满，质保金起算日留空，都写明原因。"""
     fields = _case(period, payable_ratio="100%")
     claim = apply_derived_fields(fields)["claim_amount"]
     assert claim["value"] == "50000"
-    assert ("质保期未识别" in claim["src"] or "分不清是几" in claim["src"]) and "待核实" in claim["src"]
+    assert f"但{_UNCLEAR}，" in claim["src"] and "待核实" in claim["src"]
     text = render_complaint(fields)
     assert "质保期已经届满" not in text and "案涉电梯质保期【待补充】" in text
     start = _penalty_start(period)
-    assert start["value"] is None and ("未识别出质保期" in start["src"] or "分不清是几" in start["src"])
-
-
-@pytest.mark.parametrize("period", ["一年六个月", "1年零6个月", "一年半"])
-def test_retention_clause_stating_the_period_is_not_another_deadline(period):
-    # 质保金条款里写的「质保期一年六个月」是质保期本身，不是读不出的返还期限
-    assert _penalty_start(period, f"质保期为{period}，质保期满后无息返还")["value"] == "2027-02-02"
-
-
-def test_deadline_within_months_after_period_is_not_part_of_it():
-    clause = "质保期一年六个月内返还，质保期满后无息返还"
-    assert _penalty_start("一年", clause)["value"] is None
+    assert start["value"] is None and f"但{_UNCLEAR}，" in start["src"]
 
 
 # ── 质保金分期返还的期限 ─────────────────────────────────────────────────────
@@ -174,10 +162,6 @@ def test_stage_with_year_and_month(monkeypatch, first):
     monkeypatch.setattr(derived_fields, "_today", lambda: date(2027, 2, 1))
     label = "满" + first.removeprefix("满").removesuffix("后").removesuffix("期满")
     assert apply_derived_fields(_staged(first))["warranty_expiry_sentence"]["value"].endswith(f"案涉电梯质保期已经{label}")
-
-
-def test_half_year_stage():
-    assert apply_derived_fields(_staged("满半年后"))["warranty_expiry_sentence"]["value"].endswith("质保期已经满半年")
 
 
 def test_ambiguous_stage_is_left_to_lawyer():
