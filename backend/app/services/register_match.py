@@ -61,6 +61,7 @@ class Entry:
     updated_at: float = 0
     updated_by: str | None = None
     version: int = 1
+    assignee: str | None = None  # 指派律师的账号：只决定哪位律师看得到，不参与对应案件
 
 
 @dataclass

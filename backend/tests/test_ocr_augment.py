@@ -167,7 +167,7 @@ def test_clauses_present_skips_ocr(monkeypatch):
 
 
 def test_ocr_failure_degrades_gracefully(monkeypatch):
-    # OCR 不可用（如未配置 key）→ 抛 RuntimeError → 优雅降级、条款保持缺失
+    # OCR 不可用（如未配置 key）→ 抛 RuntimeError → 优雅降级、条款保持缺失，出处写明识别失败（#406）
     monkeypatch.setattr(
         nodes_mod, "ocr_page", AsyncMock(side_effect=RuntimeError("no key"))
     )
@@ -176,7 +176,10 @@ def test_ocr_failure_degrades_gracefully(monkeypatch):
         "extracted_fields": _missing_clause_fields(),
         "files": [_scanned_contract()],
     }
-    assert asyncio.run(nodes_mod.ocr_augment_node(state)) == {}
+    out = asyncio.run(nodes_mod.ocr_augment_node(state))
+    for key in ("payment_clause_text", "breach_interest_rate_text", "dispute_clause_text"):
+        node = out["extracted_fields"][key]
+        assert node["value"] is None and "页因识别失败没有读到" in node["src"]
 
 
 def _run_augment(

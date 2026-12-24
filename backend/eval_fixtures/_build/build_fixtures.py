@@ -2827,6 +2827,60 @@ def case_two_scanned_contracts() -> None:
         })
 
 
+def case_page_ocr_failed() -> None:
+    """扫描合同第 2 页识别失败（#406）：违约金、争议解决条款都写在这一页。付款条款在第 1 页、读到了。没读到不等于没约定：
+    违约金一项不写 LPR、法院不按未约定推，都留【待补充】，写明第 2 页识别失败。第 2 页的缓存是手工放的 .failed（见该案 NOTES.md）。"""
+    case = "虚构识别失败案BE"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "常州虚构置业有限公司", "常州市天宁区虚构路57号虚构苑"
+    _approval(case, f"AH9000057{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000157", "title": f"AH9000057{buyer}虚构苑项目",
+        "contract_no": "AH9000057", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构未", "contact_phone": "13800000057",
+        "buyer_address": "常州市钟楼区虚构路57号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-13", "qty": "1", "qty_actual": "1",
+        "total": "60,000.00", "paid": "30,000.00", "unpaid": "30,000.00",
+        "gov_accept": "2024-10-18", "last_pay_date": "2024-06-03", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "常州虚构苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000057
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：{site}。乙方负责安装电梯1台。
+
+二、合同价格
+2.1 本合同安装总价为人民币60,000元（大写：陆万元整）。
+
+三、付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。""",
+        """四、违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。
+4.2 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+
+五、争议解决
+5.1 因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。""",
+        f"""六、其他
+6.1 本合同未尽事宜，双方另行协商。
+6.2 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月13日""",
+    ])
+    _report(case, "电梯监督检验报告1.pdf", {
+        "report_no": "XG-DTJ-2024-5701", "user": buyer,
+        "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": "31103204022024000571",
+        "inspect_date": "2024年10月11日", "approve_date": "2024年10月18日",
+        "site": site, "model": "HGP",
+    })
+
+
 def _warranty_period_case(
     case: str, buyer: str, *, no: str, city: str, district: str, project: str, contact: str, code: str,
     sign: tuple[str, str], accept: tuple[str, str, str], warranty: str,
@@ -2963,6 +3017,7 @@ if __name__ == "__main__":
     case_seal_page_after_cover()
     case_split_day_date()
     case_two_scanned_contracts()
+    case_page_ocr_failed()
     case_split_warranty_months()
     case_year_and_month_warranty()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

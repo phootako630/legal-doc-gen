@@ -23,6 +23,8 @@ interface AppSidebarProps {
   isAdmin: boolean;
   /** 起诉登记表里收到超过 OVERDUE_DAYS 天仍没开始的件数 */
   overdueCount: number;
+  /** 分给本人、还没开始的起诉要求件数，显示在「我的案件」旁 */
+  assignedCount: number;
   /** 当前账号显示的名字；开启登录时才有账号区 */
   displayName?: string | null;
   onLogout?: () => Promise<void>;
@@ -33,15 +35,25 @@ interface AppSidebarProps {
 const DISCLAIMER =
   'v1.0 内部版 · 仅供内部律师团队使用。生成内容须经人工复核后方可使用，不构成法律意见。';
 
-const navFor = (isAdmin: boolean) => NAV.filter((n) => isAdmin || !n.adminOnly);
-/** 入口旁的提醒：只有起诉登记表有 */
-const reminderOf = (key: AppView, count: number) =>
-  key === 'register' && count > 0 ? `${count} 件超过 ${OVERDUE_DAYS} 天没开始` : null;
+type Counts = Pick<AppSidebarProps, 'overdueCount' | 'assignedCount'>;
+/** 入口旁的提醒：件数与说明；没有要提醒的为空 */
+function reminderOf(key: AppView, { overdueCount, assignedCount }: Counts) {
+  if (key === 'cases' && assignedCount > 0)
+    return { count: assignedCount, text: `${assignedCount} 件分给您的起诉要求还没开始` };
+  if (key === 'register' && overdueCount > 0)
+    return { count: overdueCount, text: `${overdueCount} 件超过 ${OVERDUE_DAYS} 天没开始` };
+  return null;
+}
+const navFor = (props: AppSidebarProps) =>
+  NAV.filter((n) => props.isAdmin || !n.adminOnly).map((n) => ({
+    ...n,
+    reminder: reminderOf(n.key, props),
+  }));
 const COUNT = 'rounded-full bg-red-600 text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {
   if (props.collapsed) return <CollapsedSidebar {...props} />;
-  const { view, onNavigate, isAdmin, overdueCount, displayName, onLogout } = props;
+  const { view, onNavigate, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-sidebar shrink-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
@@ -53,7 +65,7 @@ export function AppSidebar(props: AppSidebarProps) {
       </div>
 
       <nav aria-label="功能导航" className="flex flex-col gap-0.5 p-3">
-        {navFor(isAdmin).map(({ key, label, icon: Icon }) => (
+        {navFor(props).map(({ key, label, icon: Icon, reminder }) => (
           <button
             key={key}
             type="button"
@@ -68,14 +80,14 @@ export function AppSidebar(props: AppSidebarProps) {
           >
             <Icon className="h-4 w-4" />
             {label}
-            {reminderOf(key, overdueCount) && (
+            {reminder && (
               <span
                 role="img"
-                aria-label={reminderOf(key, overdueCount) ?? undefined}
-                title={reminderOf(key, overdueCount) ?? undefined}
+                aria-label={reminder.text}
+                title={reminder.text}
                 className={cn(COUNT, 'ml-auto min-w-5 px-1.5 text-xs leading-5')}
               >
-                {overdueCount}
+                {reminder.count}
               </span>
             )}
           </button>
@@ -92,7 +104,7 @@ export function AppSidebar(props: AppSidebarProps) {
 
 /** 图标栏：功能入口只留图标；账号区收成账号图标菜单，使用声明放进提示图标 */
 function CollapsedSidebar(props: AppSidebarProps) {
-  const { view, onNavigate, isAdmin, overdueCount, displayName, onLogout } = props;
+  const { view, onNavigate, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center bg-sidebar text-sidebar-foreground">
       <div className="flex h-header w-full items-center justify-center border-b border-sidebar-border">
@@ -100,14 +112,14 @@ function CollapsedSidebar(props: AppSidebarProps) {
       </div>
 
       <nav aria-label="功能导航" className="flex flex-col items-center gap-1 py-3">
-        {navFor(isAdmin).map(({ key, label, icon: Icon }) => (
+        {navFor(props).map(({ key, label, icon: Icon, reminder }) => (
           <button
             key={key}
             type="button"
             onClick={() => onNavigate(key)}
             aria-current={view === key ? 'page' : undefined}
-            aria-label={[label, reminderOf(key, overdueCount)].filter(Boolean).join('，')}
-            title={[label, reminderOf(key, overdueCount)].filter(Boolean).join('，')}
+            aria-label={[label, reminder?.text].filter(Boolean).join('，')}
+            title={[label, reminder?.text].filter(Boolean).join('，')}
             className={cn(
               'relative flex h-9 w-9 items-center justify-center rounded-md transition-colors',
               view === key
@@ -116,9 +128,9 @@ function CollapsedSidebar(props: AppSidebarProps) {
             )}
           >
             <Icon className="h-4 w-4" />
-            {reminderOf(key, overdueCount) && (
+            {reminder && (
               <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-[10px] leading-4')}>
-                {overdueCount}
+                {reminder.count}
               </span>
             )}
           </button>

@@ -6,8 +6,9 @@ import pytest
 
 from app.config import PLAINTIFF_HQ_NAME
 from app.services import derived_fields
+from app.services.clause_no import finest_clause_no
 from app.services.complaint_renderer import render_complaint
-from app.services.derived_fields import apply_derived_fields, finest_clause_no
+from app.services.derived_fields import apply_derived_fields
 from app.services.extraction import apply_rule_guards, mark_supplement_agreements
 from app.services.file_parser import _identify_type
 
@@ -395,7 +396,7 @@ def test_without_supplement_total_is_approval_total_and_no_sentence():
         ("第十一条第4款", "第十一条第4款"),  # 没有分级编号，不猜
         ("第7.6条及第7.8条", "第7.6条及第7.8条"),  # 多条不合并
         ("第7.6条、第7.8条", "第7.6条、第7.8条"),
-        # 记录现状（与 clause_location 口径不同，待统一）：不核对上下级同号，款 / 项也写成条
+        # 记录现状（与 clause_no.finest_segments 口径不同，待统一）：不核对上下级同号，款 / 项也写成条
         ("第十四条第13.1条", "第13.1条"),
         ("第十条第10.2款", "第10.2条"),
         ("第十条第10.2项", "第10.2条"),

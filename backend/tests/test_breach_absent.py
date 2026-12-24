@@ -98,7 +98,7 @@ def test_targets_found_in_last_batch_lists_timed_out_page(monkeypatch):
 
     fields = _run(monkeypatch, AsyncMock(side_effect=ocr))["extracted_fields"]
     for key in _BREACH_KEYS:
-        assert fields[key]["src"] == f"《{_NAME}》合同第1–2、4页已识别，未见甲方逾期付款违约条款；第3页未识别，待核实"
+        assert fields[key]["src"] == f"《{_NAME}》合同第1–2、4页已识别，未见甲方逾期付款违约条款；第3页未识别，待核实（其中《{_NAME}》第3页因识别失败没有读到）"
 
 
 def test_budget_hit_keeps_budget_hint(monkeypatch):
@@ -207,16 +207,21 @@ def test_stopped_with_timed_out_page_lists_it_as_unread(monkeypatch):
                clauses={})
     for key in _BREACH_KEYS:
         assert out["extracted_fields"][key]["src"] == (
-            f"《{_NAME}》合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实"
+            f"《{_NAME}》合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实（其中《{_NAME}》第2页因识别失败没有读到）"
         )
 
 
 def test_first_batch_all_failed_keeps_upload_src(monkeypatch):
-    # 第一批整批识别失败：OCR 不可用而停，不是因找到目标而停 → 整句不改
+    # 第一批整批识别失败：OCR 不可用而停，不是因找到目标而停 → 不写「未见违约条款」；费率出处写明识别失败（#406），另两个整句不改
     out = _run(monkeypatch, AsyncMock(side_effect=TimeoutError("OCR 超时")), files=[_scanned(page_count=25)],
                fields=_breach_only_fields(), clauses={})
+    fields = out["extracted_fields"]
     for key in _BREACH_KEYS:
-        assert out.get("extracted_fields", _breach_only_fields())[key]["src"] == _UNREAD
+        if key != "breach_interest_rate_text":
+            assert fields[key]["src"] == _UNREAD
+    assert fields["breach_interest_rate_text"]["src"] == (
+        f"《{_NAME}》第1–25页因识别失败没有读到，合同可能未读完，未读到此条款，请查看合同材料"
+    )
 
 
 def test_read_to_end_with_short_page_keeps_upload_src(monkeypatch):
@@ -294,7 +299,7 @@ def test_page_with_only_page_number_listed_as_unread(monkeypatch):
 
 
 def test_page_returned_empty_listed_as_unread(monkeypatch):
-    # 第 5 页 OCR 返回空串：可能是空白页，也可能是识别失败，代码分不清，统一列进未识别
+    # 第 5 页 OCR 返回空串：空白页会返回「图中没有任何文字内容」这类说明，空串按识别失败处理（#406），列进未识别
     async def ocr(_pdf, n):
         return "" if n == 5 else _STOP_PAGES.get(n, "附件：电梯技术参数表")
 
@@ -302,7 +307,7 @@ def test_page_returned_empty_listed_as_unread(monkeypatch):
                clauses={})
     for key in _BREACH_KEYS:
         assert out["extracted_fields"][key]["src"] == (
-            f"《{_NAME}》合同第1–4页已识别，未见甲方逾期付款违约条款；第5–25页未识别，待核实"
+            f"《{_NAME}》合同第1–4页已识别，未见甲方逾期付款违约条款；第5–25页未识别，待核实（其中《{_NAME}》第5页因识别失败没有读到）"
         )
 
 

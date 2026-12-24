@@ -1,0 +1,39 @@
+{
+  "title": "虚构识别失败案 BE（扫描合同写违约金、争议条款的那一页识别失败 → 不按「合同未约定」写 LPR，留给律师）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "常州虚构置业有限公司",
+    "contract_sign_date": "2024年5月13日",
+    "total_amount": 60000,
+    "paid_amount": 30000,
+    "unpaid_amount": 30000,
+    "elevator_qty": 1,
+    "acceptance_latest_date": "2024年10月18日",
+    "payable_ratio": "100%",
+    "payment_clause_text": {
+      "value": "验收合格后15日内，甲方支付至合同价款的100%",
+      "match": "contains"
+    },
+    "interest_term": {
+      "value": null,
+      "note": "违约金、争议条款所在的第 2 页识别失败：没读到不等于没约定，留给律师，不写 LPR（#406）"
+    },
+    "interest_rate_basis": {
+      "value": null,
+      "note": "违约金、争议条款所在的第 2 页识别失败：没读到不等于没约定，留给律师，不写 LPR（#406）"
+    },
+    "breach_interest_rate_text": {
+      "value": null,
+      "note": "违约金、争议条款所在的第 2 页识别失败：没读到不等于没约定，留给律师，不写 LPR（#406）"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": null,
+      "note": "争议条款没读到，不能认定未约定，管辖法院留给律师"
+    },
+    "addressee": {
+      "value": null,
+      "note": "同 court_district"
+    }
+  }
+}
