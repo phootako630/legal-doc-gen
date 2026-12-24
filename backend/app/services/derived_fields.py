@@ -880,7 +880,7 @@ def unread_by_failure(fields: dict, *keys: str) -> str:
     if any(_node(fields, k).get("value") not in (None, "") for k in keys):
         return ""
     found = next(filter(None, (page_failures(_node(fields, k).get("src")) for k in keys)), "")
-    return f"合同{found}没有读到" if found else ""
+    return f"合同{found}" if found else ""
 
 
 def _contract_unclear(fields: dict, *keys: str) -> str:

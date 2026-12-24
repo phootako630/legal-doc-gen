@@ -588,7 +588,7 @@ async def _ocr_for_targets(
     以及是否因找到目标条款而停（后面的页都已有文字层、没跳过任何页的也算）。最后一项交给
     `clause_absence.mark_breach_absent`：提前停的合同违约字段出处按已识别 / 未识别页码写；整批失败而停、或读到
     最后的都不算（#344）。识别失败的页（#406）：抛错的页，整批失败停下后没再去读的页也算；读过的页一个字都没认出来时全算；
-    个别页只回来空串的不算（多半是空白页）。因找到目标条款而停的不列（写哪些页未识别，起诉状写法不变，维护者决定，#344）。
+    个别页只回来空串的不算（多半是空白页）。因找到目标条款而停的，只列停之前识别失败的，后面没去读的不算（维护者决定，2026-12-24）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
     长合同的条款常在 50 页上限之后）；没有目录照原顺序。认本案合同时识别过的开头几页字数再少也不重复识别，同一批里有它们
@@ -637,7 +637,7 @@ async def _ocr_for_targets(
     ocr_pages.sort(key=lambda p: p["page"])
     if not any((p.get("text") or "").strip() for p in ocr_pages):
         failed = sorted({*failed, *(p["page"] for p in ocr_pages)})
-    return ocr_pages, budget, [] if stopped else sorted(failed), stopped
+    return ocr_pages, budget, sorted(failed), stopped
 
 
 def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: str) -> None:

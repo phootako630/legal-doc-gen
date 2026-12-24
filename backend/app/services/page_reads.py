@@ -74,7 +74,7 @@ def fully_read(f: dict) -> bool:
 
 # 合同有页识别失败、或上传材料取不到而没读到时，没读到的字段出处里带这句（agent/nodes.py 用 page_failure_note 写入，#406）：
 # 与页数用完一样不下「合同未约定」的结论，起诉状【待补充】后写明哪几页
-_PAGE_FAILURE_RE = re.compile(r"((?:第[\d、–]+页|全部页)因(?:识别失败|上传材料取不到))没有读到")
+_PAGE_FAILURE_RE = re.compile(r"(?:第[\d、–]+页|全部页)因(?:识别失败|上传材料取不到)没有读到")
 
 
 def page_failure_note(filename: str, pages: list[int], lost: bool = False) -> str:
@@ -84,5 +84,5 @@ def page_failure_note(filename: str, pages: list[int], lost: bool = False) -> st
 
 
 def page_failures(src: object) -> str:
-    """出处里写明的没读到的页与原因：「第3–4页因识别失败」，几份合同的以「；」相连；没有返回空串。"""
+    """出处里写明的没读到的页与原因：「第3–4页因识别失败没有读到」，几份合同的以「；」相连；没有返回空串。"""
     return "；".join(_PAGE_FAILURE_RE.findall(str(src or "")))

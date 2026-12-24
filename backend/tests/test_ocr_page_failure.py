@@ -87,6 +87,25 @@ def test_no_text_on_any_page_counts_as_failed(monkeypatch):
     assert "第1–4页因识别失败没有读到" in _breach_line(fields)
 
 
+_DISPUTE = "第八条　争议：协商不成的，向工程所在地人民法院起诉。\n（以下无正文）\n甲方（盖章）　乙方（盖章）　签订日期：2024年5月6日"
+_DISPUTE_CLAUSES = {**_PAYMENT_CLAUSES, "dispute_clause_text": {"value": "协商不成的，向工程所在地人民法院起诉", "src": f"《{_NAME}》"}}
+
+
+@pytest.mark.parametrize(("failing", "failed_page"), [({3}, "3"), (set(), None)])
+def test_stopped_after_a_failed_page_is_not_written_as_not_agreed(monkeypatch, failing, failed_page):
+    # 第一批 5 页里付款、争议条款都读到就停：停之前第 3 页识别失败的留给律师；只是没往后读的照旧写 LPR
+    ocr = _ocr(failing, {2: _PAYMENT, 4: _DISPUTE})
+    fields = _run(monkeypatch, ocr, [_contract(12)], _DISPUTE_CLAUSES)["extracted_fields"]
+    assert ocr.await_count == 5
+    line = _breach_line(fields)
+    assert "第6–12页未识别" in fields["breach_interest_rate_text"]["src"].replace("第3、6–12页", "第6–12页")
+    if failed_page:
+        assert f"（合同第{failed_page}页因识别失败没有读到，请查看上传材料）" in line and "利率" not in line
+        assert "第3、6–12页未识别" in fields["breach_clause_text"]["src"]
+    else:
+        assert LPR_INTEREST_BASIS in line
+
+
 def test_blank_page_is_not_a_failure(monkeypatch):
     # 其余页都读到、只有一页空白（多半是背面）：照旧按未约定写
     fields = _run(monkeypatch, _ocr(set(), {4: ""}), [_contract()]).get("extracted_fields", {})
@@ -156,7 +175,16 @@ def test_lawyer_rate_replaces_the_failure(monkeypatch):
     assert "每日万分之五" in _breach_line(fields)
 
 
+def test_failures_in_two_contracts_are_both_told_in_the_complaint(monkeypatch):
+    other = {**_contract(3), "filename": "虚构补充合同.pdf"}
+    monkeypatch.setattr(nodes_mod, "case_files", lambda files: files)
+    monkeypatch.setattr(nodes_mod, "unclear_reason", lambda _files: "")
+    fields = _run(monkeypatch, _ocr({2}, {}), [_contract(4), other])["extracted_fields"]
+    assert fields["breach_interest_rate_text"]["src"].count("第2页因识别失败没有读到") == 2
+    assert "（合同第2页因识别失败没有读到；第2页因识别失败没有读到，请查看上传材料）" in _breach_line(fields)
+
+
 def test_failure_note_round_trip():
     two = f"{page_failure_note('甲.pdf', [3, 4, 8])}；{page_failure_note('乙.pdf', [], lost=True)}，请查看"
-    assert page_failures(two) == "第3–4、8页因识别失败；全部页因上传材料取不到"
+    assert page_failures(two) == "第3–4、8页因识别失败没有读到；全部页因上传材料取不到没有读到"
     assert page_failures("《虚构合同.pdf》第3页") == page_failures(None) == ""

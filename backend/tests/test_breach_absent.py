@@ -98,7 +98,7 @@ def test_targets_found_in_last_batch_lists_timed_out_page(monkeypatch):
 
     fields = _run(monkeypatch, AsyncMock(side_effect=ocr))["extracted_fields"]
     for key in _BREACH_KEYS:
-        assert fields[key]["src"] == f"《{_NAME}》合同第1–2、4页已识别，未见甲方逾期付款违约条款；第3页未识别，待核实"
+        assert fields[key]["src"] == f"《{_NAME}》合同第1–2、4页已识别，未见甲方逾期付款违约条款；第3页未识别，待核实（其中第3页因识别失败没有读到）"
 
 
 def test_budget_hit_keeps_budget_hint(monkeypatch):
@@ -207,7 +207,7 @@ def test_stopped_with_timed_out_page_lists_it_as_unread(monkeypatch):
                clauses={})
     for key in _BREACH_KEYS:
         assert out["extracted_fields"][key]["src"] == (
-            f"《{_NAME}》合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实"
+            f"《{_NAME}》合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实（其中第2页因识别失败没有读到）"
         )
 
 
