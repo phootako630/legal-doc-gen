@@ -37,7 +37,7 @@ _OWN_NO_RE = re.compile(
 # 后面是连字符加项目名的只取编号（#125，同 extraction._guard_contract_no）
 _APPROVAL_LABEL_RE = re.compile(rf"(?<![^\s|]){_LABEL}[:|\s_为是]*(?=[A-Za-z0-9])")
 _APPROVAL_NO_RE = re.compile(rf"(?P<no>{_NO}[一-鿿]?)")
-# 同一栏里后面还有没有别的编号（`_more_approval_nos`）：漏读会把写了几个编号的审批表当成只写了一个，悄悄认错本案合同。
+# 同一栏里后面还有没有别的编号（`_column_numbers`）：漏读会把写了几个编号的审批表当成只写了一个，悄悄认错本案合同。
 # 往后看这么多个字，到「说明」「备注」、句号为止：那里顺带提到的不收
 _COLUMN_CHARS = 60
 _COLUMN_END_RE = re.compile("说明|备注|。")
@@ -72,9 +72,9 @@ def normalize_contract_no(value: object) -> str:
     return re.sub(r"\s+", "", _flat(value)).upper()
 
 
-def _numbers(matches: list[re.Match[str]]) -> dict[str, str]:
+def _numbers(written: list[str]) -> dict[str, str]:
     """归一后的编号 → 原写法（去空白）；没有数字的不算编号。"""
-    found = [re.sub(r"\s+", "", m["no"]) for m in matches]
+    found = [re.sub(r"\s+", "", no) for no in written]
     return {normalize_contract_no(no): no for no in found if re.search(r"\d", no)}
 
 
@@ -90,7 +90,7 @@ def _head_text(f: dict) -> str:
 def contract_numbers(f: dict) -> dict[str, str]:
     """合同开头几页「合同编号」标签处写的编号：归一后 → 原写法。扫描仪自带的文字层不算，认错字较多。"""
     text = _flat(_head_text(f))
-    return _numbers([m for m in _OWN_NO_RE.finditer(text) if not text[: m.start()].rstrip().endswith("(")])
+    return _numbers([m["no"] for m in _OWN_NO_RE.finditer(text) if not text[: m.start()].rstrip().endswith("(")])
 
 
 def _alike_re(first: str) -> re.Pattern[str]:
@@ -109,28 +109,42 @@ def _alike_re(first: str) -> re.Pattern[str]:
     tail = re.search(r"\d[\d-]*$", first)
     if tail and _digits(tail[0]) >= 5:
         shapes.append(spaced(tail[0], _digits(tail[0]) // 2))
-    return re.compile(rf"(?<![A-Za-z0-9])(?P<no>{'|'.join(shapes) or '(?!)'}){_NOT_NO_AFTER}", re.I)
+    return re.compile(rf"(?<![A-Za-z0-9])(?P<no>(?:{'|'.join(shapes) or '(?!)'}){_NOT_NO_AFTER}[一-鿿]?)", re.I)
 
 
-def _more_approval_nos(text: str, first: re.Match[str]) -> list[re.Match[str]]:
+def _column_numbers(text: str, first: re.Match[str]) -> list[str]:
     """
-    合同号栏里第一个编号之后写的其他编号。两种都算：
-    - 后面 `_COLUMN_CHARS` 个字内与第一个编号写法相同的（`_alike_re`），中间隔着什么字都算；
-    - 紧跟着的下一个编号，写法不同也算。只写数字的：用「、」等连着写的都算；只隔换行或单元格、隔着项目名的，可能是下一栏的
-      总额、台数，数字位数与第一个编号相同才算。隔着项目名、带字母的至少 4 位数字（「-虚构小区A1、A2栋」不是编号）。
+    合同号栏里写的各个编号，第一个是 first。后面的两种都算：
+    - 紧跟着的下一个编号，一个接一个往后看，写法不同也算。只写数字的：用「、」等连着写的都算；只隔换行或单元格、隔着项目名的，
+      可能是下一栏的总额、台数，数字位数与第一个编号相同才算。隔着项目名、带字母的至少 4 位数字（「-虚构小区A1、A2栋」不是编号）；
+    - 后面 `_COLUMN_CHARS` 个字内与第一个编号写法相同的（`_alike_re`），中间隔着什么字都算。
+    下一栏的流程名称又写了一遍同一个编号的（「XX9000050虚构小区」）不算；直接连着写的「XX9000050、XX9000050补」是两个。
     """
-    pos = first.end()
-    stop = _COLUMN_END_RE.search(text, pos, pos + _COLUMN_CHARS)
-    found = [*_alike_re(first["no"]).finditer(text, pos, stop.start() if stop else pos + _COLUMN_CHARS)]
-    if gap := _NEXT_GAP_RE.match(text, pos):
-        punctuated = not gap["project"] and re.search(r"[^\s|]", gap["gap"])
-        if (m := _LETTER_NO_RE.match(text, gap.end())) and (not gap["project"] or _digits(m["no"]) >= 4):
-            found.append(m)
-        elif (m := _DIGIT_NO_RE.match(text, gap.end())) and (punctuated or _digits(m["no"]) == _digits(first["no"])):
-            found.append(m)
-    # 又写了一遍同一个编号的不算：下一栏的流程名称「XX9000050虚构小区」
-    own = normalize_contract_no(_TRAILING_HAN_RE.sub("", first["no"]))
-    return [m for m in found if not own.endswith(normalize_contract_no(_TRAILING_HAN_RE.sub("", m["no"])))]
+    listed, others = [first["no"]], []
+    m: re.Match[str] | None = first
+    while m and (gap := _NEXT_GAP_RE.match(text, m.end())):
+        project, pos = gap["project"], gap.end()
+        punctuated = not project and re.search(r"[^\s|]", gap["gap"])
+        if (m := _LETTER_NO_RE.match(text, pos)) and (not project or _digits(m["no"]) >= 4):
+            if project:
+                others.append(_without_name(text, m))
+            else:
+                listed.append(m["no"])
+        elif (m := _DIGIT_NO_RE.match(text, pos)) and (punctuated or _digits(m["no"]) == _digits(first["no"])):
+            others.append(m["no"])
+        else:
+            break
+    stop = _COLUMN_END_RE.search(text, first.end(), first.end() + _COLUMN_CHARS)
+    end = stop.start() if stop else first.end() + _COLUMN_CHARS
+    others += [_without_name(text, m) for m in _alike_re(first["no"]).finditer(text, first.end(), end)]
+    known = [normalize_contract_no(no) for no in listed]
+    return listed + [no for no in others if not any(k.endswith(normalize_contract_no(no)) for k in known)]
+
+
+def _without_name(text: str, m: re.Match[str]) -> str:
+    """编号后面接着写名称的（「XX9000050虚构小区」），去掉误带上的头一个字；「补」是编号的一部分，留着。"""
+    named = m["no"][-1] != "补" and re.match(r"[一-鿿]", text[m.end():m.end() + 1])
+    return _TRAILING_HAN_RE.sub("", m["no"]) if named else m["no"]
 
 
 def _digits(no: str) -> int:
@@ -139,14 +153,14 @@ def _digits(no: str) -> int:
 
 def approval_numbers(files: list[dict]) -> dict[str, str]:
     """各份审批表合同号栏写的编号：归一后 → 原写法。不看 fields["contract_no"]：模型可能就是从某份合同里取的，不能自证。"""
-    found: list[re.Match[str]] = []
+    found: list[str] = []
     for f in files:
         if f.get("identified_type") != "审批表":
             continue
         text = _flat("\n".join(p.get("text") or "" for p in f.get("pages") or []) or f.get("text"))
         for label in _APPROVAL_LABEL_RE.finditer(text):
             if first := _APPROVAL_NO_RE.match(text, label.end()):
-                found += [first, *_more_approval_nos(text, first)]
+                found += _column_numbers(text, first)
     return _numbers(found)
 
 
