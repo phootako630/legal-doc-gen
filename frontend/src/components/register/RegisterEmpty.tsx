@@ -2,9 +2,9 @@
 import { FileSearch } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  emptyTitle,
   isNarrowed,
   oneMonth,
-  periodLabel,
   samePeriod,
   type Period,
   type RegisterFilters,
@@ -17,13 +17,6 @@ interface RegisterEmptyProps {
   onPeriod: (period: Period) => void;
   onClear: () => void;
   onAdd: () => void;
-}
-
-function emptyTitle(filters: RegisterFilters): string {
-  if (isNarrowed(filters)) return '没有符合条件的登记';
-  const { period } = filters;
-  if (period.kind === 'months') return `${periodLabel(period)}没有收到起诉要求`;
-  return period.kind === 'all' ? '还没有登记' : `没有${periodLabel(period)}登记了`;
 }
 
 export function RegisterEmpty({ filters, currentMonth, busy, onPeriod, onClear, onAdd }: RegisterEmptyProps) {

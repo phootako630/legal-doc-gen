@@ -1,6 +1,12 @@
 // 起诉登记表的表格：各列可排序；超过 OVERDUE_DAYS 天没开始的整行标红，「请核对」的行给核对入口
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { DataTable } from '@/components/layout/DataTable';
+import {
+  ActionCell,
+  ActionHead,
+  DataRow,
+  DataTable,
+  EmptyCell,
+} from '@/components/layout/DataTable';
 import { Button } from '@/components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { RegisterTableModel } from '@/hooks/useRegisterTable';
@@ -14,12 +20,10 @@ const COLUMNS: { id: string; label: string; className?: string }[] = [
   { id: 'contract_no', label: '合同编号' },
   { id: 'received_on', label: '收到邮件' },
   { id: 'status', label: '状态' },
-  { id: 'person', label: '律师' },
+  { id: 'person', label: '律师', className: 'min-w-36' },
   { id: 'progress', label: '进展' },
   { id: 'note', label: '备注', className: 'min-w-40' },
 ];
-
-const EMPTY = <span className="text-muted-foreground">—</span>;
 
 function HeadCell({ table, id, label, className }: (typeof COLUMNS)[number] & { table: RegisterTableModel }) {
   const column = table.getColumn(id);
@@ -45,12 +49,12 @@ function HeadCell({ table, id, label, className }: (typeof COLUMNS)[number] & { 
 
 function PersonCell({ entry }: { entry: RegisterEntry }) {
   const person = personLines(entry);
-  if (!person) return EMPTY;
+  if (!person) return <EmptyCell />;
   return (
     <>
       {person.name}
       <span
-        className={cn('block text-xs', person.warn ? 'text-destructive' : 'text-muted-foreground')}
+        className={cn('block text-xs', person.warn ? 'text-status-missing' : 'text-muted-foreground')}
       >
         {person.detail}
       </span>
@@ -73,9 +77,15 @@ export function RegisterTable({ table, today, busy, empty, onCheck, ...actions }
       <TableHeader>
         <TableRow>
           {COLUMNS.map((column) => (
-            <HeadCell key={column.id} table={table} {...column} />
+            <HeadCell
+              key={column.id}
+              table={table}
+              {...column}
+              // 没有登记时不撑开列宽，否则窄屏上空状态不在正中
+              className={rows.length ? column.className : undefined}
+            />
           ))}
-          <TableHead aria-label="操作" className="sticky right-0 bg-muted" />
+          <ActionHead />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -87,10 +97,7 @@ export function RegisterTable({ table, today, busy, empty, onCheck, ...actions }
           </TableRow>
         )}
         {rows.map(({ original: e }) => (
-          <TableRow
-            key={e.id}
-            className={e.overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted'}
-          >
+          <DataRow key={e.id} overdue={e.overdue}>
             <TableCell className="max-w-72 whitespace-normal break-words font-medium">
               {e.defendant}
               {e.project_site && (
@@ -113,14 +120,13 @@ export function RegisterTable({ table, today, busy, empty, onCheck, ...actions }
                 )}
               </div>
             </TableCell>
-            <TableCell><PersonCell entry={e} /></TableCell>
+            <TableCell className="max-w-48 whitespace-normal"><PersonCell entry={e} /></TableCell>
             <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
-            <TableCell className="max-w-64 whitespace-pre-line break-words">{e.note || EMPTY}</TableCell>
-            {/* 窄屏要横向滚动时，操作一直看得到 */}
-            <TableCell className="sticky right-0 bg-inherit">
+            <TableCell className="max-w-64 whitespace-pre-line break-words">{e.note || <EmptyCell />}</TableCell>
+            <ActionCell>
               <EntryMenu entry={e} today={today} busy={busy} {...actions} />
-            </TableCell>
-          </TableRow>
+            </ActionCell>
+          </DataRow>
         ))}
       </TableBody>
     </DataTable>

@@ -1,4 +1,4 @@
-// 起诉登记表（#392）的前端口径：状态文字、默认显示的月份与筛选条件、导入时的选择。时间按北京时间
+// 起诉登记表（#392）的前端口径：状态文字、指派律师、以前月份没完成的、导入时的选择。月份与筛选在 register-filter.ts
 export type RegisterStatus =
   | 'not_started'
   | 'in_progress'
@@ -8,7 +8,7 @@ export type RegisterStatus =
   | 'external'
   | 'ignored';
 
-/** 与后端 services/register_match.py 的 STATUS_LABELS 一致；顺序是筛选列表与排序的顺序 */
+/** 与后端 services/register_match.py 的 STATUS_LABELS 一致；顺序是按状态排序的顺序 */
 export const STATUS_LABEL: Record<RegisterStatus, string> = {
   not_started: '未开始',
   check: '请核对',

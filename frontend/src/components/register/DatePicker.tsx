@@ -1,10 +1,10 @@
 // 选一天的日期：点开日历选，不能选今天以后的。值是 2026-12-23，没选是空字符串
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
-import { Calendar } from '@/components/ui/calendar';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { fromLocalDate, toLocalDate, weekday } from '@/lib/short-time';
 
 interface DatePickerProps {
@@ -16,8 +16,23 @@ interface DatePickerProps {
   onChange: (day: string) => void;
 }
 
+/** 方向键换到哪天，焦点就到哪天。生成的 CalendarDayButton 没把 ref 接到按钮上，焦点不会动，在这里补上 */
+function DayButton(props: React.ComponentProps<typeof CalendarDayButton>) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const { focused } = props.modifiers;
+  useEffect(() => {
+    if (focused) wrapper.current?.querySelector('button')?.focus();
+  }, [focused]);
+  return (
+    <div ref={wrapper} className="contents">
+      <CalendarDayButton {...props} />
+    </div>
+  );
+}
+
 export function DatePicker({ labelledBy, value, today, onChange }: DatePickerProps) {
   const [open, setOpen] = useState(false);
+  const popup = useRef<HTMLDivElement>(null);
   const last = toLocalDate(today);
   const selected = value ? toLocalDate(value) : undefined;
   return (
@@ -36,11 +51,19 @@ export function DatePicker({ labelledBy, value, today, onChange }: DatePickerPro
         )}
         <CalendarDays className="text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-1">
+      <PopoverContent
+        ref={popup}
+        align="start"
+        className="w-auto p-1"
+        // 打开就停在选中的那天（没选是今天），不停在「上个月」按钮上；日历里只有那天的 tabindex 是 0
+        initialFocus={() => popup.current?.querySelector<HTMLElement>('td button[tabindex="0"]')}
+      >
+        <PopoverTitle className="sr-only">选择日期</PopoverTitle>
         <Calendar
           mode="single"
           required
           locale={zhCN}
+          components={{ DayButton }}
           captionLayout="dropdown"
           className="[--cell-size:--spacing(9)]"
           startMonth={new Date(last.getFullYear() - 3, 0)}

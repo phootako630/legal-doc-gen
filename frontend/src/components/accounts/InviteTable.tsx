@@ -1,5 +1,5 @@
 // 还没开通的邀请：姓名、手机号、有效期，可重新生成或作废
-import { DataTable } from '@/components/layout/DataTable';
+import { ActionCell, ActionHead, DataRow, DataTable } from '@/components/layout/DataTable';
 import { RowActions } from '@/components/layout/RowActions';
 import { Badge } from '@/components/ui/badge';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -22,12 +22,12 @@ export function InviteTable({ invites, busy, onRenew, onRevoke }: InviteTablePro
           <TableHead>手机号</TableHead>
           <TableHead>状态</TableHead>
           <TableHead>有效期至</TableHead>
-          <TableHead className="text-right">操作</TableHead>
+          <ActionHead />
         </TableRow>
       </TableHeader>
       <TableBody>
         {invites.map((i) => (
-          <TableRow key={i.id}>
+          <DataRow key={i.id}>
             <TableCell className="font-medium whitespace-normal">{i.display_name}</TableCell>
             <TableCell className="tabular-nums">{i.phone}</TableCell>
             <TableCell>
@@ -43,15 +43,15 @@ export function InviteTable({ invites, busy, onRenew, onRevoke }: InviteTablePro
               </Badge>
             </TableCell>
             <TableCell className="text-muted-foreground">{shortTime(i.expires_at)}</TableCell>
-            <TableCell>
+            <ActionCell>
               <RowActions
                 name={i.display_name}
                 disabled={busy}
                 primary={{ label: '重新生成', onSelect: () => onRenew(i) }}
                 more={[{ label: '作废邀请', danger: true, onSelect: () => onRevoke(i) }]}
               />
-            </TableCell>
-          </TableRow>
+            </ActionCell>
+          </DataRow>
         ))}
       </TableBody>
     </DataTable>

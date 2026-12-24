@@ -119,6 +119,14 @@ export function defaultFilters(today: string): RegisterFilters {
 export const isNarrowed = ({ tab, query, person }: RegisterFilters) =>
   tab !== 'all' || query.trim() !== '' || person !== ANYONE;
 
+/** 一条都没有时怎么说：是被筛掉了，还是这段时间没收到 */
+export function emptyTitle(filters: RegisterFilters): string {
+  if (isNarrowed(filters)) return '没有符合条件的登记';
+  const { period } = filters;
+  if (period.kind === 'months') return `${periodLabel(period)}没有收到起诉要求`;
+  return period.kind === 'all' ? '还没有登记' : `没有${periodLabel(period)}登记了`;
+}
+
 function inPeriod(entries: RegisterEntry[], period: Period, today: string): RegisterEntry[] {
   if (period.kind === 'earlier') return earlierUnfinished(entries, today);
   if (period.kind === 'reassign') return needsReassign(entries);

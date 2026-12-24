@@ -1,5 +1,11 @@
 // 账号列表：姓名、手机号、状态、角色、最近登录时间，以及对每个账号的操作
-import { DataTable } from '@/components/layout/DataTable';
+import {
+  ActionCell,
+  ActionHead,
+  DataRow,
+  DataTable,
+  EmptyCell,
+} from '@/components/layout/DataTable';
 import { RowActions, type RowAction } from '@/components/layout/RowActions';
 import { Badge } from '@/components/ui/badge';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -37,17 +43,17 @@ export function AccountTable(props: AccountTableProps) {
     <DataTable>
       <TableHeader>
         <TableRow>
-          <TableHead>姓名</TableHead>
+          <TableHead className="min-w-28">姓名</TableHead>
           <TableHead>手机号</TableHead>
           <TableHead>状态</TableHead>
           <TableHead>角色</TableHead>
           <TableHead>最近登录</TableHead>
-          <TableHead className="text-right">操作</TableHead>
+          <ActionHead />
         </TableRow>
       </TableHeader>
       <TableBody>
         {accounts.map((a) => (
-          <TableRow key={a.username}>
+          <DataRow key={a.username}>
             <TableCell className="font-medium whitespace-normal">
               {a.display_name ?? (
                 <>
@@ -57,7 +63,7 @@ export function AccountTable(props: AccountTableProps) {
               )}
             </TableCell>
             <TableCell className="tabular-nums">
-              {a.phone ?? <span className="text-muted-foreground">未填写</span>}
+              {a.phone ?? <EmptyCell />}
             </TableCell>
             <TableCell>
               <Badge
@@ -73,12 +79,12 @@ export function AccountTable(props: AccountTableProps) {
             </TableCell>
             <TableCell>{a.role === 'admin' ? <Badge>管理员</Badge> : '律师'}</TableCell>
             <TableCell className="text-muted-foreground">
-              {a.last_login_at ? shortTime(a.last_login_at) : '暂无记录'}
+              {a.last_login_at ? shortTime(a.last_login_at) : <EmptyCell />}
             </TableCell>
-            <TableCell>
+            <ActionCell>
               <RowActions name={a.display_name ?? a.username} disabled={busy} {...actionsOf(a)} />
-            </TableCell>
-          </TableRow>
+            </ActionCell>
+          </DataRow>
         ))}
       </TableBody>
     </DataTable>

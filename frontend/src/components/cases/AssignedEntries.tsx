@@ -1,6 +1,6 @@
 // 「我的案件」页最上方：管理员分给本人的起诉要求（#413），只能看。没完成的在前，做完的收起来；没有分给本人的就不显示
 import { useState } from 'react';
-import { DataTable } from '@/components/layout/DataTable';
+import { DataRow, DataTable } from '@/components/layout/DataTable';
 import { Progress, Received, StatusBadge } from '@/components/register/EntryCells';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,7 +11,7 @@ import { OVERDUE_DAYS } from '@/lib/register';
 
 function EntryRows({ entries, today }: { entries: MyEntry[]; today: string }) {
   return entries.map((e) => (
-    <TableRow key={e.id} className={e.overdue ? 'bg-red-50 hover:bg-red-50' : undefined}>
+    <DataRow key={e.id} overdue={e.overdue}>
       <TableCell className="whitespace-normal break-words font-medium">{e.defendant}</TableCell>
       <TableCell className="whitespace-normal break-words tabular-nums">{e.contract_no}</TableCell>
       <TableCell className="tabular-nums">
@@ -24,7 +24,7 @@ function EntryRows({ entries, today }: { entries: MyEntry[]; today: string }) {
         </div>
       </TableCell>
       <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
-    </TableRow>
+    </DataRow>
   ));
 }
 
@@ -58,7 +58,7 @@ export function AssignedEntries({ data, error }: Pick<MyEntriesState, 'data' | '
           <p className="text-sm text-muted-foreground">分给您的都已完成。</p>
         )}
         {data && (unfinished.length > 0 || showFinished) && (
-          <DataTable className="table-fixed">
+          <DataTable className="min-w-200 table-fixed">
             <TableHeader>
               <TableRow>
                 <TableHead>被告</TableHead>

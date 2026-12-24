@@ -24,22 +24,24 @@ function Item({ text, action, onClick }: { text: string; action: string; onClick
 export function RegisterReminders({ earlier, reassign, onShow }: RegisterRemindersProps) {
   if (!earlier && !reassign) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border border-status-review-border bg-status-review-bg px-4 py-2 text-sm">
-      <TriangleAlert className="-mr-3 size-4 shrink-0 text-status-review" />
-      {earlier > 0 && (
-        <Item
-          text={`以前月份还有 ${earlier} 件没完成`}
-          action="查看"
-          onClick={() => onShow({ kind: 'earlier' })}
-        />
-      )}
-      {reassign > 0 && (
-        <Item
-          text={`${reassign} 条没完成的登记指派给了已停用的账号`}
-          action="去改派"
-          onClick={() => onShow({ kind: 'reassign' })}
-        />
-      )}
+    <div className="flex items-start gap-3 rounded-lg border border-status-review-border bg-status-review-bg px-4 py-2 text-sm">
+      <TriangleAlert className="mt-1 size-4 shrink-0 text-status-review" />
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+        {earlier > 0 && (
+          <Item
+            text={`以前月份还有 ${earlier} 件没完成`}
+            action="查看"
+            onClick={() => onShow({ kind: 'earlier' })}
+          />
+        )}
+        {reassign > 0 && (
+          <Item
+            text={`${reassign} 条没完成的登记指派给了已停用的账号`}
+            action="去改派"
+            onClick={() => onShow({ kind: 'reassign' })}
+          />
+        )}
+      </div>
     </div>
   );
 }

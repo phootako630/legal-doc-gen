@@ -1,13 +1,18 @@
 // 「我的案件」的表格：被告、项目（工程地点）、发起时间、状态、几天后清除；最后一天标红并写明时间
-import { DataTable } from '@/components/layout/DataTable';
+import {
+  ActionCell,
+  ActionHead,
+  DataRow,
+  DataTable,
+  EmptyCell,
+} from '@/components/layout/DataTable';
+import { RowActions } from '@/components/layout/RowActions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CASE_STATUS_LABEL, caseName, purgeInfo } from '@/lib/case-list';
 import { shortTime } from '@/lib/short-time';
 import type { CaseSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { Loader2 } from 'lucide-react';
 
 const STATUS_CLASS: Record<CaseSummary['status'], string> = {
   analyzing: 'border-sky-200 bg-sky-50 text-sky-700',
@@ -40,20 +45,27 @@ interface CaseTableProps {
 
 export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) {
   const now = Date.now();
-  const spinner = (runId: string, action: CaseAction['action']) =>
-    busy?.runId === runId && busy.action === action ? (
-      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-    ) : null;
+  const actionsOf = (c: CaseSummary) => {
+    const pending = (action: CaseAction['action']) =>
+      busy?.runId === c.run_id && busy.action === action;
+    const open = { label: '打开', pending: pending('open'), onSelect: () => onOpen(c.run_id) };
+    const reanalyze = {
+      label: '重新分析',
+      pending: pending('reanalyze'),
+      onSelect: () => onReanalyze(c.run_id),
+    };
+    return c.can_reanalyze ? { primary: reanalyze, more: [open] } : { primary: open, more: [] };
+  };
   return (
-    <DataTable className="table-fixed">
+    <DataTable className="min-w-240 table-fixed">
       <TableHeader>
         <TableRow>
           <TableHead className="w-[26%]">被告</TableHead>
           <TableHead>项目（工程地点）</TableHead>
-          <TableHead className="w-32">发起时间</TableHead>
+          <TableHead className="w-36">发起时间</TableHead>
           <TableHead className="w-40">状态</TableHead>
-          <TableHead className="w-36">清除时间</TableHead>
-          <TableHead className="w-44" aria-label="操作" />
+          <TableHead className="w-32">清除时间</TableHead>
+          <ActionHead className="w-40" />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -62,15 +74,16 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) 
           const purge = purgeInfo(c.expires_at, now);
           const reminder = statusHint(c);
           return (
-            <TableRow key={c.run_id}>
+            <DataRow key={c.run_id}>
               <TableCell className="whitespace-normal break-words">
                 <p className={cn('font-medium', !c.defendant_name && 'text-muted-foreground')}>{name}</p>
                 {hint && <p className="mt-0.5 text-xs text-muted-foreground">材料：{hint}</p>}
               </TableCell>
               <TableCell className="whitespace-normal break-words">
-                {c.project_site ?? <span className="text-muted-foreground">—</span>}
+                {c.project_site ?? <EmptyCell />}
               </TableCell>
-              <TableCell className="tabular-nums text-muted-foreground">
+              {/* 不是今年的带年份，一行放不下，要能换行 */}
+              <TableCell className="whitespace-normal tabular-nums text-muted-foreground">
                 {shortTime(c.created_at)}
               </TableCell>
               <TableCell className="whitespace-normal">
@@ -87,30 +100,10 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) 
               >
                 {purge.text}
               </TableCell>
-              <TableCell className="space-x-2 text-right">
-                {c.can_reanalyze && (
-                  <Button
-                    size="sm"
-                    aria-label={`重新分析：${name}`}
-                    disabled={busy !== null}
-                    onClick={() => onReanalyze(c.run_id)}
-                  >
-                    {spinner(c.run_id, 'reanalyze')}
-                    重新分析
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`打开案件：${name}`}
-                  disabled={busy !== null}
-                  onClick={() => onOpen(c.run_id)}
-                >
-                  {spinner(c.run_id, 'open')}
-                  打开
-                </Button>
-              </TableCell>
-            </TableRow>
+              <ActionCell>
+                <RowActions name={name} disabled={busy !== null} {...actionsOf(c)} />
+              </ActionCell>
+            </DataRow>
           );
         })}
       </TableBody>

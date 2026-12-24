@@ -7,6 +7,7 @@ import {
   countByMonth,
   coversDay,
   defaultFilters,
+  emptyTitle,
   isNarrowed,
   monthsBetween,
   NOT_ASSIGNED,
@@ -88,6 +89,7 @@ describe('月份', () => {
     const period = monthsBetween('2026-11', '2026-12');
     const days = ['2026-10-31', '2026-11-01', '2026-12-31', '2027-01-01'];
     expect(days.map((d) => coversDay(period, d))).toEqual([false, true, true, false]);
+    expect(coversDay({ kind: 'all' }, '2020-01-01')).toBe(true);
   });
 
   it('每个月收到几件', () => {
@@ -117,6 +119,16 @@ describe('筛选', () => {
     expect(ids({})).toEqual(['a', 'b', 'c', 'd']);
     expect(isNarrowed(defaultFilters(TODAY))).toBe(false);
     expect(ids({ period: { kind: 'all' } })).toHaveLength(entries.length);
+  });
+
+  it('一条都没有时，分清是被筛掉了还是没收到', () => {
+    const title = (change: Partial<RegisterFilters>) =>
+      emptyTitle({ ...defaultFilters(TODAY), ...change });
+    expect(title({})).toBe('2026年12月没有收到起诉要求');
+    expect(title({ tab: 'check' })).toBe('没有符合条件的登记');
+    expect(title({ query: ' ' })).toBe('2026年12月没有收到起诉要求');
+    expect(title({ period: { kind: 'all' } })).toBe('还没有登记');
+    expect(title({ period: { kind: 'reassign' } })).toBe('没有要改派的登记了');
   });
 
   it('提醒里的两种：以前月份没完成的、要改派的', () => {

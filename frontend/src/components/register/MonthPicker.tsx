@@ -1,5 +1,5 @@
 // 选看哪几个月收到的登记：左边快捷选项，右边按年翻的十二个月，每个月写着收到几件；点两个月可以看一段时间
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
@@ -66,11 +66,34 @@ function MonthGrid({ year, period, currentMonth, counts, onPick }: Omit<MonthPic
   );
 }
 
+/** 前后翻一个月。到头时仍能停住焦点：连着按到本月，焦点不会丢 */
+function Step({ label, disabled, onClick, children }: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      aria-label={label}
+      disabled={disabled}
+      focusableWhenDisabled
+      onClick={onClick}
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+    >
+      {children}
+    </Button>
+  );
+}
+
 export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPickerProps) {
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(0);
   /** 这次打开后先点的那个月：再点一个就是一段时间 */
   const [first, setFirst] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const thisYear = Number(currentMonth.slice(0, 4));
   const single = singleMonth(period);
 
@@ -85,14 +108,20 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
     else setFirst(month);
   };
   const step = (n: number) => single && onChange(oneMonth(shiftMonth(single, n)));
+  const backToCurrent = () => {
+    onChange(oneMonth(currentMonth));
+    // 按钮随即消失，焦点要有去处
+    trigger.current?.focus();
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <Button size="icon" variant="ghost" aria-label="上一个月" disabled={!single} onClick={() => step(-1)}>
+      <Step label="上一个月" disabled={!single} onClick={() => step(-1)}>
         <ChevronLeft />
-      </Button>
+      </Step>
       <Popover open={open} onOpenChange={toggle}>
         <PopoverTrigger
+          ref={trigger}
           aria-label={`选收到月份，现在看的是${periodLabel(period)}`}
           render={<Button variant="ghost" className="h-9 px-2 text-xl font-semibold" />}
         >
@@ -106,6 +135,7 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
               <Button
                 key={p.label}
                 variant={samePeriod(p.period, period) ? 'secondary' : 'ghost'}
+                aria-pressed={samePeriod(p.period, period)}
                 className="justify-start"
                 onClick={() => {
                   onChange(p.period);
@@ -121,7 +151,7 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
               <Button size="icon-sm" variant="ghost" aria-label="上一年" onClick={() => setYear(year - 1)}>
                 <ChevronLeft />
               </Button>
-              <span className="font-medium tabular-nums">{year}年</span>
+              <span aria-live="polite" className="font-medium tabular-nums">{year}年</span>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -133,23 +163,21 @@ export function MonthPicker({ period, currentMonth, counts, onChange }: MonthPic
               </Button>
             </div>
             <MonthGrid {...{ year, period, currentMonth, counts }} onPick={pick} />
-            <p className="text-xs text-muted-foreground">
+            <p aria-live="polite" className="text-xs text-muted-foreground">
               {first ? '再点一个月，看这两个月之间收到的' : '点一个月看当月，再点一个看一段时间'}
             </p>
           </div>
         </PopoverContent>
       </Popover>
-      <Button
-        size="icon"
-        variant="ghost"
-        aria-label="下一个月"
+      <Step
+        label="下一个月"
         disabled={!single || single >= currentMonth}
         onClick={() => step(1)}
       >
         <ChevronRight />
-      </Button>
+      </Step>
       {!samePeriod(period, oneMonth(currentMonth)) && (
-        <Button size="sm" variant="outline" onClick={() => onChange(oneMonth(currentMonth))}>
+        <Button size="sm" variant="outline" onClick={backToCurrent}>
           回到本月
         </Button>
       )}

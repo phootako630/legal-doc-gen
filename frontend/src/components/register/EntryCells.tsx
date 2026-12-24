@@ -1,4 +1,5 @@
 // 登记的状态、时间、超期天数怎么显示：管理员的起诉登记表与律师的「分给我的起诉要求」共用
+import { EmptyCell } from '@/components/layout/DataTable';
 import { Badge } from '@/components/ui/badge';
 import { daysSince, type RegisterStatus } from '@/lib/register';
 import { shortDay, shortTime, weekday } from '@/lib/short-time';
@@ -27,7 +28,7 @@ export function Received({ day, today, overdue }: { day: string; today: string; 
     <>
       {shortDay(day, today)}
       {overdue ? (
-        <span className="block text-xs font-medium text-destructive">
+        <span className="block text-xs font-medium text-status-missing">
           已收到 {daysSince(day, today)} 天
         </span>
       ) : (
@@ -43,8 +44,7 @@ export function Progress({ entry, today }: {
   today: string;
 }) {
   const { started_at, generated_at } = entry;
-  if (started_at === null && generated_at === null)
-    return <span className="text-muted-foreground">—</span>;
+  if (started_at === null && generated_at === null) return <EmptyCell />;
   return (
     <>
       {started_at !== null && (
