@@ -381,17 +381,17 @@ export interface SameHitMaterial {
 }
 
 /**
- * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了一份（chosen，排第一），
- * 不是原文核实出来的；其余按上传顺序
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：模型出处写的那份在候选里时，系统按它选了一份
+ * （chosen，排第一），不是原文核实出来的；其余按上传顺序。一份都没标 chosen 时全部按上传顺序（#354）
  */
 export interface SameHitLocation {
   reason: 'same_hit';
   candidates: SameHitMaterial[];
   /**
-   * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的，值从哪来同 DerivedLocation.source；
-   * 上游字段自己、旧后端不给
+   * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的。沿用上游出处的只有按规则推出的派生字段，
+   * 只会是 rule（后端 SameHitLocation.source）；上游字段自己、旧后端不给
    */
-  source?: DerivedSource;
+  source?: 'rule';
 }
 
 /**

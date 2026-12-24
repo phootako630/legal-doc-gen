@@ -9,7 +9,7 @@ import {
   DERIVED_BLANK_PAGE_NOTICE,
   DERIVED_NOTES,
   DERIVED_PAGE_NOTICES,
-  DERIVED_SAME_HIT_NOTES,
+  DERIVED_SAME_HIT_NOTE,
   FIELD_NOT_FOUND,
   MATERIAL_CANNOT_OPEN,
   NO_BOX_NOTES,
@@ -997,7 +997,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(view).toEqual({
       kind: 'same_hit',
       fieldKey: 'contract_no',
-      message: sameHitMessage(2),
+      message: sameHitMessage(2, true),
       tabs: [
         {
           label: `虚构乙方安装合同 第 2 页${CHOSEN_TAG}`,
@@ -1016,8 +1016,8 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
         { label: '虚构补充协议', text: MATERIAL_CANNOT_OPEN },
       ],
     });
-    expect(sameHitMessage(2)).toContain('另有 2 份材料同样命中');
-    expect(sameHitMessage(2)).toContain('不是原文核实出来的');
+    expect(sameHitMessage(2, true)).toContain('另有 2 份材料同样命中');
+    expect(sameHitMessage(2, true)).toContain('系统所选的来源不是原文核实出来的');
   });
 
   it('画框说明：同页多处（已全部框出）、写法不同、没找到坐标、扫描页各一句；旧后端不给分类时没有说明', () => {
@@ -1068,6 +1068,10 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
       '虚构甲 第 1 页',
       '虚构乙 第 1 页',
     ]);
+    // 顶部说明不再提「系统所选」：没有一份标着，律师找不到它指哪一份（#397 评审）
+    expect(view.kind === 'same_hit' && view.message).toBe(
+      '另有 1 份材料同样命中这个值，可切换查看；系统没能确定取自哪一份，请逐份核对',
+    );
   });
 });
 
@@ -1095,9 +1099,9 @@ describe('materialPanelView：派生字段沿用的上游字段同等命中（#3
     });
     expect(view.kind).toBe('same_hit');
     if (view.kind !== 'same_hit') return;
-    expect(view.message).toBe(sameHitMessage(1));
+    expect(view.message).toBe(sameHitMessage(1, false));
     expect(view.tabs.map((t) => t.label)).toEqual(['虚构买卖合同 第 1 页', '虚构安装合同 第 3 页']);
-    expect(view.notes).toEqual([DERIVED_SAME_HIT_NOTES.rule]);
+    expect(view.notes).toEqual([DERIVED_SAME_HIT_NOTE]);
   });
 
   it('律师改过派生字段 → 「已修改为 ××」排在推出说明前面', () => {
@@ -1106,7 +1110,7 @@ describe('materialPanelView：派生字段沿用的上游字段同等命中（#3
       edits: { defendant_name: '虚构律师改过公司' },
       selectedKey: 'defendant_name',
     });
-    expect(view.notes).toEqual([editedNote('虚构律师改过公司'), DERIVED_SAME_HIT_NOTES.rule]);
+    expect(view.notes).toEqual([editedNote('虚构律师改过公司'), DERIVED_SAME_HIT_NOTE]);
   });
 
   it('派生值是空的 → 换成请律师对照原文填写', () => {

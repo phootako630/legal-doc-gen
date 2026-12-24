@@ -198,13 +198,11 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
 
 /**
  * 派生字段沿用的上游字段同等命中几份材料（#354，后端 same_hit 带 source）：列出上游的候选材料，材料页上方注明值是推出来的，
- * 写法可能与候选里命中的原文不同。目前只有按规则推出的会走到这里，另两种也写好以防后端以后给
+ * 写法可能与候选里命中的原文不同。沿用上游出处的只有按规则推出的（后端 SameHitLocation.source 只会是 rule），
+ * 原告信息表、律师固定号码类不沿用上游出处，所以只有这一句
  */
-export const DERIVED_SAME_HIT_NOTES: Record<DerivedSource, string> = {
-  rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-};
+export const DERIVED_SAME_HIT_NOTE =
+  '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对';
 
 /**
  * 派生字段的出处没写页码（只写「签章页」「第十二条」等，后端 page_from_anchor）：跳到的是上游字段回原文锚定命中的页
@@ -246,9 +244,13 @@ export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
   scanned: '扫描页暂不标出位置，请在本页核对',
 };
 
-/** 多份材料同等命中时的顶部说明（#256）：选哪份不是原文核实出来的 */
-export function sameHitMessage(others: number): string {
-  return `另有 ${others} 份材料同样命中这个值，可切换查看；系统所选的来源不是原文核实出来的，请核对`;
+/**
+ * 多份材料同等命中时的顶部说明（#256）：有一份标「系统所选」（chosen）时说明选哪份不是原文核实出来的；一份都没标时
+ * （模型写的文件不在候选里、出处没写文件、派生字段列上游候选等，#397 评审）说系统没能确定，请律师逐份核对
+ */
+export function sameHitMessage(others: number, chosen: boolean): string {
+  const why = chosen ? '系统所选的来源不是原文核实出来的，请核对' : '系统没能确定取自哪一份，请逐份核对';
+  return `另有 ${others} 份材料同样命中这个值，可切换查看；${why}`;
 }
 
 /** 多份材料同等命中的小标签里，系统所选那份的标注 */
@@ -393,14 +395,14 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
     const view: MaterialSameHitView = {
       kind: 'same_hit',
       fieldKey: selectedKey,
-      message: sameHitMessage(tabs.length - 1),
+      message: sameHitMessage(tabs.length - 1, loc.candidates.some((c) => c.chosen)),
       tabs,
     };
     // 派生字段列的是上游字段的候选（#354）：注明值是推出来的，免得律师在候选页里找这个值；值是空的，请律师对照填写
     if (!loc.source) return view;
     const note = isBlankValue(caseState, selectedKey)
       ? DERIVED_BLANK_PAGE_NOTICE
-      : DERIVED_SAME_HIT_NOTES[loc.source];
+      : DERIVED_SAME_HIT_NOTE;
     return { ...view, notes: [note] };
   }
   if (loc.reason === 'missing') {

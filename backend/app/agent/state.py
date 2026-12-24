@@ -155,13 +155,14 @@ class SameHitLocation(BaseModel):
     """
     值同等质量地命中几份上传材料的字段（#256）：系统按模型标注的出处选了一份，不是原文核实出的来源。
     系统所选的那份（chosen，出处文字写的）排第一，其余按上传顺序；律师在材料面板逐份切换查看。
-    派生字段沿用的上游字段同等命中时（#354），派生字段也给这一种，候选是上游的，另带 source（同 DerivedLocation），
-    材料面板注明值是推出来的；上游字段自己的不输出 source。
+    派生字段沿用的上游字段同等命中时（#354），派生字段也给这一种，候选是上游的，另带 source，材料面板注明值是推出来的；
+    上游字段自己的不输出 source。沿用上游出处的只有按规则推出的派生字段（derived_fields._with_cite），source 只会是
+    rule（material_location.locate_noted_fields 只给这种列上游候选）；原告信息表、律师固定号码类不沿用上游出处。
     """
 
     reason: Literal["same_hit"] = "same_hit"
     candidates: list[SameHitMaterial] = []
-    source: DerivedSource | None = None
+    source: Literal["rule"] | None = None
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

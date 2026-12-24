@@ -418,7 +418,7 @@ def locate_noted_fields(
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
                   派生字段沿用出处的上游字段（derived_fields.CITE_FIELD）在这里列为 same_hit 时，派生字段同样列上游的
-                  候选，另带 source（#354）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。上游同样多份
+                  候选，另带 source（#354，只有按规则推出的 rule 会走到）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。上游同样多份
                   同等命中、却按冲突显示（校验判冲突、出处写了冲突、断点候选已给定位）时，派生字段也不跳到那一份，
                   只给 derived 与 source，不另列候选（与上游显示的冲突来源不一致）。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
@@ -438,7 +438,8 @@ def locate_noted_fields(
         if node.get("derived") and not is_lawyer_confirmed(node):
             source = derived_source(key)
             upstream_key = node.get(CITE_FIELD)
-            if upstream := same_hit(upstream_key):
+            # 沿用上游出处的只有按规则推出的（_with_cite）；SameHitLocation.source 也只认 rule
+            if source == "rule" and (upstream := same_hit(upstream_key)):
                 out[key] = {**upstream, "source": source}
             elif isinstance(upstream_key, str) and _hit_several(fields.get(upstream_key)):
                 out[key] = {"reason": "derived", "source": source}

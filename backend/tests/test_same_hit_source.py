@@ -6,7 +6,9 @@
 #     （derived_fields.CITE_FIELD、material_location.locate_noted_fields）。
 # 整条链（抽取 → 锚定 → 派生 → 定位）见 test_material_field_notes.py。材料、名称均为虚构。
 import pytest
+from pydantic import ValidationError
 
+from app.agent.state import SameHitLocation
 from app.services.derived_fields import CITE_FIELD, apply_derived_fields
 from app.services.extraction import SRC_FILE_CITED_BY_MODEL, enrich_provenance
 from app.services.material_location import locate_noted_fields
@@ -299,3 +301,15 @@ def test_derived_field_keeps_model_choice_of_upstream(ocr_later):
         (_SALE, True, 2),
         (_INSTALL, False, 3),
     ]
+
+
+def test_only_rule_derived_fields_list_upstream_candidates():
+    # 同等命中带 source 的只有按规则推出的派生字段（#397 评审 Standards 1）：原告信息表、律师固定号码类不沿用上游出处。
+    # 构造一个带着 cite_field 的原告信息表字段：不列上游候选，只按来源提示，响应模型也只认 source 为 rule
+    fields, _ = _locations(f"《{_NOTICE}》第1页")
+    fields["plaintiff_credit_code"] = {**fields["defendant_name"], "value": "91000000MA00000000"}
+    out = locate_noted_fields(_RUN, fields, _files(), [], set())
+    assert out["plaintiff_credit_code"] == {"reason": "derived", "source": "plaintiff_table"}
+    assert SameHitLocation.model_validate(out["defendant_name"]).source == "rule"
+    with pytest.raises(ValidationError):
+        SameHitLocation.model_validate({**out["defendant_name"], "source": "plaintiff_table"})
