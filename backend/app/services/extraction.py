@@ -740,7 +740,6 @@ _LI_RE = re.compile(r'<li\b[^>]*?data-bbox="(\d+)[^"]*"[^>]*>(.*?)</li>', re.S)
 _ITEM_NO_RE = re.compile(r"^\s*(?:第\s*([一二三四五六七八九十\d]{1,3})\s*条|[（(]?(\d{1,2})[)）]?\s*[.、．](?!\d))")
 # 合同用「1 ……」「2 本合同……」这样只写数字、后接空格或换行的条款编号（律师新案件核对）：合并换行前在句首认
 # 「2」+ 空白 + 汉字，且须有条款结构佐证（`_bare_article_heading`），「2 份文件」这类数量短语不算（#178 评审）
-_ITEM_NO_PLAIN_RE = re.compile(r"^\s*(\d{1,2})\s+(?=[一-鿿])")
 _BARE_HEADING_LINE_RE = re.compile(r"(?m)^[ \t]*(\d{1,2})\s+(?=[一-鿿])")
 # OCR HTML 的列表项 / 段落边界：去标签前换成分隔符，免得相邻两项粘成一句（#133 评审）
 _BLOCK_END_RE = re.compile(r"</(?:li|p|td|th|div|h\d)>|<br\s*/?>", re.I)
@@ -810,9 +809,9 @@ def _bare_article_heading(text: str, n: int, follow: str) -> bool:
     """
     plain = _TAG_RE.sub("\n", text or "")
     heads: list[tuple[int, int, str]] = []  # (编号, 位置, 其后文字去空白)
-    for m in re.finditer(r"(?m)^[ \t]*(\d{1,2})\s+([一-鿿])", plain):
-        if m.group(2) not in _CLASSIFIERS:
-            heads.append((int(m.group(1)), m.start(), re.sub(r"\s+", "", plain[m.start(2) : m.start(2) + 80])))
+    for m in _BARE_HEADING_LINE_RE.finditer(plain):
+        if plain[m.end()] not in _CLASSIFIERS:
+            heads.append((int(m.group(1)), m.start(), re.sub(r"\s+", "", plain[m.end() : m.end() + 80])))
     probe = re.sub(r"\s+", "", follow)[:12]
     if len(probe) < 4:
         return False
@@ -867,8 +866,8 @@ def _strategic_ref_in(f: dict) -> tuple[str, str | None, bool, str] | None:
             elif h.start() >= m.end():
                 right = h.start()
                 break
-        sentence = plain[left:right].replace(_BLOCK, "")
-        bare = _ITEM_NO_PLAIN_RE.match(sentence)
+        sentence = plain[left:right].replace(_BLOCK, "").lstrip()
+        bare = _BARE_HEADING_LINE_RE.match(sentence)
         if bare and not _bare_article_heading(whole, int(bare.group(1)), sentence[bare.end() :]):
             bare = None  # 没有条款结构佐证：不当条款号，原文不删
         if bare:
