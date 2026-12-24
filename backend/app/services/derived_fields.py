@@ -2047,6 +2047,10 @@ _DEADLINE_RE = re.compile(
 )
 # 质保期：「二年」「2年」「24个月」「贰年」
 _PERIOD_TEXT_RE = re.compile(r"([0-9]+|[零一二两三四五六七八九十贰叁]+)\s*个?\s*(年|月)")
+# 月数中间断开：「2 4个月」「二十 四个月」「二 十四个月」（见 _warranty_months）
+_SPLIT_MONTHS_RE = re.compile(
+    r"(?<![\d.第])(?:\d\s+\d|(?:[一二两三四五六七八九贰叁]\s*)?十\s*[一二三四五六七八九]?)(?=\s*个?\s*月)"
+)
 
 
 def _today() -> date:
@@ -2214,6 +2218,20 @@ def _warranty_src(fields: dict) -> str:
     return str(_node(fields, "warranty_period").get("src") or "").split(UNKNOWN_MATERIAL_LEAD)[0]
 
 
+def _warranty_months(fields: dict) -> int | None:
+    """
+    质保期折成月数（二年 = 24），读不出返回 None；推算质保金起算日与质保期到期日共用。
+    月数中间断行或夹空格时接成一个两位数（「2\\n4个月」是 24 个月，#407）。字段只写期限本身，前一个数按十位算、不当
+    序号；万一接错，质保期只会偏长，诉请金额按未到期扣减时标待核实。年数不接（「1 2年」照旧读 2 年）：质保期很少到十年。
+    """
+    text = _SPLIT_MONTHS_RE.sub(
+        lambda m: re.sub(r"\s", "", m.group()), _str_value(fields, "warranty_period") or ""
+    )
+    m = _PERIOD_TEXT_RE.search(text)
+    n = _cn_int(m.group(1)) if m else None
+    return (n * 12 if m.group(2) == "年" else n) if m and n else None
+
+
 def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     """
     欠款为质保金：到期日 = 质保期满日 + 质保金返还期限（条款写「质保期满后无息返还」时为 0）。
@@ -2221,9 +2239,8 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
     按工作日计）时不推算（#37 复审：律师的例子不能推广到所有返还条件）。
     """
     period_text = _str_value(fields, "warranty_period") or ""
-    m = _PERIOD_TEXT_RE.search(period_text)
-    n = _cn_int(m.group(1)) if m else None
-    if not n:
+    months = _warranty_months(fields)
+    if not months:
         return None, "欠款为质保金，但未识别出质保期，无法推定起算日"
     period_src = _warranty_src(fields)
     if _NON_ACCEPTANCE_START_RE.search(period_src + period_text):
@@ -2247,7 +2264,6 @@ def _retention_due(fields: dict, accepted: date) -> tuple[date | None, str]:
         return None, "质保金返还期限按工作日计或有多个期限，系统不推算，请律师填写起算日"
     if _retention_unparsed_deadline(clause):
         return None, "质保金返还条款写了期限但系统无法确定，请律师填写起算日"
-    months = n * 12 if m.group(2) == "年" else n
     due = _add_months(accepted, months)
     grace_note = ""
     if grace:
@@ -2548,9 +2564,8 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
     """
     accepted = parse_date(_str_value(fields, "acceptance_latest_date"))
     period_text = _str_value(fields, "warranty_period") or ""
-    m = _PERIOD_TEXT_RE.search(period_text)
-    n = _cn_int(m.group(1)) if m else None
-    if not accepted or not n:
+    months = _warranty_months(fields)
+    if not accepted or not months:
         return None, "验收日期或质保期未识别"
     start = _warranty_src(fields) + period_text
     note = ""
@@ -2560,7 +2575,7 @@ def _warranty_expiry(fields: dict) -> tuple[date | None, str]:
         if not _ACCEPTANCE_START_RE.search(start):
             return None, "质保期不是自验收合格之日起算"
         note = "（合同起算点还含移交等条件，按验收日推算）"
-    return _add_months(date(*accepted), n * 12 if m.group(2) == "年" else n), note
+    return _add_months(date(*accepted), months), note
 
 
 def _cn_date(d: date) -> str:
