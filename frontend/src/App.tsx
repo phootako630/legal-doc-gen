@@ -3,18 +3,20 @@
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Loader2, UserRoundCheck } from 'lucide-react';
 import type { LeaveRisk } from '@/lib/opened-case';
 import { useComplaintFlow } from '@/hooks/useComplaintFlow';
 import { useCaseWatch } from '@/hooks/useCaseWatch';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
+import { useMyEntries } from '@/hooks/useMyEntries';
 import { useOverdueCount } from '@/hooks/useOverdueCount';
 import { useUploadDraft } from '@/hooks/useUploadDraft';
 import { useAccountLink } from '@/hooks/useAccountLink';
 import { useAuth, type AuthState } from '@/hooks/useAuth';
 import { useLayoutTier } from '@/hooks/useReviewLayout';
+import { waitingCount } from '@/lib/my-entries';
 import { AccountsPage } from '@/components/accounts/AccountsPage';
 import { AccountLinkPage } from '@/components/auth/AccountLinkPage';
 import { LoginPage } from '@/components/auth/LoginPage';
@@ -25,6 +27,7 @@ import { LeaveDialog } from '@/components/layout/LeaveDialog';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AnalysisNotices } from '@/components/cases/AnalysisNotices';
+import { AssignedEntriesNotice } from '@/components/cases/AssignedEntriesNotice';
 import { CaseNotices } from '@/components/cases/CaseNotices';
 import { ConflictNotices } from '@/components/cases/ConflictNotices';
 import { FailedCase } from '@/components/cases/FailedCase';
@@ -67,6 +70,19 @@ function Workspace({ auth }: { auth: AuthState }) {
   // 被取消管理员、或换成律师账号登录后，不停留在管理员的页面
   const view = ADMIN_VIEWS.includes(chosenView) && !auth.isAdmin ? 'flow' : chosenView;
   const overdue = useOverdueCount(signedIn && auth.isAdmin, view);
+  // 刚结束分析的案件：对应的登记状态可能变了，分给本人的起诉要求跟着重新读取
+  const ended = watch.notices.map((c) => `${c.run_id}:${c.status}`).join();
+  const assigned = useMyEntries(signedIn, `${view}|${flow.step}|${ended}`);
+  // 管理员可能刚把登记指派给自己：登记表每次读取后，两处件数都更新
+  const { setCount: setOverdue } = overdue;
+  const { reload: reloadAssigned } = assigned;
+  const onRegisterLoaded = useCallback(
+    (count: number) => {
+      setOverdue(count);
+      void reloadAssigned();
+    },
+    [setOverdue, reloadAssigned],
+  );
   const draft = useUploadDraft(signedIn, flow.startAnalysis);
   const guard = useLeaveGuard();
   useLeaveWarning(() => flow.hasUnsaved() || draft.busy);
@@ -176,6 +192,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         onNavigate={navigate}
         isAdmin={auth.isAdmin}
         overdueCount={overdue.count}
+        assignedCount={waitingCount(assigned.data?.entries ?? []).count}
         displayName={auth.authEnabled ? auth.displayName : null}
         onLogout={async () => {
           if (await signOut()) flow.discardLost();
@@ -214,6 +231,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         <main className="w-full max-w-6xl px-6 py-6">
           <MyCasesPage
             list={watch}
+            assigned={assigned}
             savedVersion={flow.save?.version}
             onOpen={openCase}
             onReanalyze={flow.reanalyze}
@@ -226,7 +244,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         </main>
       ) : view === 'register' ? (
         <main className="w-full max-w-[1600px] px-6 py-6">
-          <RegisterPage onOverdue={overdue.setCount} />
+          <RegisterPage onOverdue={onRegisterLoaded} />
         </main>
       ) : view === 'accounts' ? (
         <main className="w-full max-w-6xl px-6 py-6">
@@ -258,6 +276,10 @@ function Workspace({ auth }: { auth: AuthState }) {
 
         {flow.step === 'upload' && !flow.restoring && (
           <>
+          <AssignedEntriesNotice
+            entries={assigned.data?.entries ?? []}
+            onOpen={() => navigate('cases')}
+          />
           <UnfinishedCasesNotice
             cases={watch.cases}
             reload={watch.reload}

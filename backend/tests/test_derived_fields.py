@@ -3,13 +3,13 @@ import re
 
 import pytest
 
+from app.services.clause_no import finest_clause_no
+from app.services.clause_no import strip_repeated_clause_no as _strip_repeated_clause_no
 from app.services.derived_fields import (
     LPR_INTEREST_BASIS,
-    _strip_repeated_clause_no,
     apply_derived_fields,
     derive_court_district,
     elevator_qty_contract_field,
-    finest_clause_no,
     is_lump_sum_penalty,
 )
 

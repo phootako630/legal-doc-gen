@@ -251,6 +251,15 @@ def test_bare_headings_without_punctuation_bound_the_clause():
     assert fields["dispute_clause_text"]["value"] == "本合同的供货范围、争议的解决按“战略合同”内相关条款执行"
 
 
+def test_bare_number_after_line_break_at_sentence_start():
+    # 上一条以句号结尾、换行后才是「2 」：句首先去掉换行再认编号，否则取不到条款号、「2」还留在引文里
+    page = "<p>1 以下文件为合同组成。\n2 争议按战略合同执行</p>\n3 本合同一式四份"
+    fields = _missing()
+    apply_strategic_dispute_ref(fields, _files(page, scanned=True))
+    assert fields["dispute_clause_location"]["value"] == "第2条"
+    assert fields["dispute_clause_text"]["value"] == "争议按战略合同执行"
+
+
 def test_ordinary_line_wrap_inside_clause_kept():
     # 条款正文普通折行（行首不是数字标题）不当边界，整句照抄
     page = (

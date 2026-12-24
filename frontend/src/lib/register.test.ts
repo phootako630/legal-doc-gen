@@ -1,18 +1,26 @@
 // 起诉登记表的前端口径测试：筛选条件、以前月份没完成的、导入时的选择。名称、编号均为虚构
 import { describe, expect, it } from 'vitest';
 import {
+  assigneeChoices,
+  assigneeName,
   beforeThisMonth,
   defaultChoice,
   earlierUnfinished,
+  entryValues,
   formatDateTime,
   importItems,
+  KEEP_ASSIGNEE,
+  needsReassign,
+  newAssigneeText,
   targetLabel,
   inRange,
   monthOf,
   monthRange,
   textMatches,
+  undecidedRows,
   type ImportChoice,
   type ImportRow,
+  type EntryValues,
   type RegisterEntry,
 } from './register';
 
@@ -61,8 +69,48 @@ describe('筛选', () => {
   });
 });
 
+describe('指派律师', () => {
+  const jia = { username: 'jia', name: '虚构甲律师' };
+  const left = { username: 'yi', name: '虚构乙律师', active: false };
+  const entry = (assignee: RegisterEntry['assignee'], status: RegisterEntry['status']) =>
+    ({ defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过', assignee, status, version: 3 }) as RegisterEntry;
+
+  it('编辑时只带可以改的几项，指派换成账号名', () => {
+    const values = { defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过' };
+    expect(entryValues(entry(left, 'not_started'))).toEqual({ ...values, assignee: 'yi' });
+    expect(entryValues(entry(null, 'not_started'))).toEqual({ ...values, assignee: null });
+  });
+
+  it('原来指派的账号已停用，选项里仍有并标明', () => {
+    expect(assigneeChoices([jia], left)).toEqual([
+      { username: 'yi', name: '虚构乙律师（已停用）' },
+      jia,
+    ]);
+    expect(assigneeChoices([jia], { ...jia, active: true })).toEqual([jia]);
+    expect(assigneeChoices([jia], null)).toEqual([jia]);
+    expect(assigneeName({ ...jia, active: true })).toBe('虚构甲律师');
+  });
+
+  it('只提醒改派没完成的', () => {
+    const active = { ...jia, active: true };
+    const all = [
+      entry(left, 'check'),
+      entry(left, 'generated'),
+      entry(active, 'not_started'),
+      entry(null, 'not_started'),
+    ];
+    expect(needsReassign(all)).toEqual([all[0]]);
+  });
+});
+
 describe('导入时的选择', () => {
-  const values = { defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '' };
+  const values: EntryValues = {
+    defendant: '虚构甲',
+    contract_no: 'AH1',
+    received_on: '2026-12-01',
+    note: '',
+    assignee: null,
+  };
   const target = { entry_id: 'e1', version: 3, received_on: '2026-11-01', values, changes: [] };
   const row = (n: number, kind: ImportRow['kind']): ImportRow => ({
     row: n,
@@ -71,13 +119,14 @@ describe('导入时的选择', () => {
     targets: kind === 'update' || kind === 'choose' ? [target] : [],
     message: '',
     can_add: kind === 'add' || kind === 'choose',
+    assignee_text: null,
   });
   const rows = [row(2, 'add'), row(3, 'update'), row(4, 'choose'), row(5, 'same'), row(6, 'error')];
 
   it('日期不同的不替管理员选，其余按默认处理', () => {
     const choices = new Map(rows.map((r) => [r.row, defaultChoice(r)]));
     expect(choices.get(4)).toBeNull();
-    expect(importItems(rows, choices)).toEqual([
+    expect(importItems(rows, choices, new Map())).toEqual([
       { values },
       { values, entry_id: 'e1', version: 3 },
     ]);
@@ -103,14 +152,56 @@ describe('导入时的选择', () => {
     ]);
   });
 
+  it('律师对不上账号的要先选，不导入的不用选', () => {
+    const added = { ...row(2, 'add'), assignee_text: '虚构丙' };
+    const kept = { ...target, values: { ...values, assignee: 'yi' } };
+    const updated = { ...row(3, 'update'), targets: [kept], assignee_text: '虚构丙' };
+    const both = [added, updated];
+    const choices = new Map(both.map((r) => [r.row, defaultChoice(r)]));
+    expect(undecidedRows(both, choices, new Map())).toBe(2);
+    expect(undecidedRows(both, new Map(choices).set(2, { kind: 'skip' }), new Map())).toBe(1);
+
+    const picked = new Map([[2, 'jia'], [3, 'jia']]);
+    expect(undecidedRows(both, choices, picked)).toBe(0);
+    expect(importItems(both, choices, picked).map((i) => i.values.assignee)).toEqual(['jia', 'jia']);
+
+    // 选了保持原来的：新增的不指派；更新的没有别的要改，不提交
+    const keep = new Map([[2, KEEP_ASSIGNEE], [3, KEEP_ASSIGNEE]]);
+    expect(importItems(both, choices, keep)).toEqual([{ values }]);
+    const noted = { ...kept, changes: [{ label: '备注', old: '', new: '催过' }] };
+    expect(importItems([{ ...updated, targets: [noted] }], choices, keep)).toEqual([
+      { values: noted.values, entry_id: 'e1', version: 3 },
+    ]);
+  });
+
+  it('新增且认出律师的，确认前写明指派给谁', () => {
+    const lawyers = [{ username: 'jia', name: '虚构甲律师' }];
+    const known = (kind: ImportRow['kind']) => ({
+      ...row(2, kind),
+      values: { ...values, assignee: 'jia' },
+    });
+    const add: ImportChoice = { kind: 'add' };
+    expect(newAssigneeText(known('add'), add, lawyers)).toBe('虚构甲律师');
+    expect(newAssigneeText(known('choose'), add, lawyers)).toBe('虚构甲律师');
+    expect(newAssigneeText(known('add'), add, [])).toBe('jia'); // 名单里还没有的账号
+
+    expect(newAssigneeText(known('add'), { kind: 'skip' }, lawyers)).toBeNull();
+    expect(newAssigneeText(known('choose'), null, lawyers)).toBeNull();
+    const update: ImportChoice = { kind: 'update', entryId: 'e1' };
+    expect(newAssigneeText(known('update'), update, lawyers)).toBeNull();
+    const unclear = { ...row(2, 'add'), assignee_text: '虚构丙' };
+    expect(newAssigneeText(unclear, add, lawyers)).toBeNull();
+    expect(newAssigneeText(row(2, 'add'), add, lawyers)).toBe('不指派');
+  });
+
   it('按管理员改过的选择提交', () => {
     const choices = new Map<number, ImportChoice>([
       [2, { kind: 'skip' }],
       [3, { kind: 'skip' }],
       [4, { kind: 'add' }],
     ]);
-    expect(importItems(rows, choices)).toEqual([{ values }]);
+    expect(importItems(rows, choices, new Map())).toEqual([{ values }]);
     choices.set(4, { kind: 'update', entryId: 'e1' });
-    expect(importItems(rows, choices)).toEqual([{ values, entry_id: 'e1', version: 3 }]);
+    expect(importItems(rows, choices, new Map())).toEqual([{ values, entry_id: 'e1', version: 3 }]);
   });
 });

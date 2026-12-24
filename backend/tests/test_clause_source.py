@@ -175,7 +175,7 @@ def test_unread_contract_leaves_the_clause_to_the_lawyer():
 
 def test_budget_note_keeps_the_quote():
     fields = _guarded({**_payment(), "warranty_period": _node("二年")}, _files())
-    nodes_mod._mark_ocr_budget_hit(fields, {"payment"}, True)
+    nodes_mod._mark_clauses_unread(fields, {"payment"}, True, OCR_BUDGET_HINT)
     src = fields["payment_clause_text"]["src"]
     assert OCR_BUDGET_HINT in src and QUOTE in src
     assert fields["warranty_period"]["value"] == "二年" and OCR_BUDGET_HINT in fields["warranty_period"]["src"]

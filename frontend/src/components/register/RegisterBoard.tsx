@@ -3,7 +3,10 @@ import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useRegisterTable } from '@/hooks/useRegisterTable';
 import {
+  assigneeChoices,
   earlierUnfinished,
+  entryValues,
+  needsReassign,
   OVERDUE_DAYS,
   REGISTER_RETENTION_DAYS,
   type EntryValues,
@@ -25,6 +28,7 @@ import {
   unlinkCases,
   updateEntry,
 } from '@/lib/register-api';
+import { peopleOptions } from '@/lib/register-table';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
 import { ImportPreview } from './ImportPreview';
@@ -46,16 +50,13 @@ interface RegisterBoardProps {
 }
 
 export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
-  const { entries, today, unregistered } = data;
+  const { entries, lawyers, today, unregistered } = data;
   const view = useRegisterTable(data);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const close = () => setOpened(null);
 
   const shown = view.table.getRowModel().rows.map((r) => r.id);
-  const lawyers = [...new Set(entries.flatMap((e) => e.lawyer ?? []))].sort((a, b) =>
-    a.localeCompare(b, 'zh'),
-  );
 
   const save = async (values: EntryValues, allowDuplicate: boolean) => {
     // 失败要留在弹窗里说明，所以先保存、成功后再刷新
@@ -95,7 +96,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
         <CardHeader>
           <CardTitle className="text-base font-semibold">起诉登记表</CardTitle>
           <CardDescription>
-            收到要求起诉的邮件后在这里登记。律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改；状态只说明系统里做没做过，不代表已经起诉或立案。收到超过{' '}
+            收到要求起诉的邮件后在这里登记。指派了律师的，那位律师在「我的案件」里能看到。律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改；状态只说明系统里做没做过，不代表已经起诉或立案。收到超过{' '}
             {OVERDUE_DAYS} 天还没开始的标红。完成 {REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存请导出。
           </CardDescription>
         </CardHeader>
@@ -104,6 +105,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
             month={view.month}
             currentMonth={today.slice(0, 7)}
             earlier={earlierUnfinished(entries, today).length}
+            reassign={needsReassign(entries).length}
             shown={shown.length}
             total={entries.length}
             filtered={view.filterCount > 0}
@@ -111,6 +113,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
             onMonth={view.setMonth}
             onCurrentMonth={view.showCurrentMonth}
             onEarlier={view.showEarlier}
+            onReassign={view.showReassign}
             onAll={view.showAll}
             onAdd={() => setOpened({ kind: 'add' })}
             onFile={importFile}
@@ -119,6 +122,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           {preview && (
             <ImportPreview
               preview={preview}
+              lawyers={lawyers}
               saving={busy}
               onConfirm={(items) => void confirmImport(items)}
               onCancel={() => setPreview(null)}
@@ -126,7 +130,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           )}
           <RegisterTable
             table={view.table}
-            lawyers={lawyers}
+            people={peopleOptions(entries)}
             today={today}
             busy={busy}
             onEdit={(entry) => setOpened({ kind: 'edit', entry })}
@@ -139,25 +143,12 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
       </Card>
 
       {unregistered.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-semibold">
-              系统里有、登记表里没有的（{unregistered.length} 件）
-            </CardTitle>
-            <CardDescription>
-              这些案件生成过起诉状，但没有对上任何一条登记。可以补登，或对到已有的登记；不处理的，生成{' '}
-              {REGISTER_RETENTION_DAYS} 天后自动删除。
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <UnregisteredCases
-              cases={unregistered}
-              busy={busy}
-              onAdd={(from) => setOpened({ kind: 'add', from })}
-              onLink={(target) => setOpened({ kind: 'link', target })}
-            />
-          </CardContent>
-        </Card>
+        <UnregisteredCases
+          cases={unregistered}
+          busy={busy}
+          onAdd={(from) => setOpened({ kind: 'add', from })}
+          onLink={(target) => setOpened({ kind: 'link', target })}
+        />
       )}
 
       {opened?.kind === 'add' && (
@@ -173,7 +164,9 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
             contract_no: opened.from?.contract_no ?? '',
             received_on: opened.from ? '' : today,
             note: '',
+            assignee: null,
           }}
+          lawyers={lawyers}
           canPaste={!opened.from}
           today={today}
           onSave={save}
@@ -184,7 +177,8 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
         <EntryDialog
           title="编辑登记"
           description="改了合同编号后，会按新编号重新找对应的案件。"
-          initial={opened.entry}
+          initial={entryValues(opened.entry)}
+          lawyers={assigneeChoices(lawyers, opened.entry.assignee)}
           today={today}
           onSave={save}
           onClose={close}

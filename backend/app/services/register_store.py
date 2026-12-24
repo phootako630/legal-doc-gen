@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from app import config
+from app.services import auth_store
 from app.services.register_match import (
     CaseBrief,
     Entry,
@@ -42,7 +43,8 @@ CREATE TABLE IF NOT EXISTS entries (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     updated_by TEXT,
-    version INTEGER NOT NULL
+    version INTEGER NOT NULL,
+    assignee TEXT
 );
 CREATE TABLE IF NOT EXISTS case_briefs (
     run_id TEXT PRIMARY KEY,
@@ -86,12 +88,14 @@ class DuplicateEntry(RegisterError):
 
 @dataclass
 class EntryInput:
-    """管理员填的内容。"""
+    """管理员填的内容。assignee 是指派律师的账号，空为没指派；keep_assignee：没说指派给谁，更新时保留原来的。"""
 
     defendant: str
     contract_no: str
     received_on: date
     note: str = ""
+    assignee: str | None = None
+    keep_assignee: bool = False
 
 
 @dataclass
@@ -129,7 +133,21 @@ def _connect() -> sqlite3.Connection:
     # 删除时把内容一并抹掉：否则留在空闲页里，还能从库文件里找到
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
+    _add_assignee_column(conn)
     return conn
+
+
+def _add_assignee_column(conn: sqlite3.Connection) -> None:
+    """#413 之前建的库就地补列；旧代码按列名读写，回滚后照常能用。"""
+
+    def missing() -> bool:
+        return "assignee" not in {row[1] for row in conn.execute("PRAGMA table_info(entries)")}
+
+    if missing():
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if missing():  # 拿到写锁后重查：另一个连接可能刚补完
+                conn.execute("ALTER TABLE entries ADD COLUMN assignee TEXT")
 
 
 @contextmanager
@@ -159,7 +177,8 @@ def launched_at() -> float:
 # ── 读 ────────────────────────────────────────────────────────────────────────
 
 _ENTRY_COLUMNS = (
-    "id, defendant, contract_no, received_on, note, mark, marked_at, created_at, updated_at, updated_by, version"
+    "id, defendant, contract_no, received_on, note, mark, marked_at, created_at, updated_at, updated_by, version, "
+    "assignee"
 )
 _BRIEF_COLUMNS = (
     "ref, owner, contract_no, defendant, project_site, started_at, expires_at, generated_at, linked_entry, linked_at"
@@ -223,6 +242,16 @@ def clean_input(values: EntryInput) -> EntryInput:
     return cleaned
 
 
+def _active_accounts() -> set[str]:
+    return {u.username for u in auth_store.list_users() if u.active}
+
+
+def _require_assignable(assignee: str | None, active: set[str], before: str | None = None) -> None:
+    """指派给的账号要存在、启用着；原来就指派给他、后来账号停用的，可以原样保留。"""
+    if assignee is not None and assignee != before and assignee not in active:
+        raise RegisterError("指派的律师账号已停用或不存在，请重新选择")
+
+
 def _require(conn: sqlite3.Connection, entry_id: str, version: int | None = None) -> Entry:
     row = conn.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries WHERE id = ?", (entry_id,)).fetchone()
     if row is None:
@@ -247,8 +276,8 @@ def _require_new_number(conn: sqlite3.Connection, contract_no: str, except_id: s
 def _insert(conn: sqlite3.Connection, v: EntryInput, user: str | None, now: float | None = None) -> str:
     entry_id, now = uuid.uuid4().hex, time.time() if now is None else now
     conn.execute(
-        f"INSERT INTO entries ({_ENTRY_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 1)",
-        (entry_id, v.defendant, v.contract_no, v.received_on.isoformat(), v.note, now, now, user),
+        f"INSERT INTO entries ({_ENTRY_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 1, ?)",
+        (entry_id, v.defendant, v.contract_no, v.received_on.isoformat(), v.note, now, now, user, v.assignee),
     )
     return entry_id
 
@@ -260,10 +289,14 @@ def _update(conn: sqlite3.Connection, entry_id: str, user: str | None, assignmen
     )
 
 
-def _update_values(conn: sqlite3.Connection, entry_id: str, v: EntryInput, user: str | None) -> None:
+def _update_values(
+    conn: sqlite3.Connection, before: Entry, v: EntryInput, user: str | None, active: set[str]
+) -> None:
+    assignee = before.assignee if v.keep_assignee else v.assignee
+    _require_assignable(assignee, active, before.assignee)
     _update(
-        conn, entry_id, user, "defendant = ?, contract_no = ?, received_on = ?, note = ?",
-        v.defendant, v.contract_no, v.received_on.isoformat(), v.note,
+        conn, before.id, user, "defendant = ?, contract_no = ?, received_on = ?, note = ?, assignee = ?",
+        v.defendant, v.contract_no, v.received_on.isoformat(), v.note, assignee,
     )
 
 
@@ -272,6 +305,7 @@ def add_entry(
 ) -> str:
     """新增一条登记，返回编号。case_ref：从「系统里有、表里没有」补登时，同时把那个案件对到这一条。"""
     v = clean_input(values)
+    _require_assignable(v.assignee, _active_accounts())
     with _write() as conn:
         if not allow_duplicate:
             _require_new_number(conn, v.contract_no)
@@ -284,12 +318,12 @@ def add_entry(
 def update_entry(
     entry_id: str, version: int, values: EntryInput, user: str | None, allow_duplicate: bool = False
 ) -> None:
-    v = clean_input(values)
+    v, active = clean_input(values), _active_accounts()
     with _write() as conn:
         before = _require(conn, entry_id, version)
         if not allow_duplicate and normalize_key(before.contract_no) != normalize_key(v.contract_no):
             _require_new_number(conn, v.contract_no, except_id=entry_id)
-        _update_values(conn, entry_id, v, user)
+        _update_values(conn, before, v, user, active)
 
 
 def set_mark(entry_id: str, version: int, mark: Mark | None, user: str | None) -> None:
@@ -317,6 +351,7 @@ def import_entries(items: list[ImportItem], user: str | None) -> tuple[int, int]
     targets = [i.entry_id for i in items if i.entry_id is not None]
     if len(targets) != len(set(targets)):
         raise RegisterError("有两行要更新同一条登记，请把其中一行改选另一条，或改为不导入")
+    active = _active_accounts()
     with _write() as conn:
         now = time.time()  # 同一批的算同时登记：哪一条先写进库，不影响案件算到哪一条
         taken = {(normalize_key(e.contract_no), e.received_on) for e in _entries(conn)}
@@ -325,11 +360,12 @@ def import_entries(items: list[ImportItem], user: str | None) -> tuple[int, int]
             if item.entry_id is None:
                 if (normalize_key(v.contract_no), v.received_on) in taken:
                     raise EntryChanged(f"合同编号「{v.contract_no}」刚被登记过，请重新上传表格比对")
+                _require_assignable(v.assignee, active)
                 _insert(conn, v, user, now)
                 added += 1
             else:
-                _require(conn, item.entry_id, item.version)
-                _update_values(conn, item.entry_id, v, user)
+                before = _require(conn, item.entry_id, item.version)
+                _update_values(conn, before, v, user, active)
                 updated += 1
     return added, updated
 

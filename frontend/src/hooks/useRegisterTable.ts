@@ -5,6 +5,7 @@ import {
   beforeThisMonth,
   monthOf,
   monthRange,
+  needsReassign,
   UNFINISHED,
   type DateRange,
   type Register,
@@ -35,9 +36,26 @@ export function useRegisterTable({ entries, today }: Register) {
       { id: 'received_on', value: beforeThisMonth(today) },
       { id: 'status', value: UNFINISHED },
     ]);
+  /** 指派给了已停用账号、还没完成的：不限月份 */
+  const showReassign = () => {
+    const usernames = needsReassign(entries).flatMap((e) => e.assignee?.username ?? []);
+    setFilters([
+      { id: 'status', value: UNFINISHED },
+      { id: 'assignee', value: [...new Set(usernames)] },
+    ]);
+  };
   const showCurrentMonth = () => setFilters(defaultFilters(today));
 
-  return { table, month, filterCount: columnFilters.length, setMonth, showAll, showEarlier, showCurrentMonth };
+  return {
+    table,
+    month,
+    filterCount: columnFilters.length,
+    setMonth,
+    showAll,
+    showEarlier,
+    showReassign,
+    showCurrentMonth,
+  };
 }
 
 export type RegisterTableModel = ReturnType<typeof useRegisterTable>['table'];

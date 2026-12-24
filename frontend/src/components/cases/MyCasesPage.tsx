@@ -1,14 +1,19 @@
 // 「我的案件」页面（#359）：本人发起、还没清除的案件，最新的在前；点开继续审核、回答问题或查看分析进度。
-// 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）
+// 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）。
+// 最上方是管理员分给本人的起诉要求（#413）
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CaseWatching } from '@/hooks/useCaseWatch';
+import type { MyEntriesState } from '@/hooks/useMyEntries';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
+import { AssignedEntries } from './AssignedEntries';
 import { CaseTable, type CaseAction } from './CaseTable';
 
 interface MyCasesPageProps {
   list: Pick<CaseWatching, 'cases' | 'loading' | 'error' | 'reload'>;
+  /** 管理员分给本人的起诉要求 */
+  assigned: MyEntriesState;
   /** 页面上打开着的案件已保存到第几版；没有打开的为空 */
   savedVersion: number | undefined;
   /** 打开案件；打不开时抛中文错误 */
@@ -20,7 +25,8 @@ interface MyCasesPageProps {
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操作失败，请重试');
 
-export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }: MyCasesPageProps) {
+export function MyCasesPage(props: MyCasesPageProps) {
+  const { list, assigned, savedVersion, onOpen, onReanalyze, onBack } = props;
   const { cases, loading, reload } = list;
   const [busy, setBusy] = useState<CaseAction | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -47,10 +53,12 @@ export function MyCasesPage({ list, savedVersion, onOpen, onReanalyze, onBack }:
   const refresh = () => {
     setFailure(null);
     void reload();
+    void assigned.reload();
   };
 
   return (
     <div className="space-y-6">
+      <AssignedEntries data={assigned.data} error={assigned.error} />
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">

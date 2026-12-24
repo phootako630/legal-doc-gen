@@ -1,21 +1,30 @@
-// 导入 Excel 后的比对结果：新增、内容不同、要管理员选的（编号登记过但日期不同，或同一天登记过几条）逐行列出，
+// 导入 Excel 后的比对结果：新增、内容不同、要管理员选的（编号登记过但日期不同，或同一天登记过几条；律师对不上账号）逐行列出，
 // 管理员确认后才保存；不删除已有登记
 import { useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  assigneeUndecided,
   chosenTarget,
   defaultChoice,
   importItems,
+  KEEP_ASSIGNEE,
+  newAssigneeText,
   targetLabel,
+  undecidedRows,
+  type AssigneeChoices,
   type ImportChoice,
   type ImportItem,
   type ImportPreview as Preview,
   type ImportRow,
+  type Lawyer,
 } from '@/lib/register';
+import { AssigneeSelect } from './AssigneeSelect';
 
 interface ImportPreviewProps {
   preview: Preview;
+  /** 可以指派的律师 */
+  lawyers: Lawyer[];
   saving: boolean;
   onConfirm: (items: ImportItem[]) => void;
   onCancel: () => void;
@@ -62,8 +71,43 @@ function ChoiceSelect({ row, choice, onChange }: {
   );
 }
 
-function RowDetail({ row, choice }: { row: ImportRow; choice: ImportChoice }) {
+/** 表格里写的律师对不上账号：由管理员选，不猜 */
+function AssigneePicker({ row, choice, lawyers, picked, undecided, onPick }: {
+  row: ImportRow;
+  choice: ImportChoice;
+  lawyers: Lawyer[];
+  picked: string | undefined;
+  undecided: boolean;
+  onPick: (value: string) => void;
+}) {
+  if (!row.assignee_text || !choice || choice.kind === 'skip') return null;
+  const keep = choice.kind === 'update' ? '保持原来的指派' : '不指派';
+  const others = [{ value: KEEP_ASSIGNEE, label: keep }];
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2">
+      <span className={undecided ? 'text-destructive' : 'text-muted-foreground'}>
+        指派律师「{row.assignee_text}」对不上账号（没有、同名或已停用），请选择
+      </span>
+      <AssigneeSelect
+        label={`第 ${row.row} 行指派给谁`}
+        value={picked ?? ''}
+        lawyers={lawyers}
+        others={undecided ? [{ value: '', label: '请选择' }, ...others] : others}
+        onChange={(value) => value && onPick(value)}
+        className="h-8"
+      />
+    </div>
+  );
+}
+
+function RowDetail({ row, choice, lawyers, children }: {
+  row: ImportRow;
+  choice: ImportChoice;
+  lawyers: Lawyer[];
+  children: React.ReactNode;
+}) {
   const target = chosenTarget(row, choice);
+  const assignee = newAssigneeText(row, choice, lawyers);
   return (
     <div className="min-w-0 flex-1">
       <p className="break-words font-medium">
@@ -71,6 +115,11 @@ function RowDetail({ row, choice }: { row: ImportRow; choice: ImportChoice }) {
         {row.values ? `${row.values.defendant}（${row.values.contract_no}）` : row.message}
       </p>
       {row.values && <p className="text-xs text-muted-foreground">{row.values.received_on} 收到</p>}
+      {assignee && (
+        <p className="mt-1 break-words text-muted-foreground">
+          指派律师：<span className="font-medium text-foreground">{assignee}</span>
+        </p>
+      )}
       {target?.changes.map((c) => (
         <p key={c.label} className="mt-1 break-words text-muted-foreground">
           {c.label}：<span className="line-through">{c.old || '（空）'}</span>
@@ -78,18 +127,20 @@ function RowDetail({ row, choice }: { row: ImportRow; choice: ImportChoice }) {
           <span className="font-medium text-foreground">{c.new || '（空）'}</span>
         </p>
       ))}
+      {children}
     </div>
   );
 }
 
-export function ImportPreview({ preview, saving, onConfirm, onCancel }: ImportPreviewProps) {
+export function ImportPreview({ preview, lawyers, saving, onConfirm, onCancel }: ImportPreviewProps) {
   const [choices, setChoices] = useState(
     () => new Map(preview.rows.map((r) => [r.row, defaultChoice(r)])),
   );
+  const [assignees, setAssignees] = useState<AssigneeChoices>(new Map());
   const shown = preview.rows.filter((r) => r.kind !== 'same');
   const same = preview.rows.length - shown.length;
-  const undecided = shown.filter((r) => r.kind === 'choose' && !choices.get(r.row)).length;
-  const items = importItems(preview.rows, choices);
+  const undecided = undecidedRows(shown, choices, assignees);
+  const items = importItems(preview.rows, choices, assignees);
   const updates = items.filter((i) => i.entry_id).length;
 
   return (
@@ -99,22 +150,32 @@ export function ImportPreview({ preview, saving, onConfirm, onCancel }: ImportPr
         {same > 0 && `，${same} 条与已有登记相同，不用处理`}
       </p>
       <p className="text-xs text-muted-foreground">
-        还没有保存。表格里没有的登记不会删除；「状态」「经办律师」等系统填的列不会导入。
+        还没有保存。表格里没有的登记不会删除；「状态」「经办律师」等系统填的列不会导入。「指派律师」填姓名，留空的不改动已有的指派。
       </p>
       {shown.length > 0 && (
         <ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
           {shown.map((row) => {
             const kind = KIND[row.kind as keyof typeof KIND];
+            const choice = choices.get(row.row) ?? null;
             return (
               <li key={row.row} className="flex items-start gap-3 px-3 py-2">
                 <span className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-xs ${kind.className}`}>
                   {kind.label}
                 </span>
-                <RowDetail row={row} choice={choices.get(row.row) ?? null} />
+                <RowDetail row={row} choice={choice} lawyers={lawyers}>
+                  <AssigneePicker
+                    row={row}
+                    choice={choice}
+                    lawyers={lawyers}
+                    picked={assignees.get(row.row)}
+                    undecided={assigneeUndecided(row, choice, assignees)}
+                    onPick={(value) => setAssignees(new Map(assignees).set(row.row, value))}
+                  />
+                </RowDetail>
                 {row.kind !== 'error' && (
                   <ChoiceSelect
                     row={row}
-                    choice={choices.get(row.row) ?? null}
+                    choice={choice}
                     onChange={(c) => setChoices(new Map(choices).set(row.row, c))}
                   />
                 )}
@@ -125,7 +186,7 @@ export function ImportPreview({ preview, saving, onConfirm, onCancel }: ImportPr
       )}
       <div className="flex items-center justify-end gap-2">
         {undecided > 0 && (
-          <span className="text-destructive">还有 {undecided} 行请选择怎么处理</span>
+          <span className="text-destructive">还有 {undecided} 行请选择</span>
         )}
         <Button variant="outline" onClick={onCancel} disabled={saving} className="gap-1.5">
           <X className="h-4 w-4" />
