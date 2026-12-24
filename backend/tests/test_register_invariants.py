@@ -275,7 +275,7 @@ def _store(world: World, now: float) -> None:
             conn.execute(f"DELETE FROM {table}")
         for e in world.entries:
             conn.execute(
-                "INSERT INTO entries VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, NULL, 1)",
+                "INSERT INTO entries VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, NULL, 1, NULL)",
                 (e.id, e.defendant, e.contract_no, e.received_on.isoformat(), e.mark, e.marked_at, e.created_at,
                  e.created_at),
             )

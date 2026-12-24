@@ -542,7 +542,7 @@ def _put_entry(entry_id: str, contract_no: str, day: float, registered: float | 
     created = _ts(1) + (day if registered is None else registered) * 86400
     with register_store._write() as conn:
         conn.execute(
-            "INSERT INTO entries VALUES (?, '虚构甲公司', ?, ?, '', NULL, NULL, ?, ?, NULL, 1)",
+            "INSERT INTO entries VALUES (?, '虚构甲公司', ?, ?, '', NULL, NULL, ?, ?, NULL, 1, NULL)",
             (entry_id, contract_no, received, created, created),
         )
 

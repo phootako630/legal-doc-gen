@@ -43,17 +43,32 @@ export interface RegisterCandidate extends RegisterCase {
   counted_on: { received_on: string; note: string } | null;
 }
 
+/** 可以指派的律师（启用中的账号）；同名的 name 里已带账号名区分 */
+export interface Lawyer {
+  username: string;
+  name: string;
+}
+
+/** 登记指派给了谁；active 为 false 是账号已停用，要改派 */
+export interface Assignee extends Lawyer {
+  active: boolean;
+}
+
 export interface EntryValues {
   defendant: string;
   contract_no: string;
   /** 收到邮件日期，2026-12-23 */
   received_on: string;
   note: string;
+  /** 指派律师的账号名，没指派为空 */
+  assignee: string | null;
 }
 
-export interface RegisterEntry extends EntryValues {
+export interface RegisterEntry extends Omit<EntryValues, 'assignee'> {
   id: string;
   status: RegisterStatus;
+  /** 管理员指派的律师；实际发起案件的是 lawyer（经办律师），两者可以不同 */
+  assignee: Assignee | null;
   lawyer: string | null;
   project_site: string | null;
   started_at: number | null;
@@ -74,7 +89,30 @@ export interface Register {
   entries: RegisterEntry[];
   /** 生成过起诉状、却没对上任何登记的案件 */
   unregistered: RegisterCase[];
+  /** 可以指派的律师 */
+  lawyers: Lawyer[];
   synced: boolean;
+}
+
+// ── 指派律师 ──────────────────────────────────────────────────────────────────
+
+/** 登记里可以编辑的几项，编辑弹窗与保存用 */
+export function entryValues(e: RegisterEntry): EntryValues {
+  const { defendant, contract_no, received_on, note, assignee } = e;
+  return { defendant, contract_no, received_on, note, assignee: assignee?.username ?? null };
+}
+
+export const assigneeName = (a: Assignee) => (a.active ? a.name : `${a.name}（已停用）`);
+
+/** 指派律师的选项：可以指派的，加上现在指派着、但已停用的那位（不改就保留，不会悄悄取消） */
+export function assigneeChoices(lawyers: Lawyer[], current: Assignee | null): Lawyer[] {
+  if (!current || lawyers.some((l) => l.username === current.username)) return lawyers;
+  return [{ username: current.username, name: assigneeName(current) }, ...lawyers];
+}
+
+/** 还没完成、却指派给了已停用账号的：没人看得到，要改派 */
+export function needsReassign(entries: RegisterEntry[]): RegisterEntry[] {
+  return entries.filter((e) => e.assignee?.active === false && UNFINISHED.includes(e.status));
 }
 
 // ── 筛选 ──────────────────────────────────────────────────────────────────────
@@ -169,6 +207,8 @@ export interface ImportRow {
   message: string;
   /** 可以选「新增一条」；同一编号同一天已有登记的不行，后端会拒绝 */
   can_add: boolean;
+  /** 表格里写的律师对不上账号（没有、同名或已停用）时，写的是什么：要管理员选；对得上或没写为空 */
+  assignee_text: string | null;
 }
 
 export interface ImportPreview {
@@ -213,14 +253,59 @@ export function chosenTarget(row: ImportRow, choice: ImportChoice): ImportTarget
   return row.targets.find((t) => t.entry_id === choice.entryId);
 }
 
-export function importItems(rows: ImportRow[], choices: Map<number, ImportChoice>): ImportItem[] {
+/** 行号 → 对不上账号的律师改选了谁；KEEP_ASSIGNEE 是不改，没选过的行不在里面 */
+export type AssigneeChoices = Map<number, string>;
+/** 新增的不指派，更新的保持原来的指派；账号名里没有冒号，不会与它相同 */
+export const KEEP_ASSIGNEE = ':keep';
+
+/** 这一行要导入，但表格里写的律师对不上账号，还没选 */
+export function assigneeUndecided(row: ImportRow, choice: ImportChoice, assignees: AssigneeChoices) {
+  return !!row.assignee_text && !!choice && choice.kind !== 'skip' && !assignees.has(row.row);
+}
+
+/** 选了新增的行会指派给谁，确认前要让管理员看到。更新的已列出「旧 → 新」，认不出的由管理员选，都返回空 */
+export function newAssigneeText(
+  row: ImportRow,
+  choice: ImportChoice,
+  lawyers: Lawyer[],
+): string | null {
+  if (choice?.kind !== 'add' || row.assignee_text) return null;
+  const username = row.values?.assignee;
+  if (!username) return '不指派';
+  // 登记表是在这个账号开通前读取的，名单里还没有：显示账号名，不能当作没指派
+  return lawyers.find((l) => l.username === username)?.name ?? username;
+}
+
+/** 还不能保存的行数：没选怎么处理，或没选指派给谁 */
+export function undecidedRows(
+  rows: ImportRow[],
+  choices: Map<number, ImportChoice>,
+  assignees: AssigneeChoices,
+): number {
+  return rows.filter((row) => {
+    const choice = choices.get(row.row) ?? null;
+    return (row.kind === 'choose' && !choice) || assigneeUndecided(row, choice, assignees);
+  }).length;
+}
+
+export function importItems(
+  rows: ImportRow[],
+  choices: Map<number, ImportChoice>,
+  assignees: AssigneeChoices,
+): ImportItem[] {
   return rows.flatMap((row): ImportItem[] => {
     const choice = choices.get(row.row);
     if (!row.values || !choice) return [];
-    if (choice.kind === 'add') return [{ values: row.values }];
+    const picked = row.assignee_text ? (assignees.get(row.row) ?? KEEP_ASSIGNEE) : KEEP_ASSIGNEE;
+    const assign = (values: EntryValues): EntryValues =>
+      picked === KEEP_ASSIGNEE ? values : { ...values, assignee: picked };
+    if (choice.kind === 'add') return [{ values: assign(row.values) }];
     const target = chosenTarget(row, choice);
-    return target
-      ? [{ values: target.values, entry_id: target.entry_id, version: target.version }]
-      : [];
+    if (!target) return [];
+    const values = assign(target.values);
+    // 只有律师名字对不上、又选了保持原来的指派：没有要改的，不算更新
+    const nothing = !target.changes.length && values.assignee === target.values.assignee;
+    if (row.assignee_text && nothing) return [];
+    return [{ values, entry_id: target.entry_id, version: target.version }];
   });
 }
