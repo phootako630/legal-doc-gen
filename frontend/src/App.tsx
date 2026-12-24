@@ -302,9 +302,9 @@ function Workspace({ auth }: { auth: AuthState }) {
           />
         )}
 
-        {flow.step === 'preview' && flow.complaintText && (
+        {flow.step === 'preview' && flow.complaint && (
           <PreviewStep
-            complaintText={flow.complaintText}
+            complaint={flow.complaint}
             onBack={flow.backToReview}
             onNewCase={() => void leaveCase()}
           />

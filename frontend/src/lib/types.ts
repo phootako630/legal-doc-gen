@@ -467,28 +467,45 @@ export interface ConflictLocation {
   sources: ConflictSource[];
 }
 
+/** 起诉状段落类型（后端 complaint_layout.ParagraphKind）：只在后端判断，这里不再逐行猜 */
+export type ParagraphKind =
+  | 'title'
+  | 'party'
+  | 'party_detail'
+  | 'heading'
+  | 'claim'
+  | 'body'
+  | 'salutation'
+  | 'addressee'
+  | 'signature'
+  | 'date'
+  | 'blank';
+
+/** 起诉状的一段；text 带填空标记 ⟦…⟧ 与缺失 / 冲突 / 待核实标记，和全文相同 */
+export interface ComplaintParagraph {
+  kind: ParagraphKind;
+  text: string;
+}
+
 /** POST /api/generate 的响应 */
 export interface GenerateResponse {
   complaint_text: string;
+  paragraphs: ComplaintParagraph[];
+  /** Word 文件内容（base64）；后端还是旧版本时没有 */
+  docx_base64?: string;
+}
+
+/** 生成好的起诉状：预览的全文和要下载的 Word 文件是同一次生成的 */
+export interface GeneratedComplaint {
+  /** 全文，含填空标记与审核提示（【待补充】、【高亮冲突：…】、⚠️ 待核实：…），预览据此着色 */
+  text: string;
+  paragraphs: ComplaintParagraph[];
+  docx: Blob;
 }
 
 /** POST /api/validate 的响应：审核页改字段后重算的确定性校验结论（#216），格式同 CaseState.validations */
 export interface ValidateResponse {
   validations: ValidationCheck[];
-}
-
-/**
- * 起诉状文档：LLM 生成的起诉状全文（含【高亮缺失】/【高亮冲突】/⚠️ 待核实 等审核期标记）。
- * 这些标记仅用于屏幕预览着色（见 ComplaintPreview.tsx），Word 导出时会被清理为纯文本。
- */
-export type ComplaintDocument = string;
-
-/** Word 导出的页眉/页脚元信息 */
-export interface DocMeta {
-  /** Text shown in the running header, e.g. the case name */
-  headerText: string;
-  /** Optional right-aligned header text, e.g. firm name */
-  headerRight?: string;
 }
 
 /** 字段在审核表格中的状态 */

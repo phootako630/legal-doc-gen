@@ -1,7 +1,7 @@
-// 下载文件名：从生成的文书正文取原告 / 申请人与被告 / 被申请人名称，拼成「原告诉被告起诉状_日期.doc」
+// 下载文件名：从生成的文书正文取原告 / 申请人与被告 / 被申请人名称，拼成「原告诉被告起诉状_日期.docx」
 //
 // 正文里的填空值带高亮标记（⟦…⟧）与状态前缀（⚠️ 待核实：、【高亮冲突：…】），取名前先去掉；
-// 名称还是【待补充】时不拼进文件名，退回「起诉状_日期.doc」。
+// 名称还是【待补充】时不拼进文件名，退回「起诉状_日期.docx」。
 
 const FORBIDDEN = /[\\/:*?"<>|\r\n]/g;
 
@@ -31,7 +31,7 @@ function yyyymmdd(date: Date): string {
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}`;
 }
 
-/** 文书下载文件名（必须以 .doc 结尾：Word / WPS 靠扩展名选用 Office HTML 解析器） */
+/** 文书下载文件名：带当事人和日期，律师下载多份时不会混 */
 export function complaintFileName(text: string, date: Date = new Date()): string {
   const isArbitration = text.trimStart().startsWith('仲 裁');
   const docName = isArbitration ? '仲裁申请书' : '起诉状';
@@ -39,5 +39,5 @@ export function complaintFileName(text: string, date: Date = new Date()): string
   const plaintiff = isArbitration ? partyName(text, ['申请人']) : partyName(text, ['原告']);
   const defendant = isArbitration ? partyName(text, ['被申请人']) : partyName(text, ['被告']);
   const parties = plaintiff && defendant ? `${plaintiff}诉${defendant}` : '';
-  return `${parties}${docName}_${yyyymmdd(date)}.doc`;
+  return `${parties}${docName}_${yyyymmdd(date)}.docx`;
 }

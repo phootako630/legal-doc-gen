@@ -35,7 +35,7 @@
 依赖与版本以 `frontend/package.json`、`backend/requirements.txt` 为准；以下是从清单看不出的选择：
 
 - 前端单页 Stepper，无路由；agent 进展经 SSE / fetch stream 推送
-- Word 导出：前端 `lib/html-doc-generator.ts` 把起诉状全文生成 Word 兼容 HTML 的 .doc（不用 docx 库）；正文由后端 `services/complaint_renderer.py` 按 `prompts/complaint-template.md` 填槽
+- Word 文件：正文由后端 `services/complaint_renderer.py` 按 `prompts/complaint-template.md` 填槽，`complaint_layout.py` 分段（哪一行是什么段落只在这里判断），`complaint_docx.py` 用 python-docx 排成原生 `.docx`；`/api/generate` 把全文、分段和 docx 一次返回，前端点「下载」只保存已拿到的文件、不再发请求，不引入 docx 库
 - LLM：OpenAI SDK 调 DeepSeek，DeepSeek 不可用时改用 DashScope 的 qwen；OCR：DashScope Qwen 多模态（RapidOCR 备用方案只在 `ocr_engine.py` 注释里）
 - 后端 uvicorn 单进程：登录锁定、限流等状态在进程内存；案件状态（checkpoint、上传文件）落盘 `backend/data/`（SQLite + 文件），不引入业务数据库
 

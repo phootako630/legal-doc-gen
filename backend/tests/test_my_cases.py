@@ -16,6 +16,7 @@ from app import config
 from app.agent import checkpoint, runner
 from app.agent.graph import reset_graph
 from app.main import app
+from app.routers import generate as generate_router
 from app.services import auth_store, case_snapshot, run_log
 from tests.conftest import Model
 
@@ -217,6 +218,30 @@ def test_pending_review_generated_and_changed_after(model):
 
     assert _generate(c, again, version=2).status_code == 200
     assert _listed(c)[0]["changed_since_generated"] is False
+
+
+def test_failed_word_file_means_not_generated(model, monkeypatch, caplog):
+    def broken(*_args):
+        raise ValueError(DEFENDANT)
+
+    monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
+    c = _client()
+    case = _analyze(c, model, _fields())
+    with monkeypatch.context() as m, caplog.at_level("INFO"):
+        m.setattr(generate_router, "build_complaint_docx", broken)
+        res = _generate(c, case, version=0)
+    assert res.status_code == 500 and set(res.json()) == {"detail"}
+    assert "Word 文件生成失败" in res.json()["detail"]
+    assert DEFENDANT not in res.text and DEFENDANT not in caplog.text
+    # 没有生成：状态、版本、统计都没动
+    after = c.get(f"/api/case/{case['run_id']}").json()
+    assert (after["status"], after["generated_version"]) == ("review", None)
+    with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
+        raw = f.read()
+    assert "lawyer_edits" not in raw and DEFENDANT not in raw
+
+    assert _generate(c, case, version=0).status_code == 200  # 恢复后再点一次就行
+    assert _listed(c)[0]["status"] == "generated"
 
 
 def test_generated_is_known_without_snapshots(model, monkeypatch):

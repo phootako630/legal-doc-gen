@@ -107,7 +107,7 @@ Details: [Evaluation](#evaluation).
 | Review page | A Chinese field table with status, source and page, grouped into parties / contract & amounts / payment & breach clauses / jurisdiction & document, with a "needs attention only" filter. Every field is editable, and each field has a button for submitting feedback on it. After each edit the validation panel, conflict marks and readiness are recomputed by code, so they always match the complaint. Scanned files and text PDFs can be viewed in the review workspace (text PDFs are kept for 7 days like scans). Edits are saved to the server automatically, and a refresh goes straight back to the case. When a case is open in two places, the older page cannot overwrite newer content. |
 | My cases | Lists the cases the lawyer started that have not been purged yet: defendant, project, start time, status (analysing / waiting for your choice / to review / complaint generated / analysis failed) and days until purge. After switching computers or closing the browser, the lawyer signs in and carries on from the list. Analysis runs in the background: the lawyer can leave the progress page to upload or review other cases, each account can have 2 analyses running at once, and a notice appears at the bottom right when one ends. A failed analysis can be re-run from where it stopped, without uploading again. Only the account that started a case can see it; it expires after 7 days and can no longer be opened (production case snapshots are kept separately for 180 days, see below). |
 | Review workspace | The field table on the left, the uploaded materials on the right; selecting a field jumps to its page. PDFs are rendered in the browser with PDF.js (range requests, self-hosted fonts). On text pages the backend computes the boxes from the anchored match and the frontend draws them; scanned pages only jump to the page; Word files show their parsed text with the match highlighted. The panel also explains:<br>• missing fields, listing the pages that were and were not read<br>• "not found in the source" fields<br>• conflicts, with one tab per source (also at breakpoints)<br>• fields the lawyer edited, rule-derived fields and values found in several places<br>Layout adapts to three widths (side by side, side by side with a collapsed sidebar, or a drawer), and the splitter is draggable and remembered. ↑ / ↓ move between fields and Enter edits. This is the only review view; there is no switch back to the old page. |
-| Complaint export | The preview shows how many blanks still need filling. The Word export keeps the yellow highlights for a final check. |
+| Complaint export | The preview shows how many blanks still need filling. The download is a native Word file (`.docx`), laid out like the lawyers' own complaints, with the yellow highlights kept for a final check. It arrives together with the preview, so downloading still works offline or after the login expires. |
 | Plaintiff info table | A firm-wide table of plaintiff credit codes, legal representatives and addresses. Anyone can view or download it as Excel; uploading a new version or restoring an old one needs the admin role. |
 | Login & accounts | An admin creates invite links on the account page; the lawyer opens the link, sets a password, and then logs in with their phone number (no public sign-up, no SMS). A forgotten password is handled with a one-time reset link from an admin. Sessions last 7 days, lawyers can change their own password, and repeated wrong passwords lock the login. There are two roles, lawyer and admin: admins invite and disable accounts, update the plaintiff table and maintain the filing register, but cannot open other lawyers' cases. |
 | Filing register (起诉登记表) | Admins record each filing request the firm receives (paste the attachment's file name, or import / export Excel). The system matches cases by contract number and shows who is working on it and when the complaint was generated; requests not started after 3 days are highlighted. It shows only the contract number, defendant, project, lawyer and times, never case contents. |
@@ -120,8 +120,8 @@ Details: [Evaluation](#evaluation).
 
 | | |
 |---|---|
-| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod; PDF.js (`pdfjs-dist`) for the review workspace; Word export as Word-compatible HTML (`.doc`, no docx library) |
-| Backend | FastAPI (Python 3.10+) + PyMuPDF (PDF) + python-docx (Word) |
+| Frontend | React 19 + Vite + TypeScript (strict) + Tailwind CSS + shadcn/ui + react-hook-form/zod; PDF.js (`pdfjs-dist`) for the review workspace |
+| Backend | FastAPI (Python 3.10+) + PyMuPDF (PDF) + python-docx (reads Word materials, generates the complaint `.docx`) |
 | Agent orchestration | LangGraph (state graph + `interrupt` breakpoints + SQLite checkpoint; graph and checkpoints only, no full LangChain) |
 | OCR | Qwen multimodal via Alibaba Cloud DashScope (international), default `qwen3.8-flash`, with an optional paid backup key |
 | LLM | DeepSeek API (`deepseek-flash`, served by V4.1-Flash-1017 since 2026-10-17; via the OpenAI SDK with structured output) |
@@ -149,7 +149,7 @@ flowchart TB
     subgraph Browser["Browser · React SPA (login page + single-page stepper)"]
         LG["Login / change password / activate account"]
         S1["Step 1 Upload"] --> S2["Step 2 AI processing"] --> S3["Step 3 Review"] --> S4["Step 4 Preview & download"]
-        S4 --> DOCX["html-doc-generator<br/>Word (.doc) generated in the browser, highlights kept"]
+        S4 --> DOCX["Word download<br/>saves the .docx returned by /api/generate, no new request"]
         S3 --> MP["Review workspace material panel (PDF.js)"]
         BR["Plaintiff info table page"]
     end
@@ -162,7 +162,7 @@ flowchart TB
             RU["POST /api/upload"]
             RA["POST /api/analyze/start (idempotent, returns once accepted, may pause)"]
             RR["POST /api/resume (resume breakpoint)<br/>GET /api/cases · GET /api/case/{run_id} (my cases)<br/>POST /api/case/{run_id}/reanalyze (re-run a failed analysis)<br/>PUT /api/case/{run_id}/edits (autosave)"]
-            RG["POST /api/generate (template render)"]
+            RG["POST /api/generate (template render + .docx)"]
             RB["/api/branches/* (plaintiff info table)"]
             RF["POST /api/feedback (field feedback)<br/>POST /api/general-feedback (general feedback)"]
             RV["POST /api/validate (re-check after edits)"]
@@ -180,7 +180,7 @@ flowchart TB
                 ANC["anchoring / provenance / doc_search"]
                 VAL["validators / confidence"]
                 DER["derived_fields: lawyer rules"]
-                REND["complaint_renderer: template fill"]
+                REND["complaint_renderer: template fill<br/>complaint_layout / complaint_docx: paragraphs, Word file"]
                 RC["review_checks: re-check after edits"]
                 MH["material_highlight / word_material: highlight positions"]
                 BT["branch_table / branch_registry"]
@@ -250,8 +250,8 @@ sequenceDiagram
     BE-->>FE: validations (panel and conflict marks match the complaint)
     Lawyer->>FE: Click generate
     FE->>BE: POST /api/generate (final fields)
-    BE->>CODE: complaint_renderer template fill (no LLM)
-    BE-->>FE: complaint_text (filled slots marked for highlight)
+    BE->>CODE: complaint_renderer template fill (no LLM), complaint_docx lays out the .docx
+    BE-->>FE: complaint_text (filled slots marked for highlight) + paragraphs + .docx
     FE-->>Lawyer: Preview + Word download
 ```
 
@@ -298,7 +298,7 @@ legal-doc-gen/
 │       │                            # review/: field table, breakpoints, workspace material panel (MaterialPanel, WordText, …)
 │       ├── hooks/                   # useComplaintFlow, useLiveValidations, useFieldKeyboard, useReviewLayout, …
 │       └── lib/                     # API clients, review fields and groups, review workspace, PDF / Word material,
-│                                    # live validation, error reporting, html-doc-generator (Word export)
+│                                    # live validation, error reporting, complaint-docx (Word download)
 │
 ├── backend/                         # Python FastAPI backend
 │   ├── app/
@@ -310,7 +310,8 @@ legal-doc-gen/
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
-│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
+│   │       ├── complaint_renderer  complaint_layout  complaint_docx (complaint text → paragraphs → .docx)
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup (placeholder)
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress

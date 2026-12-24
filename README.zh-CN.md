@@ -90,7 +90,7 @@
 | 审核页 | 中文字段表，显示状态、来源、页码，按当事人 / 合同与金额 / 付款与违约条款 / 管辖与文书分组，可勾选「只看需处理的」；所有字段可编辑，可对单个字段提交问题反馈。每改一处，校验面板、冲突标记和就绪度由代码即时重算，与起诉状一致。扫描件和文字版 PDF 可在审核工作区查看（文字版 PDF 与扫描件一样暂存 7 天）。修改自动保存在服务器，刷新页面直接回到案件；同一案件在两处打开时，旧页面不会覆盖新内容 |
 | 我的案件 | 列出本人发起、还没清除的案件：被告、项目、发起时间、状态（分析中 / 等您选择 / 待审核 / 已生成起诉状 / 分析失败）和几天后清除。换电脑、关掉浏览器后重新登录，点开就能接着做。分析在后台进行，不用等在进度页：可以离开去上传、审核别的案件，每个账号最多同时分析 2 个，结束时右下角提醒；分析失败的可以「重新分析」，从中断处接着跑，不用重新上传。案件只有发起的账号能看到，7 天后到期，不能再打开（线上案件快照另行保留 180 天，见下） |
 | 审核工作区 | 左边字段表，右边上传材料，点字段跳到出处页。PDF 在浏览器里用 PDF.js 渲染（分段请求、字体自托管）；文字页由后端按锚定命中算出框的位置、前端只画框，扫描页只跳页，Word 显示解析文本并高亮命中片段。面板另说明：<br>• 缺失字段：列出已读取 / 未读取的材料页<br>• 「原文未找到」的字段<br>• 冲突字段：按来源分标签（断点选择时同样可用）<br>• 律师改过的字段、按规则推出的字段、多处命中的值<br>按网页宽度分三档布局（并排、并排且左侧导航收起、抽屉），分隔条可拖动并记住宽度；↑ / ↓ 切换字段、回车编辑。这是唯一的审核界面，没有开关可退回旧页面 |
-| 起诉状导出 | 预览页标出「N 处待补充」。Word 导出保留黄色高亮，方便律师最后复核 |
+| 起诉状导出 | 预览页标出「N 处待补充」。下载的是原生 Word 文件（`.docx`），版式按律师自己写的诉状排，保留黄色高亮，方便最后复核。文件随预览一起返回，断网或登录过期后仍能下载 |
 | 原告信息表 | 全所共用的原告信用代码 / 负责人 / 住址底表。所有人可查看、下载 Excel；管理员可上传新版或回退历史版本 |
 | 登录与账号 | 管理员在「账号管理」页生成邀请链接，律师点开后自己设密码，之后用手机号登录（不开放注册，不发短信）；忘记密码由管理员发重设链接。7 天免登录，律师可自行改密码，连续输错密码会锁定。只有「律师」「管理员」两种角色：管理员可邀请、停用账号，更新原告信息表和维护起诉登记表，打不开其他律师的案件 |
 | 起诉登记表 | 管理员登记律所收到的起诉要求（可粘贴附件文件名，可导入 / 导出 Excel），系统按合同编号标出谁在做、什么时候生成了起诉状，收到超过 3 天没开始的标红。只显示合同编号、被告、项目、经办律师和时间，不显示案件内容 |
@@ -103,8 +103,8 @@
 
 | | |
 |---|---|
-| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod；审核工作区用 PDF.js（`pdfjs-dist`）；Word 导出为 Word 兼容 HTML（`.doc`，不用 docx 库） |
-| 后端 | FastAPI（Python 3.10+）+ PyMuPDF（PDF）+ python-docx（Word） |
+| 前端 | React 19 + Vite + TypeScript（strict）+ Tailwind CSS + shadcn/ui + react-hook-form/zod；审核工作区用 PDF.js（`pdfjs-dist`） |
+| 后端 | FastAPI（Python 3.10+）+ PyMuPDF（PDF）+ python-docx（读 Word 材料、生成起诉状 `.docx`） |
 | Agent 编排 | LangGraph（状态图 + `interrupt` 断点 + SQLite checkpoint；只用图和检查点，不引入 LangChain 本体） |
 | OCR | Qwen 多模态（阿里云 DashScope 国际站，默认 `qwen3.8-flash`；可配付费备用 key） |
 | LLM | DeepSeek API（`deepseek-flash`，2026-10-17 起官方指向 V4.1-Flash-1017；通过 OpenAI SDK 调用，启用结构化输出） |
@@ -132,7 +132,7 @@ flowchart TB
     subgraph Browser["浏览器 · React SPA（登录页 + 单页 Stepper）"]
         LG["登录 / 改密码 / 开通账号"]
         S1["Step 1 上传"] --> S2["Step 2 智能分析"] --> S3["Step 3 审核确认"] --> S4["Step 4 预览下载"]
-        S4 --> DOCX["html-doc-generator<br/>浏览器端生成 Word（.doc），保留黄色高亮"]
+        S4 --> DOCX["下载 Word<br/>保存 /api/generate 已返回的 .docx，不再发请求"]
         S3 --> MP["审核工作区材料面板（PDF.js）"]
         BR["原告信息表页面"]
     end
@@ -145,7 +145,7 @@ flowchart TB
             RU["POST /api/upload"]
             RA["POST /api/analyze/start（幂等，受理即返回，可带断点）"]
             RR["POST /api/resume（断点恢复）<br/>GET /api/cases · GET /api/case/{run_id}（我的案件）<br/>POST /api/case/{run_id}/reanalyze（重新分析）<br/>PUT /api/case/{run_id}/edits（自动保存）"]
-            RG["POST /api/generate（模板渲染）"]
+            RG["POST /api/generate（模板渲染 + .docx）"]
             RB["/api/branches/*（原告信息表）"]
             RF["POST /api/feedback（字段反馈）<br/>POST /api/general-feedback（意见反馈）"]
             RV["POST /api/validate（改字段后重算校验）"]
@@ -163,7 +163,7 @@ flowchart TB
                 ANC["anchoring / provenance / doc_search"]
                 VAL["validators / confidence"]
                 DER["derived_fields 律师规则"]
-                REND["complaint_renderer 模板填槽"]
+                REND["complaint_renderer 模板填槽<br/>complaint_layout / complaint_docx 分段、排成 Word"]
                 RC["review_checks 改字段后重算"]
                 MH["material_highlight / word_material 命中位置"]
                 BT["branch_table / branch_registry"]
@@ -233,8 +233,8 @@ sequenceDiagram
     BE-->>FE: validations（面板与冲突标记和起诉状一致）
     律师->>FE: 点击生成
     FE->>BE: POST /api/generate（最终字段）
-    BE->>CODE: complaint_renderer 模板填槽（非 LLM）
-    BE-->>FE: complaint_text（填空处带高亮标记）
+    BE->>CODE: complaint_renderer 模板填槽（非 LLM），complaint_docx 排成 .docx
+    BE-->>FE: complaint_text（填空处带高亮标记）+ 分段 + .docx
     FE-->>律师: 预览 + 下载 Word
 ```
 
@@ -281,7 +281,7 @@ legal-doc-gen/
 │       │                            # review/：字段表、断点、审核工作区材料面板（MaterialPanel、WordText 等）
 │       ├── hooks/                   # useComplaintFlow、useLiveValidations、useFieldKeyboard、useReviewLayout 等
 │       └── lib/                     # 接口调用、审核字段与分组、审核工作区、PDF / Word 材料、
-│                                    # 即时校验、错误上报、html-doc-generator（Word 导出）
+│                                    # 即时校验、错误上报、complaint-docx（Word 下载）
 │
 ├── backend/                         # Python FastAPI 后端
 │   ├── app/
@@ -293,7 +293,8 @@ legal-doc-gen/
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
-│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list  complaint_renderer
+│   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
+│   │       ├── complaint_renderer  complaint_layout  complaint_docx（全文 → 分段 → .docx）
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
 │   │       ├── branch_table  branch_registry  company_lookup（预留）
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
