@@ -96,15 +96,32 @@ def replace_src_page(src: str, page: int) -> str:
     return "".join(parts)
 
 
-def _cites_seal_spot(src: str | None) -> bool:
+def cited_spots(src: str | None) -> str:
     """
-    src 的位置描述是不是没写页码的签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）。只看第一个《文件名》
-    前后那两段（与 cited_file_page 同口径，「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页），文件名里的字样不算；
-    页码也只在这两段里找，「《合同.pdf》签章页；《审批表.pdf》第1页」的第 1 页说的是审批表，不算合同写了页码。
+    src 里说第一个《文件名》那份材料的位置描述：文件名前后那两段（「《合同.pdf》签章页；《审批表.pdf》第1页」→「签章页；」），
+    没写文件名时是整段。后面的《文件名》及其位置说的是别的材料，不算（与 cited_file_page 同口径）。
     """
     parts = _SRC_SPLIT_RE.split(src or "")
-    spots = parts[0] + (parts[2] if len(parts) >= 3 else "")
+    return parts[0] + (parts[2] if len(parts) >= 3 else "")
+
+
+def _cites_seal_spot(src: str | None) -> bool:
+    """
+    src 的位置描述（cited_spots）是不是没写页码的签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）：
+    「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页，文件名里的字样不算；「《合同.pdf》签章页；《审批表.pdf》第1页」
+    的第 1 页说的是审批表，不算合同写了页码。
+    """
+    spots = cited_spots(src)
     return bool(_SEAL_SPOT_RE.search(spots)) and not SRC_PAGE_RE.search(spots)
+
+
+def src_for_candidate(src: str | None, filename: str) -> str:
+    """
+    给同等命中的另一份候选材料 filename 重新锚定用的出处（material_location，#398 评审）：src 说的是别的那份材料，
+    这里只借它的签章类位置（_cites_seal_spot），这一份照样按 #353 取有盖章字样的页，与锚定选中的那份同一口径；
+    页码不借——那是 src 写的那一份的页码，不是这一份的。模型写的就是 filename 时直接用模型的出处，不经这里。
+    """
+    return f"《{filename}》{cited_spots(src) if _cites_seal_spot(src) else ''}"
 
 
 def _has_seal_words(text: str) -> bool:
@@ -189,20 +206,29 @@ def resolve_provenance(
             return 0
         return 1 if h.is_preferred or (preferred is None and single_file) else 0
 
-    # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序
-    best = max(hits, key=lambda h: (h.quality, h.is_preferred, on_cited(h)))
+    # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序。选文件的键（_rank）与 _seal_page_hit 共用
+    best = max(hits, key=lambda h: (*_rank(h), on_cited(h)))
     if _cites_seal_spot(src):
         best = _seal_page_hit(hits, best)
     tied = tuple(dict.fromkeys(h.prov.filename for h in hits if h.quality == best.quality and h.prov.filename))
     return replace(best.prov, candidates=tied)
 
 
+def _rank(h: _Hit) -> tuple[int, int]:
+    """
+    选哪份文件的排序键：先锚定质量，再看是不是 src 引用的文件。resolve_provenance 的 max 在它后面再加挑页的键
+    （on_cited：src 写的那一页）；_seal_page_hit 判断「同等命中」只用它，不看 on_cited——签章类位置没写页码，
+    出处里别的材料的页码不是这一份的（_cites_seal_spot）。以后加选文件的键加在这里，两处一起变。
+    """
+    return h.quality, h.is_preferred
+
+
 def _seal_page_hit(hits: list[_Hit], first: _Hit) -> _Hit:
     """
-    出处写签章类位置、没写页码时（#353 维护者决定）：在 first 那份文件里与它同等的命中中，取有盖章字样的页；
+    出处写签章类位置、没写页码时（#353 维护者决定）：在 first 那份文件里与它同等（_rank 相同）的命中中，取有盖章字样的页；
     都没有时取命中的最后一页。文件仍按原排序选（first 所在的那份），只换页：名称常在封面「甲方：××」先出现，
     盖章所在的页在后面。有盖章字样的页不止一页时取最后一页（正文「双方签字盖章后生效」可能在前面的条款页）。
     """
-    same = [h for h in hits if (h.quality, h.is_preferred, h.file_idx) == (first.quality, first.is_preferred, first.file_idx)]
+    same = [h for h in hits if h.file_idx == first.file_idx and _rank(h) == _rank(first)]
     sealed = [h for h in same if h.sealed]
     return max(sealed or same, key=lambda h: h.prov.page or 0)

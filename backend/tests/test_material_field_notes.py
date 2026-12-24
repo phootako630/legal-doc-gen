@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.agent.state import DerivedLocation
@@ -440,3 +441,120 @@ def test_derived_field_lists_candidates_when_upstream_picked_by_upload_order(mon
     assert node["derived"] and node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
     assert body["material_locations"]["defendant_name"] == {**loc, "source": "rule"}
     assert _PARTY_A not in json.dumps(body["material_locations"]["defendant_name"], ensure_ascii=False)
+
+
+def _two_contracts_case(monkeypatch, src: str) -> tuple[dict, int]:
+    """
+    两份文字版「合同」都在甲方处写着名称（买卖合同第 1 页、安装合同第 3 页），另有文字版战略合同与工程联系单。没读到条款，
+    按需读取去读战略合同，读完再锚定一次（#397 评审 Spec 2：走到 _resolve_party 的合同分组和第二次锚定）。
+    暂存开关打开，文字版 PDF 能在材料面板查看。返回案件与锚定次数。
+    """
+    pdf = _material_pdf()
+    monkeypatch.setattr(config, "TEXT_PDF_STAGING_ENABLED", True)
+
+    def text_pdf(name: str, kind: str, texts: list[str]) -> dict:
+        pages = [{"page": i, "text": t} for i, t in enumerate(texts, start=1)]
+        return {
+            "filename": name,
+            "identified_type": kind,
+            "text": "\n\n".join(texts),
+            "is_scanned": False,
+            "page_count": len(pages),
+            "pages": pages,
+            "file_id": file_store.put(pdf),
+        }
+
+    files = [
+        text_pdf(_SALE, "合同", [f"买方：{_PARTY_A}", "价格表", "签章页"]),
+        text_pdf(_INSTALL, "合同", ["虚构安装合同（封面）", "安装范围", f"甲方：{_PARTY_A}"]),
+        text_pdf("虚构战略合作协议.pdf", "战略合同", ["战略合作协议 第九条 争议提交虚构仲裁委员会仲裁"]),
+        text_pdf(_NOTICE, "未知", ["工程联系单 无名称", "附图", "签收"]),
+    ]
+    anchorings = []
+    real_enrich = nodes_mod.enrich_provenance
+
+    def counted(fields: dict, anchored: list[dict]) -> None:
+        anchorings.append(len(anchored))
+        real_enrich(fields, anchored)
+
+    monkeypatch.setattr(nodes_mod, "enrich_provenance", counted)
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    fields = {"contract_party_a": {"value": _PARTY_A, "src": src}}
+    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
+    return _case(monkeypatch, run_id=run_id), len(anchorings)
+
+
+def test_two_contracts_same_hit_through_the_whole_chain(monkeypatch):
+    # 模型写的联系单没有这个名称：两次锚定后，合同甲方仍同等命中两份合同，都不标「系统所选」；被告名称按上游列出候选
+    body, anchorings = _two_contracts_case(monkeypatch, f"《{_NOTICE}》第1页")
+    assert anchorings == 2
+    upstream = body["extracted_fields"]["contract_party_a"]
+    assert upstream["src"].startswith(f"《{_SALE}》") and upstream["source_file"] is None
+    loc = body["material_locations"]["contract_party_a"]
+    assert [(c["name"], c["chosen"], c["page"]) for c in loc["candidates"]] == [(_SALE, False, 1), (_INSTALL, False, 3)]
+    assert body["material_locations"]["defendant_name"] == {**loc, "source": "rule"}
+
+
+def test_contract_cited_correctly_through_the_whole_chain(monkeypatch):
+    # 正常情况：出处写对了安装合同，两次锚定都只在它里面核对（#384），不同等命中；被告名称跳到安装合同第 3 页
+    body, anchorings = _two_contracts_case(monkeypatch, f"《{_INSTALL}》第3页甲方")
+    assert anchorings == 2
+    upstream = body["extracted_fields"]["contract_party_a"]
+    assert (upstream["source_file"], upstream["source_candidates"], upstream["page"]) == (_INSTALL, [_INSTALL], 3)
+    assert body["material_locations"]["contract_party_a"]["reason"] == "normal"
+    loc = body["material_locations"]["defendant_name"]
+    assert (loc["reason"], loc["source"], loc["page"]) == ("derived", "rule", 3) and loc["material"]
+
+
+def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypatch):
+    # 整条链（PR #434 评审 Spec 建议 3）：模型写合同编号出自扫描合同第 2 页，抽取时扫描合同还没识别，只有文字版审批表命中，
+    # 出处改写成审批表；按需 OCR 读出扫描合同后再锚定，两份同等命中。维护者决定（选 A）：出处与状态不变（仍是文字版审批表、
+    # 不标待核实），材料面板候选里扫描合同排第一、标「抽取时所写」（cited_at_extraction，不是「系统所选」），页码按模型写的第 2 页
+    from app.services.complaint_renderer import _uncertain_src
+
+    scan_name, approval = "虚构扫描安装合同.pdf", "虚构诉讼审批表.pdf"
+    pages = {1: "虚构安装合同（封面）", 2: f"合同编号：{_CONTRACT_NO}", 3: f"甲方（盖章）：{_PARTY_A}"}
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=lambda _pdf, n: pages.get(n, "")))
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    anchorings = []
+    real_enrich = nodes_mod.enrich_provenance
+
+    def counted(fields: dict, anchored: list[dict]) -> None:
+        anchorings.append(dict(fields["contract_no"]))
+        real_enrich(fields, anchored)
+
+    monkeypatch.setattr(nodes_mod, "enrich_provenance", counted)
+    files = [
+        {
+            "filename": scan_name,
+            "identified_type": "合同",
+            "text": "",
+            "is_scanned": True,
+            "page_count": 3,
+            "pages": [],
+            "file_id": file_store.put(_material_pdf()),
+        },
+        {
+            "filename": approval,
+            "identified_type": "审批表",
+            "text": f"合同编号：{_CONTRACT_NO}",
+            "is_scanned": False,
+            "pages": [{"page": 1, "text": f"合同编号：{_CONTRACT_NO}"}],
+        },
+    ]
+    fields = {"contract_no": {"value": _CONTRACT_NO, "src": f"《{scan_name}》第2页"}}
+    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
+    body = _case(monkeypatch, run_id=run_id)
+    assert len(anchorings) == 2
+    node = body["extracted_fields"]["contract_no"]
+    assert node["src"] == f"《{approval}》" and not _uncertain_src(node["src"]) and node["channel"] == "text"
+    assert node["source_file"] is None and set(node["source_candidates"]) == {scan_name, approval}
+    loc = body["material_locations"]["contract_no"]
+    assert [(c["name"], c["chosen"], c.get("cited_at_extraction"), c.get("page")) for c in loc["candidates"]] == [
+        (scan_name, True, True, 2),
+        (approval, False, None, None),
+    ]
