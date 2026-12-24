@@ -42,14 +42,15 @@ _APPROVAL_NO_RE = re.compile(rf"(?P<no>{_NO}[一-鿿]?)")
 _COLUMN_CHARS = 60
 _COLUMN_END_RE = re.compile("说明|备注|。")
 # 编号后面不能接着的：还没写完的编号、千分位或小数的金额、带单位的数。「台数」「日期」是下一栏的栏名，不是单位
-_NOT_NO_AFTER = (
-    r"(?![A-Za-z0-9]|\.\d|,\d{3}(?!\d)|[ \t]*万?元|年|月|日(?!期)|台(?!数)|部(?!门)|份(?!数)|层(?!数)|%|号?[楼栋幢])"
-)
+_UNIT = r"(?:年|月|日(?!期)|台(?!数)|部(?!门)|份(?!数)|层(?!数)|%|(?:号[ \t]*)?[楼栋幢])"
+_NOT_NO_AFTER = rf"(?![A-Za-z0-9]|\.\d|,\d{{3}}(?!\d)|[ \t]*万?[ \t]*元|{_UNIT})"
+# 台数、楼号、年份最多 4 位，与单位之间可以夹空格（「6 台」）；位数再多的，隔开的是下一栏的字（「9000051 台州」）
+_SPACED_UNIT = rf"(?!\d{{1,4}}[ \t]+{_UNIT})"
 _TRAILING_HAN_RE = re.compile(r"[一-鿿]$")
 # 紧跟着的下一个编号：中间只有括注（「XX9000050(买卖)、」）或项目名（「XX9000050-虚构小区⏎」），再加分隔符
 _NEXT_GAP_RE = re.compile(r"(?:[ \t]*\([^()\n|]*\))*(?P<project>[ \t]*-[^\n|;]*(?=[\n|;、,]))?(?P<gap>[\s、,;|和及与&+~/\\]+)")
 _LETTER_NO_RE = re.compile(rf"(?P<no>[A-Za-z]+-?\d{_NO_TAIL}[一-鿿]?)")
-_DIGIT_NO_RE = re.compile(rf"(?!\d{{4}}[-/.]\d{{1,2}}[-/.]\d)(?P<no>\d(?:[A-Za-z0-9-]*[A-Za-z0-9])?){_NOT_NO_AFTER}")
+_DIGIT_NO_RE = re.compile(rf"{_SPACED_UNIT}(?!\d{{4}}[-/.]\d{{1,2}}[-/.]\d)(?P<no>\d(?:[A-Za-z0-9-]*[A-Za-z0-9])?){_NOT_NO_AFTER}")
 
 
 @dataclass(frozen=True)
