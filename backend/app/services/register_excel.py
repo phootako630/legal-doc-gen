@@ -45,13 +45,14 @@ _HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
     # 不认「经办律师」：导出的文件里那一列是系统按实际发起案件的人填的
     "assignee": ("指派律师", "承办律师", "分配律师"),
 }
-# 含这些字样的列不是要找的：「原告公司名称」「被告地址」「原合同编号」「是否收到原件」「收件人」
+# 含这些字样的列不是要找的：「原告公司名称」「被告地址」「原合同编号」「是否收到原件」「收件人」「原承办律师」。
+# 指派律师不能只排除「原」：「原告承办律师」要认
 _NOT_HEADER: dict[str, tuple[str, ...]] = {
     "defendant": ("原告", "地址", "电话", "代表", "联系"),
     "contract_no": ("原合同",),
     "received_on": ("是否", "原件", "收件人"),
     "note": (),
-    "assignee": ("电话", "联系", "日期", "时间"),
+    "assignee": ("原指派", "原承办", "原分配", "电话", "联系", "日期", "时间"),
 }
 _DATE_RE = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?")
 
@@ -70,7 +71,7 @@ class ImportTarget:
     received_on: date
     values: EntryInput
     changes: list[tuple[str, str, str]]
-    lawyer_unclear: bool = False  # 表格里写的指派律师认不准，也不是这条现在指派的人
+    assignee_unclear: bool = False  # 表格里写的指派律师认不准，也不是这条现在指派的人
 
 
 @dataclass
@@ -94,16 +95,16 @@ class ImportRow:
 
 @dataclass
 class _Parsed:
-    """读出来的一行。lawyer 是表格里写的指派律师，能认准的账号已填进 values.assignee。"""
+    """读出来的一行。assignee_text 是表格里写的指派律师，能认准的账号已填进 values.assignee。"""
 
     row: int
     values: EntryInput
-    lawyer: str
+    assignee_text: str
 
     @property
     def content(self) -> tuple[EntryInput, str]:
         """比两行内容是否相同：认不准的名字也要比。"""
-        return self.values, "" if self.values.assignee else normalize_key(self.lawyer)
+        return self.values, "" if self.values.assignee else normalize_key(self.assignee_text)
 
 
 def _text(value: object) -> str:
@@ -161,14 +162,14 @@ def _changes(entry: Entry, new: EntryInput, lawyers: Lawyers) -> list[tuple[str,
 
 def _target(entry: Entry, data: _Parsed, lawyers: Lawyers) -> ImportTarget:
     # 写的就是现在指派的人（含已停用的、与别人同名的），算没改
-    kept = entry.assignee is not None and lawyers.is_written_as(entry.assignee, data.lawyer)
+    kept = entry.assignee is not None and lawyers.is_written_as(entry.assignee, data.assignee_text)
     # 表格里备注、指派律师留空不等于要删掉已有的：导入只补充
     merged = replace(
         data.values,
         note=data.values.note or entry.note,
         assignee=entry.assignee if kept else data.values.assignee or entry.assignee,
     )
-    unclear = bool(data.lawyer) and not kept and data.values.assignee is None
+    unclear = bool(data.assignee_text) and not kept and data.values.assignee is None
     changes = _changes(entry, merged, lawyers)
     return ImportTarget(entry.id, entry.version, entry.received_on, merged, changes, unclear)
 
@@ -176,17 +177,17 @@ def _target(entry: Entry, data: _Parsed, lawyers: Lawyers) -> ImportTarget:
 def _compare(data: _Parsed, registered: list[Entry], lawyers: Lawyers) -> ImportRow:
     """registered 是编号相同的已有登记。"""
     row, values = data.row, data.values
-    unclear = data.lawyer if data.lawyer and values.assignee is None else None
+    unclear = data.assignee_text if data.assignee_text and values.assignee is None else None
     targets = [_target(e, data, lawyers) for e in registered]
     if not targets:
         return ImportRow(row, "add", values, can_add=True, assignee_text=unclear)
     same_day = [t for t in targets if t.received_on == values.received_on]
-    if any(not t.changes and not t.lawyer_unclear for t in same_day):
+    if any(not t.changes and not t.assignee_unclear for t in same_day):
         return ImportRow(row, "same", values)
     if len(same_day) == 1:
         [target] = same_day
         return ImportRow(
-            row, "update", values, same_day, assignee_text=unclear if target.lawyer_unclear else None
+            row, "update", values, same_day, assignee_text=unclear if target.assignee_unclear else None
         )
     # 同一天有几条时不按其余的行去猜：备注留空的行对哪条都算没改，猜错了就改到另一条上
     return ImportRow(row, "choose", values, targets, can_add=not same_day, assignee_text=unclear)

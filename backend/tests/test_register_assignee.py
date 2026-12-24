@@ -48,6 +48,12 @@ def _edit(entry: dict, status: int = 204, **change) -> dict | None:
     return res.json() if res.content else None
 
 
+def _put(entry: dict, status: int = 204) -> None:
+    """entry 原样提交。按 JSON 转义写：不成对的代理字符编不成 UTF-8。"""
+    res = _boss().put(f"/api/register/entries/{entry['id']}", content=json.dumps(entry))
+    assert res.status_code == status, res.text
+
+
 def _assigned() -> str | None:
     [e] = _entries()
     return e["assignee"] and e["assignee"]["username"]
@@ -155,6 +161,35 @@ def test_edit_keeps_the_lawyer_unless_told_otherwise():
     assert _assigned() is None and _mine() == []
 
 
+def test_old_page_can_submit_the_whole_entry_it_read():
+    """指派律师功能上线前打开的页面，把读到的登记整条提交，指派律师是一个对象。"""
+    _add(assignee="jia")
+    _add(OTHER_NO)
+    for note in ("虚构新备注", "虚构又一备注"):
+        before = _entries()
+        for e in before:
+            _put(e | {"note": note, "allow_duplicate": False})
+        after = _entries()
+        assert [e["note"] for e in after] == [note] * 2
+        assert [e["assignee"] for e in after] == [e["assignee"] for e in before]
+        auth_store.set_active("jia", False)  # 第二遍：现任账号已停用
+    assert {e["contract_no"]: e["assignee"] and e["assignee"]["active"] for e in after} == {
+        NO: False, OTHER_NO: None,
+    }
+
+
+def test_account_inside_an_object_is_still_checked():
+    _add(assignee="jia")
+    [e] = _entries()
+    for username in (None, "", " ", "\u200b", "\ud800", 1, "x" * 101):
+        _put(e | {"assignee": {"username": username}}, status=422)
+    _put(e | {"assignee": {"name": JIA}}, status=422)
+    _put(e | {"assignee": {"username": "nobody"}}, status=400)
+    assert _entries() == [e]
+    _put(e | {"assignee": {"username": "y\u200bi\ud800"}})
+    assert _assigned() == "yi"
+
+
 def test_only_active_accounts_can_be_assigned():
     for name in ("nobody", "\ud800x"):
         res = _boss().post(
@@ -212,16 +247,29 @@ def test_import_recognises_the_lawyer_and_never_guesses():
     rows = _rows(JIA, f"{JIA}(yi)")
     assert [(r["values"]["assignee"], r["assignee_text"]) for r in rows] == [(None, JIA), ("yi", None)]
 
-    auth_store.set_active("yi", False)
-    rows = _rows(JIA, f"{JIA}（yi）")
+    auth_store.set_active("yi", False)  # 停用的也算同名：只写姓名时，指的可能是停用的那位
+    rows = _rows(JIA, f"{JIA}（yi）", f"{JIA}（jia）")
     assert [(r["values"]["assignee"], r["assignee_text"]) for r in rows] == [
-        ("jia", None), (None, f"{JIA}（yi）"),
+        (None, JIA), (None, f"{JIA}（yi）"), ("jia", None),
     ]
 
 
 @pytest.mark.parametrize("label", ["承办律师", "分配律师"])
 def test_import_knows_other_names_for_the_column(label):
     [row] = _rows(JIA, header=(*HEADER[:3], label))
+    assert row["values"]["assignee"] == "jia"
+
+
+def test_import_never_takes_the_former_lawyer():
+    base = HEADER[:3]
+    for former in ("原承办律师", "原指派律师", "原分配律师"):
+        content = _xlsx([[DEFENDANT, NO, _day(), JIA, "yi"]], header=(*base, former, "现承办律师"))
+        [row] = _preview(content)["rows"]
+        assert (row["values"]["assignee"], row["assignee_text"]) == ("yi", None)
+        for who in (JIA, "虚构丙律师"):  # 只有这一列：不指派，也不问
+            [row] = _rows(who, header=(*base, former))
+            assert (row["values"]["assignee"], row["assignee_text"]) == (None, None)
+    [row] = _rows(JIA, header=(*base, "原告承办律师"))
     assert row["values"]["assignee"] == "jia"
 
 
@@ -256,6 +304,20 @@ def test_current_lawyer_is_no_change_even_when_deactivated_or_not_unique():
     assert [r["kind"] for r in _rows(JIA)] == ["same"]
     auth_store.set_active("jia", False)
     assert [r["kind"] for r in _rows(f"{JIA}（jia）")] == ["same"]
+
+
+def test_new_account_with_the_name_of_a_deactivated_one():
+    """旧账号停用、同名新账号启用：现任是哪一位都认得出，导出的再导入都算没改。"""
+    _add(assignee="jia")
+    _add(OTHER_NO, assignee="yi")
+    _namesake()
+    auth_store.set_active("jia", False)
+    content = _boss().post("/api/register/export", json={"ids": [e["id"] for e in _entries()]}).content
+    assert [r["kind"] for r in _preview(content)["rows"]] == ["same"] * 2
+    # _rows 的前两行就是这两条登记，第三行没登记过
+    rows = _rows(JIA, JIA, f"{JIA}（yi）")
+    assert [r["kind"] for r in rows] == ["same", "same", "add"]
+    assert (rows[2]["values"]["assignee"], rows[2]["assignee_text"]) == ("yi", None)
 
 
 def test_import_with_two_entries_the_same_day_asks_which():

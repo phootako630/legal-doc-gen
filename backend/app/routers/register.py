@@ -133,6 +133,20 @@ class VersionedRequest(BaseModel):
 class UpdateRequest(EntryValues, VersionedRequest):
     allow_duplicate: bool = False
 
+    # 先于 _drop_invisible 执行：取出的账号照常清理、校验
+    @field_validator("assignee", mode="before")
+    @classmethod
+    def _username_from_old_page(cls, value: object) -> object:
+        """
+        指派律师功能（#413）上线前打开的登记表页，编辑时把读到的登记整条提交，指派律师是 {username, name, active}：
+        取其中的账号，否则保存失败，页面上又看不出要刷新。上线后管理员都刷新过页面，就可以去掉。
+        """
+        if not isinstance(value, dict):
+            return value
+        username = value.get("username")
+        # 没有账号的不能当成取消指派：换成空对象，按类型不对报 422
+        return username if isinstance(username, str) and strip_invisible(username).strip() else {}
+
 
 class MarkRequest(VersionedRequest):
     mark: Mark | None

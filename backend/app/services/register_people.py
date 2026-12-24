@@ -46,6 +46,9 @@ class Lawyers:
         return normalize_key(text) in {normalize_key(f) for f in forms}
 
     def find(self, text: str) -> str | None:
-        """text 正好写的是一个启用中的账号时返回它；对不上、对上几个返回 None，不猜。"""
-        found = [name for name in self._users if self.is_active(name) and self.is_written_as(name, text)]
-        return found[0] if len(found) == 1 else None
+        """
+        text 写的是哪个账号：只对上一个、且启用着才返回，否则返回 None，不猜。已停用的也算同名：写的可能是
+        已停用的那位，不能因此指派给另一位。
+        """
+        found = [name for name in self._users if self.is_written_as(name, text)]
+        return found[0] if len(found) == 1 and self.is_active(found[0]) else None
