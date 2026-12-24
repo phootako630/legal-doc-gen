@@ -22,6 +22,7 @@ from app.services.derived_fields import (
     OCR_BUDGET_HINT,
     apply_derived_fields,
     dispute_not_agreed,
+    is_arbitration_application,
     is_daily_amount_penalty,
     is_lump_sum_penalty,
 )
@@ -268,7 +269,8 @@ _OPTIONAL_KEYS = {
     "contract_total_breakdown",  # 一体化合同括注设备款 + 安装款（确认单（六）第 6 题）
 }
 
-# 约定仲裁时整篇改为仲裁申请书（律师补充确认单第 6 题）。只替换模板的固定文字，不动填入的值；
+# 约定仲裁时整篇改为仲裁申请书（律师补充确认单第 6 题）。只替换模板的固定文字，不动填入的值
+# （值里系统写出的称谓由 derived_fields._party_terms 选，照抄的原文不改）。
 # 按顺序替换，「原、被告」须先于单独的「原告」「被告」。
 _ARBITRATION_TERMS: list[tuple[str, str]] = [
     ("民 事 起 诉 状", "仲 裁 申 请 书"),
@@ -410,8 +412,7 @@ def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:
     if dispute_not_agreed(fields):
         # 合同没有争议条款：只写依民诉法第二十四条的管辖句，不写「依据案涉合同【待补充】约定，【待补充】。」
         template = template.replace(_DISPUTE_CITE, "")
-    kind = fields.get("document_kind")
-    if isinstance(kind, dict) and kind.get("value") == "仲裁申请书":
+    if is_arbitration_application(fields):
         template = to_arbitration_template(template)
     return fields, template
 
