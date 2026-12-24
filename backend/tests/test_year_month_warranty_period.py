@@ -65,6 +65,13 @@ def test_year_and_month_are_read_whole(period):
     assert _penalty_start(period)["value"] == "2027-02-02"
 
 
+@pytest.mark.parametrize("period", ["壹佰贰拾个月", "贰（2）年", "24（贰拾肆）个月"])
+def test_unreadable_numerals_are_left_to_lawyer(period):
+    # 不只读后半截（「壹佰贰拾个月」不是 20 个月）
+    claim = apply_derived_fields(_case(period))["claim_amount"]
+    assert claim["value"] == "50000" and "待核实" in claim["src"]
+
+
 def test_complaint_does_not_say_expired():
     text = render_complaint(_case("一年六个月"))
     assert "¥⚠️ 待核实：45000元" in text
@@ -82,6 +89,17 @@ def test_complaint_does_not_say_expired():
         ("0.5年", "2026年2月1日"),
         ("一年十一个月", "2027年7月1日"),
         ("一年零十一个月", "2027年7月1日"),
+        # 大写数字
+        ("壹年", "2026年8月1日"),
+        ("壹年（12个月）", "2026年8月1日"),
+        ("壹年（1年）", "2026年8月1日"),
+        ("壹拾贰个月", "2026年8月1日"),
+        ("贰年", "2027年8月1日"),
+        ("贰拾肆个月", "2027年8月1日"),
+        ("两年（贰拾肆个月）", "2027年8月1日"),
+        ("壹年陆个月", "2027年2月1日"),
+        ("壹年六个月", "2027年2月1日"),
+        ("壹年半", "2027年2月1日"),
     ],
 )
 def test_other_year_month_forms(period, expiry):
@@ -156,7 +174,7 @@ def test_other_forms_are_read_as_before(period, expiry):
         # 不是期限：保养周期、上下半年；「半年」只是数的一部分
         "每半年保养一次", "前半年", "上半年", "下半年", "大半年", "一个半年",
         # 前面的年数读不出来，不能只读月数
-        "壹年六个月", "两周年六个月",
+        "两周年六个月",
         # 日期写在期限前面，或日期前后的期限不一样
         "一年，自2025年8月1日起六个月", "2025年6月起至2027年8月1日止二年",
         "2025年6月1日起", "2025年6月起24个月", "自2025年8月1日起二年", "自2025年8月1日起一年半", "8月1日起二年",

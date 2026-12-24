@@ -2013,8 +2013,10 @@ _DUE_AFTER_ACCEPTANCE_RE = re.compile(
 _DEADLINE_RE = re.compile(
     r"(?:[0-9]+|[零一二两三四五六七八九十百]+)\s*个?\s*(?:工作日|日历日|自然日|日|天|月)"
 )
-# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _period_months 判断
-_CN_PERIOD = "[零一二两三四五六七八九十贰叁]+"
+# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _period_months 判断；
+# 「佰」是为了把「壹佰贰拾个月」整段取出（读不出），不只读成 20 个月
+_CN_PERIOD = "[零一二两三四五六七八九十佰]+"
+_CN_UPPER = str.maketrans("壹贰叁肆伍陆柒捌玖拾", "一二三四五六七八九十")  # 读期限前先换成普通中文数字
 _PERIOD_TEXT_RE = re.compile(
     rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
 )
@@ -2229,6 +2231,7 @@ def _period_months(text: str) -> tuple[int | None, str]:
     数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
     前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
     """
+    text = text.translate(_CN_UPPER)
     dated = re.search(_DATE, text)  # 「二年（自2025年8月1日至……止）」：期限后面的日期不看
     if dated and _PERIOD_FORM_RE.search(re.sub(r"\s", "", text[: dated.start()])):
         text = re.sub(_DATE, "，", text)
