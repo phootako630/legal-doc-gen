@@ -497,8 +497,9 @@ export interface GenerateResponse {
 
 /** 生成好的起诉状：预览的全文和要下载的 Word 文件是同一次生成的 */
 export interface GeneratedComplaint {
-  /** 全文，含填空标记与审核提示（【待补充】、【高亮冲突：…】、⚠️ 待核实：…），预览据此着色 */
+  /** 全文，含填空标记与审核提示（【待补充】、【高亮冲突：…】、⚠️ 待核实：…）：数提醒有几处、取文件名用 */
   text: string;
+  /** 全文按段拆开，预览据此排版 */
   paragraphs: ComplaintParagraph[];
   docx: Blob;
 }

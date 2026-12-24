@@ -1,4 +1,4 @@
-// 起诉状 Word 文件：后端生成起诉状时一并返回，这里解出来、点下载时存到本机，不再发请求（断网、登录过期也能下载）
+// 起诉状 Word 文件：后端生成起诉状时一并返回，这里解出来、点下载时存到本机，不再发请求（断网也能下载）
 import { complaintFileName } from './complaint-filename';
 import { downloadBlob } from './download';
 import type { GeneratedComplaint } from './types';

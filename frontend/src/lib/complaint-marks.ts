@@ -1,4 +1,4 @@
-// 起诉状全文里的提醒标记计数（预览页右侧面板用），口径与 ComplaintPreview 的着色一致：
+// 起诉状全文里的提醒标记计数（预览页右侧面板用），口径与 complaint-paragraph.ts 的着色一致：
 // 缺失 =【待补充】或旧版【高亮缺失：…】，冲突 =【高亮冲突：…】，待核实 = ⚠️ 待核实：…
 export interface ComplaintMarks {
   missing: number;

@@ -304,7 +304,7 @@ def to_arbitration_template(template: str) -> str:
 
 # 主字段缺失时改用的字段：付款条款默认写 AI 归纳，没有归纳时退回合同原文（律师确认单第 8 题）
 _FALLBACK_KEYS = {"payment_clause_summary": "payment_clause_text"}
-# 填空值的包裹标记（mark_fills=True 时）：前端据此把填空处标黄（律师确认单第 19 题）
+# 填空值的包裹标记（mark_fills=True 时）：网页预览和 Word 文件据此把填空处标黄（律师确认单第 19 题）
 FILL_OPEN, FILL_CLOSE = "⟦", "⟧"
 # 审核阶段的提示字样：冲突标记包住整个填空值，待核实标记写在值前面；导出 Word 时去掉（complaint_docx）
 CONFLICT_OPEN, CONFLICT_CLOSE = "【高亮冲突：", "】"

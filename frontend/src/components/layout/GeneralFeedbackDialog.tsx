@@ -111,7 +111,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
         onClick={() => setOpen(true)}
       >
         <MessageSquareText className="h-4 w-4" />
-        意见反馈
+        <span className="max-sm:sr-only">意见反馈</span>
       </Button>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="sm:max-w-md">

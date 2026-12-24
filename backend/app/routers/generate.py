@@ -5,11 +5,13 @@
 # 填空值包在 ⟦…⟧ 里返回，前端预览与 Word 文件据此标黄（律师确认单第 19 题）。
 #
 # 全文、分好段的全文和 Word 文件（docx）在同一次请求里生成、一起返回（#379）：律师点「下载」时直接保存已拿到的文件，
-# 断网、登录过期也能下载。docx 生成不出来就算整个生成失败。
+# 断网也能下载。docx 生成不出来就算整个生成失败。
 #
 # 带会话编号时附上所见版本：别处改过的拒绝，不用旧内容生成；生成成功记进会话登记，「我的案件」据此显示状态。
+import asyncio
 import base64
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +28,9 @@ from app.services.complaint_renderer import render_complaint
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# 排 Word 是同步的活，放本模块自己的线程池，不占事件循环
+_DOCX_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="complaint-docx")
 
 
 class GenerateRequest(BaseModel):
@@ -54,7 +59,9 @@ async def generate(req: GenerateRequest) -> GenerateResponse | JSONResponse:
         raise HTTPException(status_code=500, detail=f"起诉状模板缺失：{e}") from e
     if not complaint_text.strip():
         raise HTTPException(status_code=500, detail="起诉状生成失败：渲染结果为空")
-    paragraphs, docx_base64 = _build_docx(complaint_text)
+    paragraphs, docx_base64 = await asyncio.get_running_loop().run_in_executor(
+        _DOCX_POOL, _build_docx, complaint_text
+    )
 
     if req.run_id:
         # 先渲染、排好 Word，再核对版本并记下已生成、最后才统计：被拒绝或没生成出来的，不留下任何记录
@@ -69,7 +76,7 @@ async def generate(req: GenerateRequest) -> GenerateResponse | JSONResponse:
 
 
 def _build_docx(complaint_text: str) -> tuple[list[Paragraph], str]:
-    """全文分段并排成 docx。出错时整个生成按失败处理；日志只记错误类型，错误原文可能带文书内容。"""
+    """全文分段并排成 docx（同步，在 _DOCX_POOL 里跑）。出错时整个生成按失败处理；日志只记错误类型，错误原文可能带文书内容。"""
     try:
         paragraphs = split_paragraphs(complaint_text)
         data = build_complaint_docx(paragraphs, datetime.now(timezone.utc))

@@ -19,12 +19,12 @@ export function PreviewStep({ complaint, onBack, onNewCase }: PreviewStepProps) 
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-      {/* 灰色托盘衬托 A4 纸张 */}
+      {/* 灰色托盘衬托 A4 纸张；@container：纸张字号随托盘宽度缩放 */}
       <section
         aria-label="起诉状预览"
-        className="overflow-hidden rounded-xl bg-muted/50 p-6 shadow-sm ring-1 ring-foreground/10"
+        className="@container overflow-hidden rounded-xl bg-muted/50 p-2 shadow-sm ring-1 ring-foreground/10 sm:p-6"
       >
-        <ComplaintPreview text={complaint.text} />
+        <ComplaintPreview paragraphs={complaint.paragraphs} />
       </section>
 
       <aside className="flex flex-col gap-4 lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
