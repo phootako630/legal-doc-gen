@@ -143,3 +143,20 @@ def test_review_normal_extra_flag_is_regression(tmp_path):
         {"cases": {"乙": {"e": {**saved["cases"]["乙"]["e"], "review_ok": False}}}}, [_case("乙", [r_ok])], "fx"
     )
     assert not gate.failed and len(gate.improvements) == 1
+
+
+def test_page_wrong_is_regression(tmp_path):
+    # 填了 page 的字段（#353）：基线只给这些字段记 page_ok，页码由对变错算变差，由错变对只提示
+    r_ok = {**_r("p", CORRECT), "page_ok": True}
+    r_cover = {**_r("p", CORRECT), "page_ok": False, "expected_page": 3, "actual_page": 1}
+    path = tmp_path / "baseline.json"
+    baseline.save(str(path), [_case("丙", [r_ok, _r("a", CORRECT, True)])])
+    saved = baseline.load(str(path))
+    assert saved["cases"]["丙"]["p"]["page_ok"] is True
+    assert "page_ok" not in saved["cases"]["丙"]["a"]
+    gate = baseline.compare(saved, [_case("丙", [r_cover, _r("a", CORRECT, True)])], "fx")
+    assert gate.failed and gate.regressions[0].startswith("丙 / p：正确 → 正确，页码错误")
+    gate = baseline.compare(
+        {"cases": {"丙": {"p": {**saved["cases"]["丙"]["p"], "page_ok": False}}}}, [_case("丙", [r_ok])], "fx"
+    )
+    assert not gate.failed and len(gate.improvements) == 1

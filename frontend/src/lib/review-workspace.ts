@@ -197,8 +197,19 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
 };
 
 /**
+ * 派生字段沿用的上游字段同等命中几份材料（#354，后端 same_hit 带 source）：列出上游的候选材料，材料页上方注明值是推出来的，
+ * 写法可能与候选里命中的原文不同。目前只有按规则推出的会走到这里，另两种也写好以防后端以后给
+ */
+export const DERIVED_SAME_HIT_NOTES: Record<DerivedSource, string> = {
+  rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
+  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
+  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
+};
+
+/**
  * 派生字段的出处没写页码（只写「签章页」「第十二条」等，后端 page_from_anchor）：跳到的是上游字段回原文锚定命中的页
- * ——名称类（以合同甲 / 乙方为准）是名称第一次出现的页，常是封面而不是出处说的盖章页；逾期利息计算标准等沿用
+ * ——名称类（以合同甲 / 乙方为准）出处写签章页时取有盖章字样的命中页、都没有取命中的最后一页（#353），仍不保证
+ * 就是出处说的盖章页；逾期利息计算标准等沿用
  * 违约条款出处的，是条款原文所在页，不是这个值出现的页。两种都不能说成「它依据的材料页」或「该值出现的页」，
  * 只说是系统找到的相关原文所在页，请律师对照核对。前半句按值从哪来分开写，同 DERIVED_PAGE_NOTICES 注明「不是原样
  * 摘录」，免得律师在这一页找这个值（如计算标准「一年期LPR…」不在条款页上）；后半句共用
@@ -379,12 +390,18 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   if (loc.reason === 'same_hit') {
     const tabs = loc.candidates.map((c) => sameHitTab(caseState.run_id, selectedKey, c));
     if (tabs.length === 0) return hint(NO_MATERIAL_PAGE);
-    return {
+    const view: MaterialSameHitView = {
       kind: 'same_hit',
       fieldKey: selectedKey,
       message: sameHitMessage(tabs.length - 1),
       tabs,
     };
+    // 派生字段列的是上游字段的候选（#354）：注明值是推出来的，免得律师在候选页里找这个值；值是空的，请律师对照填写
+    if (!loc.source) return view;
+    const note = isBlankValue(caseState, selectedKey)
+      ? DERIVED_BLANK_PAGE_NOTICE
+      : DERIVED_SAME_HIT_NOTES[loc.source];
+    return { ...view, notes: [note] };
   }
   if (loc.reason === 'missing') {
     return {

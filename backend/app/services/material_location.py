@@ -38,8 +38,9 @@ from typing import Any
 from app import config
 from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
-from app.services.derived_fields import derived_source
+from app.services.derived_fields import CITE_FIELD, derived_source
 from app.services.conflict_options import source_fields_of
+from app.services.extraction import SRC_FILE_BY_SYSTEM
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
@@ -284,34 +285,41 @@ def locate_fields(
     return out
 
 
+def _hit_several(node: Any) -> bool:
+    """值同等质量地命中几份材料、系统说不清来源（锚定写回 source_file 为 None、source_candidates 不止一份，见 extraction.enrich_provenance）。"""
+    return (
+        isinstance(node, dict)
+        and node.get("verified") is True
+        and not node.get("source_file")
+        and len(node.get("source_candidates") or []) > 1
+    )
+
+
 def _is_same_hit(node: Any) -> bool:
     """
-    值同等质量地命中几份材料、系统说不清来源的字段（锚定写回 source_file 为 None、source_candidates 不止一份，
-    见 extraction.enrich_provenance）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
+    按「多份同等命中」显示的字段（_hit_several）。出处写了冲突、律师确认过、派生、值为空的不算（各有各的显示）。
     """
-    if not isinstance(node, dict) or node.get("derived") or is_lawyer_confirmed(node):
+    if not _hit_several(node) or node.get("derived") or is_lawyer_confirmed(node):
         return False
     value = node.get("value")
     if value is None or (isinstance(value, str) and value.strip() == ""):
         return False
     src = str(node.get("src") or "")
-    return (
-        node.get("verified") is True
-        and not node.get("source_file")
-        and len(node.get("source_candidates") or []) > 1
-        and "冲突" not in src
-        and "不一致" not in src
-    )
+    return "冲突" not in src and "不一致" not in src
 
 
 def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
     """
     同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
     片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径）。
+    出处里的文件名是锚定改写或补上的（模型写的文件不在候选里、或没写文件，节点带 SRC_FILE_BY_SYSTEM，#354）时，
+    那份只是按上传顺序挑的，同样没有 chosen。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
     """
     names = list(dict.fromkeys(node["source_candidates"]))
     chosen, _ = cited_file_page(str(node.get("src") or ""))
+    if node.get(SRC_FILE_BY_SYSTEM):
+        chosen = None
     if chosen in names:
         names.remove(chosen)
         names.insert(0, chosen)
@@ -368,10 +376,12 @@ def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
       - 出处写了页码时，与锚定页一致；
       - 知道页数时，锚定页在页数之内。
     另给 page_from_anchor：出处没写页码，页码来自上游值回原文锚定命中的页，即名称、违约条款原文在材料中出现的页
-    （同等命中的多处取页码最前的），不一定是出处说的签章页、条款位置；材料面板据此换一句提示。
+    （同等命中的多处取页码最前的；出处写签章类位置的取有盖章字样的页、都没有取最后一页，见
+    provenance._seal_page_hit），不一定是出处说的签章页、条款位置；材料面板据此换一句提示。
     给空（照旧只提示在预览页核对）：出处没写材料（如律师在断点改过上游值）、没有锚定页、页码与出处不一致、超出页数、
     材料打不开、同名材料有几份分不清、Word（没有分页）。
     只跳页不画框：派生值不一定与原文逐字相同。
+    上游值同等命中几份材料时不走这里，按上游列出全部候选（见 locate_noted_fields）。
     """
     page = node.get("page")
     name, cited = cited_file_page(str(node.get("src") or ""))
@@ -407,22 +417,33 @@ def locate_noted_fields(
                   律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。
+                  派生字段沿用出处的上游字段（derived_fields.CITE_FIELD）在这里列为 same_hit 时，派生字段同样列上游的
+                  候选，另带 source（#354）：出处前缀写的那份是锚定按模型出处或上传顺序挑的，不跳到它。上游同样多份
+                  同等命中、却按冲突显示（校验判冲突、出处写了冲突、断点候选已给定位）时，派生字段也不跳到那一份，
+                  只给 derived 与 source，不另列候选（与上游显示的冲突来源不一致）。
     确定性校验判为冲突的字段两种都不给（冲突来源见 #255）。
     """
     conflicts = _conflict_keys(validations)
+
+    def same_hit(key: object) -> dict | None:
+        node = fields.get(key) if isinstance(key, str) else None
+        if key in located or key in conflicts or not _is_same_hit(node):
+            return None
+        return {"reason": "same_hit", "candidates": _same_hit_candidates(run_id, key, node, files)}
+
     out: dict[str, dict] = {}
     for key, node in fields.items():
         if key in located or key in conflicts or not isinstance(node, dict):
             continue
         if node.get("derived") and not is_lawyer_confirmed(node):
-            out[key] = {
-                "reason": "derived",
-                "source": derived_source(key),
-                **_derived_page(run_id, node, files),
-            }
-        elif _is_same_hit(node):
-            out[key] = {
-                "reason": "same_hit",
-                "candidates": _same_hit_candidates(run_id, key, node, files),
-            }
+            source = derived_source(key)
+            upstream_key = node.get(CITE_FIELD)
+            if upstream := same_hit(upstream_key):
+                out[key] = {**upstream, "source": source}
+            elif isinstance(upstream_key, str) and _hit_several(fields.get(upstream_key)):
+                out[key] = {"reason": "derived", "source": source}
+            else:
+                out[key] = {"reason": "derived", "source": source, **_derived_page(run_id, node, files)}
+        elif loc := same_hit(key):
+            out[key] = loc
     return out

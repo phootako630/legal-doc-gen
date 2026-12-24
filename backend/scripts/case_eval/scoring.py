@@ -10,6 +10,8 @@
 #     看实际在哪个文件命中，不看模型在 src 里自称来自哪里
 #   - 静默错误：审核页显示「正常」（判定与前端 buildReviewFields 一致），但值错了、
 #     标准答案要求待核实，或回原文没命中——律师最容易漏看的一类错
+# 标准答案填了 page 时另看页码（#353）：字段的「材料第 N 页」（应用锚定写进字段的 page，派生字段沿用上游的）是不是
+# 这一页，即审核页按钮与材料面板跳到的页
 from __future__ import annotations
 
 import re
@@ -40,6 +42,8 @@ SOURCE_WRONG = "来源错误"  # 填了 source 的字段，值回原文命中的
 SILENT = "静默错误"  # 显示「正常」，但值错 / 应标待核实 / 回原文未命中
 # 标准答案要求审核页显示「正常」（review: 正常），系统却标了待核实 / 冲突：多提醒，律师要多核对一项（#205）
 REVIEW_EXTRA = "多余提醒"
+# 标准答案填了 page，字段的页码（材料面板跳到的页）不是这一页（#353）
+PAGE_WRONG = "页码错误"
 
 # 审核页显示的状态（与前端 buildReviewFields 的判定一致）
 SHOWN_NORMAL = "正常"
@@ -90,6 +94,9 @@ class FieldResult:
     source_ok: bool | None = None  # None = 没检查来源
     silent: bool = False
     review_ok: bool | None = None  # 只在 review 写「正常」时检查：审核页确实显示正常；None = 没检查
+    expected_page: int | None = None  # 标准答案的页码（填了 page 时，#353）
+    actual_page: int | None = None  # 字段的页码（只在填了 page 时取）
+    page_ok: bool | None = None  # None = 没检查页码
     cause: str | None = None  # 错误 / 缺失字段的归因（#108，见 attribution.py）
     warning: str = ""  # expected.json 的配置警告（如不该交给裁判的字段配成 judge），报告单列
     criteria: str = ""  # judge 字段的判断标准
@@ -112,6 +119,9 @@ class FieldResult:
             "source_ok": self.source_ok,
             "silent": self.silent,
             "review_ok": self.review_ok,
+            "expected_page": self.expected_page,
+            "actual_page": self.actual_page,
+            "page_ok": self.page_ok,
             "cause": self.cause,
             "warning": self.warning,
             "criteria": self.criteria,
@@ -138,8 +148,8 @@ def _blank(raw: Any) -> bool:
 
 
 def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
-    """把 expected.json 的一项展开成 {value, match, note, pending, source, review, criteria, warning}；
-    简写按值的类型推断比对方式。source / review 选填，不填时只比值（旧 expected.json 照常可用）。
+    """把 expected.json 的一项展开成 {value, match, note, pending, source, review, page, criteria, warning}；
+    简写按值的类型推断比对方式。source / review / page 选填，不填时只比值（旧 expected.json 照常可用）。
     match 为 judge 时带上判断标准（criteria 或字段默认标准）；不在裁判白名单里的字段不许交给裁判，
     退回逐字比对（text）并在 warning 里说明，报告单列（#90）。"""
     if not isinstance(spec, dict):
@@ -151,12 +161,15 @@ def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
     review = spec.get("review")
     if review is not None and review not in REVIEWS:
         raise ValueError(f"review 只能写：{'/'.join(REVIEWS)}")
+    page = spec.get("page")
+    if page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1):
+        raise ValueError("page 应为预期页码（从 1 起的整数），即审核页「材料第 N 页」")
     allow_placeholder = spec.get("allow_placeholder", False)
     if not isinstance(allow_placeholder, bool):
         raise ValueError("allow_placeholder 只能写 true / false")
     if allow_placeholder and spec.get("match") != "contains":
         raise ValueError("allow_placeholder 只用于 match: contains")
-    extra = {"source": source, "review": review, "criteria": None, "warning": "",
+    extra = {"source": source, "review": review, "page": page, "criteria": None, "warning": "",
              "allow_placeholder": allow_placeholder}
     if "pending" in spec:
         return {"value": spec.get("value"), "match": "text", "note": str(spec["pending"]),
@@ -280,6 +293,12 @@ def score_field(
         result.verified_source = prov.filename
         unanchored = prov.filename is None
         result.source_ok = not unanchored and _norm_text(parsed["source"]) in _norm_text(prov.filename)
+
+    if parsed["page"] is not None and not _blank(actual):
+        # 页码看字段自己的 page（应用锚定写进去的，派生字段沿用上游的），即材料面板跳到的页
+        result.expected_page = parsed["page"]
+        result.actual_page = node.get("page") if isinstance(node, dict) else None
+        result.page_ok = result.actual_page == parsed["page"]
 
     if result.shown == SHOWN_NORMAL:
         result.silent = verdict == WRONG or parsed["review"] == SHOWN_REVIEW or unanchored

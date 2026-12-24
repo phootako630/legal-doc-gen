@@ -6,6 +6,8 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.agent.state import DerivedLocation
@@ -132,7 +134,9 @@ def test_derived_field_citing_seal_page_without_page_number_jumps_to_anchored_pa
     body = _case(monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"})
     upstream = body["extracted_fields"]["contract_party_a"]
     node = body["extracted_fields"]["defendant_name"]
-    assert upstream["page"] == 2  # 「虚构梧桐」只在第 2 页（文字页）出现
+    # 「虚构梧桐」在第 2 页（甲方）和第 3 页（项目名称「虚构梧桐花园……」）都出现、两页都没有盖章字样：出处写签章页
+    # 没写页码，取命中的最后一页（#353）
+    assert upstream["page"] == 3
     assert node["derived"] and node["page"] == upstream["page"] and node["src"].startswith(f"《{_SCAN}》；")
     loc = body["material_locations"]["defendant_name"]
     assert loc["reason"] == "derived" and loc["source"] == "rule"
@@ -162,9 +166,9 @@ def test_derived_field_does_not_jump_after_lawyer_changed_upstream_value(monkeyp
     )
     body = _case(monkeypatch, run_id=run_id)
     upstream = body["extracted_fields"]["contract_party_a"]
-    assert upstream["src"] == "律师确认修改" and upstream["page"] == 2
+    assert upstream["src"] == "律师确认修改" and isinstance(upstream["page"], int)  # 旧的锚定页码还在
     node = body["extracted_fields"]["defendant_name"]
-    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == 2
+    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == upstream["page"]
     assert body["material_locations"]["defendant_name"] == {"reason": "derived", "source": "rule"}
 
 
@@ -378,3 +382,61 @@ def test_same_hit_without_cited_material_marks_none_as_chosen(monkeypatch):
     files = [{"filename": _FIRST}, {"filename": _SECOND}]
     out = material_location.locate_noted_fields("r" * 32, {"contract_no": node}, files, [], set())
     assert [c["chosen"] for c in out["contract_no"]["candidates"]] == [False, False]
+
+
+_PARTY_A = "虚构梧桐电梯工程有限公司"
+_SALE = "虚构买卖合同.pdf"
+_INSTALL = "虚构安装合同.pdf"
+_NOTICE = "虚构工程联系单.pdf"
+
+
+def _party_a_same_hit_case(monkeypatch, src: str) -> dict:
+    """
+    合同甲方名称同时写在买卖合同第 1 页与安装合同第 3 页（上传顺序：买卖合同、安装合同、工程联系单），
+    模型给的出处是 src。三份都是暂存了的扫描件，材料面板能查看。
+    """
+    pdf = _material_pdf()
+
+    def scan(name: str, texts: list[str]) -> dict:
+        # 「未知」类型的扫描件：agent 不会对它按需 OCR，测试不发外部请求
+        return {
+            "filename": name,
+            "identified_type": "未知",
+            "text": "",
+            "is_scanned": True,
+            "page_count": 3,
+            "pages": [{"page": i, "text": t} for i, t in enumerate(texts, start=1)],
+            "file_id": file_store.put(pdf),
+        }
+
+    files = [
+        scan(_SALE, [f"买方：{_PARTY_A}", "价格表", "签章页"]),
+        scan(_INSTALL, ["虚构安装合同（封面）", "安装范围", f"甲方：{_PARTY_A}"]),
+        scan(_NOTICE, ["工程联系单 无名称", "附图", "签收"]),
+    ]
+    fields = {"contract_party_a": {"value": _PARTY_A, "src": src}}
+    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
+    return _case(monkeypatch, run_id=run_id)
+
+
+@pytest.mark.parametrize("src", [f"《{_NOTICE}》第1页", "合同盖章页"])
+def test_derived_field_lists_candidates_when_upstream_picked_by_upload_order(monkeypatch, src):
+    # #354：模型写的出处不在同等命中的候选里（写成联系单），或没写文件（只写「合同盖章页」）：锚定按上传顺序把出处
+    # 写成买卖合同。合同甲方的候选里没有一份标「系统所选」；被告名称沿用甲方的出处，但材料面板不跳到买卖合同，
+    # 同样列出两份候选让律师逐份切换，并注明值是按规则推出的
+    body = _party_a_same_hit_case(monkeypatch, src)
+    upstream = body["extracted_fields"]["contract_party_a"]
+    assert upstream["src"].startswith(f"《{_SALE}》") and upstream["source_file"] is None
+    loc = body["material_locations"]["contract_party_a"]
+    assert loc["reason"] == "same_hit" and "source" not in loc
+    assert [(c["name"], c["chosen"], c["page"]) for c in loc["candidates"]] == [
+        (_SALE, False, 1),
+        (_INSTALL, False, 3),
+    ]
+    assert all(c["material"] for c in loc["candidates"])
+    node = body["extracted_fields"]["defendant_name"]
+    assert node["derived"] and node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
+    assert body["material_locations"]["defendant_name"] == {**loc, "source": "rule"}
+    assert _PARTY_A not in json.dumps(body["material_locations"]["defendant_name"], ensure_ascii=False)
