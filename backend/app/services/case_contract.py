@@ -37,13 +37,19 @@ _OWN_NO_RE = re.compile(
 # 后面是连字符加项目名的只取编号（#125，同 extraction._guard_contract_no）
 _APPROVAL_LABEL_RE = re.compile(rf"(?<![^\s|]){_LABEL}[:|\s_为是]*(?=[A-Za-z0-9])")
 _APPROVAL_NO_RE = re.compile(rf"(?P<no>{_NO}[一-鿿]?)")
-# 同一栏里后面还有没有别的编号：漏读会把写了几个编号的审批表当成只写了一个，悄悄认错本案合同，宁可多读、按认不准处理
-_NO_GAP_RE = re.compile(r"[\s、,;|和及与&+~/\\]+")
-_NO_NOTE_RE = re.compile(r"[ \t]*\([^()\n|]*\)")  # 「XX9000050(买卖)、XX9000051(安装)」
-_NO_PROJECT_RE = re.compile(r"[ \t]*-[^\n|;]*")  # 「XX9000050-虚构小区⏎XX9000051-虚构小区」
+# 同一栏里后面还有没有别的编号（`_more_approval_nos`）：漏读会把写了几个编号的审批表当成只写了一个，悄悄认错本案合同。
+# 往后看这么多个字，到「说明」「备注」、句号为止：那里顺带提到的不收
+_COLUMN_CHARS = 60
+_COLUMN_END_RE = re.compile("说明|备注|。")
+# 编号后面不能接着的：还没写完的编号、千分位或小数的金额、带单位的数。「台数」「日期」是下一栏的栏名，不是单位
+_NOT_NO_AFTER = (
+    r"(?![A-Za-z0-9]|\.\d|,\d{3}(?!\d)|[ \t]*万?元|年|月|日(?!期)|台(?!数)|部(?!门)|份(?!数)|层(?!数)|%|号?[楼栋幢])"
+)
+_TRAILING_HAN_RE = re.compile(r"[一-鿿]$")
+# 紧跟着的下一个编号：中间只有括注（「XX9000050(买卖)、」）或项目名（「XX9000050-虚构小区⏎」），再加分隔符
+_NEXT_GAP_RE = re.compile(r"(?:[ \t]*\([^()\n|]*\))*(?P<project>[ \t]*-[^\n|;]*(?=[\n|;、,]))?(?P<gap>[\s、,;|和及与&+~/\\]+)")
 _LETTER_NO_RE = re.compile(rf"(?P<no>[A-Za-z]+-?\d{_NO_TAIL}[一-鿿]?)")
-# 省略了字母、只写数字的编号（「XX9000050、9000051」「XX9000050、51」）；日期、带单位的数、千分位或小数的金额不是编号
-_DIGIT_NO_RE = re.compile(r"(?!\d{4}[-/.]\d{1,2}[-/.]\d)(?P<no>\d[A-Za-z0-9-]*+)(?!\.\d|,\d{3}(?!\d)|\s*[年月日元台份万%])")
+_DIGIT_NO_RE = re.compile(rf"(?!\d{{4}}[-/.]\d{{1,2}}[-/.]\d)(?P<no>\d(?:[A-Za-z0-9-]*[A-Za-z0-9])?){_NOT_NO_AFTER}")
 
 
 @dataclass(frozen=True)
@@ -87,23 +93,44 @@ def contract_numbers(f: dict) -> dict[str, str]:
     return _numbers([m for m in _OWN_NO_RE.finditer(text) if not text[: m.start()].rstrip().endswith("(")])
 
 
-def _next_approval_no(text: str, pos: int, first: str) -> re.Match[str] | None:
+def _alike_re(first: str) -> re.Pattern[str]:
+    """与第一个编号写法相同的编号：字母、符号一样，数字任意；或省略了字母、数字部分位数相同且前一半相同。字间可夹空格。"""
+    first = _TRAILING_HAN_RE.sub("", first)
+
+    def spaced(chars: str, fixed: int = 0) -> str:
+        digits = 0
+        parts = []
+        for ch in chars:
+            digits += ch.isdigit()
+            parts.append(r"\d" if ch.isdigit() and digits > fixed else re.escape(ch))
+        return r"[ \t]*".join(parts)
+
+    shapes = [spaced(first)] if re.search(r"[A-Za-z]", first) else []
+    tail = re.search(r"\d[\d-]*$", first)
+    if tail and _digits(tail[0]) >= 5:
+        shapes.append(spaced(tail[0], _digits(tail[0]) // 2))
+    return re.compile(rf"(?<![A-Za-z0-9])(?P<no>{'|'.join(shapes) or '(?!)'}){_NOT_NO_AFTER}", re.I)
+
+
+def _more_approval_nos(text: str, first: re.Match[str]) -> list[re.Match[str]]:
     """
-    合同号栏里接着写的下一个编号。只写数字的：用「、」等连着写的都算；只隔换行、空格或单元格的，可能是下一栏的总额、台数，
-    数字位数与第一个编号相同才算。编号带项目名的，名字里的「1、2号楼」「A1、A2栋」不是编号：同样要求位数相同，带字母的至少 4 位数字。
+    合同号栏里第一个编号之后写的其他编号。两种都算：
+    - 后面 `_COLUMN_CHARS` 个字内与第一个编号写法相同的（`_alike_re`），中间隔着什么字都算；
+    - 紧跟着的下一个编号，写法不同也算。只写数字的：用「、」等连着写的都算；只隔换行或单元格、隔着项目名的，可能是下一栏的
+      总额、台数，数字位数与第一个编号相同才算。隔着项目名、带字母的至少 4 位数字（「-虚构小区A1、A2栋」不是编号）。
     """
-    if note := _NO_NOTE_RE.match(text, pos):
-        pos = note.end()
-    project = _NO_PROJECT_RE.match(text, pos)
-    end = project.end() if project else pos
-    gaps = [*_NO_GAP_RE.finditer(text, pos, end), _NO_GAP_RE.match(text, end)]
-    for gap in filter(None, gaps):
-        if (m := _LETTER_NO_RE.match(text, gap.end())) and (not project or _digits(m["no"]) >= 4):
-            return m
-        listed = not project and re.search(r"[^\s|]", gap[0])
-        if (m := _DIGIT_NO_RE.match(text, gap.end())) and (listed or _digits(m["no"]) == _digits(first)):
-            return m
-    return None
+    pos = first.end()
+    stop = _COLUMN_END_RE.search(text, pos, pos + _COLUMN_CHARS)
+    found = [*_alike_re(first["no"]).finditer(text, pos, stop.start() if stop else pos + _COLUMN_CHARS)]
+    if gap := _NEXT_GAP_RE.match(text, pos):
+        punctuated = not gap["project"] and re.search(r"[^\s|]", gap["gap"])
+        if (m := _LETTER_NO_RE.match(text, gap.end())) and (not gap["project"] or _digits(m["no"]) >= 4):
+            found.append(m)
+        elif (m := _DIGIT_NO_RE.match(text, gap.end())) and (punctuated or _digits(m["no"]) == _digits(first["no"])):
+            found.append(m)
+    # 又写了一遍同一个编号的不算：下一栏的流程名称「XX9000050虚构小区」
+    own = normalize_contract_no(_TRAILING_HAN_RE.sub("", first["no"]))
+    return [m for m in found if not own.endswith(normalize_contract_no(_TRAILING_HAN_RE.sub("", m["no"])))]
 
 
 def _digits(no: str) -> int:
@@ -118,10 +145,8 @@ def approval_numbers(files: list[dict]) -> dict[str, str]:
             continue
         text = _flat("\n".join(p.get("text") or "" for p in f.get("pages") or []) or f.get("text"))
         for label in _APPROVAL_LABEL_RE.finditer(text):
-            m = first = _APPROVAL_NO_RE.match(text, label.end())
-            while m:
-                found.append(m)
-                m = _next_approval_no(text, m.end(), first["no"])
+            if first := _APPROVAL_NO_RE.match(text, label.end()):
+                found += [first, *_more_approval_nos(text, first)]
     return _numbers(found)
 
 
