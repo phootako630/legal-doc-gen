@@ -796,6 +796,143 @@ def test_penalty_cap_thousands_separator(clause, cap):
     assert fields["penalty_cap"]["value"] == cap
 
 
+# #405：条款原文里的上限只取甲方逾期付款部分的，「每日」「累计」等限定照写。虚构条款，甲方费率都是「每日按欠款的万分之五」
+_CAP_RATE = "每日按欠款的万分之五"
+_BUYER = f"甲方逾期付款的，{_CAP_RATE}支付违约金"
+_SELLER = "乙方逾期交货的，每日按合同总价的千分之一支付违约金，最高不超过合同总价的5%"
+
+
+def _cap(clause, rate=_CAP_RATE, **kw):
+    return apply_derived_fields(_f(breach_clause_text=clause, breach_interest_rate_text=rate, **kw))["penalty_cap"]
+
+
+@pytest.mark.parametrize(
+    ("limit", "cap"),
+    [
+        ("，每日最高不超过1000元", "每日最高不超过1000元"),
+        ("，每日违约金最高不超过1000元", "每日违约金最高不超过1000元"),
+        ("，累计不超过合同总价的5%", "累计不超过合同总价的5%"),
+        ("，违约金总额不超过合同总价的5%", "总额不超过合同总价的5%"),
+        ("，但累计不超过100,000元", "累计不超过100,000元"),
+        ("，违约金总额以合同总价的5%为限", "总额以合同总价的5%为限"),
+        ("（累计不超过合同总价（含税）的5%）", "累计不超过合同总价（含税）的5%"),
+        ("。上述违约金的总额不超过合同总价的5%", "总额不超过合同总价的5%"),
+        ("，每日不超过1000元，累计不超过合同总价的5%", "每日不超过1000元，累计不超过合同总价的5%"),
+        ("且累计不超过合同总价的5%", "累计不超过合同总价的5%"),
+    ],
+)
+def test_issue_405_limit_wording_kept(limit, cap):
+    node = _cap(f"{_BUYER}{limit}。")
+    assert node["value"] == f"，{cap}" and "待核实" in node["src"]
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        "最高不超过合同总价的十分之一",
+        "最高不超过欠款本金",
+        "最高不超过伍万元",
+        "最高不超过合同总价的5%（即50,000元）",
+        "最高不超过合同总价（¥100,000元）的5%",
+        "最高为人民币50,000.00元",
+    ],
+)
+def test_issue_405_written_out_cap_still_copied(limit):
+    # 守护用例（改动前也成立）
+    assert _cap(f"{_BUYER}，{limit}。")["value"] == f"，{limit}"
+
+
+@pytest.mark.parametrize(
+    ("clause", "cap"),
+    [
+        (f"{_SELLER}；{_BUYER}，最高不超过欠款的3%。", "，最高不超过欠款的3%"),
+        (f"{_SELLER}；{_BUYER}。", ""),
+        (f"{_BUYER}；{_SELLER}。", ""),
+        (f"{_BUYER}，{_SELLER}。", ""),
+        (f"{_SELLER}，{_BUYER}，累计不超过欠款的3%。", "，累计不超过欠款的3%"),
+        (f"{_BUYER}，累计不超过欠款的3%；{_SELLER}。", "，累计不超过欠款的3%"),
+        # 两方费率相同
+        (f"乙方逾期交货的，{_CAP_RATE}支付违约金，最高不超过合同总价的5%；{_BUYER}，最高不超过欠款的3%。", "，最高不超过欠款的3%"),
+        # 双方通用条款对甲方也适用
+        (f"{_SELLER}；任何一方逾期付款的，{_CAP_RATE}支付违约金，最高不超过欠款的3%。", "，最高不超过欠款的3%"),
+        # 甲方另有别的约定：取费率所在句的
+        (f"甲方延期提货的，每日支付仓储费100元，最高不超过5000元；{_BUYER}，最高不超过欠款的3%。", "，最高不超过欠款的3%"),
+        # 乙方是收款方、开票方，不是违约方
+        (f"{_SELLER}；甲方在收到乙方发票后逾期付款的，{_CAP_RATE}向乙方支付违约金，累计不超过欠款的3%。", "，累计不超过欠款的3%"),
+        # 分不清说的是哪一方：留【待补充】
+        (f"{_BUYER}；乙方逾期交货的，每日按千分之一支付违约金。上述违约金累计不超过合同总价的5%。", None),
+        (f"{_BUYER}；逾期交货的，每日按千分之一支付违约金，累计不超过合同总价的3%。", None),
+        (f"乙方未完成安装的，{_CAP_RATE}支付违约金，累计不超过合同总价的3%；{_BUYER}。", None),
+        # 有上限、但取不干净
+        (f"{_BUYER}，累计不超过1,5万元。", None),
+        (f"{_BUYER}，以合同总价的5%封顶。", None),
+        (f"{_BUYER}，任何一方的赔偿总额不超过合同总价的20%。", None),
+    ],
+)
+def test_issue_405_only_buyer_part(clause, cap):
+    assert _cap(clause)["value"] == cap
+
+
+def test_issue_405_general_clause_keeps_cap():
+    clause = "任何一方逾期履行的，每日按逾期金额的万分之五向对方支付违约金，累计不超过合同总价的5%。"
+    assert _cap(clause, "每日按逾期金额的万分之五")["value"] == "，累计不超过合同总价的5%"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "逾期不超过30日的，不计违约金", "付款期限不超过一年", "日均不超过3台", "付款最晚不超过安装完成之日起6个月",
+        "逾期不超过约定宽限期的除外", "本条违约金不设上限", "催告不超过三次", "电梯载重不超过1000公斤",
+    ],
+)
+def test_issue_405_deadline_or_quantity_is_not_cap(other):
+    # 守护用例：期限、数量不是上限，也不能让确实写了的上限变成【待补充】
+    assert _cap(f"{_BUYER}；{other}。")["value"] == ""
+    assert _cap(f"{other}。{_BUYER}，最高不超过合同总价的5%。")["value"] == "，最高不超过合同总价的5%"
+
+
+@pytest.mark.parametrize(
+    ("clause_limit", "rate_limit", "cap"),
+    [
+        ("，累计不超过合同总价的5%", "，累计不超过合同总价的5%", ""),
+        ("（以合同总价的5%为限）", "（以合同总价的5%为限）", ""),
+        # 费率里只带了一个：另一个补上，不重复
+        ("，每日不超过1000元，累计不超过合同总价的5%", "，每日不超过1000元", "，累计不超过合同总价的5%"),
+        ("，每日最高不超过1000元，累计不超过合同总价的5%", "，每日最高不超过1000元", "，累计不超过合同总价的5%"),
+        # 费率与原文写法不同，对不上：不补，免得写重
+        ("，累计不超过合同总价的5%", "，累计不超过总价5%", ""),
+    ],
+)
+def test_issue_405_limit_in_rate_not_repeated(clause_limit, rate_limit, cap):
+    clause = f"甲方逾期付款的，{_CAP_RATE}{clause_limit}支付违约金。"
+    assert _cap(clause, f"{_CAP_RATE}{rate_limit}")["value"] == cap
+
+
+@pytest.mark.parametrize(("limit", "cap"), [("，累计不超过欠款的3%", "，累计不超过欠款的3%"), ("", "")])
+@pytest.mark.parametrize("rate", ["每迟付一日按欠款的1%", None])
+def test_issue_405_lpr_fallback_takes_buyer_cap(limit, cap, rate):
+    # 先按 LPR 写的，同样只取甲方部分的
+    fields = _f(
+        breach_clause_text=f"{_SELLER}；甲方逾期付款的，每迟付一日按欠款的1%支付违约金{limit}。", breach_interest_rate_text=rate
+    )
+    derived = apply_derived_fields(fields)
+    assert derived["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+    assert derived["penalty_cap"]["value"] == cap
+
+
+@pytest.mark.parametrize(
+    ("limit", "shown"),
+    [("，每日最高不超过1000元", "⚠️ 待核实：，每日最高不超过1000元"), ("", ""), ("，累计不超过1,5万元", "，上限为【待补充】")],
+)
+def test_issue_405_cap_rendered(limit, shown):
+    from app.services.complaint_renderer import render_complaint
+
+    text = render_complaint(
+        _f(breach_clause_text=f"{_SELLER}；{_BUYER}{limit}。", breach_interest_rate_text=_CAP_RATE, unpaid_amount="45000")
+    )
+    assert text.count(f"{_CAP_RATE}计至实际付清之日止{shown}）") == 2
+
+
 # 按「每日万分之 X」计、有上限：合同写「违约金」就写违约金，写「逾期付款利息 / 利息」就写逾期付款利息
 # （确认单（八）第 4 题）；上限照合同写比例（第 3 题），合同里包住上限的括号不带进起诉状
 @pytest.mark.parametrize(
