@@ -134,7 +134,9 @@ def test_derived_field_citing_seal_page_without_page_number_jumps_to_anchored_pa
     body = _case(monkeypatch, contract_party_a={"value": "虚构梧桐", "src": f"《{_SCAN}》签章页"})
     upstream = body["extracted_fields"]["contract_party_a"]
     node = body["extracted_fields"]["defendant_name"]
-    assert upstream["page"] == 2  # 「虚构梧桐」只在第 2 页（文字页）出现
+    # 「虚构梧桐」在第 2 页（甲方）和第 3 页（项目名称「虚构梧桐花园……」）都出现、两页都没有盖章字样：出处写签章页
+    # 没写页码，取命中的最后一页（#353）
+    assert upstream["page"] == 3
     assert node["derived"] and node["page"] == upstream["page"] and node["src"].startswith(f"《{_SCAN}》；")
     loc = body["material_locations"]["defendant_name"]
     assert loc["reason"] == "derived" and loc["source"] == "rule"
@@ -164,9 +166,9 @@ def test_derived_field_does_not_jump_after_lawyer_changed_upstream_value(monkeyp
     )
     body = _case(monkeypatch, run_id=run_id)
     upstream = body["extracted_fields"]["contract_party_a"]
-    assert upstream["src"] == "律师确认修改" and upstream["page"] == 2
+    assert upstream["src"] == "律师确认修改" and isinstance(upstream["page"], int)  # 旧的锚定页码还在
     node = body["extracted_fields"]["defendant_name"]
-    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == 2
+    assert node["derived"] and node["value"] == "虚构律师改过公司" and node["page"] == upstream["page"]
     assert body["material_locations"]["defendant_name"] == {"reason": "derived", "source": "rule"}
 
 

@@ -45,6 +45,9 @@ expected.json：
         "payment_clause_location": {"value": "第5条", "review": "待核实"}  选填 review：审核页应标待核实
         "contract_sign_date": {"value": "2024年7月12日", "review": "正常"}  review 写「正常」：审核页应显示正常，
                                                          标了待核实 / 冲突记「多余提醒」，比基线变差即门槛失败（#205）
+        "defendant_name": {"value": "某某置业有限公司", "page": 3}
+                                                         选填 page：字段的「材料第 N 页」（材料面板跳到的页，派生字段
+                                                         沿用上游的）应为这一页；不是记「页码错误」，比基线变差即门槛失败（#353）
         "jurisdiction_text": {"value": "…", "match": "judge", "criteria": "…"}
                                                          交给 LLM 裁判（#90）：只用于规则拼接的句子，criteria 选填，
                                                          只有 case_eval/judge_rubrics.py 白名单里的字段可用，其余退回逐字比对并警告；
