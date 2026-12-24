@@ -1,6 +1,5 @@
 // 「起诉登记表」页（仅管理员，#392）：登记收到的起诉要求，对照系统里做没做过。看不到别人案件的内容
-import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Loader2, TriangleAlert } from 'lucide-react';
 import { useRegister } from '@/hooks/useRegister';
 import { RegisterBoard } from './RegisterBoard';
 
@@ -17,24 +16,19 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
       {error && (
         <p
           role="alert"
-          className="sticky top-[calc(var(--spacing-header)+0.75rem)] z-10 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-destructive"
+          className="sticky top-[calc(var(--spacing-header)+0.75rem)] z-10 flex items-start gap-2 rounded-lg border border-status-missing-border bg-status-missing-bg px-4 py-3 text-sm text-status-missing"
         >
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
         </p>
       )}
       {data && !data.synced && (
-        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
           有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
         </p>
       )}
-      <div className="flex items-center justify-between gap-3">
-        <p role="status" className="text-sm text-status-ok">{notice}</p>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(async () => {})}>
-          <RefreshCw className={busy ? 'animate-spin' : undefined} />
-          刷新
-        </Button>
-      </div>
+      {/* 一直留着：读屏软件只念已有的 status 里新出现的字；没有内容时不占位置 */}
+      <p role="status" className="text-sm text-status-ok empty:sr-only">{notice}</p>
       {data ? (
         <RegisterBoard data={data} busy={busy} run={run} />
       ) : (

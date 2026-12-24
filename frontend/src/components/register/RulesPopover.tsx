@@ -1,0 +1,32 @@
+// 「登记规则」：起诉登记表的状态怎么来、标红和自动删除的规则，点开才看
+import { Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { OVERDUE_DAYS, REGISTER_RETENTION_DAYS } from '@/lib/register';
+
+const RULES = [
+  '收到要求起诉的邮件后在这里登记。指派了律师的，那位律师在「我的案件」里能看到。',
+  '律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改。',
+  '状态只说明系统里做没做过，不代表已经起诉或立案。',
+  `收到超过 ${OVERDUE_DAYS} 天还没开始的标红。`,
+  `完成 ${REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存请导出。`,
+];
+
+export function RulesPopover() {
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button variant="ghost" className="text-muted-foreground" />}>
+        <Info />
+        登记规则
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 max-w-[calc(100vw-2rem)] p-4">
+        <PopoverTitle>登记规则</PopoverTitle>
+        <ul className="list-disc space-y-1.5 pl-4 text-muted-foreground">
+          {RULES.map((rule) => (
+            <li key={rule}>{rule}</li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}

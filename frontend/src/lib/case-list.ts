@@ -33,12 +33,6 @@ const BEIJING_OFFSET_MS = 8 * 3_600_000; // 北京时间没有夏令时，固定
 const beijing = (ms: number) => new Date(ms + BEIJING_OFFSET_MS).toISOString();
 const beijingDay = (ms: number) => Math.floor((ms + BEIJING_OFFSET_MS) / DAY_MS);
 
-/** 秒级时间戳 → 「12月22日 15:20」 */
-export function formatCaseTime(seconds: number): string {
-  const iso = beijing(seconds * 1000);
-  return `${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日 ${iso.slice(11, 16)}`;
-}
-
 export interface PurgeInfo {
   /** 「3 天后清除」「今天 15:20 清除」 */
   text: string;

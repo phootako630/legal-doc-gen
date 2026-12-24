@@ -9,10 +9,10 @@ import {
 } from '@/components/ui/dialog';
 import {
   entryLabel,
-  formatDateTime,
   type RegisterCase,
   type RegisterEntry,
 } from '@/lib/register';
+import { formatDateTime } from '@/lib/short-time';
 
 interface CheckDialogProps {
   entry: RegisterEntry;

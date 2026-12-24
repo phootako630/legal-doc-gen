@@ -1,15 +1,10 @@
 // 「我的案件」的表格：被告、项目（工程地点）、发起时间、状态、几天后清除；最后一天标红并写明时间
+import { DataTable } from '@/components/layout/DataTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { CASE_STATUS_LABEL, caseName, formatCaseTime, purgeInfo } from '@/lib/case-list';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { CASE_STATUS_LABEL, caseName, purgeInfo } from '@/lib/case-list';
+import { shortTime } from '@/lib/short-time';
 import type { CaseSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
@@ -50,77 +45,75 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) 
       <Loader2 className="h-3.5 w-3.5 animate-spin" />
     ) : null;
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
-      <Table className="table-fixed">
-        <TableHeader className="bg-muted/60">
-          <TableRow>
-            <TableHead className="w-[26%] pl-4">被告</TableHead>
-            <TableHead>项目（工程地点）</TableHead>
-            <TableHead className="w-32">发起时间</TableHead>
-            <TableHead className="w-40">状态</TableHead>
-            <TableHead className="w-36">清除时间</TableHead>
-            <TableHead className="w-44" aria-label="操作" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {cases.map((c) => {
-            const { name, hint } = caseName(c);
-            const purge = purgeInfo(c.expires_at, now);
-            const reminder = statusHint(c);
-            return (
-              <TableRow key={c.run_id}>
-                <TableCell className="whitespace-normal break-words pl-4">
-                  <p className={cn('font-medium', !c.defendant_name && 'text-muted-foreground')}>{name}</p>
-                  {hint && <p className="mt-0.5 text-xs text-muted-foreground">材料：{hint}</p>}
-                </TableCell>
-                <TableCell className="whitespace-normal break-words">
-                  {c.project_site ?? <span className="text-muted-foreground">—</span>}
-                </TableCell>
-                <TableCell className="tabular-nums text-muted-foreground">
-                  {formatCaseTime(c.created_at)}
-                </TableCell>
-                <TableCell className="whitespace-normal">
-                  <Badge variant="outline" className={STATUS_CLASS[c.status]}>
-                    {CASE_STATUS_LABEL[c.status]}
-                  </Badge>
-                  {reminder && <p className="mt-1 text-xs text-muted-foreground">{reminder}</p>}
-                </TableCell>
-                <TableCell
-                  className={cn(
-                    'tabular-nums',
-                    purge.lastDay ? 'font-medium text-destructive' : 'text-muted-foreground',
-                  )}
-                >
-                  {purge.text}
-                </TableCell>
-                <TableCell className="space-x-2 pr-4 text-right">
-                  {c.can_reanalyze && (
-                    <Button
-                      size="sm"
-                      aria-label={`重新分析：${name}`}
-                      disabled={busy !== null}
-                      onClick={() => onReanalyze(c.run_id)}
-                    >
-                      {spinner(c.run_id, 'reanalyze')}
-                      重新分析
-                    </Button>
-                  )}
+    <DataTable className="table-fixed">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-[26%]">被告</TableHead>
+          <TableHead>项目（工程地点）</TableHead>
+          <TableHead className="w-32">发起时间</TableHead>
+          <TableHead className="w-40">状态</TableHead>
+          <TableHead className="w-36">清除时间</TableHead>
+          <TableHead className="w-44" aria-label="操作" />
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {cases.map((c) => {
+          const { name, hint } = caseName(c);
+          const purge = purgeInfo(c.expires_at, now);
+          const reminder = statusHint(c);
+          return (
+            <TableRow key={c.run_id}>
+              <TableCell className="whitespace-normal break-words">
+                <p className={cn('font-medium', !c.defendant_name && 'text-muted-foreground')}>{name}</p>
+                {hint && <p className="mt-0.5 text-xs text-muted-foreground">材料：{hint}</p>}
+              </TableCell>
+              <TableCell className="whitespace-normal break-words">
+                {c.project_site ?? <span className="text-muted-foreground">—</span>}
+              </TableCell>
+              <TableCell className="tabular-nums text-muted-foreground">
+                {shortTime(c.created_at)}
+              </TableCell>
+              <TableCell className="whitespace-normal">
+                <Badge variant="outline" className={STATUS_CLASS[c.status]}>
+                  {CASE_STATUS_LABEL[c.status]}
+                </Badge>
+                {reminder && <p className="mt-1 text-xs text-muted-foreground">{reminder}</p>}
+              </TableCell>
+              <TableCell
+                className={cn(
+                  'tabular-nums',
+                  purge.lastDay ? 'font-medium text-destructive' : 'text-muted-foreground',
+                )}
+              >
+                {purge.text}
+              </TableCell>
+              <TableCell className="space-x-2 text-right">
+                {c.can_reanalyze && (
                   <Button
                     size="sm"
-                    variant="outline"
-                    aria-label={`打开案件：${name}`}
+                    aria-label={`重新分析：${name}`}
                     disabled={busy !== null}
-                    onClick={() => onOpen(c.run_id)}
+                    onClick={() => onReanalyze(c.run_id)}
                   >
-                    {spinner(c.run_id, 'open')}
-                    打开
+                    {spinner(c.run_id, 'reanalyze')}
+                    重新分析
                   </Button>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`打开案件：${name}`}
+                  disabled={busy !== null}
+                  onClick={() => onOpen(c.run_id)}
+                >
+                  {spinner(c.run_id, 'open')}
+                  打开
+                </Button>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </DataTable>
   );
 }
