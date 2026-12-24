@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
-from app.services.derived_fields import DerivedSource
+from app.services.derived_fields import DerivedSource, RuleSource
 from app.services.material_highlight import NoBoxReason
 
 
@@ -162,7 +162,7 @@ class SameHitLocation(BaseModel):
 
     reason: Literal["same_hit"] = "same_hit"
     candidates: list[SameHitMaterial] = []
-    source: Literal["rule"] | None = None
+    source: RuleSource | None = None
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

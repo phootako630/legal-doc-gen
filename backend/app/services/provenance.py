@@ -96,26 +96,32 @@ def replace_src_page(src: str, page: int) -> str:
     return "".join(parts)
 
 
-def _cites_seal_spot(src: str | None) -> bool:
+def cited_spots(src: str | None) -> str:
     """
-    src 的位置描述是不是没写页码的签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）。只看第一个《文件名》
-    前后那两段（与 cited_file_page 同口径，「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页），文件名里的字样不算；
-    页码也只在这两段里找，「《合同.pdf》签章页；《审批表.pdf》第1页」的第 1 页说的是审批表，不算合同写了页码。
+    src 里说第一个《文件名》那份材料的位置描述：文件名前后那两段（「《合同.pdf》签章页；《审批表.pdf》第1页」→「签章页；」），
+    没写文件名时是整段。后面的《文件名》及其位置说的是别的材料，不算（与 cited_file_page 同口径）。
     """
     parts = _SRC_SPLIT_RE.split(src or "")
-    spots = parts[0] + (parts[2] if len(parts) >= 3 else "")
+    return parts[0] + (parts[2] if len(parts) >= 3 else "")
+
+
+def _cites_seal_spot(src: str | None) -> bool:
+    """
+    src 的位置描述（cited_spots）是不是没写页码的签章类位置（「《合同.pdf》签章页」「盖章页甲方」，#353）：
+    「《甲.pdf》封面；《乙.pdf》签章页」不算甲的签章页，文件名里的字样不算；「《合同.pdf》签章页；《审批表.pdf》第1页」
+    的第 1 页说的是审批表，不算合同写了页码。
+    """
+    spots = cited_spots(src)
     return bool(_SEAL_SPOT_RE.search(spots)) and not SRC_PAGE_RE.search(spots)
 
 
-def src_citing(src: str | None, filename: str) -> str:
+def src_for_candidate(src: str | None, filename: str) -> str:
     """
-    把出处改写成写的是 filename 这一份，给同等命中的其他候选材料重新锚定用（material_location，#398 评审）。
-    签章类位置（_cites_seal_spot）一并带上，这一份照样按 #353 取有盖章字样的页，与锚定选中的那份同一口径；
-    别的位置描述不带：在这里起作用的只有页码，而那是出处写的那一份的页码，不是这一份的。
+    给同等命中的另一份候选材料 filename 重新锚定用的出处（material_location，#398 评审）：src 说的是别的那份材料，
+    这里只借它的签章类位置（_cites_seal_spot），这一份照样按 #353 取有盖章字样的页，与锚定选中的那份同一口径；
+    页码不借——那是 src 写的那一份的页码，不是这一份的。模型写的就是 filename 时直接用模型的出处，不经这里。
     """
-    parts = _SRC_SPLIT_RE.split(src or "")
-    spots = parts[0] + (parts[2] if len(parts) >= 3 else "")
-    return f"《{filename}》{spots if _cites_seal_spot(src) else ''}"
+    return f"《{filename}》{cited_spots(src) if _cites_seal_spot(src) else ''}"
 
 
 def _has_seal_words(text: str) -> bool:

@@ -38,13 +38,13 @@ from typing import Any
 from app import config
 from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
-from app.services.derived_fields import CITE_FIELD, derived_source
+from app.services.derived_fields import CITE_FIELD, RULE_SOURCE, derived_source
 from app.services.conflict_options import source_fields_of
-from app.services.extraction import model_cited_file
+from app.services.extraction import model_cited_file, model_cited_src
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import cited_file_page, resolve_provenance, src_citing
+from app.services.provenance import cited_file_page, resolve_provenance, src_for_candidate
 from app.services.word_material import is_word, word_location, word_ref_of
 
 
@@ -310,11 +310,13 @@ def _is_same_hit(node: Any) -> bool:
 
 def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -> list[dict]:
     """
-    同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）：出处文字写了其中一份时它排第一、标 chosen（锚定按模型的出处打破平局选中的，页码与命中
-    片段就是字段自己的）；出处里认不出是哪一份时没有 chosen，全部按候选顺序。其余按上传顺序，在各自那份材料里重新锚定一次得出命中页与命中片段（与抽取时同一口径；
-    出处写签章类位置的照样取盖章页，见 provenance.src_citing）。
-    出处里的文件名是锚定改写或补上的（#354）时，按模型原本写的文件判断（extraction.model_cited_file）：它在候选里就标 chosen、
-    排第一（锚定已改回按它打破平局）；不在候选里、没写文件、或升级前的节点认不出时，出处里那份只是系统挑的，同样没有 chosen。
+    同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）。模型原本在出处里写的那份（extraction.model_cited_file，
+    出处被锚定改写过也认得出）在候选里时排第一、标 chosen；不在候选里、没写文件、或升级前的节点认不出时没有 chosen，
+    全部按候选顺序（其余按上传顺序）。
+    页码与命中片段：chosen 就是出处现在写的那份时用字段自己的（锚定按模型的出处打破平局选中的）；其余在各自那份材料里
+    重新锚定一次（与抽取时同一口径）——模型写的那份补读后才命中、出处仍是第一次锚定改写的那份时（PR #434 维护者决定，
+    选 A：出处不改回），按模型原本写的出处（model_cited_src，含「第5页」「签章页」）取页；别的候选只借签章类位置，
+    照样取盖章页（provenance.src_for_candidate）。
     每份附内部用的 anchor / anchor_literal，交给 material_highlight 搜框后去掉，不进响应。
     """
     names = list(dict.fromkeys(node["source_candidates"]))
@@ -322,6 +324,8 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     if chosen in names:
         names.remove(chosen)
         names.insert(0, chosen)
+    own, _ = cited_file_page(str(node.get("src") or ""))
+    cited_src = model_cited_src(node)
     by_name: dict[str, list[dict]] = {}
     for f in files:
         by_name.setdefault(f.get("filename") or "", []).append(f)
@@ -334,11 +338,11 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
         if file is None or not (word or is_viewable(file)):
             out.append({"name": name, "chosen": is_chosen})  # 打不开、或同名分不清是哪一份：只列名字
             continue
-        if is_chosen:
+        if is_chosen and name == own:
             page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
         else:
-            # 出处写签章类位置的，带上它重新锚定（src_citing）：与锚定选中的那份一样取盖章页，不跳封面
-            prov = resolve_provenance(node["value"], src_citing(node.get("src"), name), [file], field_value_kind(key))
+            at = cited_src if is_chosen else src_for_candidate(cited_src, name)
+            prov = resolve_provenance(node["value"], at, [file], field_value_kind(key))
             page, anchor, literal = prov.page, prov.matched_text, prov.anchor_literal
         if word:
             # Word（#247）：显示解析文字、标出这一份里的命中位置，口径同单一定位
@@ -439,7 +443,7 @@ def locate_noted_fields(
             source = derived_source(key)
             upstream_key = node.get(CITE_FIELD)
             # 沿用上游出处的只有按规则推出的（_with_cite）；SameHitLocation.source 也只认 rule
-            if source == "rule" and (upstream := same_hit(upstream_key)):
+            if source == RULE_SOURCE and (upstream := same_hit(upstream_key)):
                 out[key] = {**upstream, "source": source}
             elif isinstance(upstream_key, str) and _hit_several(fields.get(upstream_key)):
                 out[key] = {"reason": "derived", "source": source}

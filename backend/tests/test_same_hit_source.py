@@ -9,8 +9,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.agent.state import SameHitLocation
+from app.services.complaint_renderer import _uncertain_src
 from app.services.derived_fields import CITE_FIELD, apply_derived_fields
-from app.services.extraction import SRC_FILE_CITED_BY_MODEL, enrich_provenance
+from app.services.extraction import SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL, enrich_provenance
 from app.services.material_location import locate_noted_fields
 
 _NAME = "虚构梧桐电梯工程有限公司"
@@ -97,7 +98,7 @@ def test_mark_dropped_when_value_is_cleared():
     enrich_provenance(fields, _files())
     fields["contract_party_a"]["value"] = None
     enrich_provenance(fields, _files())
-    assert SRC_FILE_CITED_BY_MODEL not in fields["contract_party_a"]
+    assert not {SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL} & fields["contract_party_a"].keys()
 
 
 def _locations(src: str, validations: list[dict] | None = None, located: set[str] | None = None) -> tuple[dict, dict]:
@@ -221,22 +222,55 @@ def _before_after_ocr() -> tuple[list[dict], list[dict]]:
     return before, after
 
 
-def test_model_cited_file_hit_after_ocr_is_chosen_first():
-    # 模型写的是买卖合同（#397 评审 Spec 1，构造）：第一次锚定只有安装合同命中，出处被改写成安装合同；补读后买卖合同
-    # 也命中，它是模型写的、在候选里，标「系统所选」并排第一，出处也改回买卖合同
-    before, after = _before_after_ocr()
-    fields = {"contract_no": {"value": _NO, "src": f"《{_SALE}》第1页"}}
+def _text(name: str, kind: str, texts: list[str]) -> dict:
+    # 文字版 PDF，不暂存：材料面板打不开，候选只列名字
+    pages = [{"page": i, "text": t} for i, t in enumerate(texts, start=1)]
+    return {"filename": name, "identified_type": kind, "is_scanned": False, "pages": pages, "text": "\n".join(texts)}
+
+
+def _mixed_before_after(scan_texts: list[str]) -> tuple[list[dict], list[dict]]:
+    """扫描的买卖合同（先上传）第一次锚定时还没 OCR；文字版安装合同第 1 页写着甲方名称与合同编号。"""
+    scan = _scan(_SALE, "合同", scan_texts)
+    text = _text(_INSTALL, "合同", [f"甲方：{_NAME}\n合同编号：{_NO}"])
+    return [{**scan, "pages": []}, text], [scan, text]
+
+
+def test_model_cited_file_hit_after_ocr_is_chosen_without_changing_src():
+    # 模型写的是扫描的买卖合同第 2 页（#397 评审 Spec 1，构造）：第一次锚定只有文字版安装合同命中，出处改写成安装合同；
+    # 补读后买卖合同也命中。维护者决定（PR #434 评审，选 A）：出处与状态不因补读而变（仍是文字版、不标待核实），
+    # 只在候选里把模型写的买卖合同标「系统所选」排第一，页码按模型写的位置（第 2 页）重新锚定
+    before, after = _mixed_before_after([f"合同编号：{_NO}", f"合同编号：{_NO}"])
+    fields = {"contract_no": {"value": _NO, "src": f"《{_SALE}》第2页"}}
     enrich_provenance(fields, before)
-    assert fields["contract_no"]["src"].startswith(f"《{_INSTALL}》")
+    first = dict(fields["contract_no"])
+    assert first["src"].startswith(f"《{_INSTALL}》") and not _uncertain_src(first["src"])
     enrich_provenance(fields, after)
     node = fields["contract_no"]
-    assert node["src"].startswith(f"《{_SALE}》") and node["page"] == 1
-    assert node["source_file"] is None and node["source_candidates"] == [_SALE, _INSTALL]
+    assert (node["src"], node["page"], node["channel"]) == (first["src"], 1, "text")
+    assert not _uncertain_src(node["src"])
+    assert node["source_file"] is None and set(node["source_candidates"]) == {_SALE, _INSTALL}
     out = locate_noted_fields(_RUN, fields, after, [], set())
-    assert [(c["name"], c["chosen"], c["page"]) for c in out["contract_no"]["candidates"]] == [
-        (_SALE, True, 1),
-        (_INSTALL, False, 2),
+    assert [(c["name"], c["chosen"], c.get("page")) for c in out["contract_no"]["candidates"]] == [
+        (_SALE, True, 2),
+        (_INSTALL, False, None),
     ]
+
+
+def test_party_cited_contract_hit_after_ocr_keeps_its_seal_page():
+    # 合同当事人按模型写的合同核对（#384）：模型写「《买卖合同》签章页」，买卖合同是扫描件，封面与第 3 页盖章处都有名称；
+    # 第一次锚定只有文字版安装合同命中。补读后改按买卖合同核对，页码照 #353 取盖章页（第 3 页），不跳封面；
+    # 被告名称沿用它，同样是第 3 页（PR #434 评审 Spec 建议 2）
+    before, after = _mixed_before_after([f"买方：{_NAME}", "价格表", f"买方（盖章）：{_NAME}"])
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》签章页"}}
+    enrich_provenance(fields, before)
+    assert fields["contract_party_a"]["src"].startswith(f"《{_INSTALL}》")
+    enrich_provenance(fields, after)
+    node = fields["contract_party_a"]
+    assert (node["source_file"], node["page"]) == (_SALE, 3)
+    # 取自扫描件：出处带 OCR 标记、标待核实，与一开始就读得到买卖合同时相同（#384 的结果，complaint-rules 第 11 行）
+    assert node["src"].startswith(f"《{_SALE}》（OCR识别，请核实）") and _uncertain_src(node["src"])
+    apply_derived_fields(fields)
+    assert fields["defendant_name"]["page"] == 3
 
 
 def test_party_cited_contract_hit_after_ocr_is_checked_in_that_contract():
@@ -261,7 +295,7 @@ def test_party_cited_correctly_is_unchanged_across_two_anchorings(ocr_later):
         node = fields["contract_party_a"]
         assert node["source_file"] == _INSTALL and node["source_candidates"] == [_INSTALL]
         assert node["src"].startswith(f"《{_INSTALL}》第2页") and node["page"] == 2
-        assert not {"src_file_by_system", SRC_FILE_CITED_BY_MODEL} & node.keys()
+        assert not {"src_file_by_system", SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL} & node.keys()
 
 
 def test_node_from_before_upgrade_keeps_old_behaviour():

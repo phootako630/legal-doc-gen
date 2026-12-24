@@ -391,7 +391,7 @@ export interface SameHitLocation {
    * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的。沿用上游出处的只有按规则推出的派生字段，
    * 只会是 rule（后端 SameHitLocation.source）；上游字段自己、旧后端不给
    */
-  source?: 'rule';
+  source?: Extract<DerivedSource, 'rule'>;
 }
 
 /**

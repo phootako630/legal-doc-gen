@@ -506,3 +506,55 @@ def test_contract_cited_correctly_through_the_whole_chain(monkeypatch):
     assert body["material_locations"]["contract_party_a"]["reason"] == "normal"
     loc = body["material_locations"]["defendant_name"]
     assert (loc["reason"], loc["source"], loc["page"]) == ("derived", "rule", 3) and loc["material"]
+
+
+def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypatch):
+    # 整条链（PR #434 评审 Spec 建议 3）：模型写合同编号出自扫描合同第 2 页，抽取时扫描合同还没识别，只有文字版审批表命中，
+    # 出处改写成审批表；按需 OCR 读出扫描合同后再锚定，两份同等命中。维护者决定（选 A）：出处与状态不变（仍是文字版审批表、
+    # 不标待核实），材料面板候选里扫描合同标「系统所选」排第一，页码按模型写的第 2 页
+    from app.services.complaint_renderer import _uncertain_src
+
+    scan_name, approval = "虚构扫描安装合同.pdf", "虚构诉讼审批表.pdf"
+    pages = {1: "虚构安装合同（封面）", 2: f"合同编号：{_CONTRACT_NO}", 3: f"甲方（盖章）：{_PARTY_A}"}
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=lambda _pdf, n: pages.get(n, "")))
+    monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
+    anchorings = []
+    real_enrich = nodes_mod.enrich_provenance
+
+    def counted(fields: dict, anchored: list[dict]) -> None:
+        anchorings.append(dict(fields["contract_no"]))
+        real_enrich(fields, anchored)
+
+    monkeypatch.setattr(nodes_mod, "enrich_provenance", counted)
+    files = [
+        {
+            "filename": scan_name,
+            "identified_type": "合同",
+            "text": "",
+            "is_scanned": True,
+            "page_count": 3,
+            "pages": [],
+            "file_id": file_store.put(_material_pdf()),
+        },
+        {
+            "filename": approval,
+            "identified_type": "审批表",
+            "text": f"合同编号：{_CONTRACT_NO}",
+            "is_scanned": False,
+            "pages": [{"page": 1, "text": f"合同编号：{_CONTRACT_NO}"}],
+        },
+    ]
+    fields = {"contract_no": {"value": _CONTRACT_NO, "src": f"《{scan_name}》第2页"}}
+    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
+    body = _case(monkeypatch, run_id=run_id)
+    assert len(anchorings) == 2
+    node = body["extracted_fields"]["contract_no"]
+    assert node["src"] == f"《{approval}》" and not _uncertain_src(node["src"]) and node["channel"] == "text"
+    assert node["source_file"] is None and set(node["source_candidates"]) == {scan_name, approval}
+    loc = body["material_locations"]["contract_no"]
+    assert [(c["name"], c["chosen"], c.get("page")) for c in loc["candidates"]] == [
+        (scan_name, True, 2),
+        (approval, False, None),
+    ]

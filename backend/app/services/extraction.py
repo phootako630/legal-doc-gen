@@ -19,6 +19,7 @@ from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
     Provenance,
     _src_filename,
+    cited_spots,
     replace_src_page,
     resolve_provenance,
     src_page,
@@ -1371,16 +1372,21 @@ def _is_anchored(key: str | None, node: dict) -> bool:
     return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
-# 字段节点上记模型原本在出处里写的文件名（#354，#397 评审）：src 里的文件名被锚定改写或补上（模型写的文件没命中、没写文件）
-# 时记下，没写文件记 None。同等命中几份材料时，模型写的那份在候选里才标「系统所选」并排第一，否则系统挑的那份（多为
-# 按上传顺序，也可能是第一次锚定时唯一的命中）不标（material_location._same_hit_candidates）；合同当事人也按它找
-# 出处写的那份合同（_resolve_party，#384）。
-# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以记下后就留着；模型写的文件补读后才命中时，
-# 第二次锚定改回取它（enrich_provenance）。节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
+# 字段节点上记模型原本在出处里写的文件名与位置描述（#354，#397 评审，PR #434 维护者决定）：src 里的文件名被锚定改写或
+# 补上（模型写的文件没命中、没写文件）时记下，没写文件记 None；位置描述（provenance.cited_spots，如「签章页」「第5页」）
+# 改写时随原文件名一并去掉，另记一份。用在：
+#   - 同等命中几份材料时，模型写的那份在候选里才标「系统所选」并排第一，按模型写的位置取页；否则系统挑的那份（多为按
+#     上传顺序，也可能是第一次锚定时唯一的命中）不标（material_location._same_hit_candidates）。出处与状态不因此改回：
+#     模型写的扫描件补读后才命中时，字段仍用第一次锚定命中的那份，不因补读从正常变成待核实（维护者决定，选 A）；
+#   - 合同当事人按模型写的那份合同核对（_resolve_party，#384「合同甲方只取合同本身」），页码按模型写的位置取（#353 / #120）。
+# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以记下后就留着；节点整个换掉（按需读取用新读到的
+# 值覆盖）时随之消失，重新按模型写的出处判断
 SRC_FILE_CITED_BY_MODEL = "src_file_cited_by_model"
+SRC_SPOT_CITED_BY_MODEL = "src_spot_cited_by_model"
 # 升级前的记号：只记了「出处里的文件是系统改写的」（True），没记模型写的是哪份。checkpoint 里的旧节点照旧当作
 # 模型写的文件认不出（model_cited_file 返回 None），再锚定时保留它、不补记新键
 _SRC_FILE_BY_SYSTEM = "src_file_by_system"
+_CITED_BY_MODEL_KEYS = (SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL, _SRC_FILE_BY_SYSTEM)
 
 
 def model_cited_file(node: dict) -> str | None:
@@ -1392,12 +1398,12 @@ def model_cited_file(node: dict) -> str | None:
     return _src_filename(str(node.get("src") or ""))
 
 
-def _citing_file(src: str, filename: str) -> str:
-    """把 src 里第一个《文件名》换成 filename（没有就补在开头），位置描述原样保留。"""
-    written = _src_filename(src)
-    if written is None:
-        return f"《{filename}》{src}"
-    return src.replace(f"《{written}》", f"《{filename}》", 1)
+def model_cited_src(node: dict) -> str:
+    """模型原本写的出处（文件名 + 位置描述），按它锚定；出处没被改写过、或升级前的节点，就是现在的 src。"""
+    if SRC_FILE_CITED_BY_MODEL not in node:
+        return str(node.get("src") or "")
+    name = node[SRC_FILE_CITED_BY_MODEL]
+    return f"{f'《{name}》' if name else ''}{node.get(SRC_SPOT_CITED_BY_MODEL) or ''}"
 
 
 def _with_verified_source(src: str, prov) -> str:
@@ -1478,20 +1484,21 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
     """
     value, src = node.get("value"), node.get("src")
     # 按模型原本写的那份找（model_cited_file，#354）：出处里的文件是上一次锚定改写 / 补上的时，不当作模型写的那份，
-    # 否则 OCR 补读后再锚定，同等命中几份合同会变成只命中系统按上传顺序挑的那一份
-    cited_name = model_cited_file(node)
+    # 否则 OCR 补读后再锚定，同等命中几份合同会变成只命中系统按上传顺序挑的那一份。在那份里按模型原本写的位置取页
+    # （model_cited_src）：改写时去掉了「签章页」「第5页」，只用现在的 src 会跳封面（PR #434 评审）
+    cited_name, cited_src = model_cited_file(node), model_cited_src(node)
     cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
-    groups = [[f for f in cited if f in contracts], contracts]
-    for group in groups:
-        prov = resolve_provenance(value, src, group)
+    groups = [([f for f in cited if f in contracts], cited_src), (contracts, src)]  # （材料，锚定用的出处）
+    for group, at in groups:
+        prov = resolve_provenance(value, at, group)
         if prov.anchor_quality != "exact":
-            prov = resolve_provenance(value, src, _beside_party_title(key, value, group))
+            prov = resolve_provenance(value, at, _beside_party_title(key, value, group))
         if prov.filename is not None:
             return prov, True
     others = [f for f in files if f not in contracts]
-    for group in [*groups, [f for f in cited if f in others]]:
-        prov = resolve_provenance(value, src, group)
+    for group, at in [*groups, ([f for f in cited if f in others], cited_src)]:
+        prov = resolve_provenance(value, at, group)
         if prov.filename is not None:
             return prov, False
     if resolve_provenance(value, src, [f for f in others if f.get("identified_type") == "审批表"]).filename:
@@ -1509,7 +1516,8 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
       confidence —— 由确定性软信号加权得出的 0-100 分（仅供 UI 排序/默认展开）
       src     —— 改为实际命中的文件（模型没写文件名时补上）；原文找不到时追加「原文未找到，待核实」
       source_file / verified —— 实际命中的文件名（未命中为 None）与是否命中，供规则直接读取（#60）
-      src_file_cited_by_model —— src 的文件名由这里改写 / 补上时，记下模型原本写的文件名（见 SRC_FILE_CITED_BY_MODEL）
+      src_file_cited_by_model / src_spot_cited_by_model —— src 的文件名由这里改写 / 补上时，记下模型原本写的文件名与
+                 位置描述（见 SRC_FILE_CITED_BY_MODEL）
 
     值保守保留（不因未命中而硬删，避免误删有效值），但未命中一定标「待核实」：
     审核页与起诉状据此提醒律师，不会把模型编造的值当作「正常」写进文书。
@@ -1522,13 +1530,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             if key in _CONTRACT_PARTY_KEYS:
                 prov, confirmed = _resolve_party(key, data, files)
             else:
-                kind = field_value_kind(key)
-                prov = resolve_provenance(data.get("value"), data.get("src"), files, kind)
-                cited_by_model = model_cited_file(data)
-                if cited_by_model and cited_by_model != prov.filename and cited_by_model in prov.candidates:
-                    # 模型写的文件补读后也同等命中（第一次锚定时出处被改写成别的那份）：改回按它打破平局
-                    src_by_model = _citing_file(str(data.get("src") or ""), cited_by_model)
-                    prov = resolve_provenance(data.get("value"), src_by_model, files, kind)
+                prov = resolve_provenance(data.get("value"), data.get("src"), files, field_value_kind(key))
             data["page"] = prov.page
             data["anchor"] = prov.matched_text
             data["anchor_literal"] = prov.anchor_literal
@@ -1558,8 +1560,9 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 rewritten = prov.filename is not None and cited != prov.filename
                 if rewritten and SRC_FILE_CITED_BY_MODEL not in data and not data.get(_SRC_FILE_BY_SYSTEM):
                     data[SRC_FILE_CITED_BY_MODEL] = cited
+                    data[SRC_SPOT_CITED_BY_MODEL] = cited_spots(src)
             else:
-                for k in ("source_file", "source_candidates", "verified", SRC_FILE_CITED_BY_MODEL, _SRC_FILE_BY_SYSTEM):
+                for k in ("source_file", "source_candidates", "verified", *_CITED_BY_MODEL_KEYS):
                     data.pop(k, None)
             return
         for k, v in data.items():

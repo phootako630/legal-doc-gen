@@ -3674,7 +3674,10 @@ _DERIVERS: list[tuple[str, Callable[[dict], dict | None], bool]] = [
 #   rule            —— 其余按律师确认的规则由已抽取字段推出（违约金、起算日、管辖法院等）。原告名称、被告名称按规则
 #                      取自合同盖章页乙方 / 甲方（原告名称在乙方读不到时会用原告信息表补全称），归 rule，交维护者确认
 # 新加派生字段时在这里归类；tests/test_material_field_notes.py 守着两表的字段一一对应
-DerivedSource = Literal["rule", "plaintiff_table", "lawyer_fixed"]
+# 按规则推出的单独起名：同等命中列上游候选的只有这一种（agent/state.SameHitLocation、material_location.locate_noted_fields）
+RuleSource = Literal["rule"]
+RULE_SOURCE: RuleSource = "rule"
+DerivedSource = Literal[RuleSource, "plaintiff_table", "lawyer_fixed"]
 DERIVED_SOURCES: dict[str, DerivedSource] = {
     "plaintiff_name_final": "rule",
     "defendant_name": "rule",
