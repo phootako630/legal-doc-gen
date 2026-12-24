@@ -2899,24 +2899,42 @@ def _jurisdiction(fields: dict) -> tuple[str, str | None, str]:
     unread。
     争议条款列了诉讼、仲裁两种方式却明确没选的，按诉讼那一项判，说明里提示律师核对（确认单（八）第 1 题）；
     写了选择却定位不到选中项、或判断不了是否已选的，按条款全文判断，同样提示核对（见 dispute_choice.classify_choice）。
-    律师改过文书类型、与条款推出的不一致时以律师为准，法院和仲裁机构不猜，交律师填（#414）；
-    说明不能以「律师」开头，否则推出的值会被当成律师改过的（lawyer_source）、不再随依据刷新。
+    律师改过文书类型、与条款推出的不同时以律师为准（_kind_changed_note）：改成仲裁的返回 arbitration；改成诉讼的
+    返回 named、法院为空（同「点名了法院却截不出名字」，管辖句只写向哪个法院起诉）。只看合同本身怎么约定的用
+    _jurisdiction_core。
     """
+    if changed := _kind_changed_note(fields):
+        return "arbitration" if is_arbitration_application(fields) else "named", None, changed
     mode, court, note = _jurisdiction_core(fields)
-    if mode != "strategic" and is_lawyer_confirmed(fields.get("document_kind")):
-        arbitration = is_arbitration_application(fields)
-        if arbitration and mode != "arbitration":
-            return "arbitration", None, "文书类型已由律师改为仲裁申请书，与争议条款不一致，请律师填写仲裁机构，待核实"
-        if not arbitration and mode == "arbitration":
-            return "named", None, "文书类型已由律师改过、不再是仲裁申请书，与争议条款不一致，请律师填写受理法院，待核实"
     note_text = dispute_choice_note(fields)
     if note_text and mode != "strategic":
         note = f"{note}（{note_text}）"
     return mode, court, note
 
 
+def _kind_changed_note(fields: dict) -> str | None:
+    """
+    律师改过文书类型、与争议条款推出的不同时的出处说明，否则 None（#414；战略合同没读到的不算）。法院和仲裁机构不猜，
+    只用律师填的。说明不能以「律师」开头，否则推出的值会被当成律师改过的（lawyer_source）、不再随依据刷新。
+    """
+    if not is_lawyer_confirmed(fields.get("document_kind")):
+        return None
+    mode = _jurisdiction_core(fields)[0]
+    arbitration = is_arbitration_application(fields)
+    if mode == "strategic" or arbitration == (mode == "arbitration"):
+        return None
+    if arbitration:
+        kind, key, label = "改为仲裁申请书", "arbitration_institution", "「仲裁机构」"
+    else:
+        kind, key, label = "改过、不再是仲裁申请书", "court_district", "「管辖法院（辖区）」"
+    filled = is_lawyer_confirmed(fields.get(key)) and _str_value(fields, key)
+    todo = f"按律师填写的{label}写" if filled else f"请律师填写{label}"
+    return f"文书类型已由律师{kind}，与系统按争议条款推出的不同，{todo}，待核实"
+
+
 def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     """
+    只按合同判，律师改过文书类型的见 _jurisdiction；律师改成仲裁后填的机构也不算合同约定的。
     按顺序取第一个命中的方式：战略合同转引（#126）→ 仲裁（条款含「仲裁」，或仲裁机构只在附录、条款没写法院；
     机构名以仲裁委员会 / 仲裁院 / 仲裁中心或其「××分会」结尾；补充确认单第 6 题）→ 条款指向附录 / 附件却没拿到
     仲裁机构（appendix：法院留空交律师）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
@@ -2940,6 +2958,10 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     # 分包合同专用条件第 19 条 + 附录一「仲裁机构」）
     # 条款写明了选哪一项而选中的不是仲裁：抽取的机构来自没选的那一项，不拿来兜底（#167 评审）
     body = _compact(_str_value(fields, "arbitration_institution")) or ""
+    if is_arbitration_application(fields) and all(
+        is_lawyer_confirmed(fields.get(k)) for k in ("document_kind", "arbitration_institution")
+    ):
+        body = ""  # 律师改成仲裁后填的机构，不是合同约定的（#414）；只改机构、或改成起诉状的照旧，不猜法院
     if _ARBITRATION_BODY_NAME_RE.search(body) and "法院" not in dispute and not picked:
         return "arbitration", None, f"合同约定仲裁机构「{body}」，改为仲裁申请书，待核实"
     # 条款把争议解决交给附录 / 附件，却没拿到可用的仲裁机构（附录没读到，或机构名认不出）：看不出约定的是诉讼
@@ -3110,6 +3132,7 @@ def dispute_not_agreed(fields: dict) -> bool:
     """
     合同读完了也没有争议解决条款（按未约定、依民诉法第二十四条处理）：起诉状不写「依据案涉合同……约定」那半句
     （新案件核对：系统原来按工程所在地推成了别的法院；只认 DISPUTE_ABSENT_NOTE 标记，#176 评审）。
+    合同约没约定与律师改成什么文书无关，所以用 _jurisdiction_core（#414）。
     """
     return not _str_value(fields, "dispute_clause_text") and _jurisdiction_core(fields)[0] == "general"
 
@@ -3126,10 +3149,13 @@ def arbitration_institution(fields: dict) -> str | None:
     仲裁机构全称：律师填的直接用；否则优先 LLM 抽取值，再从争议条款截取（去掉前面的动词）。
     条款写明了选哪一项时以选中项为准：选中项里写了机构就用它；没写时抽取值须出现在选中项里才用，
     否则不填（抽取值可能来自没选的那一项，#167 评审），交律师补。
+    律师改了文书类型才成为仲裁的，只用律师填的，抽取值和条款里的都不用（#414）。
     """
     name = _compact(_str_value(fields, "arbitration_institution"))
     if name and is_lawyer_confirmed(fields.get("arbitration_institution")):
         return name
+    if _kind_changed_note(fields):
+        return None
     dispute, picked = _dispute_selection(fields)
     if picked:
         # 抽取值在选中项里出现，名称边界最可靠；否则从选中项截（仲裁委员会 / 仲裁院 / 仲裁中心），
@@ -3239,8 +3265,7 @@ def addressee_field(fields: dict) -> dict:
     mode, _, note = _jurisdiction(fields)
     if mode == "arbitration":
         body = arbitration_institution(fields)
-        agreed = _jurisdiction_core(fields)[0] == "arbitration"  # 否则是律师改了文书类型
-        return {"value": body or _MISSING, "src": "合同约定的仲裁机构，待核实" if agreed else note}
+        return {"value": body or _MISSING, "src": _kind_changed_note(fields) or "合同约定的仲裁机构，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
     court = _str_value(fields, "court_district")

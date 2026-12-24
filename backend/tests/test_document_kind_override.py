@@ -41,7 +41,7 @@ def test_arbitration_clause_changed_to_complaint(kind):
     fields = _case(ARBITRATE, document_kind=kind)
     assert _written(fields) == (COMPLAINT, "故原告向【待补充】人民法院提起诉讼。", "【待补充】人民法院")
     src = apply_derived_fields(fields)["court_district"]["src"]
-    assert "文书类型已由律师改过" in src and "请律师填写受理法院" in src
+    assert "文书类型已由律师改过" in src and "请律师填写「管辖法院（辖区）」" in src
 
 
 @pytest.mark.parametrize("dispute", [LITIGATE, UNPICKED, "协商解决", "争议解决方式见附录一。"])
@@ -51,7 +51,7 @@ def test_other_clause_changed_to_application(dispute):
     fields = apply_derived_fields(fields)
     assert fields["court_district"]["value"] is None
     for key in ("jurisdiction_text", "addressee"):
-        assert "请律师填写仲裁机构" in fields[key]["src"]
+        assert "请律师填写「仲裁机构」" in fields[key]["src"]
 
 
 def test_court_filled_by_lawyer_is_used():
@@ -92,3 +92,44 @@ def test_no_dispute_clause_sentence_stays_hidden():
     absent = {"dispute_clause_text": {"value": None, "src": DISPUTE_ABSENT_NOTE}}
     text = render_complaint(apply_derived_fields(absent) | {"document_kind": _node(APPLICATION, LAWYER)})
     assert "故申请人向" in text and "依据案涉合同" not in text
+
+
+@pytest.mark.parametrize(("dispute", "extracted"), [
+    (LITIGATE, "虚构市仲裁委员会"),
+    ("争议解决方式详见附件二。", "虚构调解中心"),
+    (UNPICKED, "虚构仲裁委员会"),  # 条款仲裁那一项写了机构，也不猜
+])
+def test_extracted_institution_is_not_used(dispute, extracted):
+    fields = _case(dispute, document_kind=APPLICATION)
+    fields["arbitration_institution"] = _node(extracted)
+    assert _written(fields)[1:] == ("故申请人向【待补充】提请仲裁。", "【待补充】")
+
+
+@pytest.mark.parametrize("dispute", [None, "协商解决", "争议解决方式详见附件二。", LITIGATE])
+@pytest.mark.parametrize("order", [("document_kind", "arbitration_institution"), ("arbitration_institution", "document_kind")])
+def test_filled_institution_is_not_called_agreed(dispute, order):
+    fields = _case(dispute)
+    if dispute is None:
+        fields["dispute_clause_text"] = {"value": None, "src": DISPUTE_ABSENT_NOTE}
+    edits = {"document_kind": APPLICATION, "arbitration_institution": "虚构市仲裁委员会"}
+    for key in order:
+        fields = apply_derived_fields(fields | {key: _node(edits[key], LAWYER)})
+    assert fields["addressee"]["value"] == "虚构市仲裁委员会"
+    for key in ("jurisdiction_text", "addressee"):
+        assert "按律师填写的「仲裁机构」写" in fields[key]["src"]
+        assert "合同约定" not in fields[key]["src"] and "请律师填写" not in fields[key]["src"]
+    if dispute is None:
+        assert "依据案涉合同" not in render_complaint(fields)
+
+
+def test_changing_back_with_institution_left_does_not_guess_court():
+    fields = _case("协商解决", document_kind=COMPLAINT, arbitration_institution="虚构市仲裁委员会")
+    fields["defendant_address"] = _node("广州市海珠区虚构中路1号")
+    assert _written(fields)[1:] == ("故原告向【待补充】人民法院提起诉讼。", "【待补充】人民法院")
+    fields["arbitration_institution"] = _node("", LAWYER)
+    assert _written(fields)[2] == "广州市海珠区人民法院"
+
+
+def test_filled_court_source_says_so():
+    fields = apply_derived_fields(_case(ARBITRATE, document_kind=COMPLAINT, court_district="南京市雨花台区"))
+    assert "按律师填写的「管辖法院（辖区）」写" in fields["addressee"]["src"]
