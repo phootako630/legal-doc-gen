@@ -1371,6 +1371,14 @@ def _is_anchored(key: str | None, node: dict) -> bool:
     return not (key in _CODE_COUNTED_KEYS and CODE_COUNT_MARK in str(node.get("src") or ""))
 
 
+# 字段节点上的标记（#354）：src 里的文件名是锚定改写或补上的（模型写的文件没命中、没写文件），不是模型写的。
+# 同等命中几份材料时，这份是系统挑的（多为按上传顺序，也可能是第一次锚定时唯一的命中），不是模型按原文写的，
+# 审核页不标「系统所选」（material_location._same_hit_candidates）。
+# 抽取后与 OCR 补读后各锚定一次，第二次看到的 src 已是第一次改写的结果，所以标记一经写上就留着；
+# 节点整个换掉（按需读取用新读到的值覆盖）时随之消失，重新按模型写的出处判断
+SRC_FILE_BY_SYSTEM = "src_file_by_system"
+
+
 def _with_verified_source(src: str, prov) -> str:
     """
     让 src 与实际命中的出处一致，并按是否命中加 / 去「原文未找到」标记。
@@ -1448,7 +1456,10 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
       材料上的单位，标「原文未找到」；其余按实际命中的材料把关。
     """
     value, src = node.get("value"), node.get("src")
-    cited = [f for f in files if f.get("filename") == _src_filename(str(src or ""))]
+    # 出处里的文件是上一次锚定改写 / 补上的（SRC_FILE_BY_SYSTEM，#354）时不当作模型写的那份：否则 OCR 补读后再锚定，
+    # 同等命中几份合同会变成只命中系统按上传顺序挑的那一份
+    cited_name = None if node.get(SRC_FILE_BY_SYSTEM) else _src_filename(str(src or ""))
+    cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     groups = [[f for f in cited if f in contracts], contracts]
     for group in groups:
@@ -1477,6 +1488,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
       confidence —— 由确定性软信号加权得出的 0-100 分（仅供 UI 排序/默认展开）
       src     —— 改为实际命中的文件（模型没写文件名时补上）；原文找不到时追加「原文未找到，待核实」
       source_file / verified —— 实际命中的文件名（未命中为 None）与是否命中，供规则直接读取（#60）
+      src_file_by_system —— src 的文件名由这里改写 / 补上时为 True（见 SRC_FILE_BY_SYSTEM，#354）
 
     值保守保留（不因未命中而硬删，避免误删有效值），但未命中一定标「待核实」：
     审核页与起诉状据此提醒律师，不会把模型编造的值当作「正常」写进文书。
@@ -1505,6 +1517,7 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             )
             if has_value and _is_anchored(key, data):
                 src = str(data.get("src") or "").replace(f"；{PARTY_UNCONFIRMED_NOTE}", "")
+                cited = _src_filename(src)
                 data["src"] = _with_verified_source(src, prov)
                 if prov.filename is not None and not confirmed:
                     data["src"] += f"；{PARTY_UNCONFIRMED_NOTE}"
@@ -1514,8 +1527,10 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 data["source_candidates"] = list(prov.candidates)
                 data["source_file"] = prov.filename if len(prov.candidates) <= 1 else None
                 data["verified"] = prov.filename is not None
+                if prov.filename is not None and cited != prov.filename:
+                    data[SRC_FILE_BY_SYSTEM] = True
             else:
-                for k in ("source_file", "source_candidates", "verified"):
+                for k in ("source_file", "source_candidates", "verified", SRC_FILE_BY_SYSTEM):
                     data.pop(k, None)
             return
         for k, v in data.items():
