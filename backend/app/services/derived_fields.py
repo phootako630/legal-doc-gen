@@ -3244,19 +3244,27 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
 # 市、区、县、旗名后直接写「法院」或「人民法院」；中级法院、「第一人民法院」与铁路运输、海事等专门法院不匹配
 _LOCAL_COURT_RE = re.compile(r"(.*[市区县旗])(?:人民)?法院")
 # 值里已写明法院：有「法院」「法庭」，或以简称「中院」「高院」结尾。前面混进「法院」、最后仍是地名的
-# （从条款截出的「法院或虚构市」）不算，照旧加后缀
-_HAS_COURT_RE = re.compile(r"法[院庭](?!.*[市区县旗]$)|[中高]院$")
+# （从条款截出的「法院或虚构市」）不算，照旧加后缀；「辖区」的「区」不是地名
+_HAS_COURT_RE = re.compile(r"法[院庭](?!.*(?<!辖)[市区县旗]$)|[中高]院$")
 _COURT_TAIL = "。，、；：．,.;: \u3000"  # 填写值末尾不带进文书的标点；空格防「雨花台区 。」留下尾随空格
+# 法院名后的「辖区」「管辖」「（辖区）」「所辖区域」等说明。紧跟法院名、一直到末尾都是才整段去掉，夹着别的字就
+# 一个字也不去：只按结尾截，会把「法院管辖区」截成「法院管」。组 1 是法庭括注的右括号，要留下
+_AREA_WORD = "[的所管]*辖[的区域范围内]*"
+_COURT_AREA_RE = re.compile(
+    rf"(?<=[法中高]院|法庭)([）)]?)[{_COURT_TAIL}]*(?:{_AREA_WORD}|[（(]{_AREA_WORD}[）)])$"
+)
 
 
 def _court_in_text(district: str, suffix: str = "人民法院") -> str:
     """
     管辖法院（辖区）的值 → 文书里的法院名，不重复写「人民法院」（#426）。只填地名的加后缀；「雨花台区法院」
     「雨花台区人民法院」与填「雨花台区」写法相同；其他写明了法院的照写，简称不展开（「虚构市中院」：有的市
-    不止一个中院，展开会写错）。末尾标点、「法院辖区」的「辖区」不带进文书；只剩标点的按没填。
-    判断时不计空白与看不见的字符。后缀传「法院」用于「属……法院辖区」半句。
+    不止一个中院，展开会写错）。末尾标点、法院名后的「辖区」「管辖」等说明不带进文书；只剩标点的按没填。
+    判断时不计空白与看不见的字符；写明法院的，文书里也去掉，只填地名的保留。
+    后缀传「法院」用于「属……法院辖区」半句。
     """
-    name = re.sub(r"\s+", "", strip_invisible(district)).rstrip(_COURT_TAIL).removesuffix("辖区")
+    name = re.sub(r"\s+", "", strip_invisible(district)).rstrip(_COURT_TAIL)
+    name = _COURT_AREA_RE.sub(r"\1", name)
     if not _HAS_COURT_RE.search(name):
         return (district.rstrip(_COURT_TAIL) or _MISSING) + suffix
     local = _LOCAL_COURT_RE.fullmatch(name)
