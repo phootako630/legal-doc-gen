@@ -158,7 +158,7 @@ def resolve_provenance(
         is_preferred = 1 if preferred and fname == preferred else 0
         channel: SourceChannel = "ocr" if file.get("is_scanned") else "text"
         pages = _file_pages(file)
-        # 条款位置的上级条号、组合位置的后几段可以在同一份文件的别的页（见 anchoring._match_clause_no）
+        # 条款位置的上级条号、组合位置的后几段可以在同一份文件的别的页（见 clause_no.find_clause_parts）
         document = document_for(kind, pages)
         for pg in pages:
             text = pg.get("text", "")

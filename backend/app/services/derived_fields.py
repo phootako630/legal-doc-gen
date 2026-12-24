@@ -34,6 +34,7 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
+from app.services.clause_no import finest_clause_no, single_article_no, strip_repeated_clause_no
 from app.services.cn_numerals import cn_int as _cn_int
 # 争议条款选项识别在 dispute_choice（#184 拆出）
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
@@ -1219,7 +1220,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     clause = _str_value(fields, "breach_clause_text")
     raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
-    text, dropped = _strip_repeated_clause_no(raw, location)
+    text, dropped = strip_repeated_clause_no(raw, location)
     defendant, plaintiff = _party_terms(fields)
     src = f"按律师规则：合同约定违约金，引用违约条款原文（甲方 / 乙方换成{defendant} / {plaintiff}），待核实"
     if dropped:
@@ -1230,61 +1231,6 @@ def breach_clause_sentence_field(fields: dict) -> dict:
         "src": src,
         "channel": "text",
     }
-
-
-# 引用位置只是单一条款号（「第9.2条」「第十一条」）时取出条款号
-_SINGLE_LOCATION_RE = re.compile(r"第\s*(\d+(?:[.．]\d+)*|[一二三四五六七八九十百零〇两]+)\s*条")
-# 条款正文常见的开头词：条号后面接这些词才算条款开头。只收不会接在数字后面当单位、数量的词——
-# 「自」（9 自然日）、「对」（9 对）、「本」（9 本）、「（」（9（九）日）、裸「合同」（合同日）都不收；
-# 「每 / 当 / 在 / 如 / 因」只收违约条款里的常见搭配，排除「9.2 每平方米」「9 当日内」「9 在建工程」
-# 「9 如数支付」「9 因素」这类数量、期限写法
-_CLAUSE_START = (
-    r"(?:甲方|乙方|双方|任何一方|任一方|一方|买方|卖方|需方|供方|购货方|采购方|发包|承包|业主"
-    r"|除|如(?!数)|若|因(?!素)|凡|当(?![日月年天])|在(?!建)|每(?:逾期|延期|迟延|延迟|拖延|延误|日|天)"
-    r"|本合同|本协议|本条|逾期|违约)"
-)
-
-
-def _strip_repeated_clause_no(text: str, location: str) -> tuple[str, str]:
-    """
-    违约条款原文开头带着与引用位置相同的条款号（「9.2 除不可抗力……」「第9.2条 甲方……」）时去掉，
-    免得写成「依据合同第9.2条约定，9.2 除不可抗力……」（#282）。正面判断：条号（可带「条」，或写成「第X条」）
-    加可选分隔（空白、顿号、点、冒号）之后，只有正文以条款常见开头词（甲方、除、如、逾期……）起头时才去掉；
-    其余一律原样保留（「9 工作日内」「9.2亿元」「9. 5万元」「第9条约定的款项」），宁可重复写条号也不删原文。
-    开头是别的号（「9.21」「9.2.1」）、位置不是单一条款号（「第11.3条及第2条」、【待补充】）时同样不动。
-    返回（引用的原文, 去掉的条号原文）；没去掉时第二项为空串。
-    """
-    m = _SINGLE_LOCATION_RE.fullmatch(location.strip())
-    if not m:
-        return text, ""
-    no = m.group(1)
-    no_re = r"[.．]".join(re.escape(part) for part in re.split(r"[.．]", no))
-    numbered = rf"第\s*{no_re}\s*条"
-    if no[0].isdigit():
-        numbered = rf"(?:{numbered}|{no_re}(?:\s*条)?)"
-    head = text.lstrip()
-    hit = re.match(rf"({numbered})[\s、.．:：]*(?={_CLAUSE_START})", head)
-    return (head[hit.end():], hit.group(1).strip()) if hit else (text, "")
-
-
-# 「第十条第10.2条」「第10.2条」「10.2条」：取最细一级的数字编号
-_DOTTED_CLAUSE_RE = re.compile(r"(\d+(?:\.\d+)+)\s*(?:条|款|项)?")
-
-
-def finest_clause_no(location: str | None) -> str | None:
-    """
-    条款号只写最细一级（确认单（五）第 13 题）：「第十条第10.2条」→「第10.2条」。
-    没有「10.2」这类分级编号的（如「第十一条第4款」）、引用几处的（带「及」「、」）原样保留，不猜层级。
-    现状：不核对上下级是不是同一条（「第十四条第13.1条」→「第13.1条」），「第10.2款」「第10.2项」也写成「第10.2条」，
-    「第十条第10.2条第3款」只留「第10.2条」，用「和」「与」、逗号等连着几处的只留最后一个分级编号
-    （「第7.6条和第7.8条」→「第7.8条」）；与 clause_location 的口径不同，待统一（#292）。
-    """
-    if not location:
-        return location
-    found = _DOTTED_CLAUSE_RE.findall(location)
-    if not found or "及" in location or "、" in location:
-        return location
-    return f"第{found[-1]}条"
 
 
 # 能按时间持续计算的标准：既有比率（万分之 / ‰ / % 等）或金额，又有计算周期，而且两者在同一分句（见 _tied_periods）
@@ -2590,8 +2536,8 @@ def _cn_date(d: date) -> str:
 
 
 # 质保期条款位置：抽取时写在 warranty_period 的出处里（「《安装合同.pdf》第13.1条（OCR识别）」
-# 「第2条第（6）项」）；「第8页」不是条款号
-_CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项章])+")
+# 「第2条第（6）项」），后面可紧跟没写「第」的分级编号（「第六条6.1款」）；「第8页」不是条款号
+_CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项章])+(?:\d+(?:\.\d+)+\s*[条款项]?)?")
 # 分期返还的期限：「满1年」「满二年」「期满2年后」「2年期满后」
 # 「2年免费维修保养期期满后」：期限与「期满」之间可隔几个字（不跨标点、不跨百分比）
 _STAGE_PERIOD_RE = re.compile(
@@ -2607,10 +2553,7 @@ def _warranty_clause_location(fields: dict) -> str | None:
     # 去掉起算点说明、OCR 提示等较长的括注（其中的「满6个月」等不是条款号）；「(6)」这类编号保留
     src = re.sub(r"[（(][^（()）]{4,}[）)]", "", src)
     m = _CLAUSE_LOC_RE.search(src)
-    if not m:
-        return None
-    dotted = _DOTTED_CLAUSE_RE.match(src, m.end())  # 「第六条6.1款」：章条号后紧跟的分级编号
-    return finest_clause_no(m.group(0) + (dotted.group(0) if dotted else ""))
+    return finest_clause_no(m.group(0)) if m else None
 
 
 def _stage_period_labels(fields: dict) -> list[str]:
@@ -3421,7 +3364,12 @@ def _case_payment(fields: dict) -> tuple[str | None, str | None]:
 _LOC_NOTE_RE = re.compile(r"\s*[（(](?![一二三四五六七八九十\d]{1,3}[）)])[^（()）]*[）)]\s*$")
 
 
-_LOC_SINGLE_RE = re.compile(r"第\s*(\d{1,2}(?:[.．]\d{1,2})?)\s*条")
+def _payment_location(fields: dict) -> str:
+    """付款条款位置，去掉末尾的附注括号。"""
+    loc = _str_value(fields, "payment_clause_location") or ""
+    while _LOC_NOTE_RE.search(loc):
+        loc = _LOC_NOTE_RE.sub("", loc)
+    return loc.strip()
 
 
 def _concatenated_parent(fields: dict) -> str | None:
@@ -3432,15 +3380,11 @@ def _concatenated_parent(fields: dict) -> str | None:
     「第3条」且条款原文开头保留了父标题「3.1 ……」。位置须是单一条款（去掉末尾附注括号后整串就是「第X条」
     「第X.Y条」）：「第3.1条及第3.2条」「第3.1条第（二）款」不算（#177 评审）。
     """
-    loc = _str_value(fields, "payment_clause_location") or ""
-    while _LOC_NOTE_RE.search(loc):
-        loc = _LOC_NOTE_RE.sub("", loc)
-    m = _LOC_SINGLE_RE.fullmatch(loc.strip())
-    if not m:
+    loc_no = (single_article_no(_payment_location(fields)) or "").replace("．", ".")
+    if not loc_no:
         return None
-    loc_no = m.group(1).replace("．", ".")
     nos = item_numbers(_case_payment(fields)[0])
-    if "." in loc_no:
+    if loc_no.count(".") == 1:
         parent = loc_no
     elif nos and nos[0].startswith(f"{loc_no}.") and nos[0].count(".") == 1:
         parent = nos[0]  # 条款原文开头的父标题「3.1 设备合同付款方式：」
@@ -3467,10 +3411,7 @@ def _stage_label(fields: dict, no: str) -> str:
         if parent and flat.startswith(parent) and flat != parent:
             return f"{section}第{parent}.{flat[len(parent):]}条"
         return f"{section}第{no}条"
-    loc = _str_value(fields, "payment_clause_location") or ""
-    while _LOC_NOTE_RE.search(loc):
-        loc = _LOC_NOTE_RE.sub("", loc)
-    loc = loc.strip()
+    loc = _payment_location(fields)
     return f"{loc}{section}第{no}项" if loc.startswith("第") else f"{section}第{no}项"
 
 
