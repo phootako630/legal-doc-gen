@@ -2827,25 +2827,27 @@ def case_two_scanned_contracts() -> None:
         })
 
 
-def case_split_warranty_months() -> None:
-    """质保期的月数断在两行（#407）：「2」换行「4个月」→ 24 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
-    只读后一段时是 4 个月、已届满，诉请金额写成未付款全额，出处也不提醒。"""
-    case, buyer = "虚构断行质保期案BG", "徐州虚构泉山置业有限公司"
-    site = "徐州市泉山区虚构路58号虚构澜"
+def _warranty_period_case(
+    case: str, buyer: str, *, no: str, city: str, district: str, project: str, contact: str, code: str,
+    sign: tuple[str, str], accept: tuple[str, str, str], warranty: str,
+) -> None:
+    """文字版安装合同，欠款 50000 元里含未到期的质保金 5000 元；warranty 是质保金条款里质保期的写法。
+    sign：审批表签约日期、合同签订日期；accept：审批表验收日期、报告检验日期、报告批准日期。"""
+    site = f"{city}{district}虚构路{no}号{project}"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
-    _approval(case, f"AH9000058{buyer}诉讼审批表.pdf", {
-        "serial": "SS2099-000158", "title": f"AH9000058{buyer}虚构澜项目",
-        "contract_no": "AH9000058", "branch_path": "集团/营销网络/梧桐分公司",
-        "buyer": buyer, "contact": "虚构申", "contact_phone": "13800000058",
-        "buyer_address": "徐州市泉山区虚构路58号", "site": site,
-        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2025-03-06", "qty": "2", "qty_actual": "2",
+    _approval(case, f"AH90000{no}{buyer}诉讼审批表.pdf", {
+        "serial": f"SS2099-0001{no}", "title": f"AH90000{no}{buyer}{project}项目",
+        "contract_no": f"AH90000{no}", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": contact, "contact_phone": f"138000000{no}",
+        "buyer_address": f"{city}{district}虚构路{no}号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": sign[0], "qty": "2", "qty_actual": "2",
         "total": "100,000.00", "paid": "50,000.00", "unpaid": "50,000.00", "retention": "5,000.00元",
-        "gov_accept": "2026-01-10", "last_pay_date": "2025-04-01", "reason": "电梯已验收并移交，买方未支付验收款。",
+        "gov_accept": accept[0], "last_pay_date": "2025-04-01", "reason": "电梯已验收并移交，买方未支付验收款。",
     })
-    _text_pdf(os.path.join(ROOT, case, "materials", "徐州虚构澜项目电梯安装合同.pdf"), [
+    _text_pdf(os.path.join(ROOT, case, "materials", f"{city.removesuffix('市')}{project}项目电梯安装合同.pdf"), [
         f"""电梯安装合同
 
-合同编号：AH9000058
+合同编号：AH90000{no}
 甲方：{buyer}
 乙方：日立电梯（中国）有限公司梧桐分公司
 
@@ -2862,8 +2864,7 @@ def case_split_warranty_months() -> None:
 4.1 甲方须采用电汇方式向乙方付款。
 4.2 甲方在安装前7日向乙方支付合同总价的40%作为动工款。
 4.3 电梯经技术监督部门验收合格后15日内，甲方支付至合同总价的95%。
-4.4 余款5%为质保金，质保期（自验收合格之日起2
-4个月）满后30日内无息付清。""",
+4.4 余款5%为质保金，质保期（自验收合格之日起{warranty}）满后30日内无息付清。""",
         f"""第五条 违约责任
 甲方逾期付款的，应向乙方支付逾期付款利息。
 
@@ -2873,15 +2874,37 @@ def case_split_warranty_months() -> None:
 （以下无正文）
 甲方（盖章）：{buyer}
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
-签订日期：2025年3月8日""",
+签订日期：{sign[1]}""",
     ])
-    for i, code in enumerate(["31103203202600000581", "31103203202600000582"], start=1):
+    for i in (1, 2):
         _report(case, f"电梯监督检验报告{i}.pdf", {
-            "report_no": f"XG-DTJ-2026-58{i:02d}", "user": buyer,
-            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": "2026年1月5日", "approve_date": "2026年1月10日",
+            "report_no": f"XG-DTJ-{accept[0][:4]}-{no}{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"{code}{i}",
+            "inspect_date": accept[1], "approve_date": accept[2],
             "site": site, "model": "HGP",
         })
+
+
+def case_split_warranty_months() -> None:
+    """质保期的月数断在两行（#407）：「2」换行「4个月」→ 24 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读后一段时是 4 个月、已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构断行质保期案BG", "徐州虚构泉山置业有限公司",
+        no="58", city="徐州市", district="泉山区", project="虚构澜", contact="虚构申", code="3110320320260000058",
+        sign=("2025-03-06", "2025年3月8日"), accept=("2026-01-10", "2026年1月5日", "2026年1月10日"),
+        warranty="2\n4个月",
+    )
+
+
+def case_year_and_month_warranty() -> None:
+    """质保期写成「一年六个月」（#432）→ 18 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读「一年」时已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构年月质保期案BH", "淮安虚构清江置业有限公司",
+        no="59", city="淮安市", district="清江浦区", project="虚构汀", contact="虚构酉", code="3110320820250000059",
+        sign=("2025-03-06", "2025年3月8日"), accept=("2025-08-01", "2025年7月28日", "2025年8月1日"),
+        warranty="一年六个月",
+    )
 
 
 if __name__ == "__main__":
@@ -2941,4 +2964,5 @@ if __name__ == "__main__":
     case_split_day_date()
     case_two_scanned_contracts()
     case_split_warranty_months()
+    case_year_and_month_warranty()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
