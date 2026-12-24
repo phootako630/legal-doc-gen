@@ -1,0 +1,25 @@
+{
+  "title": "虚构签章页案 BC（甲方 / 乙方名称在合同封面和签章页都出现，出处写「盖章页」没写页码 → 合同甲方 / 乙方与沿用合同甲方的被告名称都取签章页，#353）",
+  "decisions": {},
+  "fields": {
+    "contract_party_a": {"value": "常州虚构实业有限公司", "source": "常州虚构湾项目电梯采购合同", "page": 3},
+    "contract_party_b": {"value": "日立电梯（中国）有限公司梧桐分公司", "source": "常州虚构湾项目电梯采购合同", "page": 3},
+    "defendant_name": {
+      "value": "常州虚构实业有限公司",
+      "page": 3,
+      "note": "以合同盖章页甲方为准，材料第 N 页沿用合同甲方的"
+    },
+    "contract_sign_date": {"value": "2024年3月1日", "page": 3},
+    "total_amount": 260000,
+    "paid_amount": 234000,
+    "unpaid_amount": 26000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月10日",
+    "interest_term": "违约金",
+    "payment_cite_location": {"value": "5.2", "match": "contains"},
+    "dispute_clause_location": {"value": "第十五条及第一条", "source": "常州虚构湾项目电梯采购合同"},
+    "document_kind": "民事起诉状",
+    "court_district": "常州市新北区",
+    "addressee": "常州市新北区人民法院"
+  }
+}

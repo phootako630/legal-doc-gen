@@ -101,6 +101,22 @@ def test_review_normal_expectation():
     assert score_field("payment_clause_location", "第5条", _node("第5条", "《某合同.pdf》（OCR）")).review_ok is None
 
 
+def test_page_expectation():
+    # page（#353）：比字段自己的页码（材料面板跳到的页），不影响值的结论；没写 page、值缺失的不检查
+    spec = {"value": "虚构置业有限公司", "page": 3}
+    ok = score_field("defendant_name", spec, {**_node("虚构置业有限公司", "《合同.pdf》；按律师规则"), "page": 3})
+    assert ok.verdict == CORRECT and ok.page_ok is True and (ok.expected_page, ok.actual_page) == (3, 3)
+    cover = score_field("defendant_name", spec, {**_node("虚构置业有限公司", "《合同.pdf》；按律师规则"), "page": 1})
+    assert cover.verdict == CORRECT and cover.page_ok is False and cover.actual_page == 1
+    no_page = score_field("defendant_name", spec, _node("虚构置业有限公司", "按律师规则"))
+    assert no_page.page_ok is False and no_page.actual_page is None
+    assert score_field("defendant_name", spec, _node(None, "")).page_ok is None
+    assert score_field("defendant_name", "虚构置业有限公司", {**_node("虚构置业有限公司", ""), "page": 1}).page_ok is None
+    for bad in (0, "3", True, 2.5):
+        with pytest.raises(ValueError, match="page"):
+            parse_spec({"value": "x", "page": bad})
+
+
 def test_conflict_and_missing_are_not_silent():
     r = score_field("total_amount", 894934, _node(900000, "《虚构审批表.pdf》"), conflict_keys={"total_amount"})
     assert r.verdict == WRONG and r.shown == SHOWN_CONFLICT and not r.silent
