@@ -25,6 +25,7 @@ from app.services.derived_fields import (
     is_arbitration_application,
     is_daily_amount_penalty,
     is_lump_sum_penalty,
+    lacking_basis_note,
 )
 from app.services.lawyer_source import without_old_location
 from app.services.ocr_source import is_ocr_src
@@ -439,7 +440,8 @@ def fill_status(
 
 def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
     """
-    正文里写着【待补充】的填空 → 它的出处（为什么留空），按在正文里第一次出现的先后；出处没写的为空串。
+    正文里写着【待补充】的填空 → 它的出处（为什么留空），按在正文里第一次出现的先后。出处没写的，缺上游字段才推不出的
+    写明缺哪一项（只写在这里，不写回字段，免得审核页多出原来没有的行），其余为空串。
     值里夹着【待补充】的（如管辖句）也算。只给预览页的提醒面板用（#422），不写进起诉状。
     与 fill_status 的 missing 不同：律师清空的措辞类填空同样会写成【待补充】，这里要列出来。
     """
@@ -448,7 +450,8 @@ def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
     for key in _PLACEHOLDER_RE.findall(template):
         if key not in out and _MISSING_MARK in _annotate(key, fields, set()):
             node = fields.get(key)
-            out[key] = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
+            src = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
+            out[key] = src or lacking_basis_note(fields, key)
     return out
 
 

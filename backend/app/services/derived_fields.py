@@ -3261,15 +3261,22 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     return f"【系统按验收报告安装地点「{install}」推断，待核实】"
 
 
-_NO_ARBITRATION_BODY_NOTE = "没有取到仲裁机构名称，请律师填写「仲裁机构」"
+def _no_arbitration_body_note(fields: dict) -> str:
+    """arbitration_institution 取不到机构时的出处：抽取到了却没采用的写明，免得与审核页「仲裁机构」一栏显示的值对不上。"""
+    name = _str_value(fields, "arbitration_institution")
+    if name:
+        return f"抽取到的「{name}」不在选定的仲裁方式里，没有采用，请律师核对后填写「仲裁机构」"
+    return "没有取到仲裁机构名称，请律师填写「仲裁机构」"
 
 
 def _court_note(fields: dict, district: str | None, note: str) -> str:
     """
     管辖句、致送的出处：系统推得出辖区（district）而「管辖法院（辖区）」是空的，说明律师清空了，先写缺哪一栏，
-    免得推定依据看起来像已经填好（#422）。推不出的，note 里已写明原因。
+    免得推定依据看起来像已经填好（#422）。推不出的，note 里已写明原因；辖区已填的，不再请律师确定管辖法院。
     """
-    if district is None or _str_value(fields, "court_district"):
+    if _str_value(fields, "court_district"):
+        return note.replace("，请律师确定管辖法院", "")
+    if district is None:
         return note
     return f"「管辖法院（辖区）」未填，请律师填写；系统原来的推定依据：{note}"
 
@@ -3284,10 +3291,12 @@ def jurisdiction_text_field(fields: dict) -> dict:
     if mode == "arbitration":
         body = arbitration_institution(fields) or _MISSING
         if body == _MISSING and not _kind_changed_note(fields):  # 律师改过文书类型的，note 里已写请填写仲裁机构
-            note += f"；{_NO_ARBITRATION_BODY_NOTE}"
+            note += f"；{_no_arbitration_body_note(fields)}"
         text = f"故申请人向{body}提请仲裁。"
     elif mode in ("site", "delivery"):
         place, label = _site_place(fields, mode == "delivery")
+        if not place:
+            note = f"「{'交货地点' if mode == 'delivery' else '工程地点'}」未填，请律师填写；{note}"
         text = (
             f"因{label}为{place or _MISSING}，属{court}法院辖区"
             f"{_inferred_court_note(fields, place)}，故原告向{court}人民法院提起诉讼。"
@@ -3297,8 +3306,10 @@ def jurisdiction_text_field(fields: dict) -> dict:
             f"{_GENERAL_JURISDICTION_BASIS}，故原告向{court}人民法院提起诉讼。"
         )
     elif mode == "sign_place":
-        place = _sign_place(fields)[0] or _MISSING
-        text = f"合同签订地为{place}，故原告向{court}人民法院提起诉讼。"
+        place = _sign_place(fields)[0]
+        if not place:
+            note = f"「合同签订地（盖章页）」未填，请律师填写；{note}"
+        text = f"合同签订地为{place or _MISSING}，故原告向{court}人民法院提起诉讼。"
     else:
         text = f"故原告向{court}人民法院提起诉讼。"
     return {
@@ -3316,14 +3327,12 @@ def addressee_field(fields: dict) -> dict:
         by_lawyer = _filled_by_lawyer(fields, "arbitration_institution")
         basis = "按律师填写的「仲裁机构」写" if by_lawyer else "合同约定的仲裁机构"
         if not body:
-            basis = _NO_ARBITRATION_BODY_NOTE
+            basis = _no_arbitration_body_note(fields)
         return {"value": body or _MISSING, "src": _kind_changed_note(fields) or f"{basis}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
-    court = _str_value(fields, "court_district")
-    if court:
-        return {"value": f"{court}人民法院", "src": note}
-    return {"value": f"{_MISSING}人民法院", "src": _court_note(fields, district, note) or "请律师填写受理法院"}
+    court = _str_value(fields, "court_district") or _MISSING
+    return {"value": f"{court}人民法院", "src": _court_note(fields, district, note) or "请律师填写受理法院"}
 
 
 # ── 付款比例（质保金）────────────────────────────────────────────────────────
@@ -3756,7 +3765,7 @@ def _is_empty(node: object) -> bool:
     return value is None or str(value).strip() == ""
 
 
-# 派生字段 → 缺了就推不出它的上游字段（key，审核页上的名称，怎样算有值）：旧推定值被清掉时，据此告诉律师缺哪一项（#422）
+# 派生字段 → 缺了就推不出它的上游字段（key，审核页上的名称，怎样算有值）：推不出时据此告诉律师缺哪一项（#422）
 _Reader = Callable[[object], object]
 _REQUIRED_BASIS: dict[str, tuple[tuple[str, str, _Reader], ...]] = {
     "plaintiff_name_final": (("contract_party_b", "合同乙方（盖章页）", str),),
@@ -3770,14 +3779,24 @@ _REQUIRED_BASIS: dict[str, tuple[tuple[str, str, _Reader], ...]] = {
 }
 
 
+def lacking_basis_note(fields: dict, key: str) -> str:
+    """派生字段推不出的原因：必需的上游字段是空的写缺哪一项，填了但读不出数字的写哪一项写法认不出；都不是为空串。"""
+    empty = unreadable = ""
+    for basis, label, read in _REQUIRED_BASIS.get(key, ()):
+        text = _str_value(fields, basis)
+        if text is None:
+            empty += f"「{label}」"
+        elif read(text) is None:
+            unreadable += f"「{label}」"
+    reasons = [f"缺{empty}，推不出这一项"] if empty else []
+    if unreadable:
+        reasons.append(f"{unreadable}的写法认不出，请填阿拉伯数字")
+    return "；".join(reasons)
+
+
 def _cleared_note(fields: dict, key: str) -> str:
-    """旧推定值被清掉的说明：必需的上游字段缺了写缺哪一项，其余（如不再适用、上游写法认不出）只说依据变了。"""
-    lacking = "".join(
-        f"「{label}」"
-        for basis, label, read in _REQUIRED_BASIS.get(key, ())
-        if (text := _str_value(fields, basis)) is None or read(text) is None
-    )
-    reason = f"缺{lacking}，推不出这一项" if lacking else "依据的内容已变更"
+    """旧推定值被清掉的说明：上游字段缺了或认不出的写明是哪一项（lacking_basis_note），其余（如不再适用）只说依据变了。"""
+    reason = lacking_basis_note(fields, key) or "依据的内容已变更"
     return f"{reason}，原自动填写的值已清除，待补充"
 
 
