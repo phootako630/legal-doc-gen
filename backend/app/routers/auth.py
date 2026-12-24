@@ -71,7 +71,10 @@ async def auth_middleware(request: Request, call_next):
         request.state.user = await asyncio.to_thread(auth_store.session_user, token)
     # 运行日志带上账号名（本请求及其启动的后台分析）
     run_log.set_user(request.state.user)
-    path = request.url.path
+    # 用路由分发真正依据的 scope["path"]，不用 request.url.path：后者由 starlette 用不可信的
+    # Host 头重建 URL 后解析，Host 含 ? / # 时会被污染、不再以 /api/ 开头（CVE-2026-48710），
+    # 导致本该拦截的请求被误放行，而路由仍按 scope["path"] 命中接口。
+    path = request.scope["path"]
     if path.startswith("/api/") and path not in _PUBLIC_PATHS and request.state.user is None:
         return JSONResponse(
             {"detail": "请先登录"}, status_code=401, headers={LOGIN_REQUIRED_HEADER: "1"}
