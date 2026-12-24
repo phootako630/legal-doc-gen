@@ -67,6 +67,7 @@ class ReplayCache:
 
     mode="replay"：先查缓存；未命中时 strict=True 抛 CacheMiss，否则真实调用并录下。
     mode="live"：一律真实调用并覆盖缓存（换模型、改提示词后重建基线用）。
+    某页有 cache/ocr/<键>.failed 时回放成识别失败（抛 RuntimeError）：手工放的，用来测识别失败（#406）；live 不看它。
     """
 
     def __init__(self, root: str, mode: str = "replay", strict: bool = False) -> None:
@@ -145,6 +146,8 @@ class ReplayCache:
                         self.stats.ocr_hits += 1
                     obs.update(output=cached, metadata={"cached": True})
                     return cached
+                if self._read(self._path("ocr", ocr_key(img_b64, prompt), "failed")) is not None:
+                    raise RuntimeError("OCR 处理失败（回放）")
                 if self.mode == "replay":
                     self._miss("OCR")
                 if not self.ocr_available:
@@ -153,7 +156,7 @@ class ReplayCache:
                 with self._lock:
                     self.stats.ocr_calls += 1
                 obs.update(output=text, metadata={"cached": False})
-                # 空串多半是接口异常（_ocr_image_b64 出错时返回空串），不录，下次重试
+                # 空串多半是识别失败（空白页会返回「图中没有任何文字内容」这类说明），不录，下次重试
                 if text:
                     self._write(path, text)
                 return text

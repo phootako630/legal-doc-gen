@@ -106,7 +106,7 @@ _DEFAULT_PROMPT = "请识别图中所有文字内容，保持原有格式输出�
 
 def _ocr_image_b64(img_b64: str, prompt: str | None = None) -> str:
     """
-    对单页 PNG（base64）调用 Qwen-VL-OCR，返回识别文本（异常/异常结构返回空串）。
+    对单页 PNG（base64）调用 Qwen-VL-OCR，返回识别文本；返回结构异常抛 RuntimeError，按识别失败处理（#406）。
     prompt 为专用提示词（如签署栏识别）；None 时识别全部文字。
     """
     payload = {
@@ -134,11 +134,11 @@ def _ocr_image_b64(img_b64: str, prompt: str | None = None) -> str:
     # DashScope 原生 API 响应结构：output.choices[0].message.content[0].text
     try:
         text = data["output"]["choices"][0]["message"]["content"][0]["text"].strip()
-    except (KeyError, IndexError):
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
         # 只记结构，不记内容：返回里可能带识别出的案件原文
         keys = sorted(data) if isinstance(data, dict) else type(data).__name__
         logger.warning("OCR 返回结构异常，顶层字段：%s", keys)
-        return ""
+        raise RuntimeError("OCR 处理失败：返回结构异常") from exc
     call_recorder.record_ocr(img_b64, text, prompt)  # 线上案件快照（#157），未开启时不录
     return text
 
