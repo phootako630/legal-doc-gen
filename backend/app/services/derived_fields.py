@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -1594,12 +1595,18 @@ def _is_periodic(text: str | None) -> bool:
 
 
 PenaltyPeriod = Literal["按期", "认不出", "无"]
+_STANDARD_RE = re.compile(rf"{_RATE_CORE_RE.pattern}|{_YUAN_RE.pattern}")  # 计付标准：比率或金额
+# 「逾期一日按欠款的1%」漏写「每」（#400）：「逾期（付款）+ 恰好一日 / 一天」，同一分句前面没有「每」，同一句里往后先遇到的数字
+# 就是标准（「一次性」也含数字「一」，不命中）。可能是按日计，也可能只是触发条件，分不清不算金额。只用于归一（NFKC）后的文字
+_OVERDUE_ONE_DAY_RE = re.compile(
+    rf"(?:^|[,;。])[^,;。每]*?(?:{_DELAY_WORDS}){_DELAY_OBJ}*[一壹1]{_QTY_NOTE}?[日天][^{_CN_NUM}\d;。]*?({_STANDARD_RE.pattern})"
+)
 
 
 def _penalty_period(fields: dict) -> PenaltyPeriod:
     """
     甲方逾期付款违约条款（抽出的费率与条款原文）的计算周期：费率 / 金额与周期在同一分句 →「按期」；没对上、
-    但写着「每……日 / 周 / 月 / 年」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
+    但写着「每……日 / 周 / 月 / 年」「逾期一日按……」或违约按期计算的字样 →「认不出」（不按一次性违约金算，交律师，#293）；
     都没有 →「无」。
 
     条款原文里与费率 / 金额对上的周期只有不带「每」的新写法（「逐日」「以日为单位」「按逾期天数」「一月一计」，
@@ -1615,6 +1622,14 @@ def _penalty_period(fields: dict) -> PenaltyPeriod:
     if any(_BASIC_PERIOD_RE.search(p) for p in tied):
         return "按期"
     if tied or any(_untied_period_hint(t) for t in (rate, clause)):
+        return "认不出"
+    # 律师改过违约金金额的不改判，免得填的金额不写进诉请。抽出了标准时，「逾期一日」后面的要与它相同，否则是乙方等别处的；
+    # 抽出的费率不一定逐字照抄，先归一全角 / 半角、空白和千分位逗号再比
+    own, text = (re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", t or "")) for t in (rate, clause))
+    standards = _STANDARD_RE.findall(own)
+    if not is_lawyer_confirmed(fields.get("penalty_amount")) and any(
+        not standards or m.group(1) in standards for m in _OVERDUE_ONE_DAY_RE.finditer(f"{own};{text}")
+    ):
         return "认不出"
     return "无"
 
@@ -1730,13 +1745,15 @@ def interest_basis_field(fields: dict) -> dict:
         if _unrecognized_amount_only(fields):
             result = {
                 "value": None,
-                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」等字样），但系统识别不出确切的计算周期，"
+                "src": "合同违约条款约定了固定金额，可能是按期计付（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），"
+                "但系统识别不出确切的计算周期，"
                 "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
             }
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
         return _unrecognized_standard_lpr(
-            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」），但系统识别不出确切的计算周期或费率"
+            fields,
+            "合同违约条款写有可能是按期计算的字样（如「每……日 / 周 / 月 / 年」「逾期一日……」），但系统识别不出确切的计算周期或费率",
         )
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」

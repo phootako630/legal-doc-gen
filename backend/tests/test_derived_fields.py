@@ -2687,3 +2687,105 @@ def test_issue_293_thousands_comma_lump_sum_guard(clause, rate, amount):
     fields = apply_derived_fields(_periodic_case(clause, rate))
     assert is_lump_sum_penalty(fields)
     assert fields.get("penalty_amount", {}).get("value") == amount
+
+
+# ── #400「逾期一日按……」没有「每」字：不当一次性违约金算金额；触发期限、「一次性」、乙方逾期的不变 ─────────
+@pytest.mark.parametrize(
+    ("clause", "rate", "cap"),
+    [
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "欠款的1%", ""),
+        ("甲方逾期付款的，应按约定支付违约金。", "逾期一日按欠款的1%", ""),  # 条款原文没摘到这一句
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金，最高不超过合同总价的5%。", None, "，最高不超过合同总价的5%"),
+        ("甲方逾期付款的，逾期一天，应按欠款的万分之五向乙方支付违约金。", "欠款的万分之五", ""),
+        ("甲方逾期付款的，逾期壹日，甲方除应继续履行付款义务外，还应向乙方支付欠款1%的违约金。", "欠款1%", ""),
+        # 抽出的费率与条款原文全角、半角写法不同
+        ("甲方付款延误一（1）\n日的，按欠款的１％支付违约金。", "欠款的1%", ""),
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "欠款的１％", ""),
+        # 抽出的费率认不出标准：没法比对，照样不算金额
+        ("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "按约定比例", ""),
+        # 前面提到乙方，但逾期的是甲方
+        ("甲方未按合同约定向乙方支付工程款逾期一日的，按欠款的1%支付违约金。", "欠款的1%", ""),
+        ("乙方应按期完工，逾期一日按合同总价的万分之三支付违约金；甲方逾期一日按欠款的1%支付违约金。", "欠款的1%", ""),
+        ("甲方应在收到乙方发票后7日内付款，逾期付款1日按欠款的1%支付违约金。", "欠款的1%", ""),
+    ],
+)
+def test_issue_400_overdue_one_day_rate_falls_back_to_lpr(clause, rate, cap):
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert not is_lump_sum_penalty(fields)
+    assert "penalty_amount" not in fields
+    basis = fields["interest_rate_basis"]
+    assert basis["value"] == LPR_INTEREST_BASIS
+    assert "逾期一日" in basis["src"] and "（九）第 4 题" in basis["src"] and "待核实" in basis["src"]
+    assert fields["penalty_cap"]["value"] == cap
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期30日的，应支付合同总价5%的违约金。",
+        "甲方逾期超过一日的，应支付合同总价5%的违约金。",
+        "甲方逾期1日至30日的，应支付合同总价5%的违约金。",
+        "甲方逾期一个月的，应支付合同总价5%的违约金。",
+        "甲方逾期一日的，一次性支付合同总价5%的违约金。",
+        "甲方逾期一日的，乙方有权书面催告，逾期超过30日的，应支付合同总价5%的违约金。",
+        "甲方逾期一日的，乙方有权停工；甲方逾期付款的，应支付合同总价5%的违约金。",
+        "甲方逾期一日的，乙方有权停工。甲方逾期付款的，应支付合同总价5%的违约金。",
+        # 「逾期一日」后面的标准与抽出的费率不同：说的是乙方
+        "乙方应按期完工，逾期一日按合同总价的万分之三支付违约金；甲方逾期付款的，应支付合同总价5%的违约金。",
+    ],
+)
+def test_issue_400_lump_sum_unchanged(clause):
+    fields = apply_derived_fields(_periodic_case(clause, "合同总价5%"))
+    assert is_lump_sum_penalty(fields)
+    assert fields["penalty_amount"]["value"] == 5000
+
+
+def test_issue_400_standard_compared_as_a_whole():
+    # 乙方的「1%」不是甲方「11%」的一部分：仍是一次性违约金，两个比例分不清、金额留给律师
+    clause = "乙方应按期完工，逾期一日按合同总价的1%支付违约金；甲方逾期付款的，应支付合同总价11%的违约金。"
+    fields = apply_derived_fields(_periodic_case(clause, "合同总价11%"))
+    assert is_lump_sum_penalty(fields)
+    assert fields["penalty_amount"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate", "src"),
+    [
+        ("甲方逾期付款的，逾期一日支付违约金1，000元。", "违约金1000元", "可能是按期计付"),  # 千分位写法不同
+        ("甲方每次逾期一日按欠款的1%支付违约金。", "欠款的1%", "按次触发"),  # 按次触发的不变，不套 LPR
+    ],
+)
+def test_issue_400_left_to_lawyer(clause, rate, src):
+    fields = apply_derived_fields(_periodic_case(clause, rate))
+    assert "penalty_amount" not in fields
+    basis = fields["interest_rate_basis"]
+    assert basis["value"] is None and src in basis["src"]
+
+
+def test_issue_400_lawyer_edited_penalty_amount_kept():
+    # 律师改过的违约金金额照旧写进诉请
+    fields = _periodic_case("甲方逾期付款的，逾期一日按欠款的1%支付违约金。", "欠款的1%")
+    fields["penalty_amount"] = {"value": 3000, "src": "律师人工确认修改"}
+    assert is_lump_sum_penalty(apply_derived_fields(fields))
+    assert fields["penalty_amount"]["value"] == 3000
+
+
+@pytest.mark.parametrize("arbitration", [False, True])
+@pytest.mark.parametrize(
+    ("standard", "calc"),
+    [
+        ("按欠款的1%支付违约金", f"按照⚠️ 待核实：{LPR_INTEREST_BASIS}计至实际付清之日止）"),
+        ("支付违约金100元", "按照【待补充】计至实际付清之日止）"),
+    ],
+)
+def test_issue_400_rendered(standard, calc, arbitration):
+    # 端到端：请求、事实与理由两句都不出现按一次性算出的金额
+    from app.services.complaint_renderer import render_complaint
+
+    fields = _periodic_case(f"甲方逾期付款的，逾期一日{standard}。", None)
+    if arbitration:
+        fields["dispute_clause_text"] = {"value": "提交南京仲裁委员会仲裁", "src": "《虚构合同.pdf》第17条"}
+    text = render_complaint(fields)
+    assert text.startswith("仲 裁 申 请 书") is arbitration
+    assert text.count(calc) == 2
+    assert not re.search(r"违约金(?:⚠️ 待核实：)?¥", text)
