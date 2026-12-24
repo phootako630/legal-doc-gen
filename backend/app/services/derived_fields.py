@@ -2068,6 +2068,7 @@ _PERIOD_FORM_RE = re.compile(
     rf"(\d+|{_CN_PERIOD})(?:(年半(?![个年月数价])|[.．][5５]年)|年(?:[零又加另]?(\d+|{_CN_PERIOD})个?月)?)"
     rf"|(\d+|{_CN_PERIOD})个?月|半年"
 )
+_FULL_DATE = r"\d{4}\s*年\s*\d+\s*月\s*\d+\s*日"
 
 
 def _today() -> date:
@@ -2263,6 +2264,9 @@ def _period_months(text: str) -> tuple[int | None, str]:
     数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
     前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
     """
+    dated = re.search(_FULL_DATE, text)
+    if dated and _PERIOD_FORM_RE.search(text[: dated.start()]):  # 「二年（自2025年8月1日至……止）」：期限后面的日期不看
+        text = re.sub(_FULL_DATE, "，", text)
     if _COMBINED_PERIOD_RE.search(re.sub(r"(?<![\d.．])\s|\s(?![\d.．])", "", text)):
         months = _combined_months(text)
         return months, "" if months else "质保期里有几段期限、小数或日期，分不清一共多久"
