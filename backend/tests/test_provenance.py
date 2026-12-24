@@ -266,8 +266,8 @@ def test_without_seal_words_falls_back_to_last_hit():
 
 
 def test_seal_words_with_ocr_spaces_and_halfwidth_brackets():
-    # OCR 在字间插空格、括号识别成半角：照样认作盖章字样
-    for seal in ("甲方（ 盖 章 ）：", "甲方(章)：", "甲方签章："):
+    # OCR 在字间插空格、括号识别成半角、盖章两字被换行拆开：照样认作盖章字样
+    for seal in ("甲方（ 盖 章 ）：", "甲方(章)：", "甲方签章：", "甲方（盖\n章）："):
         contract = _COVER_SEAL | {"pages": _pages(
             f"甲方：{_PARTY_A}", f"{seal}{_PARTY_A}", f"甲方联系人：虚构乙\n{_PARTY_A}",
         )}

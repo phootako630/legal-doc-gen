@@ -189,20 +189,29 @@ def resolve_provenance(
             return 0
         return 1 if h.is_preferred or (preferred is None and single_file) else 0
 
-    # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序
-    best = max(hits, key=lambda h: (h.quality, h.is_preferred, on_cited(h)))
+    # max 遇到并列取第一个：同等条件下仍按文件顺序、页码升序。选文件的键（_rank）与 _seal_page_hit 共用
+    best = max(hits, key=lambda h: (*_rank(h), on_cited(h)))
     if _cites_seal_spot(src):
         best = _seal_page_hit(hits, best)
     tied = tuple(dict.fromkeys(h.prov.filename for h in hits if h.quality == best.quality and h.prov.filename))
     return replace(best.prov, candidates=tied)
 
 
+def _rank(h: _Hit) -> tuple[int, int]:
+    """
+    选哪份文件的排序键：先锚定质量，再看是不是 src 引用的文件。resolve_provenance 的 max 在它后面再加挑页的键
+    （on_cited：src 写的那一页）；_seal_page_hit 判断「同等命中」只用它，不看 on_cited——签章类位置没写页码，
+    出处里别的材料的页码不是这一份的（_cites_seal_spot）。以后加选文件的键加在这里，两处一起变。
+    """
+    return h.quality, h.is_preferred
+
+
 def _seal_page_hit(hits: list[_Hit], first: _Hit) -> _Hit:
     """
-    出处写签章类位置、没写页码时（#353 维护者决定）：在 first 那份文件里与它同等的命中中，取有盖章字样的页；
+    出处写签章类位置、没写页码时（#353 维护者决定）：在 first 那份文件里与它同等（_rank 相同）的命中中，取有盖章字样的页；
     都没有时取命中的最后一页。文件仍按原排序选（first 所在的那份），只换页：名称常在封面「甲方：××」先出现，
     盖章所在的页在后面。有盖章字样的页不止一页时取最后一页（正文「双方签字盖章后生效」可能在前面的条款页）。
     """
-    same = [h for h in hits if (h.quality, h.is_preferred, h.file_idx) == (first.quality, first.is_preferred, first.file_idx)]
+    same = [h for h in hits if h.file_idx == first.file_idx and _rank(h) == _rank(first)]
     sealed = [h for h in same if h.sealed]
     return max(sealed or same, key=lambda h: h.prov.page or 0)
