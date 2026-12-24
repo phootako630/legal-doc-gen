@@ -11,7 +11,7 @@ import {
   importItems,
   KEEP_ASSIGNEE,
   needsReassign,
-  newAssigneeName,
+  newAssigneeText,
   targetLabel,
   inRange,
   monthOf,
@@ -181,17 +181,17 @@ describe('导入时的选择', () => {
       values: { ...values, assignee: 'jia' },
     });
     const add: ImportChoice = { kind: 'add' };
-    expect(newAssigneeName(known('add'), add, lawyers)).toBe('虚构甲律师');
-    expect(newAssigneeName(known('choose'), add, lawyers)).toBe('虚构甲律师');
-    expect(newAssigneeName(known('add'), add, [])).toBe('jia'); // 名单里还没有的账号
+    expect(newAssigneeText(known('add'), add, lawyers)).toBe('虚构甲律师');
+    expect(newAssigneeText(known('choose'), add, lawyers)).toBe('虚构甲律师');
+    expect(newAssigneeText(known('add'), add, [])).toBe('jia'); // 名单里还没有的账号
 
-    expect(newAssigneeName(known('add'), { kind: 'skip' }, lawyers)).toBeNull();
-    expect(newAssigneeName(known('choose'), null, lawyers)).toBeNull();
+    expect(newAssigneeText(known('add'), { kind: 'skip' }, lawyers)).toBeNull();
+    expect(newAssigneeText(known('choose'), null, lawyers)).toBeNull();
     const update: ImportChoice = { kind: 'update', entryId: 'e1' };
-    expect(newAssigneeName(known('update'), update, lawyers)).toBeNull();
+    expect(newAssigneeText(known('update'), update, lawyers)).toBeNull();
     const unclear = { ...row(2, 'add'), assignee_text: '虚构丙' };
-    expect(newAssigneeName(unclear, add, lawyers)).toBeNull();
-    expect(newAssigneeName(row(2, 'add'), add, lawyers)).toBeNull();
+    expect(newAssigneeText(unclear, add, lawyers)).toBeNull();
+    expect(newAssigneeText(row(2, 'add'), add, lawyers)).toBe('不指派');
   });
 
   it('按管理员改过的选择提交', () => {

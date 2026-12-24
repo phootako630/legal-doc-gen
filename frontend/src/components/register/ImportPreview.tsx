@@ -9,7 +9,7 @@ import {
   defaultChoice,
   importItems,
   KEEP_ASSIGNEE,
-  newAssigneeName,
+  newAssigneeText,
   targetLabel,
   undecidedRows,
   type AssigneeChoices,
@@ -107,7 +107,7 @@ function RowDetail({ row, choice, lawyers, children }: {
   children: React.ReactNode;
 }) {
   const target = chosenTarget(row, choice);
-  const assignee = newAssigneeName(row, choice, lawyers);
+  const assignee = newAssigneeText(row, choice, lawyers);
   return (
     <div className="min-w-0 flex-1">
       <p className="break-words font-medium">

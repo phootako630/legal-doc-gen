@@ -45,14 +45,17 @@ _HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
     # 不认「经办律师」：导出的文件里那一列是系统按实际发起案件的人填的
     "assignee": ("指派律师", "承办律师", "分配律师"),
 }
-# 含这些字样的列不是要找的：「原告公司名称」「被告地址」「原合同编号」「是否收到原件」「收件人」「原承办律师」。
+# 含这些字样的列不是要找的：「原告公司名称」「被告地址」「原合同编号」「是否收到原件」「收件人」「原承办律师」「变更前承办律师」。
 # 指派律师不能只排除「原」：「原告承办律师」要认
 _NOT_HEADER: dict[str, tuple[str, ...]] = {
     "defendant": ("原告", "地址", "电话", "代表", "联系"),
     "contract_no": ("原合同",),
     "received_on": ("是否", "原件", "收件人"),
     "note": (),
-    "assignee": ("原指派", "原承办", "原分配", "电话", "联系", "日期", "时间"),
+    "assignee": (
+        "原指派", "原承办", "原分配", "前指派", "前承办", "前分配", "变更前", "(原)", "（原）",
+        "电话", "联系", "日期", "时间",
+    ),
 }
 _DATE_RE = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?")
 
@@ -130,9 +133,9 @@ def _parse_date(value: object) -> date:
 def _match_header(row: list[object]) -> dict[str, int] | None:
     """
     各字段在第几列；认不全返回 None。先认与列名一字不差的（「被告」旁边还有「被告地址」时取前者），再认含关键词的；
-    按关键词的先后找，不按列的左右。
+    按关键词的先后找，不按列的左右。「当前承办律师」与「承办律师」一样，先去掉「当前」，免得当成「前承办律师」。
     """
-    texts = [re.sub(r"\s+", "", cell_text(c)) for c in row]
+    texts = [re.sub(r"\s+|当前|目前", "", cell_text(c)) for c in row]
     cols: dict[str, int] = {}
     for exact in (True, False):
         for key, words in _HEADER_KEYWORDS.items():
@@ -213,7 +216,7 @@ def compare_file(
             continue
         if len(result) + len(parsed) == MAX_IMPORT_ROWS:  # 只计有内容的行：表格后面常有只带格式的空行
             raise ValueError(f"一次最多导入 {MAX_IMPORT_ROWS} 行，请分几次导入")
-        lawyer = strip_invisible(_text(cells.get("assignee"))).strip()
+        assignee_text = strip_invisible(_text(cells.get("assignee"))).strip()
         try:
             values = clean_input(
                 EntryInput(
@@ -221,10 +224,10 @@ def compare_file(
                     _text(cells["contract_no"]),
                     _parse_date(cells["received_on"]),
                     _text(cells.get("note")),
-                    lawyers.find(lawyer),
+                    lawyers.find(assignee_text),
                 )
             )
-            parsed.append(_Parsed(n, values, lawyer))
+            parsed.append(_Parsed(n, values, assignee_text))
         except RegisterError as exc:
             result.append(ImportRow(n, "error", message=str(exc)))
 

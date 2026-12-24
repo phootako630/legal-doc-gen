@@ -262,15 +262,16 @@ def test_import_knows_other_names_for_the_column(label):
 
 def test_import_never_takes_the_former_lawyer():
     base = HEADER[:3]
-    for former in ("原承办律师", "原指派律师", "原分配律师"):
+    for former in ("原承办律师", "原指派律师", "原分配律师", "前承办律师", "变更前承办律师", "承办律师（原）"):
         content = _xlsx([[DEFENDANT, NO, _day(), JIA, "yi"]], header=(*base, former, "现承办律师"))
         [row] = _preview(content)["rows"]
         assert (row["values"]["assignee"], row["assignee_text"]) == ("yi", None)
         for who in (JIA, "虚构丙律师"):  # 只有这一列：不指派，也不问
             [row] = _rows(who, header=(*base, former))
             assert (row["values"]["assignee"], row["assignee_text"]) == (None, None)
-    [row] = _rows(JIA, header=(*base, "原告承办律师"))
-    assert row["values"]["assignee"] == "jia"
+    for current in ("原告承办律师", "当前承办律师", "目前承办律师", "变更后承办律师"):
+        [row] = _rows(JIA, header=(*base, current))
+        assert row["values"]["assignee"] == "jia"
 
 
 def test_import_ignores_who_actually_handled_the_case():

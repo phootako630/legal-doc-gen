@@ -263,14 +263,15 @@ export function assigneeUndecided(row: ImportRow, choice: ImportChoice, assignee
   return !!row.assignee_text && !!choice && choice.kind !== 'skip' && !assignees.has(row.row);
 }
 
-/** 选了新增、且认出了律师的行：会指派给谁，确认前要让管理员看到。更新的已列出「旧 → 新」，认不出的由管理员选 */
-export function newAssigneeName(
+/** 选了新增的行会指派给谁，确认前要让管理员看到。更新的已列出「旧 → 新」，认不出的由管理员选，都返回空 */
+export function newAssigneeText(
   row: ImportRow,
   choice: ImportChoice,
   lawyers: Lawyer[],
 ): string | null {
+  if (choice?.kind !== 'add' || row.assignee_text) return null;
   const username = row.values?.assignee;
-  if (choice?.kind !== 'add' || !username) return null;
+  if (!username) return '不指派';
   // 登记表是在这个账号开通前读取的，名单里还没有：显示账号名，不能当作没指派
   return lawyers.find((l) => l.username === username)?.name ?? username;
 }

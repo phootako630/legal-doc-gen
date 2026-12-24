@@ -166,7 +166,7 @@ class ImportTargetItem(BaseModel):
     entry_id: str
     version: int
     received_on: date
-    values: EntryValues  # 更新后的完整内容；表格里备注留空时保留原来的
+    values: EntryValues  # 更新后的完整内容；表格里备注、指派律师留空或认不准时保留原来的
     changes: list[ImportChange]
 
 
