@@ -41,6 +41,7 @@ from app.services.doc_search import refers_to_strategic
 from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
+from app.services.page_reads import page_failures
 from app.services.payment_nodes import (
     PaymentStage,
     case_payment_section,
@@ -874,6 +875,14 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
     return _empty_with(fields, OCR_BUDGET_HINT, *keys)
 
 
+def unread_by_failure(fields: dict, *keys: str) -> str:
+    """这些字段都没有值，且是因识别失败、上传材料取不到才没读到的：返回哪几页没有读到；不是这种情况返回空串。"""
+    if any(_node(fields, k).get("value") not in (None, "") for k in keys):
+        return ""
+    found = next(filter(None, (page_failures(_node(fields, k).get("src")) for k in keys)), "")
+    return f"合同{found}没有读到" if found else ""
+
+
 def _contract_unclear(fields: dict, *keys: str) -> str:
     """这些字段因分不清本案合同而没取时的原因，页数也用完了的一并写上；不是这种情况返回空串。"""
     if not _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
@@ -895,7 +904,7 @@ UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
 
 
 def _breach_unread(fields: dict) -> dict | None:
-    """违约条款没读到（页数用完、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
+    """违约条款没读到（页数用完、识别失败、只有审批表引述，或分不清本案合同）≠ 没约定：不套用 LPR，留给律师；不是这种情况返回 None。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if _breach_contract_unread(fields):
         return {"value": None, "src": _breach_contract_unread(fields)}
@@ -908,10 +917,13 @@ def _breach_unread(fields: dict) -> dict | None:
 
 
 def _breach_contract_unread(fields: dict) -> str:
-    """有多份合同、分不清本案合同而没取违约条款时的出处说明（#369）；不是这种情况返回空串。"""
+    """分不清本案合同而没取违约条款（#369），或合同有页识别失败、没读到违约条款（#406）时的出处说明；都不是返回空串。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if unclear := _contract_unclear(fields, *keys):
         return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
+    if failed := unread_by_failure(fields, *keys):
+        limit = f"（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else ""
+        return f"{failed}{limit}，违约条款未读到，不能认定合同未约定，请查看合同材料"
     return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
@@ -2094,7 +2106,7 @@ def needs_warranty_period(fields: dict) -> bool:
     固定金额计（违约条款还没读到，或已确认按日计）——这时起算日要用验收日 + 质保期推算（补充答复 Q6）。
     其他情形不为取自引述的质保期多识别页：读到就换成合同的，没读到保留引述、标待核实。
     为真时 `nodes.ocr_augment_node` 把质保期列为扫描合同的 OCR 目标、找到才停（`nodes._ocr_targets`）；
-    页数用完仍没读到时质保期出处写页数上限提示（`nodes._mark_ocr_budget_hit`）。
+    页数用完、识别失败仍没读到时质保期出处写明原因（`nodes._mark_clauses_unread`）。
     """
     has_period = _str_value(fields, "warranty_period") and not _node(fields, "warranty_period").get("quoted")
     if has_period or not _debt_is_retention(fields):
@@ -3530,9 +3542,11 @@ def _refined_payment_location(fields: dict) -> dict:
 
 
 def _payment_unread(fields: dict) -> dict | None:
-    """付款条款没取到的原因：分不清本案合同（#369）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
+    """付款条款没取到的原因：分不清本案合同（#369）、识别失败（#406）、页数用完（#85 评审）、只有审批表引述（#366）；起诉状【待补充】带上。"""
     if unclear := _contract_unclear(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{unclear}，付款条款未取，请查看本案合同"}
+    if failed := unread_by_failure(fields, "payment_clause_text", "payment_clause_summary"):
+        return {"value": None, "src": f"{failed}，付款条款未读到，请查看合同材料"}
     if unread_by_budget(fields, "payment_clause_text", "payment_clause_summary"):
         return {"value": None, "src": f"{OCR_BUDGET_HINT}，付款条款未读到，请查看合同材料"}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, "payment_clause_text", "payment_clause_summary"):

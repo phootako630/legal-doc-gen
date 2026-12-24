@@ -59,14 +59,14 @@ def test_ocr_reuses_text_layer_pages_without_budget():
     orig = nodes_mod.ocr_page
     nodes_mod.ocr_page = nodes_mod_ocr
     try:
-        pages, budget, got, _stopped = asyncio.run(
+        pages, budget, failed, _stopped = asyncio.run(
             nodes_mod._ocr_for_targets(b"%PDF-fake", f, 10, {"dispute"})
         )
     finally:
         nodes_mod.ocr_page = orig
     assert sorted(seen) == [1, 2, 3]  # 第 4 页有文字层，不 OCR
     assert budget == 7
-    assert got and [p["page"] for p in pages] == [1, 2, 3, 4]
+    assert not failed and [p["page"] for p in pages] == [1, 2, 3, 4]
 
 
 def test_text_pages_still_read_after_budget_exhausted():
@@ -77,11 +77,11 @@ def test_text_pages_still_read_after_budget_exhausted():
     orig = nodes_mod.ocr_page
     nodes_mod.ocr_page = ocr
     try:
-        pages, budget, got, _stopped = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 0, {"dispute"}))
+        pages, budget, failed, _stopped = asyncio.run(nodes_mod._ocr_for_targets(b"x", f, 0, {"dispute"}))
     finally:
         nodes_mod.ocr_page = orig
     ocr.assert_not_awaited()
-    assert [p["page"] for p in pages] == [11] and budget == 0 and got
+    assert [p["page"] for p in pages] == [11] and budget == 0 and not failed
 
 
 def test_scanned_approval_form_is_ocred_before_intake(monkeypatch):
