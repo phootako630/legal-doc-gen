@@ -156,7 +156,7 @@ export const reviewFieldKeys: string[] = [
 ];
 
 /**
- * 可选句 / 括注字段：起诉状里值为空时整句不写，不写【待补充】、不计入就绪度。
+ * 可选句 / 括注字段：起诉状里值为空串时整句不写，不写【待补充】、不计入就绪度（上限为 null 时写【待补充】）。
  * 与后端 complaint_renderer._OPTIONAL_KEYS 同一份（backend/tests/test_repo_rules.py 核对）。
  */
 export const optionalSentenceKeys: string[] = [
