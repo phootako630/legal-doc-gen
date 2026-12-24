@@ -29,7 +29,15 @@ DASHSCOPE_API_KEY = os.getenv("DASHSCOPE_API_KEY")
 # 付费备用 key：主 key（免费额度）被拒（HTTP 401/403，额度用完即 403）时自动改用，之后本次运行
 # 一直用备用 key；限流（429）不切换。不配则只用主 key
 DASHSCOPE_API_KEY_BACKUP = os.getenv("DASHSCOPE_API_KEY_BACKUP")
-DASHSCOPE_BASE_URL = "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
+# 阿里云百炼的域名：默认国际站（新加坡），国内站填 dashscope.aliyuncs.com。两站的 key 不通用，要一起换。
+# OCR 与备用模型共用这一项：分开配容易只改一处，案卷仍有一部分发往另一站
+DASHSCOPE_HOST = (
+    (os.getenv("DASHSCOPE_HOST") or "").strip().removeprefix("https://").rstrip("/")
+    or "dashscope-intl.aliyuncs.com"
+)
+DASHSCOPE_BASE_URL = (
+    f"https://{DASHSCOPE_HOST}/api/v1/services/aigc/multimodal-generation/generation"
+)
 # 默认 qwen3.8-flash（支持图片输入；实测扫描合同、手机拍照的检验报告都能完整识别表格，
 # 价格远低于 qwen3.8-max）；可在 .env 用 QWEN_OCR_MODEL 覆盖，如 qwen3.8-max / qwen-vl-ocr。
 QWEN_OCR_MODEL = os.getenv("QWEN_OCR_MODEL", "qwen3.8-flash")
@@ -52,7 +60,7 @@ if DASHSCOPE_API_KEY_BACKUP:
 # 走 DashScope 的 OpenAI 兼容接口，key 与 OCR 共用（主 key 被拒再用备用 key）。
 # 设 LLM_FALLBACK_MODEL= （空）关闭；key 无效（401）属配置错误，不切换。
 LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "qwen3.8-flash")
-LLM_FALLBACK_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+LLM_FALLBACK_BASE_URL = f"https://{DASHSCOPE_HOST}/compatible-mode/v1"
 # 默认关闭思考：抽取是照原文取值，实测关闭后 1–5 秒返回；需要时 .env 设 1 打开
 LLM_FALLBACK_ENABLE_THINKING = os.getenv("LLM_FALLBACK_ENABLE_THINKING", "0") == "1"
 # DeepSeek 出错后这段时间内直接用备用模型，不再让每次调用都先等 DeepSeek 超时（单次最长 120 秒）
