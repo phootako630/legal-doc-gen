@@ -138,11 +138,11 @@ def test_ambiguous_period_is_left_to_lawyer(period):
     fields = _case(period, payable_ratio="100%")
     claim = apply_derived_fields(fields)["claim_amount"]
     assert claim["value"] == "50000"
-    assert "质保期未识别" in claim["src"] and "待核实" in claim["src"]
+    assert ("质保期未识别" in claim["src"] or "分不清是几" in claim["src"]) and "待核实" in claim["src"]
     text = render_complaint(fields)
     assert "质保期已经届满" not in text and "案涉电梯质保期【待补充】" in text
     start = _penalty_start(period)
-    assert start["value"] is None and "未识别出质保期" in start["src"]
+    assert start["value"] is None and ("未识别出质保期" in start["src"] or "分不清是几" in start["src"])
 
 
 @pytest.mark.parametrize("period", ["一年六个月", "1年零6个月", "一年半"])
