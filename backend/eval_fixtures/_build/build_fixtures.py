@@ -2881,6 +2881,63 @@ def case_page_ocr_failed() -> None:
     })
 
 
+def case_split_warranty_months() -> None:
+    """质保期的月数断在两行（#407）：「2」换行「4个月」→ 24 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读后一段时是 4 个月、已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    case, buyer = "虚构断行质保期案BG", "徐州虚构泉山置业有限公司"
+    site = "徐州市泉山区虚构路58号虚构澜"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, f"AH9000058{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000158", "title": f"AH9000058{buyer}虚构澜项目",
+        "contract_no": "AH9000058", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构申", "contact_phone": "13800000058",
+        "buyer_address": "徐州市泉山区虚构路58号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2025-03-06", "qty": "2", "qty_actual": "2",
+        "total": "100,000.00", "paid": "50,000.00", "unpaid": "50,000.00", "retention": "5,000.00元",
+        "gov_accept": "2026-01-10", "last_pay_date": "2025-04-01", "reason": "电梯已验收并移交，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "徐州虚构澜项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000058
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装客梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币100,000元（大写：壹拾万元整）。
+
+第三条 工期
+乙方在电梯到场后60日内完成安装。
+
+第四条 付款条件
+4.1 甲方须采用电汇方式向乙方付款。
+4.2 甲方在安装前7日向乙方支付合同总价的40%作为动工款。
+4.3 电梯经技术监督部门验收合格后15日内，甲方支付至合同总价的95%。
+4.4 余款5%为质保金，质保期（自验收合格之日起2
+4个月）满后30日内无息付清。""",
+        f"""第五条 违约责任
+甲方逾期付款的，应向乙方支付逾期付款利息。
+
+第六条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2025年3月8日""",
+    ])
+    for i, code in enumerate(["31103203202600000581", "31103203202600000582"], start=1):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2026-58{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
+            "inspect_date": "2026年1月5日", "approve_date": "2026年1月10日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -2938,4 +2995,5 @@ if __name__ == "__main__":
     case_split_day_date()
     case_two_scanned_contracts()
     case_page_ocr_failed()
+    case_split_warranty_months()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
