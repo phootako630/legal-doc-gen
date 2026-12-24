@@ -6,8 +6,9 @@ import pytest
 
 from app.config import PLAINTIFF_HQ_NAME
 from app.services import derived_fields
+from app.services.clause_no import finest_clause_no
 from app.services.complaint_renderer import render_complaint
-from app.services.derived_fields import apply_derived_fields, finest_clause_no
+from app.services.derived_fields import apply_derived_fields
 from app.services.extraction import apply_rule_guards, mark_supplement_agreements
 from app.services.file_parser import _identify_type
 

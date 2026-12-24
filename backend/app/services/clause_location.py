@@ -6,14 +6,14 @@
 #     争议条款转引战略合同的组合位置「第二条及战略合同第10条」：唯一一份写有转引句的主合同里，转引条款号
 #     原文写作阿拉伯数字「2」时前半改为「第2条」；
 #   - 只写最细一级（#284）：「第十四条第14.1条」上级条号与子项编号是同一条时写「第14.1条」，组合位置（「…及…」、
-#     战略合同转引）逐段处理；上下级不同号、「第二条第2.2款」这类款 / 项不改。违约句另用 derived_fields.finest_clause_no
-#     的原规则（上下级不同号也精简、款 / 项也改写成条），两边口径不完全相同，统一见 #292。
+#     战略合同转引）逐段处理；上下级不同号、「第二条第2.2款」这类款 / 项不改（与违约句的口径差别见 clause_no）。
 # 只认条款原文出处那份文件（与那一页）；编号对不上、原文找不到或命中不止一处时不改；原值留在出处里。律师改过的不动。
 from __future__ import annotations
 
 import re
 
-from app.services.cn_numerals import cn_int as _cn_int
+from app.services.clause_no import finest_segments
+from app.services.cn_numerals import cn_int
 from app.services.extraction import strategic_ref_numbers
 from app.services.lawyer_source import is_lawyer_confirmed
 
@@ -22,14 +22,13 @@ CLAUSE_PAIRS = (
     ("dispute_clause_location", "dispute_clause_text", "争议条款"),
     ("payment_clause_location", "payment_clause_text", "付款条款"),
 )
-_ARTICLE_RE = re.compile(r"^第\s*([一二三四五六七八九十两\d]{1,4})\s*条$")
+# 整个位置就是一个「第X条」；争议条款转引战略合同的组合位置（「第二条及战略合同第10条」）另带后半，后半原样保留
+_ARTICLE_RE = re.compile(r"^第\s*([一二三四五六七八九十两\d]{1,4})\s*条(及战略合同第.+条)?$")
 _SRC_FILE_RE = re.compile(r"《([^》]+)》")
 _SRC_PAGE_RE = re.compile(r"》第(\d+)页")
 _NOISE_RE = re.compile(r"[\s|*#>]|<[^>]+>")
 _PROBE_LEN = 30  # 用条款原文开头这么多个字回页里定位（不足则用全文），须唯一命中
 _SUB_AT_LINE_START_RE = re.compile(r"(\d{1,2}[.．]\d{1,2})[、.．:：]?$")
-# 争议条款转引战略合同的组合位置：前半是主合同条号（中文数字），后半原样保留
-_STRATEGIC_COMBO_RE = re.compile(r"^第\s*([一二三四五六七八九十两]{1,4})\s*条(及战略合同第.+条)$")
 
 
 def _compact(text: str) -> str:
@@ -83,42 +82,15 @@ def _uses_arabic(pages: list[dict], n: int) -> bool:
     return any(sub.search(p.get("text") or "") or art.search(p.get("text") or "") for p in pages)
 
 
-# 「第十四条第14.1条」：上级条号 + 子项编号（子项可再分级「14.1.2」）
-_PARENT_AND_SUB_RE = re.compile(
-    r"第\s*([一二三四五六七八九十百两零〇\d]{1,4})\s*条\s*第\s*(\d{1,3})[.．](\d{1,3}(?:[.．]\d{1,3})*)\s*条"
-)
-
-
-def _finest_segments(raw: str) -> str:
-    """
-    「第十四条第14.1条」→「第14.1条」：上级条号（中文或阿拉伯数字）与子项编号的首段是同一条时去掉上级，
-    只写最细一级（确认单（五）第 13 题）。逐段替换，组合位置「第十四条第14.1条及第六条第6.3条」、
-    战略合同转引「第二条第2.1条及战略合同第十条第10.1条」各段分别处理；两级对不上（「第十四条第13.1条」）、
-    写成款 / 项（「第二条第2.2款」）的不改。违约句用的 finest_clause_no 不要求上下级同号、款 / 项也改成条，
-    比这里宽，两处口径的统一见 #292。
-    """
-
-    def repl(m: re.Match[str]) -> str:
-        if _cn_int(m.group(1)) != int(m.group(2)):
-            return m.group(0)
-        return f"第{m.group(2)}.{m.group(3).replace('．', '.')}条"
-
-    return _PARENT_AND_SUB_RE.sub(repl, raw)
-
-
 _AMBIGUOUS_MAIN_NOTE = "主合同不止一份写有「争议按战略合同执行」，条款号写法未改，请律师核对"
 
 
-def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
+def _refine_strategic_combo(loc: dict, raw: str, n: int, strategic: str, files: list[dict]) -> None:
     """
-    「第二条及战略合同第10条」：前半是主合同转引句所在条款。锁定写有转引句的那份主合同（只认一份；
+    「第二条及战略合同第10条」：前半是主合同转引句所在条款（第 n 条），strategic 是后半。锁定写有转引句的那份主合同（只认一份；
     不止一份时不改、提示核对，#178 评审），它的转引句条款号原文就写作阿拉伯数字「2」时改为「第2条」。
     条款号是按扫描页列表顺序推算的（原文没有编号）、或原文写的是「第二条」时不改。
     """
-    m = _STRATEGIC_COMBO_RE.match(raw)
-    n = _cn_int(m.group(1)) if m else None
-    if not n:
-        return
     refs = strategic_ref_numbers(files)
     if len(refs) > 1:
         if _AMBIGUOUS_MAIN_NOTE not in str(loc.get("src") or ""):
@@ -129,7 +101,7 @@ def _refine_strategic_combo(loc: dict, raw: str, files: list[dict]) -> None:
     filename, no, guessed = refs[0]
     if guessed or not no or not no.isdigit() or int(no) != n:
         return
-    loc["value"] = f"第{n}条{m.group(2)}"
+    loc["value"] = f"第{n}条{strategic}"
     loc["src"] = f"{loc.get('src') or ''}（原写作「{raw}」，《{filename}》转引条款写作「{no}」，按代码核对改写）"
     loc.pop("anchor", None)
     loc.pop("anchor_literal", None)
@@ -149,7 +121,7 @@ def refine_clause_locations(fields: dict, files: list[dict]) -> None:
         if not isinstance(loc, dict) or is_lawyer_confirmed(loc):
             continue
         raw = str(loc.get("value") or "").strip()
-        finest = _finest_segments(raw)
+        finest = finest_segments(raw)
         if finest != raw:
             loc["value"] = finest
             loc["src"] = f"{loc.get('src') or ''}（原写作「{raw}」，上级条号与子项编号是同一条，只写最细一级，按代码核对改写）"
@@ -159,12 +131,13 @@ def refine_clause_locations(fields: dict, files: list[dict]) -> None:
         text = fields.get(text_key)
         if not (isinstance(text, dict) and text.get("value")):
             continue
-        if loc_key == "dispute_clause_location" and _STRATEGIC_COMBO_RE.match(raw):
-            _refine_strategic_combo(loc, raw, files)
-            continue
         m = _ARTICLE_RE.match(raw)
-        n = _cn_int(m.group(1)) if m else None
+        n = cn_int(m.group(1)) if m else None
         if not n:
+            continue
+        if m.group(2):
+            if loc_key == "dispute_clause_location" and not m.group(1).isdigit():
+                _refine_strategic_combo(loc, raw, n, m.group(2), files)
             continue
         src = str(text.get("src") or "")
         pages = _source_pages(files, src)

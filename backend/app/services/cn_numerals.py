@@ -1,6 +1,5 @@
 # 中文数字条号 / 期限的数字换算：「十二」「二十四」「两」「贰」→ 整数。
-# 派生字段（付款期限、质保期、条款位置细化）与回原文核对条款号（anchoring）共用；放在不依赖其他服务的小模块里，
-# anchoring 也能用（derived_fields 依赖 extraction → anchoring，反过来引用会循环导入）。
+# 派生字段（付款期限、质保期）、条款位置细化（clause_location）与条款号解析（clause_no）共用；不依赖其他服务，免得循环导入。
 from __future__ import annotations
 
 CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,

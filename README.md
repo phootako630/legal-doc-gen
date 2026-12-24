@@ -309,7 +309,7 @@ legal-doc-gen/
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  file_store  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
-│   │       ├── text_layer  page_reads  contract_toc  clause_location  cn_numerals
+│   │       ├── text_layer  page_reads  contract_toc  clause_no  clause_location  cn_numerals
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
 │   │       ├── complaint_renderer  complaint_layout  complaint_docx (complaint text → paragraphs → .docx)
 │   │       ├── review_checks  conflict_options  materials  material_location  material_highlight  word_material
