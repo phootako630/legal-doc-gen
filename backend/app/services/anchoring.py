@@ -300,7 +300,7 @@ def anchor_value(
             return AnchorResult(hit=False, quality="none")
         return AnchorResult(True, "exact", raw_value, pos)
 
-    parts = clause_parts(_strip_all_ws(raw_value)) if kind == "clause_no" else None
+    parts = clause_parts(raw_value) if kind == "clause_no" else None
     if parts is not None:
         pos = find_clause_parts(parts, source_text, document_text or source_text)
         if pos is not None:

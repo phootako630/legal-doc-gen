@@ -110,13 +110,14 @@ def _is_finest(nums: _Nums, others: list[_Nums]) -> bool:
 
 def clause_parts(value: str) -> list[tuple[list[_Nums], str]] | None:
     """
-    把条款位置（调用方先做 NFKC 归一、去掉空白）拆成各段（「及」连接的组合位置），每段给出要在原文里找到的条号
-    （最细一级，加上写成中文数字的条号）与条号后面的说明文字（「第一条总则」的「总则」）。
+    把条款位置拆成各段（「及」连接的组合位置），每段给出要在原文里找到的条号（最细一级，加上写成
+    中文数字的条号）与条号后面的说明文字（「第一条总则」的「总则」）。
     取不出条号、剩下的字里还有认不出的编号时返回 None（调用方按字面核对）；跨了另一份合同的（「第2条及战略合同第10条」
     「第2条及框架协议第10条」）两处条号在两份文件里、逐页核对不了，也返回 None——这里只看有没有「战略」「框架」字样，
     与争议条款原文是否只转引战略合同（doc_search.refers_to_strategic）不是一回事。
     条号前面的文件名（「战略合同」「分包合同专用条件」）不核对：来源文件由锚定按页定。
     """
+    value = re.sub(r"\s+", "", unicodedata.normalize("NFKC", value))
     segments = _PART_SPLIT_RE.split(value)
     if len(segments) > 1 and ("战略" in value or "框架" in value):
         return None
