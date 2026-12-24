@@ -353,7 +353,7 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
             return f"{_MISSING_MARK}（{CONTRACT_UNCLEAR_HINT}，请核对{limit}）"
         if failed := page_failures(src):
             limit = f"；{OCR_BUDGET_HINT}" if OCR_BUDGET_HINT in src else ""
-            return f"{_MISSING_MARK}（合同{failed}{limit}，请查看上传材料）"
+            return f"{_MISSING_MARK}（{failed}{limit}，请查看上传材料）"
         if OCR_BUDGET_HINT in src:
             # 页数用完没读到：说明原因，免得律师当成「合同没约定」（#71）
             return f"{_MISSING_MARK}（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）"

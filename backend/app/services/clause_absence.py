@@ -27,7 +27,8 @@ def mark_dispute_absent(fields: dict, files: list[dict]) -> None:
     """
     争议条款为空、且每份主合同都全文读到了（文字版；扫描件每一页都有文字）时，在争议条款出处写明
     「合同已全文读完，未见争议解决条款」：派生规则只凭这个标记按「未约定」处理。没有主合同、有一页没读到、
-    已标页数上限 / 识别失败（抽条款时没读到，之后补读台数时读到了也算，#406）/ 未识别的，都不写（#176 评审：出处为空不能证明合同读完了）。审批表引述了争议条款的也不写：
+    已标页数上限 / 识别失败 / 未识别的，都不写；抽条款时还有页没读到（clauses_from_part）、之后补读台数时才读到的也不写，
+    条款没有再抽过（#406）（#176 评审：出处为空不能证明合同读完了）。审批表引述了争议条款的也不写：
     合同里多半有、只是没抽到，交律师核对（#366）。分不清哪份是本案合同的同样不写（#369）；认准了的，files 里只有本案合同。
     """
     node = fields.get("dispute_clause_text")
@@ -38,7 +39,7 @@ def mark_dispute_absent(fields: dict, files: list[dict]) -> None:
     if any(note in src for note in told) or page_failures(src) or (isinstance(node, dict) and node.get("strategic_ref")):
         return
     main = main_contracts_read(files)
-    if not main:
+    if not main or any(f.get("clauses_from_part") for f in main):
         return
     fields["dispute_clause_text"] = {**(node if isinstance(node, dict) else {}), "value": None, "src": f"{cited_names(main)}{DISPUTE_ABSENT_NOTE}"}
 
@@ -101,8 +102,8 @@ def breach_pages_note(f: dict, stopped_early: set[str]) -> str | None:
     一份主合同在违约字段出处里怎么写（`mark_breach_absent`）：全文读完（文字版；扫描件每一页都有文字）为空串；
     `nodes._ocr_for_targets` 因找到目标条款而提前停的（stopped_early 记着 file_id），写
     「合同第1、3–5页已识别，未见甲方逾期付款违约条款；第2、6–25页未识别，待核实」，页码按连续区间写。
-    没读到的页一律列进「未识别」：停下后没去读的、超时的、返回空的、只回来「- 3 -」这类页码的都一样——返回空的页
-    可能是空白页，也可能是识别失败，代码分不清，统一按未识别处理（维护者决定，2026-12-22）。停下时找的是违约条款
+    没读到的页一律列进「未识别」：停下后没去读的、超时的、返回空的、只回来「- 3 -」这类页码的都一样，
+    统一按未识别处理（维护者决定，2026-12-22）。停下时找的是违约条款
     还是付款 / 争议条款都这样写，不看读过的页里有没有违约条款正文。「已识别」与 `fully_read` 同用 `known_pages`
     的严格口径。
     为 None（整句不改，交律师看原件）：没有提前停的（某一批整批识别失败、读到最后仍有页没读到、原件缺失），

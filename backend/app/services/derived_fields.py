@@ -876,11 +876,11 @@ def unread_by_budget(fields: dict, *keys: str) -> bool:
 
 
 def unread_by_failure(fields: dict, *keys: str) -> str:
-    """这些字段都没有值，且是因识别失败、上传材料取不到才没读到的：返回哪几页没有读到；不是这种情况返回空串。"""
+    """这些字段都没有值，且是因识别失败、上传材料取不到才没读到的：返回哪几页没有读到（页数也用完的一并写上）；不是这种情况返回空串。"""
     if any(_node(fields, k).get("value") not in (None, "") for k in keys):
         return ""
-    found = next(filter(None, (page_failures(_node(fields, k).get("src")) for k in keys)), "")
-    return f"合同{found}" if found else ""
+    failed = next(filter(None, (page_failures(_node(fields, k).get("src")) for k in keys)), "")
+    return f"{failed}（{OCR_BUDGET_HINT}）" if failed and unread_by_budget(fields, *keys) else failed
 
 
 def _contract_unclear(fields: dict, *keys: str) -> str:
@@ -917,13 +917,13 @@ def _breach_unread(fields: dict) -> dict | None:
 
 
 def _breach_contract_unread(fields: dict) -> str:
-    """分不清本案合同而没取违约条款（#369），或合同有页识别失败、没读到违约条款（#406）时的出处说明；都不是返回空串。"""
+    """分不清本案合同而没取违约条款（#369），或合同有页识别失败、没读到违约条款（#406）时的出处说明；都不是返回空串。
+    页数用完、只有审批表引述的在 `_breach_unread` 里判断。"""
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if unclear := _contract_unclear(fields, *keys):
         return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
     if failed := unread_by_failure(fields, *keys):
-        limit = f"（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else ""
-        return f"{failed}{limit}，违约条款未读到，不能认定合同未约定，请查看合同材料"
+        return f"{failed}，违约条款未读到，不能认定合同未约定，请查看合同材料"
     return ""
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
@@ -1804,16 +1804,19 @@ def interest_basis_field(fields: dict) -> dict:
         return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款另有利率约定，但未识别出费率")
     clause = _str_value(fields, "breach_clause_text") or ""
     if clause:
-        # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款
+        # 违约条款原文已抽到、利率字段却是空的（#175 评审）。出处带原文所在文件页码，律师能直接找到条款；
+        # 有页识别失败时一并写明：条款跨页，计付标准可能就在那一页（#406 评审）
+        failed = page_failures(_node(fields, "breach_interest_rate_text").get("src"))
+        tail = f"；{failed}，计付标准可能写在没读到的页" if failed else ""
         if _CLAUSE_STANDARD_RE.search(clause):
             # 原文写了具体计付标准（「十分之一」「万分之三」「5%」「每日100元」），只是没抽成利率：
             # 先按 LPR 写、标待核实（确认单（九）第 4 题）
-            return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率")
+            return _unrecognized_standard_lpr(fields, "合同甲方逾期付款条款写有具体计付标准，但未识别出费率" + tail)
         # 原文没写具体标准（「应支付逾期付款利息」「利率由双方另行协商」）：按常规话术写 LPR（#130），标待核实
         return _with_cite(
             {
                 "value": LPR_INTEREST_BASIS,
-                "src": "常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）",
+                "src": f"常规话术（合同甲方逾期付款条款未写具体计付标准，按一年期 LPR，待核实）{tail}",
                 "channel": "text",
             },
             fields,
@@ -2988,7 +2991,9 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         # 没读到 ≠ 没约定，交律师定管辖（#71；#176 评审）
         if unclear := _contract_unclear(fields, "dispute_clause_text"):
             return "unread", None, f"{unclear}，争议解决条款未取，不能认定未约定，请律师查看本案合同确定管辖法院"
-        return "unread", None, "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
+        failed = unread_by_failure(fields, "dispute_clause_text")
+        why = f"{failed}，" if failed else ""
+        return "unread", None, f"{why}合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))

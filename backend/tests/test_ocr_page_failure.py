@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agent import nodes as nodes_mod
-from app.services import file_store
+from app.services import derived_fields, file_store, ocr_engine
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, apply_derived_fields
@@ -58,7 +58,7 @@ def test_whole_contract_failed_is_not_written_as_not_agreed(monkeypatch, error):
         assert fields[key]["src"].startswith(f"《{_NAME}》第1–4页因识别失败没有读到")
     line = _breach_line(fields)
     assert "利率" not in line and "逾期付款利息" not in line
-    assert line.count("【待补充】（合同第1–4页因识别失败没有读到，请查看上传材料）") == 2
+    assert line.count(f"【待补充】（《{_NAME}》第1–4页因识别失败没有读到，请查看上传材料）") == 2
     for key in ("interest_term", "interest_rate_basis"):
         assert fields[key]["value"] is None and "第1–4页因识别失败没有读到" in fields[key]["src"]
         assert "不能认定合同未约定" in fields[key]["src"]
@@ -81,10 +81,37 @@ def test_pages_never_tried_after_a_dead_batch_are_named(monkeypatch):
     assert "第6–12页因识别失败没有读到" in fields["breach_interest_rate_text"]["src"]
 
 
-def test_no_text_on_any_page_counts_as_failed(monkeypatch):
-    # 识别服务返回结构异常时单页返回空串：一页都没认出字，不能说合同没约定
-    fields = _run(monkeypatch, AsyncMock(return_value=""), [_contract()])["extracted_fields"]
-    assert "第1–4页因识别失败没有读到" in _breach_line(fields)
+@pytest.mark.parametrize("texts", [{}, {1: _FILLER}])
+def test_empty_results_count_as_failed(monkeypatch, texts):
+    # 空白页识别服务会返回「图中没有任何文字内容」这类说明；返回空串的是识别失败，全部为空、大部分为空都不能说合同没约定
+    ocr = _ocr(set(), {n: "" for n in range(1, 9)} | texts)
+    line = _breach_line(_run(monkeypatch, ocr, [_contract(8)])["extracted_fields"])
+    assert f"第{2 if texts else 1}–8页因识别失败没有读到" in line and "利率" not in line
+
+
+def test_only_page_numbers_recognized_counts_as_failed(monkeypatch):
+    fields = _run(monkeypatch, _ocr(set(), {n: f"- {n} -" for n in range(1, 9)}), [_contract(8)])["extracted_fields"]
+    assert "第1–8页因识别失败没有读到" in _breach_line(fields)
+
+
+def test_malformed_response_counts_as_failed(monkeypatch):
+    # 走真实的 ocr_page，只对渲染和 HTTP 返回打桩：第 3 页返回错误结构
+    class Resp:
+        def __init__(self, page):
+            self.page = page
+
+        def json(self):
+            if self.page == 3:
+                return {"code": "InternalError", "message": "虚构错误"}
+            text = _PAYMENT if self.page == 2 else _FILLER
+            return {"output": {"choices": [{"message": {"content": [{"text": text}]}}]}}
+
+    monkeypatch.setattr(ocr_engine, "_keys", lambda: ["sk-dummy"])
+    monkeypatch.setattr(ocr_engine, "_render_page_b64", lambda _pdf, n: str(n))
+    monkeypatch.setattr(ocr_engine, "_post_with_fallback",
+                        lambda payload: Resp(int(payload["input"]["messages"][0]["content"][0]["image"][-1])))
+    fields = _run(monkeypatch, ocr_engine.ocr_page, [_contract()], _PAYMENT_CLAUSES)["extracted_fields"]
+    assert "第3页因识别失败没有读到" in _breach_line(fields)
 
 
 _DISPUTE = "第八条　争议：协商不成的，向工程所在地人民法院起诉。\n（以下无正文）\n甲方（盖章）　乙方（盖章）　签订日期：2024年5月6日"
@@ -100,15 +127,15 @@ def test_stopped_after_a_failed_page_is_not_written_as_not_agreed(monkeypatch, f
     line = _breach_line(fields)
     assert "第6–12页未识别" in fields["breach_interest_rate_text"]["src"].replace("第3、6–12页", "第6–12页")
     if failed_page:
-        assert f"（合同第{failed_page}页因识别失败没有读到，请查看上传材料）" in line and "利率" not in line
+        assert f"（《{_NAME}》第{failed_page}页因识别失败没有读到，请查看上传材料）" in line and "利率" not in line
         assert "第3、6–12页未识别" in fields["breach_clause_text"]["src"]
     else:
         assert LPR_INTEREST_BASIS in line
 
 
 def test_blank_page_is_not_a_failure(monkeypatch):
-    # 其余页都读到、只有一页空白（多半是背面）：照旧按未约定写
-    fields = _run(monkeypatch, _ocr(set(), {4: ""}), [_contract()]).get("extracted_fields", {})
+    # 其余页都读到、只有一页空白：照旧按未约定写
+    fields = _run(monkeypatch, _ocr(set(), {4: "图中没有任何文字内容。"}), [_contract()]).get("extracted_fields", {})
     assert LPR_INTEREST_BASIS in _breach_line(fields)
 
 
@@ -116,7 +143,7 @@ def test_lost_upload_is_not_written_as_not_agreed(monkeypatch):
     ocr = _ocr(set())
     fields = _run(monkeypatch, ocr, [_contract(stored=False)])["extracted_fields"]
     ocr.assert_not_awaited()
-    assert "合同第1–4页因上传材料取不到没有读到" in _breach_line(fields)
+    assert f"《{_NAME}》第1–4页因上传材料取不到没有读到" in _breach_line(fields)
 
 
 def test_clauses_on_text_layer_pages_survive_when_the_rest_failed(monkeypatch):
@@ -136,8 +163,9 @@ def test_failure_and_budget_are_both_told(monkeypatch):
     fields = _run(monkeypatch, _ocr({3}), [_contract(9)])["extracted_fields"]
     src = fields["breach_interest_rate_text"]["src"]
     assert "第3页因识别失败没有读到" in src and OCR_BUDGET_HINT in src
+    assert OCR_BUDGET_HINT in derived_fields.payment_cite_text_field(fields)["src"]
     line = _breach_line(fields)
-    assert f"【待补充】（合同第3页因识别失败没有读到；{OCR_BUDGET_HINT}，请查看上传材料）" in line
+    assert f"【待补充】（《{_NAME}》第3页因识别失败没有读到；{OCR_BUDGET_HINT}，请查看上传材料）" in line
 
 
 def test_pages_read_later_do_not_prove_the_clause_absent(monkeypatch):
@@ -157,6 +185,34 @@ def test_pages_read_later_do_not_prove_the_clause_absent(monkeypatch):
 async def _reread(monkeypatch, files):
     monkeypatch.setattr(nodes_mod, "ocr_page", _ocr(set()))
     return await nodes_mod._ocr_rest_of_contracts(files, 100)
+
+
+def test_dispute_page_read_only_for_counting_is_not_absent(monkeypatch):
+    # 没有识别失败：读完第 1–5 页就停、争议条款没抽到；之后补读台数才读到第 6–8 页，条款没有再抽
+    ocr = _ocr(set(), {2: _PAYMENT, 4: _DISPUTE})
+    out = _run(monkeypatch, ocr, [_contract(8)], _PAYMENT_CLAUSES)
+    fields, files = out["extracted_fields"], out["files"]
+    assert ocr.await_count == 5
+    asyncio.run(_reread(monkeypatch, files))
+    assert len(files[0]["pages"]) == 8
+    mark_dispute_absent(fields, files)
+    assert "全文读完" not in str(fields.get("dispute_clause_text"))
+
+
+def test_sign_date_court_and_split_clause_name_the_failed_page(monkeypatch):
+    clause = {"breach_clause_text": {"value": "甲方逾期付款的，应按下列标准支付逾期付款利息", "src": f"《{_NAME}》"}}
+    fields = _run(monkeypatch, _ocr({3}, {2: _PAYMENT}), [_contract()], {**_PAYMENT_CLAUSES, **clause})["extracted_fields"]
+    apply_derived_fields(fields)
+    failed = f"《{_NAME}》第3页因识别失败没有读到"
+    for key in ("contract_sign_date", "court_district", "interest_rate_basis"):
+        assert failed in fields[key]["src"], key
+    assert fields["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS and "待核实" in fields["interest_rate_basis"]["src"]
+
+
+def test_pages_beyond_the_limit_are_listed_after_a_dead_batch(monkeypatch):
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 10)
+    fields = _run(monkeypatch, _ocr(set(range(1, 81))), [_contract(80)])["extracted_fields"]
+    assert "第1–80页因识别失败没有读到" in fields["breach_interest_rate_text"]["src"]
 
 
 def test_failed_pages_outside_the_clause_part_follow_the_toc_rule(monkeypatch):
@@ -181,10 +237,10 @@ def test_failures_in_two_contracts_are_both_told_in_the_complaint(monkeypatch):
     monkeypatch.setattr(nodes_mod, "unclear_reason", lambda _files: "")
     fields = _run(monkeypatch, _ocr({2}, {}), [_contract(4), other])["extracted_fields"]
     assert fields["breach_interest_rate_text"]["src"].count("第2页因识别失败没有读到") == 2
-    assert "（合同第2页因识别失败没有读到；第2页因识别失败没有读到，请查看上传材料）" in _breach_line(fields)
+    assert f"（《{_NAME}》第2页因识别失败没有读到；《虚构补充合同.pdf》第2页因识别失败没有读到，请查看上传材料）" in _breach_line(fields)
 
 
 def test_failure_note_round_trip():
     two = f"{page_failure_note('甲.pdf', [3, 4, 8])}；{page_failure_note('乙.pdf', [], lost=True)}，请查看"
-    assert page_failures(two) == "第3–4、8页因识别失败没有读到；全部页因上传材料取不到没有读到"
+    assert page_failures(two) == "《甲.pdf》第3–4、8页因识别失败没有读到；《乙.pdf》全部页因上传材料取不到没有读到"
     assert page_failures("《虚构合同.pdf》第3页") == page_failures(None) == ""
