@@ -3,13 +3,21 @@ import { useState, useCallback, useRef } from 'react';
 import { FieldRow } from './FieldRow';
 import { FieldTableToolbar } from './FieldTableToolbar';
 import { buildReviewFields, collectEdits, withValidations } from '@/lib/build-review-fields';
-import { attentionView, groupReviewFields, needsAttention } from '@/lib/field-groups';
+import {
+  attentionView,
+  groupReviewFields,
+  needsAttention,
+  statusNeedsAttention,
+} from '@/lib/field-groups';
 import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
 import type { SelectVia } from '@/lib/material-view-report';
 import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
 
 interface FieldTableProps {
+  /** 分析结果里的字段 */
   extractedFields: ExtractedFields;
+  /** 当前显示的字段：系统按律师的修改重新推出的已换进来（#422）；没有修改时与 extractedFields 相同 */
+  currentFields: ExtractedFields;
   /** 当前校验结论：律师改字段后重算的（#216），冲突标记随之刷新 */
   validations?: ValidationCheck[];
   /** 行内「反馈」按钮回调；不传则不显示 */
@@ -28,6 +36,7 @@ interface FieldTableProps {
 
 export function FieldTable({
   extractedFields,
+  currentFields,
   validations = [],
   onFeedback,
   initialEdits,
@@ -41,8 +50,8 @@ export function FieldTable({
       initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
     ),
   );
-  // 分析时各字段的状态（「只看需处理的」据此保留分析时需处理的行）
-  const [initialStatus] = useState(() => new Map(rows.map((r) => [r.key, r.status])));
+  // 「只看需处理的」据此保留分析时需处理的行，刷新后变成需处理的也记进来（见下）
+  const [keptStatus, setKeptStatus] = useState(() => new Map(rows.map((r) => [r.key, r.status])));
 
   const handleSave = useCallback(
     (key: string, value: string) => {
@@ -53,15 +62,22 @@ export function FieldTable({
     [rows, onEditsChange],
   );
 
-  // 行状态按当前校验结论刷新冲突标记（律师改正后冲突消失、改出新冲突时标上）；rows 里留着分析时的状态
-  const shown = withValidations(rows, extractedFields, validations);
+  // 律师没改过的行按重新推出的字段与当前校验结论刷新；rows 里留着分析时的，撤销修改后照旧显示
+  const shown = withValidations(rows, currentFields, validations);
+  // 刷新后才变成需处理的行：再刷新成正常时也留在原处，不然律师正在改的这一行会从「只看需处理的」里消失、输入丢失
+  const turned = shown.filter(
+    (r) => needsAttention(r) && !statusNeedsAttention(keptStatus.get(r.key) ?? 'normal'),
+  );
+  if (turned.length > 0) {
+    setKeptStatus(new Map([...keptStatus, ...turned.map((r) => [r.key, r.status] as const)]));
+  }
   const counts = shown.reduce(
     (acc, r) => { acc[r.status] = (acc[r.status] ?? 0) + 1; return acc; },
     {} as Record<string, number>,
   );
   // 只看缺失 / 冲突 / 待核实的字段（规则见 attentionView）
   const [onlyAttention, setOnlyAttention] = useState(false);
-  const attention = attentionView(shown, initialStatus, onlyAttention);
+  const attention = attentionView(shown, keptStatus, onlyAttention);
   const groups = groupReviewFields(attention.listed);
   // 键盘逐项核对（#258）：按显示顺序在列出的字段间切换，不显示的字段不会被选中
   const keyboard = useFieldKeyboard(

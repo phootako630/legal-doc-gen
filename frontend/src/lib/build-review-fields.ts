@@ -1,4 +1,4 @@
-// ExtractedFields → ReviewField[] 转换（各行状态）、律师改字段后按修改后的字段与重算结论刷新状态（withValidations，#216），
+// ExtractedFields → ReviewField[] 转换（各行状态）、律师改字段后按重新推出的字段与重算结论刷新各行（withValidations，#216 / #422），
 // 以及将编辑结果写回 ExtractedFields
 import type {
   ExtractedFields,
@@ -125,9 +125,11 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
 }
 
 /**
- * 字段表各行按当前校验结论（律师改字段后重算的，#216）刷新状态。状态用提交的字段推（applyEditMap，与生成起诉状
- * 同一份），规则同初次建表（buildReviewFields）：律师改过的行出处已是「律师人工确认修改」，原出处里的「不一致」
- * 「OCR」等提示不再算，补填的缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。律师的修改（editedValue）原样保留。
+ * 字段表各行按当前字段（fields：系统重新推出的已换进来，见 refreshedCase，#422）与当前校验结论（律师改字段后重算的，
+ * #216）刷新。律师没改过的行，值、出处、页码、状态整行换掉，不留旧值的页码与来源文件；律师改过的行只刷新状态。
+ * 状态用提交的字段推（applyEditMap，与生成起诉状同一份），规则同初次建表（buildReviewFields）：律师改过的行出处已是
+ * 「律师人工确认修改」，原出处里的「不一致」「OCR」等提示不再算，补填的缺失行显示正常、改成空白显示缺失，与起诉状的
+ * 标注一致。律师的修改（editedValue）原样保留。rows 里没有的字段不新增行。
  */
 export function withValidations(
   rows: ReviewField[],
@@ -135,12 +137,15 @@ export function withValidations(
   validations: ValidationCheck[],
 ): ReviewField[] {
   const submitted = applyEditMap(fields, collectEdits(rows));
-  const status = new Map(buildReviewFields(submitted, validations).map((r) => [r.key, r.status]));
+  const current = new Map(buildReviewFields(submitted, validations).map((r) => [r.key, r]));
   return rows.map((r) => {
-    const next = status.get(r.key) ?? r.status;
-    return next === r.status ? r : { ...r, status: next };
+    const next = current.get(r.key) ?? r;
+    return r.editedValue === undefined ? next : { ...r, status: next.status };
   });
 }
+
+/** 律师在审核页改过的字段的出处；后端按开头的「律师」二字认（lawyer_source.py） */
+export const LAWYER_EDIT_SRC = '律师人工确认修改';
 
 /**
  * 把律师的修改（字段 key → 值）写回 ExtractedFields（深拷贝）。生成起诉状（/api/generate）与审核页重算校验
@@ -159,7 +164,7 @@ export function applyEditMap(
       (fv as Record<string, unknown>).value = value;
       // 律师已人工核实修改，清除旧的 src（可能含"冲突"/"OCR"等提示词），
       // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
-      (fv as Record<string, unknown>).src = '律师人工确认修改';
+      (fv as Record<string, unknown>).src = LAWYER_EDIT_SRC;
     }
   }
 

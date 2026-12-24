@@ -18,7 +18,7 @@ import {
   scheduleRecheck,
   type RecheckOutcome,
 } from './live-validations';
-import type { ExtractedFields, ValidationCheck } from './types';
+import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types';
 
 const FIELDS = {
   total_amount: { value: 900000, src: '《审批表》' },
@@ -70,11 +70,16 @@ function statusOf(validations: ValidationCheck[], key: string, edits: Record<str
   return withValidations(rows, FIELDS, validations).find((r) => r.key === key)?.status;
 }
 
+/** 接口返回；旧后端只有结论，没有重新推出的字段 */
+function fresh(...validations: ValidationCheck[]): ValidateResponse {
+  return { validations };
+}
+
 /** 可手动结束的请求：模拟慢响应、乱序到达 */
 function deferred() {
-  let resolve!: (v: ValidationCheck[]) => void;
+  let resolve!: (v: ValidateResponse) => void;
   let reject!: (e: Error) => void;
-  const promise = new Promise<ValidationCheck[]>((res, rej) => {
+  const promise = new Promise<ValidateResponse>((res, rej) => {
     resolve = res;
     reject = rej;
   });
@@ -89,7 +94,7 @@ afterEach(() => {
 
 describe('改字段后重算', () => {
   it('停顿约 500ms 后调接口，提交的字段与生成起诉状时同一份', async () => {
-    const recheck = vi.fn(async () => [AMOUNT_OK]);
+    const recheck = vi.fn(async () => fresh(AMOUNT_OK));
     const onDone = vi.fn();
     const edits = { total_amount: '894934' };
     scheduleRecheck({ original: FIELDS, edits, recheck, onDone, onFail: vi.fn() });
@@ -102,17 +107,18 @@ describe('改字段后重算', () => {
     const sent = (recheck.mock.calls[0] as unknown as [ExtractedFields])[0];
     expect(sent).toEqual(applyEditMap(FIELDS, edits)); // 「生成起诉状」提交的也是它
     expect(sent.total_amount).toMatchObject({ value: '894934', src: '律师人工确认修改' });
-    expect(onDone).toHaveBeenCalledWith([AMOUNT_OK]);
+    expect(onDone).toHaveBeenCalledWith(fresh(AMOUNT_OK));
   });
 
   it('新结论更新面板与字段表冲突标记：金额改正后冲突消失，律师确认的台数照后端结论显示', () => {
     const edits = { total_amount: '894934' };
-    const outcome = nextOutcome(null, BASE, [AMOUNT_OK, QTY_CONFIRMED]);
+    const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED));
     const live = liveValidationsView(BASE, edits, outcome);
     expect(live).toEqual({
       validations: [AMOUNT_OK, QTY_CONFIRMED, MATERIALS],
       edited: true,
       stale: false,
+      refreshed: {}, // 旧后端没有重新推出的字段
     });
 
     expect(statusOf(BASE, 'unpaid_amount')).toBe('conflict');
@@ -140,7 +146,7 @@ describe('改字段后重算', () => {
 
   it('改出新冲突时标上；别的分析结论上的重算结果作废', () => {
     const clean = [AMOUNT_OK];
-    const outcome = nextOutcome(null, clean, [AMOUNT_CONFLICT]);
+    const outcome = nextOutcome(null, clean, fresh(AMOUNT_CONFLICT));
     expect(
       statusOf(
         liveValidationsView(clean, { paid_amount: '1' }, outcome).validations,
@@ -162,7 +168,7 @@ describe('改字段后重算', () => {
   });
 
   it('快速连续修改：只按最后一次停顿发请求', async () => {
-    const recheck = vi.fn(async () => [AMOUNT_OK]);
+    const recheck = vi.fn(async () => fresh(AMOUNT_OK));
     const cancel = scheduleRecheck({
       original: FIELDS,
       edits: { total_amount: '1' },
@@ -221,12 +227,12 @@ describe('旧响应不覆盖新响应', () => {
     });
     await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
 
-    second.resolve([AMOUNT_OK]);
+    second.resolve(fresh(AMOUNT_OK));
     await vi.advanceTimersByTimeAsync(0);
-    first.resolve([AMOUNT_CONFLICT]); // 旧请求晚到
+    first.resolve(fresh(AMOUNT_CONFLICT)); // 旧请求晚到
     await vi.advanceTimersByTimeAsync(0);
     expect(onDone).toHaveBeenCalledTimes(1);
-    expect(onDone).toHaveBeenCalledWith([AMOUNT_OK]);
+    expect(onDone).toHaveBeenCalledWith(fresh(AMOUNT_OK));
     expect(signals[0].aborted).toBe(true);
     expect(signals[1].aborted).toBe(false);
 
@@ -267,7 +273,7 @@ describe('接口失败', () => {
     const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null));
     expect(never).toEqual({ validations: BASE, edited: true, stale: true });
     // 上一次成功过：保留那一次的结论
-    const ok: RecheckOutcome = nextOutcome(null, BASE, [AMOUNT_OK]);
+    const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK));
     const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null));
     expect(later.validations).toEqual(ok.validations);
     expect(later.stale).toBe(true);
@@ -287,11 +293,11 @@ describe('接口失败', () => {
 
 describe('没有修改', () => {
   it('不调接口，显示分析时的结论，不加提示', async () => {
-    const recheck = vi.fn(async () => [AMOUNT_OK]);
+    const recheck = vi.fn(async () => fresh(AMOUNT_OK));
     scheduleRecheck({ original: FIELDS, edits: {}, recheck, onDone: vi.fn(), onFail: vi.fn() });
     await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS * 4);
     expect(recheck).not.toHaveBeenCalled();
-    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, [AMOUNT_OK]))).toEqual({
+    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK)))).toEqual({
       validations: BASE,
       edited: false,
       stale: false,
@@ -305,12 +311,12 @@ describe('没有修改', () => {
 });
 
 describe('recheckValidations', () => {
-  it('POST /api/validate，带当前字段与会话编号，返回 validations', async () => {
+  it('POST /api/validate，带当前字段与会话编号，返回新结论', async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ validations: [AMOUNT_OK] }), { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    expect(await recheckValidations(FIELDS, 'a'.repeat(32))).toEqual([AMOUNT_OK]);
+    expect(await recheckValidations(FIELDS, 'a'.repeat(32))).toEqual(fresh(AMOUNT_OK));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/validate');
     expect(init.method).toBe('POST');

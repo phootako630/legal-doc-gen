@@ -14,6 +14,8 @@ from __future__ import annotations
 
 # 律师写回的出处前缀
 LAWYER_SRC_PREFIX = "律师"
+# 审核页改过的字段的出处（前端 LAWYER_EDIT_SRC）：页码、来源文件等还是改之前那个值的
+REVIEW_EDIT_SRC = "律师人工确认修改"
 
 
 def is_lawyer_src(src: object) -> bool:

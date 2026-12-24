@@ -1,8 +1,9 @@
 // 审核页改字段后重算「系统自动校验」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
 // 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
 // 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
+// 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废。
 import { applyEditMap } from './build-review-fields';
-import type { ExtractedFields, ValidationCheck } from './types';
+import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types';
 
 /** 律师停顿多久后重算（毫秒） */
 export const RECHECK_DELAY_MS = 500;
@@ -24,12 +25,17 @@ export interface LiveValidations {
   edited: boolean;
   /** 最近一次重算失败：结论可能不是最新 */
   stale: boolean;
+  /** 系统按律师的修改重新推出的字段与材料定位，由 refreshedCase 换进页面；没有修改、旧后端时不给 */
+  refreshed?: RefreshedFields;
 }
+
+export type RefreshedFields = Pick<ValidateResponse, 'refreshed_fields' | 'refreshed_locations'>;
 
 /** 某次分析结论（base）之上最近一次重算的结果；base 变了（换了案件 / 断点往返后）即作废 */
 export interface RecheckOutcome {
   base: ValidationCheck[];
   validations: ValidationCheck[];
+  refreshed?: RefreshedFields;
   failed: boolean;
 }
 
@@ -63,18 +69,22 @@ export function liveValidationsView(
     validations: current?.validations ?? base,
     edited: true,
     stale: current?.failed ?? false,
+    refreshed: current?.refreshed,
   };
 }
 
-/** 成功：新结论并入 base；失败：保留上一次的结论（同一 base 下），标失败 */
+/** 成功：新结论并入 base，换上重新推出的字段；失败：两样都保留上一次的（同一 base 下），标失败 */
 export function nextOutcome(
   previous: RecheckOutcome | null,
   base: ValidationCheck[],
-  fresh: ValidationCheck[] | null,
+  fresh: ValidateResponse | null,
 ): RecheckOutcome {
-  if (fresh) return { base, validations: mergeValidations(base, fresh), failed: false };
-  const kept = previous && previous.base === base ? previous.validations : base;
-  return { base, validations: kept, failed: true };
+  if (fresh) {
+    const { validations, ...refreshed } = fresh;
+    return { base, validations: mergeValidations(base, validations), refreshed, failed: false };
+  }
+  const kept = previous && previous.base === base ? previous : { base, validations: base };
+  return { ...kept, failed: true };
 }
 
 export interface RecheckRequest {
@@ -82,8 +92,8 @@ export interface RecheckRequest {
   original: ExtractedFields;
   /** 律师的修改（字段 key → 值） */
   edits: Record<string, string>;
-  recheck: (validatedJson: ExtractedFields, signal: AbortSignal) => Promise<ValidationCheck[]>;
-  onDone: (fresh: ValidationCheck[]) => void;
+  recheck: (validatedJson: ExtractedFields, signal: AbortSignal) => Promise<ValidateResponse>;
+  onDone: (fresh: ValidateResponse) => void;
   onFail: () => void;
   delayMs?: number;
 }

@@ -1,6 +1,7 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
-// 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示。
+// 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
+// 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,7 @@ import {
   materialPanelView,
   panelFieldStatus,
   panelFieldValue,
+  refreshedCase,
   selectField,
 } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
@@ -143,9 +145,11 @@ export function ReviewStep({
 
   // ── 无待决：常规字段审核 + 生成 ────────────────────────────────────────────
   const allMissing = isAllFieldsMissing(current.extracted_fields);
+  const shown = refreshedCase(current, edits, live.refreshed);
   const fieldTable = (
     <FieldTable
       extractedFields={current.extracted_fields}
+      currentFields={shown.extracted_fields}
       validations={live.validations}
       initialEdits={edits}
       onEditsChange={onEditsChange}
@@ -164,11 +168,11 @@ export function ReviewStep({
   const workspace = {
     tab: sidebarTab,
     onTabChange: setSidebarTab,
-    material: materialPanelView({ caseState: current, edits, selectedKey }),
-    fieldValue: panelFieldValue({ caseState: current, edits, selectedKey }),
+    material: materialPanelView({ caseState: shown, edits, selectedKey }),
+    fieldValue: panelFieldValue({ caseState: shown, edits, selectedKey }),
     // 与字段表同一份校验结论（live.validations），状态小标与左侧这一行一致
     fieldStatus: panelFieldStatus({
-      caseState: current,
+      caseState: shown,
       edits,
       selectedKey,
       validations: live.validations,

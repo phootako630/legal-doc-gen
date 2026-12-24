@@ -436,6 +436,21 @@ def fill_status(
     return keys, missing
 
 
+def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
+    """
+    正文里写着【待补充】的填空 → 它的出处（为什么留空），按在正文里第一次出现的先后；出处没写的为空串。
+    值里夹着【待补充】的（如管辖句）也算。只给预览页的提醒面板用（#422），不写进起诉状。
+    与 fill_status 的 missing 不同：律师清空的措辞类填空同样会写成【待补充】，这里要列出来。
+    """
+    fields, template = _prepare(fields, template)
+    out: dict[str, str] = {}
+    for key in _PLACEHOLDER_RE.findall(template):
+        if key not in out and _MISSING_MARK in _annotate(key, fields, set()):
+            node = fields.get(key)
+            out[key] = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
+    return out
+
+
 def render_complaint(
     fields: dict, template: str | None = None, mark_fills: bool = False
 ) -> str:

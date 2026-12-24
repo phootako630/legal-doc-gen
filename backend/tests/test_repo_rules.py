@@ -391,9 +391,10 @@ def test_every_template_placeholder_is_reviewable_or_wording():
     """
     from app.services import complaint_renderer as r
 
-    review, _, _ = _field_contract()
+    review, labels, _ = _field_contract()
     template = (REPO / "prompts" / "complaint-template.md").read_text(encoding="utf-8")
     placeholders = set(re.findall(r"\{\{(\w+)\}\}", template))
+    assert not placeholders - labels, "模板占位符缺中文名（field-map.ts fieldNameMap），预览页列【待补充】时要用"
     unknown = placeholders - set(review) - r._WORDING_KEYS - set(r._OPTIONAL_KEYS)
     assert not unknown, f"模板占位符既不在审核页也不是措辞 / 可选句：{sorted(unknown)}"
 
