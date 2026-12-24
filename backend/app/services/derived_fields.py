@@ -2013,23 +2013,24 @@ _DUE_AFTER_ACCEPTANCE_RE = re.compile(
 _DEADLINE_RE = re.compile(
     r"(?:[0-9]+|[零一二两三四五六七八九十百]+)\s*个?\s*(?:工作日|日历日|自然日|日|天|月)"
 )
-# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _warranty_months 判断
+# 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _period_months 判断
 _CN_PERIOD = "[零一二两三四五六七八九十贰叁]+"
 _PERIOD_TEXT_RE = re.compile(
     rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
 )
 # 不是单写几年或几个月的（#432）：有年有月、带「半」、带小数（含「1. 5年」），或后面还接着零头、没写完（「1年零15天」「1年6个」）
-_PERIOD_TAIL = rf"[零又加另]?(?:\d+|{_CN_PERIOD})(?:[天日周个]|$)"
+_PERIOD_REMAINDER = rf"[零又加另]?(?:\d+|{_CN_PERIOD})(?:[天日周个]|$)"
 _COMBINED_PERIOD_RE = re.compile(
     rf"年.*月|月.*年|[年月]半|半个?[年月]|\d[.．]\d+个?[年月]|(?<![\d.．])\d+\s*[.．]\s*[5５]年"
-    rf"|点{_CN_PERIOD}年|[年月]{_PERIOD_TAIL}", re.S
+    rf"|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.S
 )
 # 其中认得的写法：「一年六个月」「一年零六个月」「一年半」「1.5年」「半年」，以及重复写一遍用的「一年」「12个月」
 _PERIOD_FORM_RE = re.compile(
-    rf"(\d+|{_CN_PERIOD})(?:(年半(?![个年月数价])|[.．][5５]年)|年(?:[零又加另]?(\d+|{_CN_PERIOD})个?月)?)"
+    rf"(\d+|{_CN_PERIOD})(?:(年半(?![个年月数价])|[.．][5５]年)|年(?:([零又加另]?)(\d+|{_CN_PERIOD})个?月)?)"
     rf"|(\d+|{_CN_PERIOD})个?月|半年"
 )
-_FULL_DATE = r"\d{4}\s*年\s*\d+\s*月\s*\d+\s*日"
+# 「2025年8月1日」「2025年8月」
+_DATE = r"\d{4}\s*年\s*\d+\s*月(?:\s*\d+\s*日)?"
 
 
 def _today() -> date:
@@ -2205,14 +2206,15 @@ def _combined_months(text: str) -> int | None:
     compact = re.sub(r"\s", "", text)
     rest = _PERIOD_FORM_RE.sub("#", compact)
     if re.search(rf"[\d.．]\s+[\d.．]|{_CN_PERIOD}(?<!零)\s+{_CN_PERIOD}", text) or re.search(
-        rf"[年月半]|[第点.．上下个大]#|#{_PERIOD_TAIL}", rest
+        rf"[年月半]|[第点.．上下个大每前]#|#{_PERIOD_REMAINDER}", rest
     ):
         return None
+    # 有连接字的是相加，「一年零12个月」这类 12 个月以上的分不清；没有连接字的「一年12个月」当成写了两遍，两个数须相同
     found: set[int] = set()
-    for years, half, extra, months in _PERIOD_FORM_RE.findall(compact):
+    for years, half, joint, extra, months in _PERIOD_FORM_RE.findall(compact):
         whole = _cn_int(years or "零")
         part = 6 if half or not (years or months) else _cn_int(extra or months or "零")
-        if whole is None or whole > 99 or part is None:  # 「2025年6月」是日期
+        if whole is None or whole > 99 or part is None or (joint and part >= 12):  # 「2025年6月」是日期
             return None
         found |= {whole * 12, part} if whole and part >= 12 else {whole * 12 + part}
     return found.pop() or None if len(found) == 1 else None
@@ -2225,9 +2227,9 @@ def _period_months(text: str) -> tuple[int | None, str]:
     数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
     前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
     """
-    dated = re.search(_FULL_DATE, text)
-    if dated and _PERIOD_FORM_RE.search(text[: dated.start()]):  # 「二年（自2025年8月1日至……止）」：期限后面的日期不看
-        text = re.sub(_FULL_DATE, "，", text)
+    dated = re.search(_DATE, text)  # 「二年（自2025年8月1日至……止）」：期限后面的日期不看
+    if dated and _PERIOD_FORM_RE.search(re.sub(r"\s", "", text[: dated.start()])):
+        text = re.sub(_DATE, "，", text)
     if _COMBINED_PERIOD_RE.search(re.sub(r"(?<![\d.．])\s|\s(?![\d.．])", "", text)):
         months = _combined_months(text)
         return months, "" if months else "质保期里有几段期限、小数或日期，分不清一共多久"
@@ -2617,8 +2619,11 @@ _CLAUSE_LOC_RE = re.compile(r"(?:第[^《》，。；;,\s页]{1,12}?[条款项�
 # 分期返还的期限：「满1年」「满二年」「期满2年后」「2年期满后」
 # 「2年免费维修保养期期满后」：期限与「期满」之间可隔几个字（不跨标点、不跨百分比）
 # 「满一年六个月」「满一年半」「满1.5年」整段取出（#432）；「满一年六个月内」分不清是满一年后六个月内还是满一年半，连「内」取出
-_STAGE_NUM = r"(?:[0-9]+(?:[.．][0-9]+)?|[一二两三四五六七八九十]+)"
-_STAGE_PERIOD = rf"{_STAGE_NUM}\s*(?:个月|年(?:\s*半(?!数)|\s*[零又加另]?\s*{_STAGE_NUM}\s*个月内?)?)"
+# 分不清是序号、条款号还是小数的不取：前面紧接「3.」的（「13.2.5年」），句首「2.5年」的小数部分（可能是第 2 项、5 年）
+_STAGE_NUM = r"(?:(?<![0-9])(?<![0-9][.．])[0-9]+(?:(?<![。；;：:\n][0-9])[.．][0-9]+)?|[一二两三四五六七八九十]+)"
+# 年后面的零头：「零六个月」「半个月」「半年」「六个半月」，连同后面的「内」「以内」「的期限内」
+_STAGE_TAIL = rf"[\s零又加另]*{_STAGE_NUM}?\s*(?:个\s*半?\s*月|半\s*个?\s*[年月])(?:[^，。；;,后起\d]{{0,3}}内)?"
+_STAGE_PERIOD = rf"{_STAGE_NUM}\s*(?:个月|年(?:{_STAGE_TAIL}|\s*半(?![数价]))?)"
 _STAGE_PERIOD_RE = re.compile(rf"满\s*({_STAGE_PERIOD})|({_STAGE_PERIOD})[^，。；;,%％\d]{{0,10}}?期满")
 _INT_TO_CN = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
 

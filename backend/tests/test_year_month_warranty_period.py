@@ -81,6 +81,7 @@ def test_complaint_does_not_say_expired():
         ("验收合格后半年", "2026年2月1日"),
         ("0.5年", "2026年2月1日"),
         ("一年十一个月", "2027年7月1日"),
+        ("一年零十一个月", "2027年7月1日"),
     ],
 )
 def test_other_year_month_forms(period, expiry):
@@ -112,6 +113,10 @@ def test_other_year_month_forms(period, expiry):
         ("二年（自验收合格之日2025年8月1日起）", "2027年8月1日"),
         ("24个月，至2027年8月1日止", "2027年8月1日"),
         ("2\n4个月（自2025年8月1日至2027年7月31日止）", "2027年8月1日"),
+        ("24 个月（自2025年8月1日起）", "2027年8月1日"),
+        ("2 年（自2025年8月1日至2027年7月31日止）", "2027年8月1日"),
+        ("二年（自2025年8月起）", "2027年8月1日"),
+        ("二年（自2025年8月1日至2027年7月）", "2027年8月1日"),
     ],
 )
 def test_other_forms_are_read_as_before(period, expiry):
@@ -130,11 +135,16 @@ def test_other_forms_are_read_as_before(period, expiry):
         # 后面还有零头，或没写完整
         "一年零15天", "一年六个月15天", "一年半个月", "一年两个半月", "1年6个半月", "十二个月半", "一年又半年", "1年6个", "1年6",
         "1年18个月", "第一年6个月", "一年半数返还",
+        # 有连接字是相加，不是写了两遍
+        "1年加12个月", "一年零12个月", "一年另12个月",
+        # 不是期限：保养周期、上下半年；「半年」只是数的一部分
+        "每半年保养一次", "前半年", "上半年", "下半年", "大半年", "一个半年",
         # 前面的年数读不出来，不能只读月数
         "壹年六个月", "两周年六个月",
         # 日期写在期限前面，或日期前后的期限不一样
         "一年，自2025年8月1日起六个月", "2025年6月起至2027年8月1日止二年",
         "2025年6月1日起", "2025年6月起24个月", "自2025年8月1日起二年", "自2025年8月1日起一年半", "8月1日起二年",
+        "质保年限自2025年8月1日起二年",
         "25年6月1日起一年", "二〇二五年六月一日起二年", "二零二五年六月一日起一年六个月",
     ],
 )
@@ -161,21 +171,44 @@ def _staged(first: str) -> dict:
     )
 
 
-@pytest.mark.parametrize("first", ["满一年六个月后", "满1年6个月后", "满一年半后", "满1.5年后", "一年六个月期满后", "1.5年期满后"])
+@pytest.mark.parametrize("first", ["满一年六个月后", "满1年6个月后", "满一年 6 个 月后", "满一年半后", "满1.5年后", "一年六个月期满后", "1.5年期满后"])
 def test_stage_with_year_and_month(monkeypatch, first):
     node = apply_derived_fields(_staged(first))["warranty_expiry_sentence"]
     assert node["value"] == "" and "质保期到 2027年2月1日 才满" in node["src"]
     monkeypatch.setattr(derived_fields, "_today", lambda: date(2027, 2, 1))
-    label = "满" + first.removeprefix("满").removesuffix("后").removesuffix("期满")
+    label = "满" + first.removeprefix("满").removesuffix("后").removesuffix("期满").replace(" ", "")
     assert apply_derived_fields(_staged(first))["warranty_expiry_sentence"]["value"].endswith(f"案涉电梯质保期已经{label}")
 
 
-def test_ambiguous_stage_is_left_to_lawyer():
-    # 「满一年六个月内返还」：满一年后六个月内，还是满一年半，分不清
-    node = apply_derived_fields(_staged("满一年六个月内"))["warranty_expiry_sentence"]
+@pytest.mark.parametrize(
+    "first",
+    [
+        # 满一年后六个月内，还是满一年半，分不清
+        "满一年六个月内", "满一年六个月 内", "满一年六个月以内", "满一年六个月之内", "满一年六个月的期限内",
+        "满一年半个月内", "满一年半月内", "满一年半年后", "满一年又半年后", "满一年六个半月后",
+        "13.2.5年期满后", "13.2.12个月期满后",  # 分不清条款号与期限
+    ],
+)
+def test_ambiguous_stage_is_left_to_lawyer(first):
+    node = apply_derived_fields(_staged(first))["warranty_expiry_sentence"]
     assert node["value"].endswith("质保期【待补充】") and "待核实" in node["src"]
 
 
-@pytest.mark.parametrize("first", ["满一年后", "满1年后", "满一年30日内", "满一年半数返还，", "13.2 1年期满后"])
+@pytest.mark.parametrize("last", ["2.5年期满后", "2.36个月期满后"])
+def test_item_number_is_not_part_of_stage_period(last):
+    # 「2.5年」：第 2 项、5 年，不是两年半
+    clause = f"质保金分两期：1.满2年后支付3%；{last}支付2%"
+    fields = _case("三年", payable_ratio="100%", retention_ratio="5%", retention_clause_text=clause)
+    node = apply_derived_fields(fields)["warranty_expiry_sentence"]
+    assert node["value"].endswith("质保期【待补充】") and "待核实" in node["src"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "满一年后", "满1年后", "满一年内", "满一年30日内", "满一年5月31日前", "满一年半数返还，", "满1年1 0个月后",
+        "13.2 1年期满后", "13.1.一年期满后",
+    ],
+)
 def test_whole_year_stage_is_read_as_before(first):
     assert apply_derived_fields(_staged(first))["warranty_expiry_sentence"]["value"].endswith("质保期已经满一年")
