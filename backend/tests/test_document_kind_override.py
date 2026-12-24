@@ -1,0 +1,94 @@
+# 律师只改「文书类型」、与争议条款不一致时，管辖句和致送按改后的类型写，不猜法院和仲裁机构（#414，虚构数据）
+import pytest
+
+from app.services.complaint_renderer import render_complaint
+from app.services.derived_fields import DISPUTE_ABSENT_NOTE, apply_derived_fields
+
+LAWYER = "律师人工确认修改"
+ARBITRATE = "发生争议，提交虚构仲裁委员会仲裁。"
+LITIGATE = "发生争议，向工程所在地人民法院提起诉讼。"
+# 列了两种方式、没写选哪一种：系统先按诉讼（确认单（八）第 1 题）
+UNPICKED = "发生争议，按下列第（ ）种方式解决：（1）提交虚构仲裁委员会仲裁；（2）向工程所在地人民法院起诉。"
+COMPLAINT, APPLICATION = "民事起诉状", "仲裁申请书"
+
+
+def _node(value, src="《虚构合同.pdf》第3页"):
+    return {"value": value, "src": src}
+
+
+def _case(dispute, **edits):
+    """分析完的案件，再加上律师在审核页改的字段。"""
+    values = {
+        "contract_type": "安装合同",
+        "contract_party_a": "虚构置业有限公司",
+        "project_location": "南京市雨花台区虚构路88号",
+        "dispute_clause_text": dispute,
+    }
+    fields = apply_derived_fields({k: _node(v) for k, v in values.items()})
+    return fields | {k: _node(v, LAWYER) for k, v in edits.items()}
+
+
+def _written(fields):
+    """文书里的（标题, 管辖句, 致送）。"""
+    lines = render_complaint(fields).replace("⚠️ 待核实：", "").splitlines()
+    cite = next(line for line in lines if "依据案涉合同" in line)
+    addressee = lines[next(i for i, line in enumerate(lines) if "此致" in line) + 1]
+    return lines[0].replace(" ", ""), cite[cite.rindex("，故" if "，故" in cite else "。故") + 1 :], addressee
+
+
+@pytest.mark.parametrize("kind", [COMPLAINT, "", "其他文书"])  # 清空、认不出的按民事起诉状，与模板一致
+def test_arbitration_clause_changed_to_complaint(kind):
+    fields = _case(ARBITRATE, document_kind=kind)
+    assert _written(fields) == (COMPLAINT, "故原告向【待补充】人民法院提起诉讼。", "【待补充】人民法院")
+    src = apply_derived_fields(fields)["court_district"]["src"]
+    assert "文书类型已由律师改过" in src and "请律师填写受理法院" in src
+
+
+@pytest.mark.parametrize("dispute", [LITIGATE, UNPICKED, "协商解决", "争议解决方式见附录一。"])
+def test_other_clause_changed_to_application(dispute):
+    fields = _case(dispute, document_kind=APPLICATION)
+    assert _written(fields) == (APPLICATION, "故申请人向【待补充】提请仲裁。", "【待补充】")
+    fields = apply_derived_fields(fields)
+    assert fields["court_district"]["value"] is None
+    for key in ("jurisdiction_text", "addressee"):
+        assert "请律师填写仲裁机构" in fields[key]["src"]
+
+
+def test_court_filled_by_lawyer_is_used():
+    fields = _case(ARBITRATE, document_kind=COMPLAINT, court_district="南京市雨花台区")
+    assert _written(fields)[1:] == ("故原告向南京市雨花台区人民法院提起诉讼。", "南京市雨花台区人民法院")
+
+
+@pytest.mark.parametrize("dispute", [LITIGATE, UNPICKED])
+def test_institution_filled_by_lawyer_is_used(dispute):
+    fields = _case(dispute, document_kind=APPLICATION, arbitration_institution="虚构市仲裁委员会")
+    assert _written(fields)[1:] == ("故申请人向虚构市仲裁委员会提请仲裁。", "虚构市仲裁委员会")
+
+
+@pytest.mark.parametrize(("dispute", "original", "changed"), [
+    (ARBITRATE, APPLICATION, COMPLAINT),
+    (LITIGATE, COMPLAINT, APPLICATION),
+])
+def test_changing_kind_back_restores_clause_result(dispute, original, changed):
+    # 中间推出的值不能被当成律师改过的，否则改回来也不刷新
+    before = _written(_case(dispute))
+    fields = apply_derived_fields(_case(dispute, document_kind=changed))
+    fields["document_kind"] = _node(original, LAWYER)
+    assert _written(fields) == before
+    assert before[0] == original
+
+
+def test_kind_same_as_clause_changes_nothing():
+    assert _written(_case(LITIGATE, document_kind=COMPLAINT)) == _written(_case(LITIGATE))
+
+
+def test_sentences_edited_by_lawyer_are_kept():
+    edited = {"jurisdiction_text": "故原告依约向虚构法院起诉。", "addressee": "虚构法院"}
+    assert _written(_case(ARBITRATE, document_kind=COMPLAINT, **edited))[1:] == tuple(edited.values())
+
+
+def test_no_dispute_clause_sentence_stays_hidden():
+    # 合同没有争议条款、律师改成仲裁：仍不写「依据案涉合同【待补充】约定，【待补充】。」那半句
+    absent = {"dispute_clause_text": {"value": None, "src": DISPUTE_ABSENT_NOTE}}
+    text = render_complaint(apply_derived_fields(absent) | {"document_kind": _node(APPLICATION, LAWYER)})
+    assert "故申请人向" in text and "依据案涉合同" not in text
