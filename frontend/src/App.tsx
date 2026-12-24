@@ -180,7 +180,10 @@ function Workspace({ auth }: { auth: AuthState }) {
         onLogout={async () => {
           if (await signOut()) flow.discardLost();
         }}
-        collapsed={workspaceReview && tier !== 'wide'}
+        collapsed={
+          (workspaceReview && tier !== 'wide') ||
+          (view === 'flow' && flow.step === 'preview' && tier === 'drawer')
+        }
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -230,7 +233,7 @@ function Workspace({ auth }: { auth: AuthState }) {
           <AccountsPage selfUsername={auth.username} onSelfChanged={auth.refresh} />
         </main>
       ) : (
-      <main className={`w-full ${contentWidth} px-6 py-6`}>
+      <main className={`w-full ${contentWidth} px-3 py-6 sm:px-6`}>
         {/* 错误提示 */}
         {flow.error && (
           <div className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">

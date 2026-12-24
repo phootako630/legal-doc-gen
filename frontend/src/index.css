@@ -66,14 +66,31 @@
   --spacing-header: 3.5rem;
 }
 
+/* 起诉状里的数字和英文用系统自带的 Times New Roman；限定字符范围，中文引号、省略号等仍用仿宋，与 Word 一致 */
+@font-face {
+  font-family: "Complaint Latin";
+  src: local("Times New Roman"), local("TimesNewRomanPSMT"), local("Liberation Serif");
+  unicode-range: U+0000-024F;
+}
+@font-face {
+  font-family: "Complaint Latin";
+  font-weight: bold;
+  src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"), local("Liberation Serif Bold");
+  unicode-range: U+0000-024F;
+}
+
 @layer components {
-  /* A4 纸张预览：模拟法律文书排版 */
+  /* 起诉状预览的 A4 纸：字体、字号、行距、页边距同下载的 Word（后端 complaint_docx.py），宽度够时每行字数也相同。
+     放不下整张纸时按宽度等比缩小（14 磅 / 210 毫米 = 2.352%），字号到 15px 为止 */
   .a4-paper {
-    font-family: "SimSun", "宋体", "STSong", serif;
-    font-size: 14px;
-    line-height: 2;
-    padding: 60px 72px;
-    min-height: 297mm;
+    font-family: "Complaint Latin", "仿宋", "FangSong", "STFangsong", "仿宋_GB2312", "FangSong_GB2312",
+      "SimSun", "宋体", "STSong", serif;
+    font-size: clamp(15px, 2.352cqw, 14pt);
+    line-height: calc(26em / 14);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    padding: min(2.5cm, 11.9%) min(1.95cm, 9.29%) min(2.2cm, 10.48%) min(2.54cm, 12.1%);
+    min-height: min(297mm, 141.4cqw);
     max-width: 210mm;
     background: white;
     color: #111827;
