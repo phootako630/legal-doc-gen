@@ -511,7 +511,7 @@ def test_contract_cited_correctly_through_the_whole_chain(monkeypatch):
 def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypatch):
     # 整条链（PR #434 评审 Spec 建议 3）：模型写合同编号出自扫描合同第 2 页，抽取时扫描合同还没识别，只有文字版审批表命中，
     # 出处改写成审批表；按需 OCR 读出扫描合同后再锚定，两份同等命中。维护者决定（选 A）：出处与状态不变（仍是文字版审批表、
-    # 不标待核实），材料面板候选里扫描合同标「系统所选」排第一，页码按模型写的第 2 页
+    # 不标待核实），材料面板候选里扫描合同排第一、标「抽取时所写」（cited_at_extraction，不是「系统所选」），页码按模型写的第 2 页
     from app.services.complaint_renderer import _uncertain_src
 
     scan_name, approval = "虚构扫描安装合同.pdf", "虚构诉讼审批表.pdf"
@@ -554,7 +554,7 @@ def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypa
     assert node["src"] == f"《{approval}》" and not _uncertain_src(node["src"]) and node["channel"] == "text"
     assert node["source_file"] is None and set(node["source_candidates"]) == {scan_name, approval}
     loc = body["material_locations"]["contract_no"]
-    assert [(c["name"], c["chosen"], c.get("page")) for c in loc["candidates"]] == [
-        (scan_name, True, 2),
-        (approval, False, None),
+    assert [(c["name"], c["chosen"], c.get("cited_at_extraction"), c.get("page")) for c in loc["candidates"]] == [
+        (scan_name, True, True, 2),
+        (approval, False, None, None),
     ]

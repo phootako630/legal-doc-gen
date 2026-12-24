@@ -312,7 +312,8 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     """
     同等命中的各份材料（Word 带 word，显示解析文字并标出位置，#247）。模型原本在出处里写的那份（extraction.model_cited_file，
     出处被锚定改写过也认得出）在候选里时排第一、标 chosen；不在候选里、没写文件、或升级前的节点认不出时没有 chosen，
-    全部按候选顺序（其余按上传顺序）。
+    全部按候选顺序（其余按上传顺序）。chosen 的那份不是出处现在写的那份时（补读后才命中、出处没改回，PR #434 维护者决定）
+    另带 cited_at_extraction：材料面板标「抽取时所写」，不标「系统所选」——审核页出处写的是另一份。
     页码与命中片段：chosen 就是出处现在写的那份时用字段自己的（锚定按模型的出处打破平局选中的）；其余在各自那份材料里
     重新锚定一次（与抽取时同一口径）——模型写的那份补读后才命中、出处仍是第一次锚定改写的那份时（PR #434 维护者决定，
     选 A：出处不改回），按模型原本写的出处（model_cited_src，含「第5页」「签章页」）取页；别的候选只借签章类位置，
@@ -332,11 +333,14 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
     out: list[dict] = []
     for name in names:
         is_chosen = name == chosen
+        base: dict = {"name": name, "chosen": is_chosen}
+        if is_chosen and name != own:
+            base["cited_at_extraction"] = True  # 模型写的那份不是出处现在写的那份：材料面板标「抽取时所写」
         same_name = by_name.get(name) or []
         file = same_name[0] if len(same_name) == 1 else None
         word = file is not None and is_word(file)
         if file is None or not (word or is_viewable(file)):
-            out.append({"name": name, "chosen": is_chosen})  # 打不开、或同名分不清是哪一份：只列名字
+            out.append(base)  # 打不开、或同名分不清是哪一份：只列名字
             continue
         if is_chosen and name == own:
             page, anchor, literal = node.get("page"), node.get("anchor"), node.get("anchor_literal")
@@ -348,21 +352,9 @@ def _same_hit_candidates(run_id: str, key: str, node: dict, files: list[dict]) -
             # Word（#247）：显示解析文字、标出这一份里的命中位置，口径同单一定位
             hit = {"anchor": anchor, "anchor_literal": literal}
             loc = word_location(run_id, file, files, hit, "normal") or {}
-            out.append(
-                {
-                    "name": name,
-                    "chosen": is_chosen,
-                    "material": loc.get("material"),
-                    "page": 1,
-                    "word": loc.get("word"),
-                }
-            )
+            out.append({**base, "material": loc.get("material"), "page": 1, "word": loc.get("word")})
             continue
-        item: dict = {
-            "name": name,
-            "chosen": is_chosen,
-            "material": material_ref(run_id, file["file_id"]),
-        }
+        item: dict = {**base, "material": material_ref(run_id, file["file_id"])}
         if _page_within(file, page, trust_unknown_count=True):  # 页码是锚定命中的页
             item.update(page=page, anchor=anchor, anchor_literal=literal)
         out.append(item)

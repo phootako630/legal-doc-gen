@@ -1,5 +1,5 @@
 // 多份材料同等命中的字段的材料面板内容（#256）：顶部说明（经提示层 MaterialNotice，文字见 sameHitMessage）另有几份材料同样命中、请律师核对，
-// 按候选材料分小标签（后端标了「系统所选」时它排第一并带标注，没标时都只是按上传顺序），律师逐份切换查看。能查看的显示命中页（怎么显示由 MaterialPanel 经
+// 按候选材料分小标签（后端标了 chosen 的排第一并带「系统所选」或「抽取时所写」，没标时都只是按上传顺序），律师逐份切换查看。能查看的显示命中页（怎么显示由 MaterialPanel 经
 // renderPage 给出，框与画框说明口径同单一定位），打不开的显示原因。显示哪些标签由视图模型（lib/review-workspace）
 // 给出，这里只记律师当前切到哪一份。
 import { useState, type ReactNode } from 'react';
@@ -12,7 +12,7 @@ interface SameHitMaterialsProps {
   renderPage: (page: MaterialPageView) => ReactNode;
 }
 
-/** 换字段时由调用方用 key 重置，回到第一份（有系统所选时就是它） */
+/** 换字段时由调用方用 key 重置，回到第一份（后端标了 chosen 时就是它） */
 export default function SameHitMaterials({ view, renderPage }: SameHitMaterialsProps) {
   const [active, setActive] = useState(0);
   const tab = view.tabs[active] ?? view.tabs[0];

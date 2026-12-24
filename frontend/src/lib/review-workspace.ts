@@ -245,16 +245,36 @@ export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
 };
 
 /**
- * 多份材料同等命中时的顶部说明（#256）：有一份标「系统所选」（chosen）时说明选哪份不是原文核实出来的；一份都没标时
- * （模型写的文件不在候选里、出处没写文件、派生字段列上游候选等，#397 评审）说系统没能确定，请律师逐份核对
+ * 多份材料同等命中时，排第一的那份是怎么来的：system 出处现在写的就是模型写的那份（「系统所选」）；extraction 模型
+ * 写的那份补读后才命中、出处被改写成了另一份没改回（后端 cited_at_extraction，PR #434 维护者决定）；none 一份都没标
  */
-export function sameHitMessage(others: number, chosen: boolean): string {
-  const why = chosen ? '系统所选的来源不是原文核实出来的，请核对' : '系统没能确定取自哪一份，请逐份核对';
-  return `另有 ${others} 份材料同样命中这个值，可切换查看；${why}`;
+export type SameHitChoice = 'system' | 'extraction' | 'none';
+
+const SAME_HIT_WHY: Record<SameHitChoice, string> = {
+  system: '系统所选的来源不是原文核实出来的，请核对',
+  // 审核页左侧出处写的与标签不是同一份：两份各指什么都说清，不叫它「系统所选」
+  extraction:
+    '左侧出处写的是系统另挑的一份，标「抽取时所写」的是抽取时出处原本写的那份，系统没能确定取自哪一份，请逐份核对',
+  // 模型写的文件不在候选里、出处没写文件、派生字段列上游候选等（#397 评审）
+  none: '系统没能确定取自哪一份，请逐份核对',
+};
+
+/** 多份材料同等命中时的顶部说明（#256），按排第一的那份怎么来的分开写（SameHitChoice） */
+export function sameHitMessage(others: number, choice: SameHitChoice): string {
+  return `另有 ${others} 份材料同样命中这个值，可切换查看；${SAME_HIT_WHY[choice]}`;
 }
 
-/** 多份材料同等命中的小标签里，系统所选那份的标注 */
+/** 多份材料同等命中的小标签里，系统所选那份（出处现在写的就是它）的标注 */
 export const CHOSEN_TAG = '（系统所选）';
+
+/** 多份材料同等命中的小标签里，抽取时出处原本写、出处现在不写的那份的标注（SameHitChoice 的 extraction） */
+export const CITED_AT_EXTRACTION_TAG = '（抽取时所写）';
+
+function sameHitChoice(candidates: SameHitMaterial[]): SameHitChoice {
+  const chosen = candidates.find((c) => c.chosen);
+  if (!chosen) return 'none';
+  return chosen.cited_at_extraction ? 'extraction' : 'system';
+}
 
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
@@ -289,8 +309,8 @@ function sameHitTab(
   fieldKey: string,
   cand: SameHitMaterial,
 ): SameHitTab {
-  // 只有后端明确给了 chosen 才标「系统所选」：出处里认不出是哪一份时，排第一的只是上传顺序在前
-  const tag = cand.chosen ? CHOSEN_TAG : '';
+  // 只有后端明确给了 chosen 才标：出处里认不出是哪一份时，排第一的只是上传顺序在前；出处写的不是它时标「抽取时所写」
+  const tag = !cand.chosen ? '' : cand.cited_at_extraction ? CITED_AT_EXTRACTION_TAG : CHOSEN_TAG;
   if (!cand.material) {
     return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
   }
@@ -395,7 +415,7 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
     const view: MaterialSameHitView = {
       kind: 'same_hit',
       fieldKey: selectedKey,
-      message: sameHitMessage(tabs.length - 1, loc.candidates.some((c) => c.chosen)),
+      message: sameHitMessage(tabs.length - 1, sameHitChoice(loc.candidates)),
       tabs,
     };
     // 派生字段列的是上游字段的候选（#354）：注明值是推出来的，免得律师在候选页里找这个值；值是空的，请律师对照填写

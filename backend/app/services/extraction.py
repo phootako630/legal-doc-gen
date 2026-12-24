@@ -1386,16 +1386,19 @@ SRC_SPOT_CITED_BY_MODEL = "src_spot_cited_by_model"
 # 升级前的记号：只记了「出处里的文件是系统改写的」（True），没记模型写的是哪份。checkpoint 里的旧节点照旧当作
 # 模型写的文件认不出（model_cited_file 返回 None），再锚定时保留它、不补记新键
 _SRC_FILE_BY_SYSTEM = "src_file_by_system"
-_CITED_BY_MODEL_KEYS = (SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL, _SRC_FILE_BY_SYSTEM)
+_SRC_REWRITE_MARK_KEYS = (SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL, _SRC_FILE_BY_SYSTEM)
+
+
+def _src_rewritten(node: dict) -> bool:
+    """出处里的文件名被锚定改写 / 补上过（新键，或升级前的布尔记号）。"""
+    return SRC_FILE_CITED_BY_MODEL in node or bool(node.get(_SRC_FILE_BY_SYSTEM))
 
 
 def model_cited_file(node: dict) -> str | None:
     """模型原本在出处里写的文件名（见 SRC_FILE_CITED_BY_MODEL）；没写文件、或升级前的节点认不出时为 None。"""
-    if SRC_FILE_CITED_BY_MODEL in node:
-        return node[SRC_FILE_CITED_BY_MODEL]
-    if node.get(_SRC_FILE_BY_SYSTEM):
-        return None
-    return _src_filename(str(node.get("src") or ""))
+    if not _src_rewritten(node):
+        return _src_filename(str(node.get("src") or ""))
+    return node.get(SRC_FILE_CITED_BY_MODEL)  # 升级前的节点没有这个键：认不出，None
 
 
 def model_cited_src(node: dict) -> str:
@@ -1475,7 +1478,8 @@ def _beside_party_title(key: str, value: object, files: list[dict]) -> list[dict
 
 def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance, bool]:
     """
-    合同当事人回原文锚定，返回（出处，是否由合同证实）。只取自合同（律师反馈），先看出处写的那份合同，再看其他合同：
+    合同当事人回原文锚定，返回（出处，是否由合同证实）。只取自合同（律师反馈），先看出处写的那份合同（出处被锚定改写 / 补上过的不算，
+    那是系统挑的，见 _src_rewritten），再看其他合同：
     - 完整命中，或名称断了行、但紧挨着甲方 / 乙方的称谓：由合同证实。断行只算宽松命中，与审批表的完整命中一起比会输，
       出处被改成审批表，再把关时合同甲方就被悄悄清空（#374）；
     - 断了行又不紧挨称谓：出处仍是合同，不去别的材料里找，但没有证实；
@@ -1486,8 +1490,7 @@ def _resolve_party(key: str, node: dict, files: list[dict]) -> tuple[Provenance,
     # 出处里的文件是上一次锚定改写 / 补上的（#354）时，不当作模型写的那份去找，也不改去找模型原本写的那份：
     # OCR 补读后再锚定，同等命中几份合同照旧同等命中（否则会变成只命中系统按上传顺序挑的那一份）；模型写的扫描合同补读后才
     # 命中时，出处、状态也保持第一次锚定的结论（PR #434 维护者决定，选 A），模型写的那份只在材料面板候选里标「系统所选」
-    rewritten = SRC_FILE_CITED_BY_MODEL in node or node.get(_SRC_FILE_BY_SYSTEM)
-    cited_name = None if rewritten else _src_filename(str(src or ""))
+    cited_name = None if _src_rewritten(node) else _src_filename(str(src or ""))
     cited = [f for f in files if f.get("filename") == cited_name]
     contracts = [f for f in files if f.get("identified_type") == "合同"]
     groups = [[f for f in cited if f in contracts], contracts]
@@ -1559,11 +1562,11 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
                 data["verified"] = prov.filename is not None
                 # 头一次改写时记下模型写的文件名，之后保留；升级前的旧记号也留着（见 _SRC_FILE_BY_SYSTEM）
                 rewritten = prov.filename is not None and cited != prov.filename
-                if rewritten and SRC_FILE_CITED_BY_MODEL not in data and not data.get(_SRC_FILE_BY_SYSTEM):
+                if rewritten and not _src_rewritten(data):
                     data[SRC_FILE_CITED_BY_MODEL] = cited
                     data[SRC_SPOT_CITED_BY_MODEL] = cited_spots(src)
             else:
-                for k in ("source_file", "source_candidates", "verified", *_CITED_BY_MODEL_KEYS):
+                for k in ("source_file", "source_candidates", "verified", *_SRC_REWRITE_MARK_KEYS):
                     data.pop(k, None)
             return
         for k, v in data.items():

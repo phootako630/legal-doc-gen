@@ -1,7 +1,7 @@
 # 多份材料同等命中时「系统所选」与派生字段的材料定位（#354）：
 #   - 模型出处写的文件不在同等命中的候选里、或出处没写文件时，锚定改写 / 补上的那份只是按上传顺序挑的，
-#     不标「系统所选」；模型写的文件补读后才命中的，改回标它（extraction.SRC_FILE_CITED_BY_MODEL、
-#     material_location._same_hit_candidates）；
+#     不标「系统所选」；模型写的文件补读后才命中的，出处不改回（PR #434 维护者决定，选 A），只在候选里把它排第一、
+#     标「抽取时所写」（extraction.SRC_FILE_CITED_BY_MODEL、material_location._same_hit_candidates）；
 #   - 派生字段（被告名称等）沿用的上游字段同等命中时，材料面板按上游列出全部候选，不跳到出处前缀写的那一份
 #     （derived_fields.CITE_FIELD、material_location.locate_noted_fields）。
 # 整条链（抽取 → 锚定 → 派生 → 定位）见 test_material_field_notes.py。材料、名称均为虚构。
@@ -118,9 +118,10 @@ def test_same_hit_picked_by_upload_order_marks_none_as_chosen():
 def test_same_hit_cited_by_model_keeps_chosen_first():
     fields = _contract_no(f"《{_INSTALL}》第2页")
     out = locate_noted_fields(_RUN, fields, _files(), [], set())
-    assert [(c["name"], c["chosen"]) for c in out["contract_no"]["candidates"]] == [
-        (_INSTALL, True),
-        (_SALE, False),
+    # 出处现在写的就是模型写的那份：照旧「系统所选」，不带抽取时所写的标记
+    assert [(c["name"], c["chosen"], c.get("cited_at_extraction")) for c in out["contract_no"]["candidates"]] == [
+        (_INSTALL, True, None),
+        (_SALE, False, None),
     ]
 
 
@@ -228,6 +229,11 @@ def _text(name: str, kind: str, texts: list[str]) -> dict:
     return {"filename": name, "identified_type": kind, "is_scanned": False, "pages": pages, "text": "\n".join(texts)}
 
 
+def _cand(c: dict) -> tuple:
+    """候选的（名字，chosen，cited_at_extraction，页码）；没给的键为 None。"""
+    return c["name"], c["chosen"], c.get("cited_at_extraction"), c.get("page")
+
+
 def _mixed_before_after(scan_texts: list[str]) -> tuple[list[dict], list[dict]]:
     """扫描的买卖合同（先上传）第一次锚定时还没 OCR；文字版安装合同第 1 页写着甲方名称与合同编号。"""
     scan = _scan(_SALE, "合同", scan_texts)
@@ -250,9 +256,10 @@ def test_model_cited_file_hit_after_ocr_is_chosen_without_changing_src():
     assert not _uncertain_src(node["src"])
     assert node["source_file"] is None and set(node["source_candidates"]) == {_SALE, _INSTALL}
     out = locate_noted_fields(_RUN, fields, after, [], set())
-    assert [(c["name"], c["chosen"], c.get("page")) for c in out["contract_no"]["candidates"]] == [
-        (_SALE, True, 2),
-        (_INSTALL, False, None),
+    # 标 chosen 的买卖合同不是出处现在写的那份：另带 cited_at_extraction，材料面板标「抽取时所写」而不是「系统所选」
+    assert [_cand(c) for c in out["contract_no"]["candidates"]] == [
+        (_SALE, True, True, 2),
+        (_INSTALL, False, None, None),
     ]
 
 
@@ -274,9 +281,9 @@ def test_party_cited_contract_hit_after_ocr_is_chosen_at_its_seal_page():
     apply_derived_fields(fields)
     out = locate_noted_fields(_RUN, fields, after, [], set())
     for key in ("contract_party_a", "defendant_name"):
-        assert [(c["name"], c["chosen"], c.get("page")) for c in out[key]["candidates"]] == [
-            (_SALE, True, 3),
-            (_INSTALL, False, None),
+        assert [_cand(c) for c in out[key]["candidates"]] == [
+            (_SALE, True, True, 3),
+            (_INSTALL, False, None, None),
         ], key
 
 
@@ -326,9 +333,10 @@ def test_derived_field_keeps_model_choice_of_upstream(ocr_later):
     assert fields["interest_rate_basis"][CITE_FIELD] == "breach_clause_text"
     out = locate_noted_fields(_RUN, fields, files, [], set())
     assert out["interest_rate_basis"]["source"] == "rule"
-    assert [(c["name"], c["chosen"], c["page"]) for c in out["interest_rate_basis"]["candidates"]] == [
-        (_SALE, True, 2),
-        (_INSTALL, False, 3),
+    # 补读后才命中时出处仍是安装合同，买卖合同带抽取时所写的标记
+    assert [_cand(c) for c in out["interest_rate_basis"]["candidates"]] == [
+        (_SALE, True, True if ocr_later else None, 2),
+        (_INSTALL, False, None, 3),
     ]
 
 
@@ -342,3 +350,21 @@ def test_only_rule_derived_fields_list_upstream_candidates():
     assert SameHitLocation.model_validate(out["defendant_name"]).source == "rule"
     with pytest.raises(ValidationError):
         SameHitLocation.model_validate({**out["defendant_name"], "source": "plaintiff_table"})
+
+
+def test_other_candidates_also_take_the_seal_page_the_model_wrote():
+    # 其余候选也按模型原本写的签章类位置取页（PR #434 第 2 轮评审 Spec 建议 2）：模型写「《买卖合同》签章页」，买卖合同
+    # 补读前没有文字；安装合同也是扫描件，第 1、3 页都有甲方名称。补读后两份同等命中，安装合同这份候选取第 3 页（盖章页），
+    # 不取封面。字段自己的页码第二次锚定时退回第一处命中（出处改写时丢了「签章页」，#440），所以同一份材料，字段页码与
+    # 候选页码可能不同
+    sale = _scan(_SALE, "合同", [f"买方：{_NAME}", "价格表", f"买方（盖章）：{_NAME}"])
+    install = _scan(_INSTALL, "合同", [f"甲方：{_NAME}", "安装范围", f"甲方（盖章）：{_NAME}"])
+    fields = {"contract_party_a": {"value": _NAME, "src": f"《{_SALE}》签章页"}}
+    enrich_provenance(fields, [{**sale, "pages": []}, install])
+    assert fields["contract_party_a"]["src"].startswith(f"《{_INSTALL}》")
+    enrich_provenance(fields, [sale, install])
+    out = locate_noted_fields(_RUN, fields, [sale, install], [], set())
+    assert [_cand(c) for c in out["contract_party_a"]["candidates"]] == [
+        (_SALE, True, True, 3),
+        (_INSTALL, False, None, 3),
+    ]

@@ -4,6 +4,7 @@ import {
   CANDIDATE_SOURCES,
   CANDIDATE_TEXT_ONLY,
   CHOSEN_TAG,
+  CITED_AT_EXTRACTION_TAG,
   CONFLICT_SOURCES,
   DERIVED_ANCHORED_PAGE_NOTICES,
   DERIVED_BLANK_PAGE_NOTICE,
@@ -40,6 +41,7 @@ import type {
   ExtractedFields,
   NoBoxReason,
   PendingDecision,
+  SameHitMaterial,
   ValidationCheck,
 } from './types';
 
@@ -997,7 +999,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(view).toEqual({
       kind: 'same_hit',
       fieldKey: 'contract_no',
-      message: sameHitMessage(2, true),
+      message: sameHitMessage(2, 'system'),
       tabs: [
         {
           label: `虚构乙方安装合同 第 2 页${CHOSEN_TAG}`,
@@ -1016,8 +1018,8 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
         { label: '虚构补充协议', text: MATERIAL_CANNOT_OPEN },
       ],
     });
-    expect(sameHitMessage(2, true)).toContain('另有 2 份材料同样命中');
-    expect(sameHitMessage(2, true)).toContain('系统所选的来源不是原文核实出来的');
+    expect(sameHitMessage(2, 'system')).toContain('另有 2 份材料同样命中');
+    expect(sameHitMessage(2, 'system')).toContain('系统所选的来源不是原文核实出来的');
   });
 
   it('画框说明：同页多处（已全部框出）、写法不同、没找到坐标、扫描页各一句；旧后端不给分类时没有说明', () => {
@@ -1073,6 +1075,42 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
       '另有 1 份材料同样命中这个值，可切换查看；系统没能确定取自哪一份，请逐份核对',
     );
   });
+
+  it('标 chosen 的那份不是出处现在写的那份（cited_at_extraction）→ 标「抽取时所写」，顶部说明讲清出处与它各指哪份', () => {
+    // PR #434 维护者决定：补读后模型写的那份才命中、出处没改回，审核页出处写的是另一份，不能再叫它「系统所选」
+    const cand = (name: string, page: number, extra: Partial<SameHitMaterial> = {}) => ({
+      name,
+      chosen: false,
+      material: MATERIAL,
+      page,
+      boxes: [],
+      hits: 1,
+      no_box: null,
+      ...extra,
+    });
+    const view = materialPanelView({
+      caseState: caseWith({
+        contract_party_a: {
+          reason: 'same_hit',
+          candidates: [
+            cand('虚构买卖合同.pdf', 3, { chosen: true, cited_at_extraction: true }),
+            cand('虚构安装合同.pdf', 1),
+          ],
+        },
+      }),
+      edits: {},
+      selectedKey: 'contract_party_a',
+    });
+    expect(view.kind === 'same_hit' && view.tabs.map((t) => t.label)).toEqual([
+      `虚构买卖合同 第 3 页${CITED_AT_EXTRACTION_TAG}`,
+      '虚构安装合同 第 1 页',
+    ]);
+    expect(CITED_AT_EXTRACTION_TAG).toBe('（抽取时所写）');
+    expect(view.kind === 'same_hit' && view.message).toBe(sameHitMessage(1, 'extraction'));
+    expect(sameHitMessage(1, 'extraction')).not.toContain('系统所选');
+    expect(sameHitMessage(1, 'extraction')).toContain('左侧出处写的是系统另挑的一份');
+    expect(sameHitMessage(1, 'extraction')).toContain('标「抽取时所写」的是抽取时出处原本写的那份');
+  });
 });
 
 describe('materialPanelView：派生字段沿用的上游字段同等命中（#354）', () => {
@@ -1099,7 +1137,7 @@ describe('materialPanelView：派生字段沿用的上游字段同等命中（#3
     });
     expect(view.kind).toBe('same_hit');
     if (view.kind !== 'same_hit') return;
-    expect(view.message).toBe(sameHitMessage(1, false));
+    expect(view.message).toBe(sameHitMessage(1, 'none'));
     expect(view.tabs.map((t) => t.label)).toEqual(['虚构买卖合同 第 1 页', '虚构安装合同 第 3 页']);
     expect(view.notes).toEqual([DERIVED_SAME_HIT_NOTE]);
   });
