@@ -14,6 +14,7 @@ from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.material_location import locate_noted_fields
+from app.services.review_checks import case_checks
 from app.services.validators import run_all_checks
 from scripts.case_eval.runner import run_case
 
@@ -163,19 +164,34 @@ def test_saved_case_with_old_copied_source_recovers():
 
 def test_copied_fields_are_never_asked_at_the_conflict_pause():
     # 认旧会话的前提：冲突断点只问校验涉及的字段，照抄的派生字段不在里面；以后加进去要先改 _was_copied
-    asked = {key for check in run_all_checks({}) for key in check.related_fields}
+    checks = case_checks({}, [], {"missing": [], "notes": ""})
+    asked = {key for check in checks for key in check.related_fields}
     copied = set(derived_fields._COPIED_FROM)
     assert copied == {case[2] for case in COPIES.values()}
     assert not asked & copied
 
 
-def test_copied_field_is_explained_as_derived_in_material_panel():
-    # 材料面板：不再当成律师改的（没有定位），按派生字段说明；节点上带着旧页码也不跳页
-    paused = _at_pause(_amounts(), unpaid_amount="111111")
-    files = [{"filename": "虚构审批表.pdf", "file_id": "f1", "is_scanned": True, "page_count": 3}]
+@pytest.mark.parametrize("upstream, copied, extra", [
+    ("unpaid_amount", "claim_amount", {}),
+    # 设备款没读到：出处后面接的说明写着合同文件名，页码却是改之前那个值在审批表里的页
+    ("total_amount", "contract_total_stated",
+     {"contract_equipment_amount": _node(None, "《虚构一体化合同.pdf》价格表未读到「总计」，请律师核实")}),
+])
+def test_copied_field_is_explained_as_derived_in_material_panel(upstream, copied, extra):
+    # 材料面板：不再当成律师改的（没有定位），按派生字段说明；旧值的页码等不带过来，不跳到别的材料的同一页
+    old = {"page": 2, "source_file": "虚构审批表.pdf", "verified": True, "anchor": "500000", "channel": "ocr"}
+    fields = _amounts(**extra)
+    fields[upstream] = {**fields[upstream], **old}
+    analysed = apply_derived_fields(fields)
+    paused = _at_pause(analysed, **{upstream: "111111"})
+    files = [
+        {"filename": name, "file_id": name, "is_scanned": True, "page_count": 3}
+        for name in ("虚构审批表.pdf", "虚构一体化合同.pdf")
+    ]
     located = locate_noted_fields("r1", paused, files, [], set())
-    assert paused["claim_amount"]["page"] == 1
-    assert located["claim_amount"] == {"reason": "derived", "source": "rule"}
+    assert located[copied] == {"reason": "derived", "source": "rule"}
+    assert not {"page", "source_file", "verified", "anchor"} & set(paused[copied])
+    assert paused[copied]["channel"] == "ocr"
 
 
 # ── 通用检查 ──────────────────────────────────────────────────────────────────
@@ -192,8 +208,9 @@ def _other_values(cases: dict[str, dict]) -> dict[str, list]:
 
 def test_every_fixture_field_edited_twice_equals_last_edit(monkeypatch):
     """
-    全部虚构案卷、每个字段：先在暂停时改成别的值（或清空），审核页再清空（或改值），结果与只在审核页改最后一次完全相同；
-    暂停时改过之后，除了改的那一栏，没有别的字段变成「律师改过」。新加的派生规则照抄上游出处时也由这里守着。
+    全部虚构案卷、每个字段：先在暂停时改成别的值，审核页再清空，结果与只在审核页清空完全相同；
+    暂停时改过、审核页清空之后，除了改的那一栏，没有别的字段变成「律师改过」。新加的派生规则照抄上游出处时也由这里
+    守着，抄的是哪一栏没登记到 _COPIED_FROM 的也查出来。
     """
     monkeypatch.setattr(branch_registry, "BRANCH_INFO_PATH", str(FIXTURES / "branch_info.json"))
     dirs = sorted(p.parent for p in FIXTURES.glob("*/expected.json"))
@@ -214,12 +231,14 @@ def test_every_fixture_field_edited_twice_equals_last_edit(monkeypatch):
         for key, seen in values.items():
             current = (fields.get(key) or {}).get("value")
             other = next((v for v in seen if v != current), "虚构值")
-            for first, last in ((other, ""), ("", other)):
-                paused = _at_pause(fields, **{key: first})
+            paused = _at_pause(fields, **{key: other})
+            twice, once = _on_review(paused, **{key: ""}), _on_review(fields, **{key: ""})
+            for when, after in (("改", paused), ("清空", once)):
                 problems |= {
-                    f"{name}：改 {key} 后 {k} 变成律师改过" for k, node in paused.items()
+                    f"{name}：{when} {key} 后 {k} 变成律师改过" for k, node in after.items()
                     if k != key and is_lawyer_confirmed(node) and not is_lawyer_confirmed(fields.get(k))
                 }
-                twice, once = _on_review(paused, **{key: last}), _on_review(fields, **{key: last})
-                problems |= {f"{name}：改两次 {key} 后 {k} 不对" for k in once if twice.get(k) != once[k]}
+                problems |= {f"{name}：{k} 没登记到 _COPIED_FROM" for k, node in after.items()
+                             if isinstance(node, dict) and "其他栏目" in str(node.get("src"))}
+            problems |= {f"{name}：改两次 {key} 后 {k} 不对" for k in once if twice.get(k) != once[k]}
     assert not problems, "\n".join(sorted(problems)[:20])

@@ -15,6 +15,13 @@ from __future__ import annotations
 
 # 律师写回的出处前缀
 LAWYER_SRC_PREFIX = "律师"
+# 节点上只说明「值在材料哪里」的键：写回时只换了值和出处，这些还是改之前那个值的
+# （src_file_by_system 见 extraction.SRC_FILE_BY_SYSTEM）。channel 与 unrecognized_standard、strategic_ref 等标记不在内：
+# 派生规则与校验要按它们判断，去掉了推出的值会变
+_OLD_LOCATION_KEYS = frozenset({
+    "page", "anchor", "anchor_literal", "source_file", "source_candidates", "verified", "confidence",
+    "src_file_by_system",
+})
 
 
 def is_lawyer_src(src: object) -> bool:
@@ -25,3 +32,10 @@ def is_lawyer_src(src: object) -> bool:
 def is_lawyer_confirmed(node: object) -> bool:
     """字段（{"value", "src", ...}）由律师确认 / 改过：出处以「律师」开头，不看值；非 dict 为 False。"""
     return isinstance(node, dict) and is_lawyer_src(node.get("src"))
+
+
+def without_old_location(node: object) -> object:
+    """律师确认 / 改过的字段去掉旧值的页码、来源文件等，免得带到由它推出的字段上（#422）；其余字段原样返回。"""
+    if not (isinstance(node, dict) and is_lawyer_confirmed(node)):
+        return node
+    return {k: v for k, v in node.items() if k not in _OLD_LOCATION_KEYS}

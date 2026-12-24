@@ -40,7 +40,7 @@ from app.services.cn_numerals import cn_int as _cn_int
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
-from app.services.lawyer_source import LAWYER_SRC_PREFIX, is_lawyer_confirmed
+from app.services.lawyer_source import LAWYER_SRC_PREFIX, is_lawyer_confirmed, without_old_location
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.page_reads import page_failures
 from app.services.payment_nodes import (
@@ -3680,7 +3680,7 @@ def derived_source(key: str) -> DerivedSource:
     return DERIVED_SOURCES.get(key, "rule")
 
 
-# 派生规则会把上游字段的出处照抄在开头的派生字段 → 抄的是哪一栏（审核页上的名称），改写出处时用。
+# 派生规则会把上游字段的出处照抄在开头的派生字段 → 抄的是哪一栏（栏目简称），改写出处时用。
 # 这些字段都不在冲突断点里问律师（tests/test_copied_lawyer_source.py 守着），_was_copied 据此认旧会话
 _COPIED_FROM: dict[str, str] = {
     "claim_amount": "未付金额",
@@ -3694,18 +3694,20 @@ _COPIED_FROM: dict[str, str] = {
 def _not_lawyer_src(key: str, node: dict) -> dict:
     """
     派生规则给出的值不是律师在这一栏改的（#433）：照抄来的「律师…」出处前面写明依据哪一栏，如「依据「未付金额」：律师确认修改」，
-    律师再改上游时照常重推。原出处整段留着，后面接的说明与「待核实」「OCR」等字样照旧起作用。
+    律师再改上游时照常重推。原出处整段留着，后面接的说明与「待核实」「OCR」等字样照旧起作用；
+    旧值的页码、来源文件不留，否则材料面板会拿它配上说明里提到的别的文件去跳页。
     不能只看 derived 标记：律师改派生字段时只换值和出处，标记还在（nodes._apply_decisions、前端 applyEditMap）。
     """
     if not is_lawyer_confirmed(node):
         return node
-    return {**node, "src": f"依据「{_COPIED_FROM.get(key, '其他栏目')}」：{node['src']}"}
+    return {**without_old_location(node), "src": f"依据「{_COPIED_FROM.get(key, '其他栏目')}」：{node['src']}"}
 
 
 def _was_copied(key: str, node: object) -> bool:
     """
     #433 之前保存的案件：派生字段上的「律师确认修改」是分析暂停时从上游抄来的，不是律师改的这一栏——暂停时不问这几栏，
-    律师在审核页改的写「律师人工确认修改」。案件过了保留期（config.CASE_RETENTION_DAYS）就清掉，届时可删。
+    律师在审核页改的写「律师人工确认修改」。认的是已存下的旧字样，写回措辞以后改了这里也不跟着改。
+    案件过了保留期（config.CASE_RETENTION_DAYS）就清掉，届时可删。
     """
     return (
         key in _COPIED_FROM
