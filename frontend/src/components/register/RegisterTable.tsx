@@ -1,6 +1,5 @@
 // 起诉登记表的表格：各列可排序、可筛选；超过 OVERDUE_DAYS 天没开始的整行标红，「请核对」的行给核对入口
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -12,33 +11,24 @@ import {
 } from '@/components/ui/table';
 import type { RegisterTableModel } from '@/hooks/useRegisterTable';
 import {
-  daysSince,
+  assigneeName,
   formatDateTime,
   STATUS_LABEL,
   STATUS_ORDER,
   type DateRange,
   type RegisterEntry,
-  type RegisterStatus,
 } from '@/lib/register';
-import { NO_LAWYER } from '@/lib/register-table';
+import type { peopleOptions } from '@/lib/register-table';
+import { OverdueDays, StatusBadge, When } from './EntryCells';
 import { EntryMenu, type EntryActions } from './EntryMenu';
 import { FilterPopover, type FilterKind } from './FilterPopover';
-
-const STATUS_CLASS: Record<RegisterStatus, string> = {
-  not_started: 'border-border bg-muted text-foreground',
-  check: 'border-status-conflict-border bg-status-conflict-bg text-status-conflict',
-  in_progress: 'border-sky-200 bg-sky-50 text-sky-700',
-  expired: 'border-status-missing-border bg-status-missing-bg text-status-missing',
-  generated: 'border-status-ok-border bg-status-ok-bg text-status-ok',
-  external: 'border-border bg-muted text-muted-foreground',
-  ignored: 'border-border bg-muted text-muted-foreground',
-};
 
 const COLUMNS: { id: string; label: string; kind: FilterKind; className?: string }[] = [
   { id: 'defendant', label: '被告名称', kind: 'text', className: 'min-w-48 pl-4' },
   { id: 'contract_no', label: '合同编号', kind: 'text' },
   { id: 'received_on', label: '收到邮件日期', kind: 'date' },
   { id: 'status', label: '状态', kind: 'set' },
+  { id: 'assignee', label: '指派律师', kind: 'set' },
   { id: 'lawyer', label: '经办律师', kind: 'set' },
   { id: 'started_at', label: '开始时间', kind: 'date' },
   { id: 'generated_at', label: '生成时间', kind: 'date' },
@@ -73,17 +63,6 @@ function ColumnFilter({ column, label, kind, options }: ColumnFilterProps) {
 
 const STATUS_OPTIONS = STATUS_ORDER.map((s) => ({ value: s, label: STATUS_LABEL[s] }));
 
-function When({ seconds }: { seconds: number | null }) {
-  if (seconds === null) return <span className="text-muted-foreground">—</span>;
-  const [day, time] = formatDateTime(seconds).split(' ');
-  return (
-    <>
-      {day}
-      <span className="block text-xs text-muted-foreground">{time}</span>
-    </>
-  );
-}
-
 function StatusCell({ entry, today, onCheck }: {
   entry: RegisterEntry;
   today: string;
@@ -91,14 +70,8 @@ function StatusCell({ entry, today, onCheck }: {
 }) {
   return (
     <div className="flex flex-col items-start gap-1">
-      <Badge variant="outline" className={STATUS_CLASS[entry.status]}>
-        {STATUS_LABEL[entry.status]}
-      </Badge>
-      {entry.overdue && (
-        <span className="text-xs font-medium text-destructive">
-          已收到 {daysSince(entry.received_on, today)} 天
-        </span>
-      )}
+      <StatusBadge status={entry.status} label={STATUS_LABEL[entry.status]} />
+      {entry.overdue && <OverdueDays receivedOn={entry.received_on} today={today} />}
       {entry.status === 'check' && (
         <Button size="xs" variant="outline" onClick={onCheck} aria-label={`核对：${entry.defendant}`}>
           核对案件
@@ -110,17 +83,17 @@ function StatusCell({ entry, today, onCheck }: {
 
 interface RegisterTableProps extends EntryActions {
   table: RegisterTableModel;
-  /** 全部经办律师的名字，用来筛选 */
-  lawyers: string[];
+  /** 指派律师、经办律师的筛选选项 */
+  people: ReturnType<typeof peopleOptions>;
   today: string;
   busy: boolean;
 }
 
-export function RegisterTable({ table, lawyers, today, busy, ...actions }: RegisterTableProps) {
+export function RegisterTable({ table, people, today, busy, ...actions }: RegisterTableProps) {
   const rows = table.getRowModel().rows;
   const options: Record<string, { value: string; label: string }[]> = {
     status: STATUS_OPTIONS,
-    lawyer: [...lawyers.map((n) => ({ value: n, label: n })), { value: NO_LAWYER, label: '（还没有）' }],
+    ...people,
   };
   return (
     <div className="overflow-hidden rounded-lg border border-border">
@@ -190,6 +163,13 @@ export function RegisterTable({ table, lawyers, today, busy, ...actions }: Regis
               <TableCell className="tabular-nums">{e.received_on}</TableCell>
               <TableCell>
                 <StatusCell entry={e} today={today} onCheck={() => actions.onCheck(e)} />
+              </TableCell>
+              <TableCell className={e.assignee?.active === false ? 'text-destructive' : undefined}>
+                {e.assignee ? (
+                  assigneeName(e.assignee)
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
               </TableCell>
               <TableCell>{e.lawyer ?? <span className="text-muted-foreground">—</span>}</TableCell>
               <TableCell className="tabular-nums"><When seconds={e.started_at} /></TableCell>

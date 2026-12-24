@@ -218,3 +218,21 @@ def test_signature_ocr_runs_after_report_ocr():
     edges = {(e.source, e.target) for e in graph.get_graph().edges}
     assert ("report_ocr", "signature_ocr") in edges and ("signature_ocr", "contract_scan") in edges
     assert ("ocr_augment", "report_ocr") in edges
+
+
+def test_seal_page_src_reviews_the_seal_page_not_the_cover():
+    # 出处写「盖章页」没写页码、签约日期在封面和签章页都出现：锚定取签章页（#353），签署栏专用识别也看签章页
+    from app.services.extraction import enrich_provenance
+
+    contract = {
+        "filename": _FILE, "identified_type": "合同", "is_scanned": True,
+        "pages": [
+            {"page": 1, "text": "虚构安装合同\n签订日期：2021年10月18日"},
+            {"page": 2, "text": "第一条 ……"},
+            {"page": 3, "text": "甲方（盖章）：虚构置业有限公司\n签订日期：2021年10月18日"},
+        ],
+    }
+    fields = {"contract_sign_date": {"value": "2021-10-18", "src": f"《{_FILE}》盖章页（OCR识别，请核实）"}}
+    enrich_provenance(fields, [contract])
+    assert fields["contract_sign_date"]["page"] == 3
+    assert nodes_mod._signature_target(fields, [contract]) == (contract, 3)

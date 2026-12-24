@@ -13,14 +13,17 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { fillFromAttachment, type AttachmentName } from '@/lib/attachment-name';
-import type { EntryValues } from '@/lib/register';
+import type { EntryValues, Lawyer } from '@/lib/register';
 import { isDuplicate } from '@/lib/register-api';
 import { messageOf } from '@/lib/request';
+import { AssigneeSelect } from './AssigneeSelect';
 
 interface EntryDialogProps {
   title: string;
   description: string;
   initial: EntryValues;
+  /** 可以选的指派律师 */
+  lawyers: Lawyer[];
   /** 新增时显示「粘贴附件文件名」 */
   canPaste?: boolean;
   today: string;
@@ -41,7 +44,7 @@ function pasteHint(name: string, filled: AttachmentName): string | null {
 }
 
 export function EntryDialog(props: EntryDialogProps) {
-  const { title, description, initial, canPaste, today, onSave, onClose } = props;
+  const { title, description, initial, lawyers, canPaste, today, onSave, onClose } = props;
   const [values, setValues] = useState(initial);
   const [pasted, setPasted] = useState('');
   const [filled, setFilled] = useState(NOTHING);
@@ -124,6 +127,20 @@ export function EntryDialog(props: EntryDialogProps) {
                 className="h-9"
               />
             </label>
+          </div>
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium">指派律师（可以不选）</span>
+            <AssigneeSelect
+              label="指派律师"
+              value={values.assignee ?? ''}
+              lawyers={lawyers}
+              others={[{ value: '', label: '不指派' }]}
+              onChange={(username) => set({ assignee: username || null })}
+              className="h-9 w-full"
+            />
+            <p className="text-xs text-muted-foreground">
+              选了以后，这位律师在「我的案件」里能看到这条登记，看不到备注。
+            </p>
           </div>
           <label className="block space-y-1.5">
             <span className="text-sm font-medium">备注（可以不填）</span>
