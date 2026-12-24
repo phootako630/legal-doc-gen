@@ -1745,13 +1745,15 @@ def interest_basis_field(fields: dict) -> dict:
         if _unrecognized_amount_only(fields):
             result = {
                 "value": None,
-                "src": "合同违约条款按期计付固定金额（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），但系统识别不出确切的计算周期，"
+                "src": "合同违约条款约定了固定金额，可能是按期计付（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），"
+                "但系统识别不出确切的计算周期，"
                 "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
             }
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
         return _unrecognized_standard_lpr(
-            fields, "合同违约条款写有按期计算的字样（如「每……日 / 周 / 月 / 年」「逾期一日……」），但系统识别不出确切的计算周期或费率"
+            fields,
+            "合同违约条款写有可能是按期计算的字样（如「每……日 / 周 / 月 / 年」「逾期一日……」），但系统识别不出确切的计算周期或费率",
         )
     # 下面按 _is_periodic_rate / _is_periodic_amount 判断，要靠上面「认不出」分支先返回：只有不带「每」的新写法对上费率 /
     # 金额的条款（_penalty_period 判「认不出」）在这里也会算作按期，出处会误写成「按日 / 周 / 月 / 年计」

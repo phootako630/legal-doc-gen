@@ -897,7 +897,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
         caseState: {
           ...caseWith({ [key]: { reason: 'derived', source: 'rule', material: MATERIAL, page: 4 } }),
           extracted_fields: {
-            [key]: { value, src: '《虚构安装合同.pdf》第4页；合同违约条款写有按期计算的字样' },
+            [key]: { value, src: '《虚构安装合同.pdf》第4页；合同违约条款写有可能是按期计算的字样' },
           } as unknown as ExtractedFields,
         },
         edits: {},
