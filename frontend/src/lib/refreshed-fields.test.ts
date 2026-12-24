@@ -6,7 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { FieldTable } from '@/components/review/FieldTable';
 import { applyEditMap, buildReviewFields, collectEdits, withValidations } from './build-review-fields';
 import { changedDraft } from './draft';
-import { liveValidationsView, nextOutcome, type RecheckOutcome } from './live-validations';
+import {
+  liveValidationsView,
+  nextOutcome,
+  RECHECK_FAILED_NOTE,
+  type RecheckOutcome,
+} from './live-validations';
 import {
   DERIVED_NOTES,
   materialPanelView,
@@ -145,6 +150,23 @@ describe('重新推出的字段换进字段表', () => {
     const later = page(KIND, nextOutcome(DONE, BASE, null));
     expect(later.live.stale).toBe(true);
     expect(later.row('addressee')?.value).toBe('【待补充】人民法院');
+  });
+
+  it('重算失败的提示在字段表工具栏也显示：律师点了字段、侧栏切到材料时仍看得到', () => {
+    const table = (stale: boolean) =>
+      renderToStaticMarkup(
+        createElement(FieldTable, {
+          extractedFields: CASE.extracted_fields,
+          currentFields: CASE.extracted_fields,
+          stale,
+          selectedKey: null,
+          onSelect: () => {},
+        }),
+      );
+    expect(table(true)).toContain(`role="status"`);
+    expect(table(true)).toContain(RECHECK_FAILED_NOTE);
+    expect(RECHECK_FAILED_NOTE).toContain('校验结果和系统推出的字段可能不是最新');
+    expect(table(false)).not.toContain(RECHECK_FAILED_NOTE);
   });
 
   it('旧后端没有返回、换了案件的旧结果：显示分析时的', () => {

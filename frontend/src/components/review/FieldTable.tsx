@@ -3,15 +3,10 @@ import { useState, useCallback, useRef } from 'react';
 import { FieldRow } from './FieldRow';
 import { FieldTableToolbar } from './FieldTableToolbar';
 import { buildReviewFields, collectEdits, withValidations } from '@/lib/build-review-fields';
-import {
-  attentionView,
-  groupReviewFields,
-  needsAttention,
-  statusNeedsAttention,
-} from '@/lib/field-groups';
+import { attentionView, groupReviewFields, keepAttention, needsAttention } from '@/lib/field-groups';
 import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
 import type { SelectVia } from '@/lib/material-view-report';
-import type { ExtractedFields, ReviewField, ValidationCheck } from '@/lib/types';
+import type { ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from '@/lib/types';
 
 interface FieldTableProps {
   /** 分析结果里的字段 */
@@ -20,6 +15,8 @@ interface FieldTableProps {
   currentFields: ExtractedFields;
   /** 当前校验结论：律师改字段后重算的（#216），冲突标记随之刷新 */
   validations?: ValidationCheck[];
+  /** 最近一次重算失败：表里的值与状态可能不是最新 */
+  stale?: boolean;
   /** 行内「反馈」按钮回调；不传则不显示 */
   onFeedback?: (field: ReviewField) => void;
   /** 之前已做的修改（字段 key → 值）：从预览页返回时恢复 */
@@ -38,6 +35,7 @@ export function FieldTable({
   extractedFields,
   currentFields,
   validations = [],
+  stale = false,
   onFeedback,
   initialEdits,
   onEditsChange,
@@ -50,8 +48,10 @@ export function FieldTable({
       initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
     ),
   );
-  // 「只看需处理的」据此保留分析时需处理的行，刷新后变成需处理的也记进来（见下）
-  const [keptStatus, setKeptStatus] = useState(() => new Map(rows.map((r) => [r.key, r.status])));
+  // 「只看需处理的」据此保留行（见 keepAttention）
+  const [keptStatus, setKeptStatus] = useState<ReadonlyMap<string, FieldStatus>>(
+    () => new Map(rows.map((r) => [r.key, r.status])),
+  );
 
   const handleSave = useCallback(
     (key: string, value: string) => {
@@ -64,13 +64,8 @@ export function FieldTable({
 
   // 律师没改过的行按重新推出的字段与当前校验结论刷新；rows 里留着分析时的，撤销修改后照旧显示
   const shown = withValidations(rows, currentFields, validations);
-  // 刷新后才变成需处理的行：再刷新成正常时也留在原处，不然律师正在改的这一行会从「只看需处理的」里消失、输入丢失
-  const turned = shown.filter(
-    (r) => needsAttention(r) && !statusNeedsAttention(keptStatus.get(r.key) ?? 'normal'),
-  );
-  if (turned.length > 0) {
-    setKeptStatus(new Map([...keptStatus, ...turned.map((r) => [r.key, r.status] as const)]));
-  }
+  const kept = keepAttention(keptStatus, shown);
+  if (kept !== keptStatus) setKeptStatus(kept);
   const counts = shown.reduce(
     (acc, r) => { acc[r.status] = (acc[r.status] ?? 0) + 1; return acc; },
     {} as Record<string, number>,
@@ -110,6 +105,7 @@ export function FieldTable({
         onOnlyAttentionChange={setOnlyAttention}
         groups={groups.map((g) => ({ title: g.title, attention: g.rows.filter(needsAttention).length }))}
         onJump={jumpTo}
+        stale={stale}
       />
 
       {/* 表格在卡片内滚动：表头与分组标题吸顶，律师滚到哪都知道在看哪一组、哪一列 */}

@@ -26,6 +26,7 @@ from app.services.derived_fields import (
     is_daily_amount_penalty,
     is_lump_sum_penalty,
 )
+from app.services.lawyer_source import without_old_location
 from app.services.ocr_source import is_ocr_src
 from app.services.prompt_loader import load_prompt
 from app.services.validators import parse_amount, parse_date, run_all_checks
@@ -394,9 +395,9 @@ _DAILY_CALC = (
 def prepare_fields(fields: dict) -> dict:
     """
     渲染与审核页重算校验共用的字段预处理：在副本上按律师规则补推派生字段（原告、台数、利息、管辖、付款比例等），
-    不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）。
+    不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）；审核页显示的重推结果也取自这里（#422）。
     """
-    return apply_derived_fields(dict(fields))
+    return apply_derived_fields({key: without_old_location(node) for key, node in fields.items()})
 
 
 def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:

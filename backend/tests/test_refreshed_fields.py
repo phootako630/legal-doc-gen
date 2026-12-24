@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.complaint_renderer import missing_fields, prepare_fields, render_complaint
+from app.services.extraction import enrich_provenance
 from tests.test_document_kind_override import ARBITRATE, COMPLAINT, LAWYER, _case, _node
 
 COURT = "南京市雨花台区"
@@ -73,13 +74,15 @@ def test_page_of_old_value_is_dropped():
 
 
 def test_copied_node_does_not_keep_old_source():
-    # 引用的付款节点整项沿用归纳的付款条款：律师改过归纳，旧值的来源文件、通道也不沿用
+    # 引用的付款节点整项沿用归纳的付款条款：律师改过归纳，旧值的页码、来源文件不沿用（通道留着，派生规则要按它判断）
     old = {"page": 4, "source_file": "虚构合同.pdf", "channel": "ocr", "verified": True}
     fields = prepare_fields({"payment_clause_summary": {**_node("验收后付95%"), **old}})
     assert fields["payment_cite_text"]["source_file"] == "虚构合同.pdf"
     fields["payment_clause_summary"] = {**fields["payment_clause_summary"], "value": "验收后付清", "src": LAWYER}
     refreshed = _post("/api/validate", fields)["refreshed_fields"]
-    assert refreshed["payment_cite_text"] == {"value": "验收后付清", "src": LAWYER, "derived": True}
+    assert refreshed["payment_cite_text"] == {
+        "value": "验收后付清", "src": LAWYER, "channel": "ocr", "derived": True,
+    }
 
 
 def test_location_follows_refreshed_source(monkeypatch):
@@ -88,6 +91,32 @@ def test_location_follows_refreshed_source(monkeypatch):
     fields = {"contract_party_a": {**_node("虚构置业有限公司"), "page": 3}}
     location = _post("/api/validate", fields, run_id="a" * 32)["refreshed_locations"]["defendant_name"]
     assert location["page"] == 3 and location["material"]
+
+
+def test_location_lists_upstream_candidates(monkeypatch):
+    # 合同乙方同时命中两份合同（#354）；律师改审批表「合同分公司」，原告名称的出处随之重推：定位照样列出两份候选
+    name = "日立电梯（中国）有限公司虚构分公司"
+    files = [
+        {"filename": f"虚构{kind}合同.pdf", "identified_type": "合同", "is_scanned": True, "file_id": c * 32,
+         "page_count": 1, "pages": [{"page": 1, "text": f"乙方：{name}"}]}
+        for kind, c in (("买卖", "a"), ("安装", "b"))
+    ]
+    raw = {"contract_party_b": _node(name, "合同盖章页"), "contract_type": _node("安装合同"),
+           "plaintiff_branch_raw": _node("集团/营销网络/虚构分公司")}
+    enrich_provenance(raw, files)
+    fields = prepare_fields(raw)
+    fields["plaintiff_branch_raw"] = _node("集团/营销网络/虚构第二分公司", LAWYER)
+    monkeypatch.setattr("app.routers.validate.review_materials", AsyncMock(return_value=(files, None)))
+    body = _post("/api/validate", fields, run_id="a" * 32)
+    assert "虚构第二分公司" in body["refreshed_fields"]["plaintiff_name_final"]["src"]
+    location = body["refreshed_locations"]["plaintiff_name_final"]
+    assert location["reason"] == "same_hit" and location["source"] == "rule"
+    assert [(c["name"], c["chosen"], c["page"]) for c in location["candidates"]] == [
+        ("虚构买卖合同.pdf", False, 1), ("虚构安装合同.pdf", False, 1),
+    ]
+    assert all(c["material"] and c["boxes"] == [] for c in location["candidates"])
+    assert not {"anchor", "anchor_literal"} & {k for c in location["candidates"] for k in c}  # 内部用的命中片段不带出
+    assert set(body["refreshed_locations"]) <= set(body["refreshed_fields"])  # 上游字段没变，不返回
 
 
 def test_conflicting_field_keeps_source_list():

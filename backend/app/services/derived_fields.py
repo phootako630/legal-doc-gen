@@ -631,16 +631,26 @@ def plaintiff_phone_field(_fields: dict) -> dict:
 
 def _registry_field(attr: str) -> Callable[[dict], dict | None]:
     """
-    从原告信息表取原告的某一项，来源注明表的版本日期。表里没有则返回 None：
-    此前没有值就保持缺失；此前是从表里推出的旧原告的值（律师把原告从甲改成乙），
-    由 apply_derived_fields 清除，不会生成「乙名称 + 甲信息」。
+    从原告信息表取原告的某一项，来源注明表的版本日期。表里没有时：抽取模型从材料里读到的值保留（返回 None）；
+    此前没有值、或是从表里推出的旧原告的值（律师把原告从甲改成乙，不能写成「乙名称 + 甲信息」），
+    留空并写明为什么没有，请律师填写（#422）。
     """
 
     def derive(fields: dict) -> dict | None:
-        info = lookup_plaintiff(_str_value(fields, "plaintiff_name_final"))
+        name = _str_value(fields, "plaintiff_name_final")
+        info = lookup_plaintiff(name)
         value = getattr(info, attr, None) if info else None
         if not value:
-            return None
+            node = _node(fields, f"plaintiff_{attr}")
+            if not _is_empty(node) and not node.get("derived"):
+                return None
+            if not name:
+                src = "原告名称未定，查不了《原告信息表》，请律师先填写「原告名称」"
+            elif info is None:
+                src = f"《原告信息表》里没有查到「{name}」，请律师填写"
+            else:
+                src = f"《原告信息表》里「{name}」的这一项是空的，请律师填写"
+            return {"value": None, "src": src}
         src = f"《原告信息表》{info.version} 版" if info.version else "《原告信息表》"
         return {"value": value, "src": src, "channel": "text"}
 
@@ -682,8 +692,8 @@ def plaintiff_rep_field(fields: dict) -> dict | None:
     标待核实（#31 复审）。各种写法的认法见 _TITLE_FORMS 上方注释。
     """
     node = _registry_field("person_in_charge")(fields)
-    if node is None:
-        return None
+    if node is None or node["value"] is None:
+        return node
     name = normalize_name(_str_value(fields, "plaintiff_name_final") or "")
     if name != normalize_name(PLAINTIFF_HQ_NAME) or not PLAINTIFF_HQ_REP_TITLE:
         return node
@@ -1213,6 +1223,10 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     if dropped:
         # 引用的原文与条款原文不完全一致：出处写明去掉了什么（归一化与原文区分开）
         src += f"（原文开头「{dropped}」与引用条款号重复，未重复写）"
+    parts = (("「违约利率条款位置」", location), ("「违约条款原文」", raw))
+    lacking = "、".join(label for label, part in parts if part == _MISSING)
+    if lacking:
+        src += f"；{lacking}没有取到，请律师填写"
     return {
         "value": f"依据合同{location}约定，{text.replace('甲方', defendant).replace('乙方', plaintiff)}。",
         "src": src,
@@ -3247,14 +3261,30 @@ def _inferred_court_note(fields: dict, place: str | None) -> str:
     return f"【系统按验收报告安装地点「{install}」推断，待核实】"
 
 
+_NO_ARBITRATION_BODY_NOTE = "没有取到仲裁机构名称，请律师填写「仲裁机构」"
+
+
+def _court_note(fields: dict, district: str | None, note: str) -> str:
+    """
+    管辖句、致送的出处：系统推得出辖区（district）而「管辖法院（辖区）」是空的，说明律师清空了，先写缺哪一栏，
+    免得推定依据看起来像已经填好（#422）。推不出的，note 里已写明原因。
+    """
+    if district is None or _str_value(fields, "court_district"):
+        return note
+    return f"「管辖法院（辖区）」未填，请律师填写；系统原来的推定依据：{note}"
+
+
 def jurisdiction_text_field(fields: dict) -> dict:
     """争议条款之后的管辖句（第 13 题、补 6 的各种写法 + 工程所在地的模板原句）。"""
-    mode, _, note = _jurisdiction(fields)
+    mode, district, note = _jurisdiction(fields)
     if mode == "strategic":
         return {"value": None, "src": note}
+    note = _court_note(fields, district, note)
     court = _str_value(fields, "court_district") or _MISSING
     if mode == "arbitration":
         body = arbitration_institution(fields) or _MISSING
+        if body == _MISSING and not _kind_changed_note(fields):  # 律师改过文书类型的，note 里已写请填写仲裁机构
+            note += f"；{_NO_ARBITRATION_BODY_NOTE}"
         text = f"故申请人向{body}提请仲裁。"
     elif mode in ("site", "delivery"):
         place, label = _site_place(fields, mode == "delivery")
@@ -3280,18 +3310,20 @@ def jurisdiction_text_field(fields: dict) -> dict:
 
 def addressee_field(fields: dict) -> dict:
     """「此致」下一行：XX人民法院 / XX仲裁委员会。"""
-    mode, _, note = _jurisdiction(fields)
+    mode, district, note = _jurisdiction(fields)
     if mode == "arbitration":
         body = arbitration_institution(fields)
         by_lawyer = _filled_by_lawyer(fields, "arbitration_institution")
         basis = "按律师填写的「仲裁机构」写" if by_lawyer else "合同约定的仲裁机构"
+        if not body:
+            basis = _NO_ARBITRATION_BODY_NOTE
         return {"value": body or _MISSING, "src": _kind_changed_note(fields) or f"{basis}，待核实"}
     if mode == "strategic":
         return {"value": None, "src": note}  # 法院还是仲裁委要看战略合同
     court = _str_value(fields, "court_district")
     if court:
         return {"value": f"{court}人民法院", "src": note}
-    return {"value": f"{_MISSING}人民法院", "src": note or "请律师填写受理法院"}
+    return {"value": f"{_MISSING}人民法院", "src": _court_note(fields, district, note) or "请律师填写受理法院"}
 
 
 # ── 付款比例（质保金）────────────────────────────────────────────────────────
@@ -3724,6 +3756,31 @@ def _is_empty(node: object) -> bool:
     return value is None or str(value).strip() == ""
 
 
+# 派生字段 → 缺了就推不出它的上游字段（key，审核页上的名称，怎样算有值）：旧推定值被清掉时，据此告诉律师缺哪一项（#422）
+_Reader = Callable[[object], object]
+_REQUIRED_BASIS: dict[str, tuple[tuple[str, str, _Reader], ...]] = {
+    "plaintiff_name_final": (("contract_party_b", "合同乙方（盖章页）", str),),
+    "defendant_name": (("contract_party_a", "合同甲方（盖章页）", str),),
+    "elevator_qty_contract": (("elevator_qty_by_contract", "台数（合同）", parse_qty),),
+    "claim_amount": (("unpaid_amount", "未付金额", parse_amount),),
+    "contract_total_stated": (("total_amount", "合同总价", parse_amount),),
+    "payable_amount": (("paid_amount", "已付金额", parse_amount), ("claim_amount", "诉请金额", parse_amount)),
+    "payment_cite_location": (("payment_clause_location", "付款条款位置", str),),
+    "payment_cite_text": (("payment_clause_text", "付款条款原文", str),),
+}
+
+
+def _cleared_note(fields: dict, key: str) -> str:
+    """旧推定值被清掉的说明：必需的上游字段缺了写缺哪一项，其余（如不再适用、上游写法认不出）只说依据变了。"""
+    lacking = "".join(
+        f"「{label}」"
+        for basis, label, read in _REQUIRED_BASIS.get(key, ())
+        if (text := _str_value(fields, basis)) is None or read(text) is None
+    )
+    reason = f"缺{lacking}，推不出这一项" if lacking else "依据的内容已变更"
+    return f"{reason}，原自动填写的值已清除，待补充"
+
+
 def apply_derived_fields(fields: dict) -> dict:
     """就地补齐/刷新派生字段（律师修改过的值不覆盖），返回 fields 以便链式调用。"""
     for key, derive, override in _DERIVERS:
@@ -3740,7 +3797,7 @@ def apply_derived_fields(fields: dict) -> dict:
             # 之前由规则推出、现在依据没了（如律师改了上游字段）：清掉旧推定值，不留过期结论
             fields[key] = {
                 "value": None,
-                "src": "依据已变更（如原告已更换），原自动填写的值已清除，待补充",
+                "src": _cleared_note(fields, key),
                 "derived": True,
             }
     return fields

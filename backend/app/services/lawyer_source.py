@@ -3,7 +3,7 @@
 # 律师写回字段时出处有三种写法，都以「律师」开头：
 # - 「律师确认」：断点里律师选定的值（nodes._ask_qty 台数确认、nodes.retention_node 支付比例；
 #   暂不确定时写「律师确认：暂不确定，待补充」，值为空）
-# - 「律师确认修改」：冲突断点律师给出的取值（nodes._apply_decisions）
+# - 「律师确认修改」：冲突断点律师给出的取值（nodes._apply_decisions；留空的写「律师确认修改：冲突确认时留空，待补充」）
 # - 「律师人工确认修改」：审核页律师编辑过的值（前端 frontend/src/lib/build-review-fields.ts 的 applyEditMap，生成起诉状与审核页重算校验共用）
 # 写回措辞改了（不再以「律师」开头）时，这里与上述写回处一起改。
 #
@@ -14,8 +14,13 @@ from __future__ import annotations
 
 # 律师写回的出处前缀
 LAWYER_SRC_PREFIX = "律师"
-# 审核页改过的字段的出处（前端 LAWYER_EDIT_SRC）：页码、来源文件等还是改之前那个值的
-REVIEW_EDIT_SRC = "律师人工确认修改"
+# 节点上只说明「值在材料哪里」的键：写回时只换了值和出处，这些还是改之前那个值的
+# （src_file_by_system 见 extraction.SRC_FILE_BY_SYSTEM）。channel 与 unrecognized_standard、strategic_ref 等标记不在内：
+# 派生规则与校验要按它们判断，去掉了推出的值会变
+_OLD_LOCATION_KEYS = frozenset({
+    "page", "anchor", "anchor_literal", "source_file", "source_candidates", "verified", "confidence",
+    "src_file_by_system",
+})
 
 
 def is_lawyer_src(src: object) -> bool:
@@ -26,3 +31,10 @@ def is_lawyer_src(src: object) -> bool:
 def is_lawyer_confirmed(node: object) -> bool:
     """字段（{"value", "src", ...}）由律师确认 / 改过：出处以「律师」开头，不看值；非 dict 为 False。"""
     return isinstance(node, dict) and is_lawyer_src(node.get("src"))
+
+
+def without_old_location(node: object) -> object:
+    """律师确认 / 改过的字段去掉旧值的页码、来源文件等，免得带到由它推出的字段上（#422）；其余字段原样返回。"""
+    if not (isinstance(node, dict) and is_lawyer_confirmed(node)):
+        return node
+    return {k: v for k, v in node.items() if k not in _OLD_LOCATION_KEYS}

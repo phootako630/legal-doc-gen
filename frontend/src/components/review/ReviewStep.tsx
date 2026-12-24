@@ -151,6 +151,7 @@ export function ReviewStep({
       extractedFields={current.extracted_fields}
       currentFields={shown.extracted_fields}
       validations={live.validations}
+      stale={live.stale}
       initialEdits={edits}
       onEditsChange={onEditsChange}
       selectedKey={selectedKey}
