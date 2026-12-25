@@ -42,6 +42,7 @@ from app.routers import (  # noqa: E402
     extract,
     feedback,
     files,
+    final_draft,
     general_feedback,
     generate,
     material,
@@ -98,6 +99,7 @@ app.include_router(files.router, prefix="/api")
 app.include_router(extract.router, prefix="/api")
 app.include_router(analyze.router, prefix="/api")
 app.include_router(cases.router, prefix="/api")
+app.include_router(final_draft.router, prefix="/api")
 app.include_router(resume.router, prefix="/api")
 app.include_router(generate.router, prefix="/api")
 app.include_router(validate.router, prefix="/api")
