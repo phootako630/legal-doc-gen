@@ -4,7 +4,7 @@ import { Download, ArrowLeft, FilePlus2 } from 'lucide-react';
 import { ComplaintPreview } from './ComplaintPreview';
 import { PreviewMarksPanel } from './PreviewMarksPanel';
 import { downloadComplaint } from '@/lib/complaint-docx';
-import { countComplaintMarks } from '@/lib/complaint-marks';
+import { countComplaintMarks, missingNotes } from '@/lib/complaint-marks';
 import type { GeneratedComplaint } from '@/lib/types';
 
 interface PreviewStepProps {
@@ -49,7 +49,7 @@ export function PreviewStep({ complaint, onBack, onNewCase }: PreviewStepProps) 
           </div>
         </div>
 
-        <PreviewMarksPanel marks={marks} />
+        <PreviewMarksPanel marks={marks} missing={missingNotes(complaint.missingFields)} />
       </aside>
     </div>
   );

@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useImperativeHandle, type Ref } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { changedDraft } from '@/lib/draft';
 import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
 import { MessageSquareWarning, Pencil } from 'lucide-react';
@@ -54,16 +55,23 @@ export function FieldRow({
   const displayValue = field.editedValue !== undefined ? field.editedValue : field.value;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
+  // 打开编辑框时的值：编辑期间这一行可能被系统刷新（#422），有没有改过按它比
+  const [opened, setOpened] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const rowRef = useRef<HTMLTableRowElement>(null);
   // 用键盘提交 / 放弃编辑后，焦点回到这一行，律师可接着按 ↓ 核对下一个字段（#258）
   const refocusRow = useRef(false);
 
-  const startEdit = () => { setDraft(displayValue ?? ''); setEditing(true); };
+  const startEdit = () => {
+    setDraft(displayValue ?? '');
+    setOpened(displayValue ?? '');
+    setEditing(true);
+  };
 
   const commit = () => {
     setEditing(false);
-    if (draft !== (displayValue ?? '')) onSave(field.key, draft);
+    const changed = changedDraft(opened, draft);
+    if (changed !== null) onSave(field.key, changed);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

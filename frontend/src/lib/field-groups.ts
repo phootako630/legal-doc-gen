@@ -101,19 +101,34 @@ export interface AttentionView {
 }
 
 /**
- * 「只看需处理的」（#216：律师改字段后状态会随重算变化）。勾着时列出分析时需处理的、当前需处理的、律师改过的
- * 三者之并：律师改正冲突后行留在原处、显示正常，不会在编辑时消失，也不会因冲突清零变成空表。
- * 分析时的状态按字段 key 查。N 取当前需处理的数目，已改正的行不算。
+ * 筛选据以保留行的状态（字段 key → 状态）：初始为分析时的；刷新后（#422）才变成需处理的行也记进来，它再刷新成正常时
+ * 留在原处，不然律师正在改的这一行会从「只看需处理的」里消失、输入丢失。没有新变成需处理的行时返回原来那份。
+ */
+export function keepAttention(
+  kept: ReadonlyMap<string, FieldStatus>,
+  shown: ReviewField[],
+): ReadonlyMap<string, FieldStatus> {
+  const turned = shown.filter(
+    (r) => needsAttention(r) && !statusNeedsAttention(kept.get(r.key) ?? 'normal'),
+  );
+  if (turned.length === 0) return kept;
+  return new Map([...kept, ...turned.map((r) => [r.key, r.status] as const)]);
+}
+
+/**
+ * 「只看需处理的」（#216：律师改字段后状态会随重算变化）。勾着时列出曾经需处理的（分析时或刷新后，见 keepAttention）、
+ * 当前需处理的、律师改过的三者之并：律师改正冲突后行留在原处、显示正常，不会在编辑时消失，也不会因冲突清零变成空表。
+ * 曾经的状态按字段 key 查。N 取当前需处理的数目，已改正的行不算。
  */
 export function attentionView(
   shown: ReviewField[],
-  initialStatusByKey: ReadonlyMap<string, FieldStatus>,
+  keptStatusByKey: ReadonlyMap<string, FieldStatus>,
   onlyAttention: boolean,
 ): AttentionView {
   const attentionCount = shown.filter(needsAttention).length;
   const keep = (r: ReviewField) =>
     needsAttention(r) ||
-    statusNeedsAttention(initialStatusByKey.get(r.key) ?? 'normal') ||
+    statusNeedsAttention(keptStatusByKey.get(r.key) ?? 'normal') ||
     r.editedValue !== undefined;
   return {
     attentionCount,

@@ -1,6 +1,15 @@
-// 起诉状提醒标记计数：三类标记分别计数，普通文字不计
+// 起诉状提醒标记计数：三类标记分别计数，普通文字不计；【待补充】逐条列出是哪一栏、为什么留空（#422）
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { countComplaintMarks } from './complaint-marks';
+import { PreviewMarksPanel } from '@/components/preview/PreviewMarksPanel';
+import {
+  countComplaintMarks,
+  EDITED_BUT_MISSING,
+  missingNotes,
+  NO_MISSING_REASON,
+} from './complaint-marks';
+import type { MissingField } from './types';
 
 describe('countComplaintMarks', () => {
   it('分别数出缺失、冲突、待核实', () => {
@@ -14,5 +23,43 @@ describe('countComplaintMarks', () => {
 
   it('没有标记时全为 0', () => {
     expect(countComplaintMarks('民事起诉状\n此致')).toEqual({ missing: 0, conflict: 0, uncertain: 0 });
+  });
+});
+
+describe('【待补充】是哪一栏、为什么留空', () => {
+  const src = '文书类型由律师确定、不是仲裁申请书，系统不代为推定，请律师填写「管辖法院（辖区）」，待核实';
+  const panel = (fields?: MissingField[]) =>
+    renderToStaticMarkup(
+      createElement(PreviewMarksPanel, {
+        marks: { missing: 3, conflict: 0, uncertain: 0 },
+        missing: missingNotes(fields),
+      }),
+    );
+
+  it('栏目名与审核页相同，原因照后端写的出处；没写原因的不编', () => {
+    expect(
+      missingNotes([
+        { key: 'jurisdiction_text', src },
+        { key: 'contract_no', src: '' },
+        { key: 'defendant_name', src: '律师人工确认修改' },
+        { key: 'plaintiff_rep_label', src: '' },
+        { key: 'not_a_field', src: '' },
+      ]).map((n) => [n.label, n.reason]),
+    ).toEqual([
+      ['管辖段落', src],
+      ['合同编号', NO_MISSING_REASON],
+      ['被告名称', EDITED_BUT_MISSING],
+      ['原告代表人称谓（法定代表人 / 负责人）', NO_MISSING_REASON],
+      ['其他字段', NO_MISSING_REASON],
+    ]);
+  });
+
+  it('提醒面板在「缺失」下列出；旧后端没有返回时只显示处数', () => {
+    const html = panel([{ key: 'jurisdiction_text', src }]);
+    expect(html).toContain('管辖段落');
+    expect(html).toContain(src);
+    expect(html.indexOf(src)).toBeLessThan(html.indexOf('多份材料不一致'));
+    expect(panel()).toContain('3 处');
+    expect(panel()).not.toContain('共涉及');
   });
 });

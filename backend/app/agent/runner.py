@@ -105,6 +105,23 @@ async def _material_locations(
     candidates = (pending or {}).get("field_options") or {}
     locations = locate_fields(run_id, fields, files, validations, candidates)
     locations |= locate_noted_fields(run_id, fields, files, validations, set(locations))
+    return await _with_boxes(run_id, locations, fields, files)
+
+
+async def refreshed_locations(
+    run_id: str, fields: dict, refreshed: set[str], files: list[dict], validations: list[dict]
+) -> dict:
+    """
+    审核页重算时重新推出的字段（refreshed 是它们的 key，#422）的材料定位，口径与形状同 _material_locations。
+    fields 是重算用的全部字段：派生字段沿用的上游字段同等命中几份材料时，要按上游列出全部候选（#354）。
+    """
+    located = locate_noted_fields(run_id, fields, files, validations, set())
+    kept = {key: loc for key, loc in located.items() if key in refreshed}
+    return await _with_boxes(run_id, kept, fields, files)
+
+
+async def _with_boxes(run_id: str, locations: dict, fields: dict, files: list[dict]) -> dict:
+    """补高亮框与画框说明，并去掉同等命中候选里内部用的命中片段（add_same_hit_boxes）。"""
     boxed = await add_boxes(run_id, locations, fields, files)
     return await add_same_hit_boxes(run_id, boxed, files)
 
