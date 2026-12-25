@@ -7,7 +7,6 @@ import pytest
 
 from app.agent.nodes import _apply_decisions
 from app.services import derived_fields
-from app.services.extraction import SRC_FILE_BY_SYSTEM
 from app.services.lawyer_source import (
     LAWYER_SRC_PREFIX,
     is_lawyer_confirmed,
@@ -81,7 +80,7 @@ def test_old_location_dropped_only_from_lawyer_nodes():
     marks = {"channel": "ocr", "unrecognized_standard": True, "strategic_ref": True, "quoted": True}
     node = {"value": "虚构值", "src": "律师人工确认修改", "page": 3, "anchor": "旧", "anchor_literal": True,
             "source_file": "虚构合同.pdf", "source_candidates": ["虚构合同.pdf"], "verified": True, "confidence": 90,
-            SRC_FILE_BY_SYSTEM: True, **marks}
+            "src_file_by_system": True, **marks}
     assert without_old_location(node) == {"value": "虚构值", "src": "律师人工确认修改", **marks}
     assert "page" in node  # 不改传入的字段
     extracted = {**node, "src": "《虚构合同.pdf》第3页"}
