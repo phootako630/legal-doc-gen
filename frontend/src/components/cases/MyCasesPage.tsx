@@ -58,7 +58,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
 
   return (
     <div className="space-y-6">
-      <AssignedEntries data={assigned.data} error={assigned.error} />
+      <AssignedEntries {...assigned} />
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">

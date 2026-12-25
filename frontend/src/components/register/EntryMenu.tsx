@@ -1,4 +1,4 @@
-// 每条登记的操作：编辑，以及「⋯」里的手动标记、撤销标记、撤销人工对应、删除；菜单底部写最后是谁改的
+// 每条登记的操作：编辑，以及「⋯」里的手动标记、撤销标记、撤销人工对应、指派记录、删除；菜单底部写最后是谁改的
 import { RowActions, type RowAction } from '@/components/layout/RowActions';
 import type { RegisterEntry } from '@/lib/register';
 import { shortTime } from '@/lib/short-time';
@@ -8,6 +8,7 @@ export interface EntryActions {
   onCheck: (entry: RegisterEntry) => void;
   onMark: (entry: RegisterEntry, mark: 'external' | 'ignored' | null) => void;
   onUnlink: (entry: RegisterEntry) => void;
+  onHistory: (entry: RegisterEntry) => void;
   onDelete: (entry: RegisterEntry) => void;
 }
 
@@ -18,7 +19,7 @@ interface EntryMenuProps extends Omit<EntryActions, 'onCheck'> {
 }
 
 export function EntryMenu(props: EntryMenuProps) {
-  const { entry, today, busy, onEdit, onMark, onUnlink, onDelete } = props;
+  const { entry, today, busy, onEdit, onMark, onUnlink, onHistory, onDelete } = props;
   const marked = entry.status === 'external' || entry.status === 'ignored';
   const marks: RowAction[] = marked
     ? [
@@ -32,6 +33,7 @@ export function EntryMenu(props: EntryMenuProps) {
         { label: '标为不用处理', onSelect: () => onMark(entry, 'ignored') },
       ];
   const unlink = { label: '撤销人工对应的案件', onSelect: () => onUnlink(entry) };
+  const history = { label: '指派记录', onSelect: () => onHistory(entry) };
   return (
     <RowActions
       name={entry.defendant}
@@ -40,6 +42,7 @@ export function EntryMenu(props: EntryMenuProps) {
       more={[
         ...marks,
         ...(entry.linked ? [unlink] : []),
+        ...(entry.assignments.length ? [history] : []),
         { label: '删除', danger: true, onSelect: () => onDelete(entry) },
       ]}
       footer={`最后修改：${entry.updated_by ?? '—'}，${shortTime(entry.updated_at, today)}`}

@@ -49,7 +49,7 @@
 
 ## 不在范围内（后续迭代）
 
-业务数据库（PostgreSQL）、比「律师 / 管理员」更细的账号权限分级（管理员只多出账号管理、原告信息表更新和起诉登记表，同样只能打开自己发起的案件，别人的案件只在登记表上看到做没做；律师另能看到指派给自己的登记，见 [ADR 0002](docs/adr/0002-admins-see-progress-not-cases.md)；账号凭邀请链接开通，见 [ADR 0001](docs/adr/0001-invite-only-accounts.md)）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、面向律师的起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
+业务数据库（PostgreSQL）、比「律师 / 管理员」更细的账号权限分级（管理员只多出账号管理、原告信息表更新和起诉登记表，同样只能打开自己发起的案件，别人的案件只在登记表上看到做没做；律师另能看到指派给自己的登记、确认收到，见 [ADR 0002](docs/adr/0002-admins-see-progress-not-cases.md)；账号凭邀请链接开通，见 [ADR 0001](docs/adr/0001-invite-only-accounts.md)）、多模态 LLM 直传扫描件、批量案件处理、Node.js 后端（Fastify）、BullMQ 任务队列、S3 / 云存储、面向律师的起诉状版本对比、操作审计日志、向量检索（条款定位用关键词）。
 
 ## Agent skills
 

@@ -134,6 +134,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           onCheck={(entry) => setOpened({ kind: 'check', entry })}
           onMark={(e, mark) => void run(() => markEntry(e, mark))}
           onUnlink={(e) => void run(() => unlinkCases(e))}
+          onHistory={(entry) => setOpened({ kind: 'history', entry })}
           onDelete={remove}
         />
       </div>
