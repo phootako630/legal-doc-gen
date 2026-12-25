@@ -211,6 +211,7 @@ def test_every_fixture_field_edited_twice_equals_last_edit(monkeypatch):
     全部虚构案卷、每个字段：先在暂停时改成别的值，审核页再清空，结果与只在审核页清空完全相同；
     暂停时改过、审核页清空之后，除了改的那一栏，没有别的字段变成「律师改过」。新加的派生规则照抄上游出处时也由这里
     守着，抄的是哪一栏没登记到 _COPIED_FROM 的也查出来。
+    虚构案卷走不到的规则（如按日违约金）查不到，靠上面的 COPIES 逐项测。
     """
     monkeypatch.setattr(branch_registry, "BRANCH_INFO_PATH", str(FIXTURES / "branch_info.json"))
     dirs = sorted(p.parent for p in FIXTURES.glob("*/expected.json"))

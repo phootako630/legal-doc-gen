@@ -81,8 +81,21 @@ def test_copied_node_does_not_keep_old_source():
     fields["payment_clause_summary"] = {**fields["payment_clause_summary"], "value": "验收后付清", "src": LAWYER}
     refreshed = _post("/api/validate", fields)["refreshed_fields"]
     assert refreshed["payment_cite_text"] == {
-        "value": "验收后付清", "src": LAWYER, "channel": "ocr", "derived": True,
+        "value": "验收后付清", "src": f"依据「付款条款」：{LAWYER}", "channel": "ocr", "derived": True,
     }
+
+
+def test_old_case_with_copied_lawyer_source_is_refreshed():
+    # #433 之前保存的案件：诉请金额带着暂停时从未付金额抄来的「律师确认修改」，不是律师改的这一栏，当场更新
+    copied = {**_node("111111", "律师确认修改"), "derived": True}
+    fields = {"unpaid_amount": _node("333333", LAWYER), "claim_amount": copied}
+    claim = _post("/api/validate", fields)["refreshed_fields"]["claim_amount"]
+    assert claim == {"value": "333333", "src": f"依据「未付金额」：{LAWYER}", "derived": True}
+    # 律师在审核页亲自改过的不返回，哪怕节点上还留着 derived 标记和要去掉的旧页码
+    for value in ("60000", ""):
+        own = {**copied, "value": value, "src": LAWYER, "page": 1}
+        refreshed = _post("/api/validate", {**fields, "claim_amount": own})["refreshed_fields"]
+        assert not {"claim_amount", "unpaid_amount"} & set(refreshed)
 
 
 def test_location_follows_refreshed_source(monkeypatch):

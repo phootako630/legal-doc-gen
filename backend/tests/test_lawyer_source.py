@@ -102,12 +102,17 @@ def test_qty_check_needs_value_beyond_src():
 def test_derived_srcs_never_start_like_a_lawyer_edit():
     """
     系统自己写的派生字段出处不能以「律师」开头：会被当成律师填的值，之后不再重推（PR #430 评审）。
-    直接查 derived_fields.py 里的字符串：除 docstring 和 f-string 中段外，都不能以「律师」开头。
+    直接查 derived_fields.py 里的字符串：除 docstring、f-string 中段和拿来比对的（startswith 的参数）外，都不能以「律师」开头。
     从上游字段照抄来的出处不在此列（#433）。
     """
     tree = ast.parse(Path(derived_fields.__file__).read_text(encoding="utf-8"))
     skipped = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
     skipped |= {id(part) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for part in n.values[1:]}
+    skipped |= {
+        id(arg) for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "startswith"
+        for arg in n.args
+    }
     offenders = [
         f"第 {n.lineno} 行：{n.value[:20]}"
         for n in ast.walk(tree)

@@ -40,7 +40,7 @@ from app.services.cn_numerals import cn_int as _cn_int
 from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
 from app.services.doc_search import refers_to_strategic
 from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
-from app.services.lawyer_source import LAWYER_SRC_PREFIX, is_lawyer_confirmed, without_old_location
+from app.services.lawyer_source import is_lawyer_confirmed, without_old_location
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.page_reads import page_failures
 from app.services.payment_nodes import (
@@ -3889,7 +3889,7 @@ def _was_copied(key: str, node: object) -> bool:
         key in _COPIED_FROM
         and isinstance(node, dict)
         and bool(node.get("derived"))
-        and str(node.get("src") or "").startswith(f"{LAWYER_SRC_PREFIX}确认修改")
+        and str(node.get("src") or "").startswith("律师确认修改")
     )
 
 
