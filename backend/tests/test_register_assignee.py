@@ -107,7 +107,7 @@ def test_lawyer_learns_that_someone_else_did_it_but_not_who(model):
     [mine] = body["entries"]
     assert set(mine) == {
         "id", "defendant", "contract_no", "received_on", "status", "started_at", "generated_at", "overdue",
-        "by_other",
+        "by_other", "awaiting_receipt",
     }
     assert mine["by_other"] is True and mine["status"] == "generated"
     text = json.dumps(body, ensure_ascii=False)

@@ -1,6 +1,7 @@
 // 起诉登记表的前端口径测试：文字比对、以前月份没完成的、指派、导入时的选择。名称、编号均为虚构
 import { describe, expect, it } from 'vitest';
 import {
+  assignmentText,
   assigneeChoices,
   assigneeName,
   defaultChoice,
@@ -49,7 +50,7 @@ describe('指派律师', () => {
   const jia = { username: 'jia', name: '虚构甲律师' };
   const left = { username: 'yi', name: '虚构乙律师', active: false };
   const entry = (assignee: RegisterEntry['assignee'], status: RegisterEntry['status']) =>
-    ({ defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过', assignee, status, version: 3 }) as RegisterEntry;
+    ({ defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过', assignee, status, version: 3, acknowledged_at: null, awaiting_receipt: false }) as RegisterEntry;
 
   it('编辑时只带可以改的几项，指派换成账号名', () => {
     const values = { defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过' };
@@ -69,7 +70,7 @@ describe('指派律师', () => {
 
   it('律师一列：有人办了写经办律师，指派的是别人或已停用的要写出来', () => {
     const line = (lawyer: string | null, assignee: RegisterEntry['assignee']) =>
-      personLines({ ...entry(assignee, 'in_progress'), lawyer });
+      personLines({ ...entry(assignee, 'in_progress'), lawyer }, '2026-12-24');
     const active = { ...jia, active: true };
     expect(line(null, null)).toBeNull();
     expect(line(null, active)).toEqual({ name: '虚构甲律师', detail: '已指派', warn: false });
@@ -96,9 +97,31 @@ describe('指派律师', () => {
   it('同名的带着账号名：本人办理写「经办」，同名的另一位办理写明指派给谁', () => {
     const assignee = { username: 'a', name: '虚构丁（a）', active: true };
     const detail = (lawyer: string) =>
-      personLines({ ...entry(assignee, 'in_progress'), lawyer })?.detail;
+      personLines({ ...entry(assignee, 'in_progress'), lawyer }, '2026-12-24')?.detail;
     expect(detail('虚构丁（a）')).toBe('经办');
     expect(detail('虚构丁（b）')).toBe('经办，指派给 虚构丁（a）');
+  });
+
+  it('还没人办的，写明指派律师确认收到没有；有人办了就不写', () => {
+    const at = Date.parse('2026-12-23T15:20:00+08:00') / 1000;
+    const detail = (change: Partial<RegisterEntry>) =>
+      personLines(
+        { ...entry({ ...jia, active: true }, 'not_started'), lawyer: null, ...change },
+        '2026-12-24',
+      )?.detail;
+    expect(detail({ awaiting_receipt: true })).toBe('已指派，还没确认收到');
+    expect(detail({ acknowledged_at: at })).toBe('已确认收到（12月23日 15:20）');
+    expect(detail({ status: 'check' })).toBe('已指派');
+    expect(detail({ acknowledged_at: at, assignee: left })).toBe('已指派，账号已停用');
+    expect(detail({ acknowledged_at: at, lawyer: '虚构甲律师' })).toBe('经办');
+  });
+
+  it('指派记录写明从谁到谁', () => {
+    const text = (before: string | null, assignee: string | null) =>
+      assignmentText({ before, assignee, at: 0, by: null });
+    expect(text(null, '虚构甲律师')).toBe('指派给 虚构甲律师');
+    expect(text('虚构甲律师', '虚构乙律师')).toBe('从 虚构甲律师 改派给 虚构乙律师');
+    expect(text('虚构乙律师', null)).toBe('取消指派，原来是 虚构乙律师');
   });
 
   it('只提醒改派没完成的', () => {
