@@ -2068,7 +2068,8 @@ _DEADLINE_RE = re.compile(
 )
 # 质保期：「二年」「2年」「24个月」「贰年」；数字中间有空白时整段取出，能不能接成一个数由 _period_months 判断；
 # 大写数字先用 CN_UPPER 换成普通中文数字。字符集要全：认不出的数（「廿四」）也整段取出、按读不出处理，不只读后半截
-_CN_PERIOD = "[〇零一二两三四五六七八九十百千廿卅]+"
+_CN_DIGIT = "[〇零一二两三四五六七八九十百千廿卅]"
+_CN_PERIOD = f"{_CN_DIGIT}+"
 _PERIOD_TEXT_RE = re.compile(
     rf"([第.．]\s*)?(\d+(?:\s+\d+)*|{_CN_PERIOD}(?:\s+{_CN_PERIOD})*)\s*个?\s*(年|月)"
 )
@@ -2083,18 +2084,31 @@ _PERIOD_FORM_RE = re.compile(
     rf"(\d+|{_CN_PERIOD})个?(?:(年半(?![个年月数价])|[.．][5５]年)|年(?:([零又加另]?)(\d+|{_CN_PERIOD})个?月)?)"
     rf"|(\d+|{_CN_PERIOD})个?月|半年"
 )
-# 数字与「年 / 月」之间的修饰词：「两质保年度」「24个自然月」（#456）；去掉后就是「两年度」「24个月」。
-# 「2 质保年限」「二、质保年度：」的数字是序号；「自然年」可能指日历年，不认
+# 数字与「年 / 月」之间带修饰词的期限：「两质保年度」「24个自然月」（#456），去掉修饰词再读。前后都要是认得的写法才算质保期：
+# 前面是开头、标点、条款号或「为 / 起 / 质保期」等，后面是结尾、标点或「期满」。其余多半是顺带提到的或序号，不去掉、不当质保期读：
+# 「每两个自然月」「前两个质保年度」「满一个质保月度后」「一个质保年度内」「3 质保年费」。「自然年」可能指日历年，不认
+_PERIOD_WORDS = r"(?:完整的?|整|质保|保修|(?:自然|日历)(?=月))+"
 _PERIOD_WORD_RE = re.compile(
-    rf"((?:\d+|{_CN_PERIOD})\s*个?)\s*(?:完整的?|整|质保|保修|(?:自然|日历)(?=月))+"
-    r"(?=[年月](?!度?[限检数为:：]))"
+    rf"(?:^|(?<=[为是起共即限条：:，,、。；;（(）)])|(?<=[保修]期|质保|保修|\d\s)|(?<=合格后|验收后))\s*((?:\d+|{_CN_PERIOD})\s*个?)\s*{_PERIOD_WORDS}"
+    r"(?=[年月]度?\s*(?:$|[，,。；;、（(）)]|[期届]满))"
 )
+# 「期满后1个月内返还」是返还期限，不与质保期比
+_GRACE_PERIOD_RE = re.compile(rf"满(?:之日)?[后起]的?\s*(?:\d+|{_CN_PERIOD})\s*个?\s*[年月]")
 # 「1·5年」「1,5年」：小数点认错，还是「1、5年」，分不清（#456）；「1、5年」「2，24个月」的数字是序号，照读
-_ODD_POINT_RE = re.compile(r"\d\s*[·•・‧]\s*\d+\s*个?\s*[年月]|(?<![\d.．])\d+\s*[,，]\s*[5５]\s*年")
-# 认得的第一处期限（#）前面还有没认出来的「年 / 月」，或这一处不是期限（#456）：不能只读它，按读不出处理。
-# 前面的「年限」「年检」「年度检验」「次月」「每年」「质保年度：」照常放过；「第一年」是第几年，「2个月起24个月」的 2 个月是起算点
+_ODD_POINT = r"(?:\d\s*[·•・‧]\s*\d+\s*个?\s*[年月]|(?<![\d.．])\d+\s*[,，]\s*[5５]\s*年)"
+_ODD_POINT_RE = re.compile(_ODD_POINT)
+# 认得的第一处期限（#）前面还有没认出来的期限，或这一处不是期限（#456）：不能只读它，按读不出处理。
+# 没认出来的：「两周年度」「一个质保年度内」（数字在前）、「质保年度两个」（数字在后）、「至次年同期」；
+# 「每两个自然月」是频率，「2 质保年限」「2质保年度：」是带序号的标题，照常放过
+_UNREAD_PERIOD = (
+    rf"(?<!每)(?:(?<!\d)\d+|(?<!{_CN_DIGIT}){_CN_PERIOD})(?:个[^，,。；;：:#日次当每按]{{0,6}}|个?(?:周|自然|{_PERIOD_WORDS}))"
+    r"[年月](?!度?数?[为是:：]+#|[限份费]|期(?!满))"
+    rf"|(?<![次当每])[年月]度?[为是:：]?(?:\d+|{_CN_PERIOD})个|[至到]次年|次年同"
+)
+# 这一处前面直接写着「质保 / 质保期 / 质保年限」的（「前两个质保年度免费，质保期三年」），前面没认出来的只是顺带提到，照读。
+# 「第一年」是第几年；「2个月起24个月」的 2 个月是起算点，「二年起算，每一年……」不是
 _UNREAD_LEAD_RE = re.compile(
-    r"^[^#]*?(?:[至到]次年|次年同|(?<![次当每按之本该（(])(?<!每个)[年月](?!度?数?[为是:：]+#|度?[限检审保维巡费份初底末起])|第#|#起(?!算).*#)"
+    rf"^(?![^#]*(?:质保|保修)(?:期限?|年限|[年月]数)?[为是:：]*#(?![内后]))[^#]*?(?:{_UNREAD_PERIOD})|^[^#]*?(?:第#|#起(?!算).*#)"
 )
 # 「2025年8月1日」「2025年8月」「次年7月31日」
 _DATE = r"(?:\d{4}|[次当每])\s*年\s*\d+\s*月(?:\s*\d+\s*日)?"
@@ -2297,17 +2311,25 @@ def _period_months(text: str) -> tuple[int | None, str]:
     不是单写几年或几个月的见 _combined_months，认不出就按读不出处理、由律师核对，不取其中一段。
     数字中间断行或夹空格（#407）：去掉空白是一个两位的月数就接上（「2\\n4个月」是 24 个月）；其余（年数、接出来不是两位数、
     前面是「第」或小数点）分不清是断开的一个数还是两个数，按读不出处理、由律师核对，不取后一段。
-    认得的期限前面还有没认出来的「年 / 月」（「两周年度，期满后一个月内返还」），或「年」前面是年份的（#456），同样不取。
+    认得的期限前面还有没认出来的期限（「两周年度，期满后一个月内返还」），或「年」前面是年份的（#456），同样不取。
+    第一处带修饰词的（「24个自然月」），须与后面除返还期限外的各处期限、日期都不冲突：「两个自然月，质保期24个月」不取 2 个月。
     """
     unclear = None, "质保期里有几段期限、小数或日期，分不清一共多久"
-    text = _PERIOD_WORD_RE.sub(r"\1", text.translate(CN_UPPER))
-    if _ODD_POINT_RE.search(text):
+    text = text.translate(CN_UPPER)
+    plain = _PERIOD_TEXT_RE.search(text)
+    lead_text = text[: plain.end()] if plain else text  # 到第一处「数字 + 年 / 月」为止
+    if _ODD_POINT_RE.search(lead_text):
         return unclear
+    worded = _PERIOD_WORD_RE.search(lead_text)  # 第一处期限带修饰词
+    text = _PERIOD_WORD_RE.sub(r"\1", text)
     dated = re.search(_DATE, text)  # 「二年（自2025年8月1日至……止）」：期限后面的日期不看
-    if dated and _PERIOD_FORM_RE.search(re.sub(r"\s", "", text[: dated.start()])):
+    if dated and not worded and _PERIOD_FORM_RE.search(re.sub(r"\s", "", text[: dated.start()])):
         text = re.sub(_DATE, "，", text)
     if _COMBINED_PERIOD_RE.search(re.sub(r"(?<![\d.．])\s|\s(?![\d.．])", "", text)):
         months = _combined_months(text)
+        return (months, "") if months else unclear
+    if worded:  # 除返还期限外，各处期限须一致才采用
+        months = _combined_months(_GRACE_PERIOD_RE.sub("", text))
         return (months, "") if months else unclear
     m = _PERIOD_TEXT_RE.search(text)
     if not m:
@@ -2703,6 +2725,7 @@ _STAGE_NUM = rf"(?:[0-9][0-9.．]*|{_CN_PERIOD})"
 _STAGE_TAIL = rf"[\s零又加另]*{_STAGE_NUM}?\s*(?:个\s*半?\s*月|半\s*个?\s*[年月]|月(?=后|时|内|期满|之日))(?:[^，。；;,后起\d]{{0,3}}内)?"
 _STAGE_PERIOD = rf"{_STAGE_NUM}\s*(?:个月|年(?:{_STAGE_TAIL}|\s*半(?![数价]))?)"
 _STAGE_PERIOD_RE = re.compile(rf"满\s*({_STAGE_PERIOD})|({_STAGE_PERIOD})[^，。；;,%％\d]{{0,10}}?期满")
+_ODD_STAGE_RE = re.compile(rf"满\s*{_ODD_POINT}|{_ODD_POINT}[^，。；;,%％\d]{{0,10}}?期满")  # 「1·5年期满后」
 _INT_TO_CN = {1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
 
 
@@ -2721,7 +2744,7 @@ def _stage_period_labels(fields: dict) -> list[str]:
     大写数字（「壹年六个月期满后」，#456）换成普通数字再找，写进标签的取原文同一位置。
     """
     clause = _str_value(fields, "retention_clause_text") or ""
-    if _ODD_POINT_RE.search(clause):  # 「1·5年期满后」：与下面的「2.5年期满后」一样分不清
+    if _ODD_STAGE_RE.search(clause):  # 「1·5年期满后」：与下面的「2.5年期满后」一样分不清
         return []
     labels = []
     for m in _STAGE_PERIOD_RE.finditer(clause.translate(CN_UPPER)):
