@@ -317,7 +317,7 @@ legal-doc-gen/
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness (readiness & conflict fields, shared by agent / eval / snapshot stats)  readiness (/readyz)
-│   │       └── case_snapshot  final_draft  docx_check  call_recorder  call_keys  snapshot_store  # Production case snapshots, final drafts and call recording
+│   │       └── case_snapshot  final_draft  docx_check  case_mention  call_recorder  call_keys  snapshot_store  # Production case snapshots, final drafts and call recording
 │   ├── scripts/{manage_users,list_feedback,usage_report,cost_report,daily_summary}.py  # Accounts / feedback / usage / cost & errors / daily summary
 │   ├── scripts/eval_cases.py + case_eval/                    # Case eval: per-field scoring on real cases (kept out of the repo)
 │   ├── scripts/judge_calibrate.py                            # LLM-judge calibration against human labels

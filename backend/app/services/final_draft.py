@@ -13,9 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import time
-import unicodedata
 import uuid
 from typing import Any, Literal
 
@@ -23,7 +21,7 @@ from pydantic import BaseModel
 
 from app import config
 from app.services import case_snapshot
-from app.services.case_contract import mentions_contract_no
+from app.services.case_mention import mentions_case
 from app.services.docx_check import docx_text
 from app.services.snapshot_store import write_bytes, write_text
 
@@ -89,7 +87,7 @@ def submit(run_id: str, user: str | None, filename: str, content: bytes, confirm
     """存下定稿，换掉之前交的。文件不能用抛 UnsupportedFileError；认不出是本案的、律师又没确认过，抛 NeedsConfirmation。"""
     case = _load_case(run_id, user)
     text = docx_text(filename, content)
-    if not confirmed and not _mentions_case(text, case["final"]):
+    if not confirmed and not mentions_case(text, case["final"]):
         raise NeedsConfirmation
     return _store(run_id, user, "uploaded", content)
 
@@ -146,33 +144,3 @@ def _remove_docx(folder: str, keep: str | None = None) -> None:
         unfinished = name.startswith(f"{_RECORD}.")
         if unfinished or (name.startswith(_DOCX_PREFIX) and name != keep):
             os.remove(os.path.join(folder, name))
-
-
-def _plain(text: str) -> str:
-    """只留文字和数字：空白、标点、全角半角写法不同的仍算相同。"""
-    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
-
-
-# 名称后面接着「（南京）分公司」「第二工程分公司」的是分公司，与本公司是两个被告；中间隔着另一家「公司」的不是它的分公司
-_NOT_BRANCH = r"(?!(?:[\s()]*(?!公司)\w){0,12}?[\s()]*分公司)"
-
-
-def _mentions_name(text: str, name: str) -> bool:
-    wanted = _plain(name)
-    if len(wanted) < 2:  # 「无」这样的一个字，哪份文书里都有
-        return False
-    text = unicodedata.normalize("NFKC", text).casefold()
-    return re.search(r"[\W_]*".join(map(re.escape, wanted)) + _NOT_BRANCH, text) is not None
-
-
-def _mentions_case(text: str, final: dict[str, Any]) -> bool:
-    """文字里有没有本案的合同编号或被告名称（以律师最终确认的为准；两项都空的认不出，也请律师确认）。"""
-
-    def parts(key: str) -> list[str]:
-        node = final.get(key)
-        value = node.get("value") if isinstance(node, dict) else node
-        return re.split(r"[、，,；;\n]", str(value or ""))  # 几个写在一栏里：有一个就算
-
-    return any(mentions_contract_no(text, no) for no in parts("contract_no")) or any(
-        _mentions_name(text, name) for name in parts("defendant_name")
-    )

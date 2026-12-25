@@ -300,7 +300,7 @@ legal-doc-gen/
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness（就绪度与冲突字段，agent / eval / 快照统计共用）  readiness（/readyz）
-│   │       └── case_snapshot  final_draft  docx_check  call_recorder  call_keys  snapshot_store  # 线上案件快照、定稿与调用录制
+│   │       └── case_snapshot  final_draft  docx_check  case_mention  call_recorder  call_keys  snapshot_store  # 线上案件快照、定稿与调用录制
 │   ├── scripts/{manage_users,list_feedback,usage_report,cost_report,daily_summary}.py  # 账号 / 反馈 / 使用统计 / 成本与错误 / 每日小结
 │   ├── scripts/eval_cases.py + case_eval/                    # 案件 eval：真实案卷逐字段打分（案卷不进仓库）
 │   ├── scripts/judge_calibrate.py                            # LLM 裁判校准（与人工判断对照）

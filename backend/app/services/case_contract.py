@@ -10,7 +10,6 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.services.page_reads import format_page_ranges, is_read, known_pages, text_pages
-from app.services.register_match import strip_invisible
 
 # 合同自己的编号只在开头这几页里找（封面、目录、正文首页）；后面各页多是引用别的合同
 CONTRACT_HEAD_PAGES = 3
@@ -72,28 +71,6 @@ def _flat(text: object) -> str:
 def normalize_contract_no(value: object) -> str:
     """编号比较用的写法：只归一全角 / 半角、空白、大小写、连字符写法；其余一字不差才算同一个编号。"""
     return re.sub(r"\s+", "", _flat(value)).upper()
-
-
-# 字母与数字之间的连字符（「AH-9000071」），写不写都是同一个编号；数字之间的省了会混（1-12 与 11-2）
-_LETTER_DASH_RE = re.compile(r"(?<=[A-Za-z])-(?=\d)|(?<=\d)-(?=[A-Za-z])")
-# 编号里的字母、数字至少这么多个才单独作依据：「XG-2099-001、12」拆出的「12」在哪份文书里都可能有
-_MIN_NO_CHARS = 5
-
-
-def mentions_contract_no(text: str, no: str) -> bool:
-    """
-    文字里有没有提到合同编号 no。只用来提醒律师是不是传错了案件（定稿，#452），比上面认本案合同宽：编号写在哪里都算，
-    字母与数字之间的连字符可省、字间可夹空白。认本案合同不能用它：引用别的合同也会提到编号。
-    编号前后紧挨着字母、数字或「-」加字母、数字的，是另一个更长的编号；隔着空白的（换行后的「2、」）、挨着汉字的不是。
-    """
-    wanted = _LETTER_DASH_RE.sub("", normalize_contract_no(strip_invisible(no)))
-    if not re.search(r"\d", wanted) or len(re.findall(r"[A-Z0-9]", wanted)) < _MIN_NO_CHARS:
-        return False
-    # 连续的空格先并成一个，「<」先换掉：_flat 的规则遇到几百万个连着的空格或「<」，耗时按平方增长
-    text = unicodedata.normalize("NFKC", strip_invisible(text, keep="\n\t"))
-    text = _LETTER_DASH_RE.sub("", _flat(re.sub(r"[ \t]+", " ", text).replace("<", "|")))
-    spaced = r"\s*".join(map(re.escape, wanted))
-    return bool(re.search(rf"(?<![A-Za-z0-9])(?<![A-Za-z0-9]-){spaced}(?!-?[A-Za-z0-9])", text, re.I))
 
 
 def _numbers(written: list[str]) -> dict[str, str]:

@@ -390,12 +390,27 @@ def _written(*paragraphs: str) -> bytes:
         ("XG-2099-001、12", "合同编号：XG-2099-12，电梯 12 台"),  # 简写拆出的「12」不单独作依据
         ("XG-2099-1-12", "合同编号：XG-2099-11-2"),
         ("无", "双方对金额无异议"),
+        ("2099-001", "合同编号：沪电安字第2099-001号"),
+        *(
+            ("XG-2099-1", f"合同编号：{other}")
+            for other in (
+                "XG-2099-1/2", "XG-2099-1.2", "XG-2099-1_2", "ZJ/XG-2099-1", "ZJ.XG-2099-1", "ZJ XG-2099-1",
+                "沪XG-2099-1", "XG-2099-1 B", "XG-2099-1补", "XG-2099-1（补）", "XG-2099-1-补", "XG-2099-1号补",
+            )
+        ),
     ],
 )
 def test_number_of_another_contract_is_not_this_one(contract_no, text):
     c = _client()
     run_id, _ = _case(c, contract_no=contract_no)
     assert _asks(c, run_id, _written("被告：虚构庚辛置业有限公司", text))
+
+
+@pytest.mark.parametrize("paragraphs", [["合同编号：XG-2099-1\n2、判令"], ["合同编号：XG-2099-1", "2、判令"]])
+def test_next_line_is_not_read_as_part_of_the_number(paragraphs):
+    c = _client()
+    run_id, _ = _case(c, contract_no="XG-2099-12")
+    assert _asks(c, run_id, _written(*paragraphs))
 
 
 @pytest.mark.parametrize(
@@ -416,6 +431,12 @@ def test_number_of_another_contract_is_not_this_one(contract_no, text):
         ("AH9000071", ["合同编号：AH9000071\t2099年1月"]),
         ("AH9000071", ["合同编号：AH-9000071"]),
         ("AH-9000071", ["合同编号：AH9000071"]),
+        ("AH9000071", ["合同编号：AH 9000071"]),
+        ("AH9000071", ["No.AH9000071"]),
+        ("AH9000071", ["No AH9000071"]),
+        ("AH9000071", ["AH9000071《虚构电梯安装合同》"]),
+        ("AH9000071", ["《虚构电梯安装合同》（AH9000071）"]),
+        ("XG-2099-001号", ["合同编号：XG-2099-001"]),
     ],
 )
 def test_ways_of_writing_this_contract_number_are_recognised(contract_no, paragraphs):
@@ -432,9 +453,18 @@ def test_ways_of_writing_this_contract_number_are_recognised(contract_no, paragr
         [f"被告：{DEFENDANT}（南京）分公司"],
         [f"被告：{DEFENDANT}第2分公司"],
         [f"被告：{DEFENDANT}", "第二工程分公司"],
+        [f"被告：{DEFENDANT}新疆维吾尔自治区乌鲁木齐市分公司"],
+        [f"被告：{DEFENDANT}-南京分公司"],
+        [f"被告：{DEFENDANT}【南京】分公司"],
+        [f"被告：{DEFENDANT}和平分公司"],
+        [f"被告：{DEFENDANT}南京项目部"],
+        [f"被告：南京{DEFENDANT}"],
+        [f"被告：（南京）{DEFENDANT}"],
+        [f"被告：南京\n{DEFENDANT}"],
     ],
 )
-def test_branch_of_the_defendant_is_another_party(paragraphs):
+def test_name_inside_a_longer_name_is_another_party(paragraphs):
+    """分公司、项目部，或名称恰好是另一家公司名称的一部分。"""
     c = _client()
     run_id, _ = _case(c)
     assert _asks(c, run_id, _written(*paragraphs))
@@ -454,6 +484,39 @@ def test_defendant_named_next_to_some_other_branch_still_counts(paragraphs):
     assert not _asks(c, run_id, _written(*paragraphs))
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "被申请人：{}",
+        "被告一：{}",
+        "被告（买方）：{}",
+        "被告：{}，住所地：虚构市虚构路 1 号",
+        "被告：{} 统一社会信用代码：91",
+        "被告：{}（以下简称“丁戊公司”）",
+    ],
+)
+def test_ways_of_naming_the_defendant_are_recognised(text):
+    """文中没有合同编号，只凭名称认。"""
+    c = _client()
+    run_id, _ = _case(c)
+    assert not _asks(c, run_id, _written(text.format(DEFENDANT)))
+
+
+def test_defendant_in_a_party_table_is_recognised():
+    c = _client()
+    run_id, _ = _case(c)
+    document = _unrelated()
+    row = document.add_table(1, 2).rows[0]
+    row.cells[0].text, row.cells[1].text = "被告", DEFENDANT
+    assert not _asks(c, run_id, _saved(document))
+
+
+def test_name_with_its_own_bracketed_ending_is_recognised():
+    c = _client()
+    run_id, _ = _case(c, defendant_name=f"{DEFENDANT}（一期）")
+    assert not _asks(c, run_id, _written(f"被告：{DEFENDANT}（一期）", "住所地：虚构市"))
+
+
 @pytest.mark.parametrize("name", ["无", "甲"])
 def test_one_character_is_not_a_defendant_name(name):
     c = _client()
@@ -469,7 +532,7 @@ def test_tracked_changes_are_read_as_accepted():
 
     def tracked(tag: str, text_tag: str) -> bytes:
         document = _unrelated()
-        document.paragraphs[0]._p.append(parse_xml(revision.format(tag, text_tag, DEFENDANT)))
+        document.paragraphs[0]._p.append(parse_xml(revision.format(tag, text_tag, f"被告：{DEFENDANT}")))
         return _saved(document)
 
     assert _asks(c, run_id, tracked("del", "delText"))
@@ -482,11 +545,11 @@ def test_text_in_tables_and_text_boxes_counts():
     c = _client()
     run_id, _ = _case(c)
     table = _unrelated()
-    table.add_table(1, 1).cell(0, 0).text = DEFENDANT
+    table.add_table(1, 1).cell(0, 0).text = f"被告：{DEFENDANT}"
     assert not _asks(c, run_id, _saved(table))
     box = _unrelated()
     content = OxmlElement("w:txbxContent")
-    content.append(parse_xml(f'<w:p {nsdecls("w")}><w:r><w:t>{DEFENDANT}</w:t></w:r></w:p>'))
+    content.append(parse_xml(f'<w:p {nsdecls("w")}><w:r><w:t>被告：{DEFENDANT}</w:t></w:r></w:p>'))
     box.paragraphs[0].add_run()._r.append(content)
     assert not _asks(c, run_id, _saved(box))
 
