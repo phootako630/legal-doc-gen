@@ -1,0 +1,37 @@
+// 预览页的定稿入口（#452）：现在的状态和打开定稿窗口的按钮；自愿交，不拦下载和其他操作
+import { useState } from 'react';
+import { FinalDraftDialog } from '@/components/cases/FinalDraftDialog';
+import { Button } from '@/components/ui/button';
+import { finalDraftView } from '@/lib/final-draft';
+import type { CaseSummary } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+interface FinalDraftEntryProps {
+  caseSummary: CaseSummary;
+  onChanged: () => void;
+}
+
+export function FinalDraftEntry({ caseSummary, onChanged }: FinalDraftEntryProps) {
+  const [open, setOpen] = useState(false);
+  const view = finalDraftView(caseSummary.final_draft);
+  if (!view) return null;
+  return (
+    <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-3">
+      <p
+        className={cn('text-xs text-muted-foreground', view.tone === 'warn' && 'text-amber-800')}
+      >
+        {view.listHint ?? '改好后可以把实际使用的 Word 交回来，帮助改进系统'}
+      </p>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {view.entry}
+      </Button>
+      {open && (
+        <FinalDraftDialog
+          caseSummary={caseSummary}
+          onChanged={onChanged}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
