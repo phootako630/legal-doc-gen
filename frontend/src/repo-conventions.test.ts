@@ -1,4 +1,4 @@
-// 前端编码约定测试：文件命名、文件头职责注释、前端不引入 docx 库（规则原先只写在文档里）
+// 前端编码约定测试：文件命名、文件头职责注释、前端不引入 docx 库、不加彩色左边条（规则原先只写在文档里）
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -44,5 +44,19 @@ describe('前端编码约定', () => {
     const pkg = JSON.parse(readFileSync(join(SRC, '..', 'package.json'), 'utf8'));
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
     expect(Object.keys(deps).filter((d) => /^docx($|-)/.test(d))).toEqual([]);
+  });
+
+  it('卡片、列表项不加彩色左边条', () => {
+    // 审核页选中字段的竖条是有意的例外，原因见 CODING_STANDARDS.md「界面与文案」。
+    // 只认带粗细或颜色的写法；单独的 border-l 是中性分隔线，不算
+    const allowed = ['components/review/FieldRow.tsx', 'components/review/FieldHeading.tsx'];
+    const accent = /\bborder-[ls]-(?!0\b)|\bborderLeft|\binset_\d+px_0_0_/;
+    const bad = files.filter(
+      (f) =>
+        f.endsWith('.tsx') &&
+        !allowed.includes(f) &&
+        accent.test(readFileSync(join(SRC, f), 'utf8')),
+    );
+    expect(bad).toEqual([]);
   });
 });
