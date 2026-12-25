@@ -408,7 +408,8 @@ def test_draft_is_purged_with_the_snapshot_and_does_not_extend_it():
 def test_only_the_service_account_can_read_the_files():
     c = _client()
     run_id, word = _case(c)
-    _submit(c, run_id, _revised(word))
+    draft = _revised(word)
+    assert _submit(c, run_id, draft).status_code == 200 and _kept(draft)
     for path in [Path(config.SNAPSHOT_DIR), *Path(config.SNAPSHOT_DIR).rglob("*")]:
         assert path.stat().st_mode & 0o777 == (0o700 if path.is_dir() else 0o600), path
 
