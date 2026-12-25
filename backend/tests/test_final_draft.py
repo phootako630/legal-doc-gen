@@ -390,12 +390,15 @@ def _written(*paragraphs: str) -> bytes:
         ("XG-2099-001、12", "合同编号：XG-2099-12，电梯 12 台"),  # 简写拆出的「12」不单独作依据
         ("XG-2099-1-12", "合同编号：XG-2099-11-2"),
         ("无", "双方对金额无异议"),
+        ("209900", "工程款为209900。"),  # 纯数字的编号会撞上金额、邮编、电话
+        ("209900号", "邮编：209900"),
         ("2099-001", "合同编号：沪电安字第2099-001号"),
         *(
             ("XG-2099-1", f"合同编号：{other}")
             for other in (
                 "XG-2099-1/2", "XG-2099-1.2", "XG-2099-1_2", "ZJ/XG-2099-1", "ZJ.XG-2099-1", "ZJ XG-2099-1",
                 "沪XG-2099-1", "XG-2099-1 B", "XG-2099-1补", "XG-2099-1（补）", "XG-2099-1-补", "XG-2099-1号补",
+                "XG-2099-1-补充二", "XG-2099-1-增补一", "XG-2099-1-变更一", "XG-2099-1-第二标段", "XG-2099-1-二期工程",
             )
         ),
     ],
@@ -437,6 +440,10 @@ def test_next_line_is_not_read_as_part_of_the_number(paragraphs):
         ("AH9000071", ["AH9000071《虚构电梯安装合同》"]),
         ("AH9000071", ["《虚构电梯安装合同》（AH9000071）"]),
         ("XG-2099-001号", ["合同编号：XG-2099-001"]),
+        ("XG-2099-1", ["XG-2099-1-虚构小区"]),
+        ("209900", ["合同编号：209900，签订于2099年"]),
+        ("209900", ["合同编号为209900"]),
+        ("209900号", ["合同号：209900"]),
     ],
 )
 def test_ways_of_writing_this_contract_number_are_recognised(contract_no, paragraphs):
@@ -458,6 +465,8 @@ def test_ways_of_writing_this_contract_number_are_recognised(contract_no, paragr
         [f"被告：{DEFENDANT}【南京】分公司"],
         [f"被告：{DEFENDANT}和平分公司"],
         [f"被告：{DEFENDANT}南京项目部"],
+        [f"被告：{DEFENDANT}\n南京项目部"],
+        [f"被告：{DEFENDANT}", "南京项目部"],
         [f"被告：南京{DEFENDANT}"],
         [f"被告：（南京）{DEFENDANT}"],
         [f"被告：南京\n{DEFENDANT}"],
@@ -476,6 +485,7 @@ def test_name_inside_a_longer_name_is_another_party(paragraphs):
         [f"{DEFENDANT}与原告虚构电梯有限公司江苏分公司签订合同"],
         [f"被告：{DEFENDANT}", "原告：虚构电梯有限公司江苏分公司"],
         [f"被告：{DEFENDANT}", f"被告：{DEFENDANT}南京分公司"],
+        [f"被告：{DEFENDANT}", "虚构小区电梯项目部分款项未付"],
     ],
 )
 def test_defendant_named_next_to_some_other_branch_still_counts(paragraphs):
@@ -502,12 +512,13 @@ def test_ways_of_naming_the_defendant_are_recognised(text):
     assert not _asks(c, run_id, _written(text.format(DEFENDANT)))
 
 
-def test_defendant_in_a_party_table_is_recognised():
+@pytest.mark.parametrize(("contract_no", "cells"), [(CONTRACT_NO, ("被告", DEFENDANT)), ("209900", ("合同编号", "209900"))])
+def test_label_in_the_table_cell_before_is_recognised(contract_no, cells):
     c = _client()
-    run_id, _ = _case(c)
+    run_id, _ = _case(c, contract_no=contract_no)
     document = _unrelated()
     row = document.add_table(1, 2).rows[0]
-    row.cells[0].text, row.cells[1].text = "被告", DEFENDANT
+    row.cells[0].text, row.cells[1].text = cells
     assert not _asks(c, run_id, _saved(document))
 
 
