@@ -33,7 +33,12 @@ function EntryRows({ entries, today, busy, onReceive }: EntryRowsProps) {
           <StatusBadge status={e.status} label={myStatusLabel(e.status)} />
           {e.by_other && <span className="text-xs text-muted-foreground">由其他律师办理</span>}
           {e.awaiting_receipt && (
-            <Button size="xs" disabled={busy} onClick={() => onReceive(e)} aria-label={`已收到：${e.defendant}`}>
+            <Button
+              size="xs"
+              disabled={busy}
+              onClick={() => onReceive(e)}
+              aria-label={`已收到：${e.defendant}`}
+            >
               已收到
             </Button>
           )}
@@ -75,7 +80,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
       <CardHeader>
         <CardTitle className="text-base font-semibold">分给我的起诉要求</CardTitle>
         <CardDescription>
-          管理员收到要求起诉的邮件后分给您的。看到后请点「已收到」，让管理员知道您看到了。上传这个案件的材料并分析后，状态会按合同编号自动更新；分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。收到超过{' '}
+          管理员收到要求起诉的邮件后分给您的。看到后请点「已收到」，让管理员知道您看到了。上传这个案件的材料并分析后，状态会按合同编号自动更新；分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。邮件收到超过{' '}
           {OVERDUE_DAYS} 天还没开始的标红。
         </CardDescription>
       </CardHeader>

@@ -49,7 +49,7 @@ def _my_entry(view: EntryView, user: str) -> MyEntry:
         generated_at=case.generated_at if case else None,
         overdue=view.overdue,
         by_other=case is not None and case.owner != user,
-        awaiting_receipt=view.awaiting_receipt,
+        awaiting_receipt=view.unconfirmed,
     )
 
 

@@ -185,12 +185,22 @@ def test_lawyer_never_sees_the_history():
     assert "assignments" not in text and '"yi"' not in text and "boss" not in text
 
 
-def test_deleted_with_the_entry():
+@pytest.mark.parametrize("older_code", [False, True])
+def test_deleted_with_the_entry(older_code):
+    """回滚到旧代码后删除的也不留下（数据存放说明写了「随登记一起删除」）；别的登记的不受影响。"""
+    _add(OTHER_NO, assignee="yi")
+    _receive(_only()["id"], "yi")
     _add(assignee="jia")
-    _receive(_only()["id"])
-    _act(_only(), "delete")
+    entry = next(e for e in _entries() if e["contract_no"] == NO)
+    _receive(entry["id"])
+    if older_code:
+        with sqlite3.connect(config.REGISTER_DB_PATH) as con:
+            con.execute("DELETE FROM entries WHERE id = ?", (entry["id"],))
+    else:
+        _act(entry, "delete")
     with sqlite3.connect(config.REGISTER_DB_PATH) as con:
-        assert con.execute("SELECT (SELECT count(*) FROM receipts), (SELECT count(*) FROM assignments)").fetchone() == (0, 0)
+        for table in ("receipts", "assignments"):
+            assert con.execute(f"SELECT entry_id FROM {table}").fetchall() == [(_only()["id"],)]
 
 
 # ── 旧库与日志 ─────────────────────────────────────────────────────────────────
@@ -201,7 +211,9 @@ def test_register_from_before_this_feature():
     _add(OTHER_NO)
     before = _entries()
     with sqlite3.connect(config.REGISTER_DB_PATH) as con:
-        con.executescript("DROP TABLE receipts; DROP TABLE assignments")
+        con.executescript(
+            "DROP TRIGGER reassigned; DROP TRIGGER entry_deleted; DROP TABLE receipts; DROP TABLE assignments"
+        )
     after = _entries()
     assert after == [e | {"assignments": []} for e in before]
     entry = next(e for e in after if e["contract_no"] == NO)
@@ -219,6 +231,19 @@ def test_confirmation_is_not_passed_on_when_older_code_reassigns():
     assert _only()["awaiting_receipt"] is True
     _receive(_only()["id"], "yi")
     assert _only()["awaiting_receipt"] is False
+
+
+def test_older_code_reassigning_back_still_voids_the_confirmation():
+    """旧代码期间甲→乙→甲：甲以前的确认也作废；只改别的内容的保留。"""
+    _add(assignee="jia")
+    _receive(_only()["id"])
+    with sqlite3.connect(config.REGISTER_DB_PATH) as con:
+        con.execute("UPDATE entries SET note = '虚构新备注', assignee = 'jia'")
+    assert _only()["awaiting_receipt"] is False
+    with sqlite3.connect(config.REGISTER_DB_PATH) as con:
+        con.execute("UPDATE entries SET assignee = 'yi'")
+        con.execute("UPDATE entries SET assignee = 'jia'")
+    assert _only()["awaiting_receipt"] is True and _only()["acknowledged_at"] is None
 
 
 def test_log_never_holds_what_was_confirmed():

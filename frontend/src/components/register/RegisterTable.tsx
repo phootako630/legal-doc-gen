@@ -127,7 +127,9 @@ export function RegisterTable(props: RegisterTableProps) {
                 )}
               </div>
             </TableCell>
-            <TableCell className="max-w-48 whitespace-normal"><PersonCell entry={e} today={today} /></TableCell>
+            <TableCell className="max-w-48 whitespace-normal">
+              <PersonCell entry={e} today={today} />
+            </TableCell>
             <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
             <TableCell className="max-w-64 whitespace-pre-line break-words">{e.note || <EmptyCell />}</TableCell>
             <ActionCell>

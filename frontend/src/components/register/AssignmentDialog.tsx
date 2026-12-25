@@ -26,7 +26,7 @@ export function AssignmentDialog({ entry, today, onClose }: AssignmentDialogProp
             {defendant}，合同编号 {contract_no}
           </DialogDescription>
         </DialogHeader>
-        <ol className="max-h-80 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+        <ol className="max-h-80 divide-y divide-border overflow-y-auto rounded-lg border">
           {assignments.map((a, i) => (
             <li key={i} className="px-3 py-2">
               <p className="break-words">{assignmentText(a)}</p>

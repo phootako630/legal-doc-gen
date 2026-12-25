@@ -414,7 +414,7 @@ def test_register_from_before_this_feature_keeps_everything(model):
     _act(next(e for e in _entries() if e["contract_no"] == "AH9000003"), "link", case_ref=extra["ref"])
     before = _entries()
     with sqlite3.connect(config.REGISTER_DB_PATH) as con:
-        con.execute("ALTER TABLE entries DROP COLUMN assignee")
+        con.executescript("DROP TRIGGER reassigned; ALTER TABLE entries DROP COLUMN assignee")  # 那时也没有触发器
 
     assert _entries() == before and all(e["assignee"] is None for e in before)
     _edit(next(e for e in _entries() if e["contract_no"] == NO), assignee="jia")

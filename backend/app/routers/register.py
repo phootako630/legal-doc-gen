@@ -285,7 +285,7 @@ def _entry_item(
         note=e.note,
         assignee=assignee,
         acknowledged_at=e.acknowledged_at,
-        awaiting_receipt=view.awaiting_receipt and assignee is not None and assignee.active,
+        awaiting_receipt=lawyers.awaits_receipt(view),
         assignments=[_assignment_item(a, lawyers) for a in history],
         status=view.status,
         lawyer=case.lawyer if case else None,

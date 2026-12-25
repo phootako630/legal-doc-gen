@@ -1,5 +1,6 @@
 # 起诉登记库（SQLite，#392）：管理员登记的起诉要求，以及每个案件留下的几项信息（合同编号、被告、工程地点、
-# 经办账号、开始与生成时间）。框架无关的同步函数；对上哪个案件、是什么状态由 register_match 现算。
+# 经办账号、开始与生成时间）、指派律师的确认收到与每次指派（#438）。框架无关的同步函数；对上哪个案件、是什么状态由
+# register_match 现算。
 #
 # 单独一个库文件（config.REGISTER_DB_PATH），不放进 checkpoint 库：登记是手工录入的，要随每日备份保存；
 # 案件内容按约定不备份。案件的这几项由 agent/register_sync.py 从会话登记抄来，保留期见 purge()。
@@ -32,7 +33,7 @@ from app.services.register_match import (
 
 DEFENDANT_MAX, CONTRACT_NO_MAX, NOTE_MAX = 200, 100, 1000
 
-# receipts：指派律师点了「已收到」（#438），改派即删；assignments：每次指派、改派、取消指派。都随登记一起删除。
+# receipts：现在的指派律师点了「已收到」（#438）；assignments：每次指派、改派、取消指派。
 # 另建表而不在 entries 上加列：旧代码照常读写 entries，旧库也不用补列。
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -72,7 +73,6 @@ CREATE TABLE IF NOT EXISTS dismissed (
 CREATE TABLE IF NOT EXISTS launched (at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS receipts (
     entry_id TEXT PRIMARY KEY,
-    username TEXT NOT NULL,
     at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS assignments (
@@ -83,6 +83,21 @@ CREATE TABLE IF NOT EXISTS assignments (
     at REAL NOT NULL,
     assigned_by TEXT
 );
+"""
+
+# 换人后前一位的确认作废，改回原来的律师也要重新确认：中间换过人，他可能以为不归自己了。登记删除时两张表的记录一起删。
+# 写成触发器：回滚到不认识这两张表的旧代码后，改派、删除登记也照样执行。要用到 assignee，补完列再建。
+_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS reassigned AFTER UPDATE OF assignee ON entries
+WHEN OLD.assignee IS NOT NEW.assignee
+BEGIN
+    DELETE FROM receipts WHERE entry_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS entry_deleted AFTER DELETE ON entries
+BEGIN
+    DELETE FROM receipts WHERE entry_id = OLD.id;
+    DELETE FROM assignments WHERE entry_id = OLD.id;
+END;
 """
 
 
@@ -160,6 +175,7 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
     _add_assignee_column(conn)
+    conn.executescript(_TRIGGERS)
     return conn
 
 
@@ -206,10 +222,8 @@ _ENTRY_COLUMNS = (
     "id, defendant, contract_no, received_on, note, mark, marked_at, created_at, updated_at, updated_by, version, "
     "assignee"
 )
-# 账号要与现在的指派律师相同才算：回滚到不认识 receipts 的旧代码后改派过的，不会把前一位的确认算给后一位
 _ENTRY_SELECT = (
-    f"SELECT {_ENTRY_COLUMNS}, (SELECT r.at FROM receipts r WHERE r.entry_id = entries.id AND "
-    "r.username = entries.assignee) FROM entries"
+    f"SELECT {_ENTRY_COLUMNS}, (SELECT r.at FROM receipts r WHERE r.entry_id = entries.id) FROM entries"
 )
 _BRIEF_COLUMNS = (
     "ref, owner, contract_no, defendant, project_site, started_at, expires_at, generated_at, linked_entry, linked_at"
@@ -327,14 +341,13 @@ def _insert(conn: sqlite3.Connection, v: EntryInput, user: str | None, now: floa
 def _record_assignment(
     conn: sqlite3.Connection, entry_id: str, before: str | None, assignee: str | None, user: str | None
 ) -> None:
-    """换了人才记；前一位的「已收到」随之作废，改回原来的律师也要重新确认：中间换过人，他可能以为不归自己了。"""
+    """换了人才记；前一位的确认由触发器作废（见 _TRIGGERS）。"""
     if before == assignee:
         return
     conn.execute(
         "INSERT INTO assignments (entry_id, assignee_before, assignee, at, assigned_by) VALUES (?, ?, ?, ?, ?)",
         (entry_id, before, assignee, time.time(), user),
     )
-    conn.execute("DELETE FROM receipts WHERE entry_id = ?", (entry_id,))
 
 
 def _update(conn: sqlite3.Connection, entry_id: str, user: str | None, assignments: str, *args: object) -> None:
@@ -399,16 +412,14 @@ def acknowledge(entry_id: str, user: str) -> None:
         if conn.execute("SELECT 1 FROM entries WHERE id = ? AND assignee = ?", (entry_id, user)).fetchone() is None:
             raise EntryNotFound("这条起诉要求已不在您名下，可能已改派或删除")
         conn.execute(
-            "INSERT INTO receipts VALUES (?, ?, ?) ON CONFLICT(entry_id) DO UPDATE SET "
-            "username = excluded.username, at = excluded.at WHERE username != excluded.username",
-            (entry_id, user, time.time()),
+            "INSERT INTO receipts (entry_id, at) VALUES (?, ?) ON CONFLICT(entry_id) DO NOTHING",
+            (entry_id, time.time()),
         )
 
 
 def _delete(conn: sqlite3.Connection, entry_id: str) -> None:
     conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
-    for table in ("dismissed", "receipts", "assignments"):
-        conn.execute(f"DELETE FROM {table} WHERE entry_id = ?", (entry_id,))
+    conn.execute("DELETE FROM dismissed WHERE entry_id = ?", (entry_id,))
     _unlink(conn, entry_id)
 
 

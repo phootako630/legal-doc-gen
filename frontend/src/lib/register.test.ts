@@ -50,7 +50,17 @@ describe('指派律师', () => {
   const jia = { username: 'jia', name: '虚构甲律师' };
   const left = { username: 'yi', name: '虚构乙律师', active: false };
   const entry = (assignee: RegisterEntry['assignee'], status: RegisterEntry['status']) =>
-    ({ defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过', assignee, status, version: 3, acknowledged_at: null, awaiting_receipt: false }) as RegisterEntry;
+    ({
+      defendant: '虚构甲',
+      contract_no: 'AH1',
+      received_on: '2026-12-01',
+      note: '催过',
+      assignee,
+      status,
+      version: 3,
+      acknowledged_at: null,
+      awaiting_receipt: false,
+    }) as RegisterEntry;
 
   it('编辑时只带可以改的几项，指派换成账号名', () => {
     const values = { defendant: '虚构甲', contract_no: 'AH1', received_on: '2026-12-01', note: '催过' };

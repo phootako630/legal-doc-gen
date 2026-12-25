@@ -92,8 +92,8 @@ class EntryView:
     overdue: bool = False
 
     @property
-    def awaiting_receipt(self) -> bool:
-        """指派了、律师还没点「已收到」。只有「未开始」的要确认：「请核对」的该由管理员先核对，其余的已经有结果。"""
+    def unconfirmed(self) -> bool:
+        """指派了、律师还没点「已收到」，不管账号停没停用（见 Lawyers.awaits_receipt）。只有「未开始」的要确认：「请核对」的该由管理员先核对，其余的已经有结果。"""
         e = self.entry
         return self.status == "not_started" and e.assignee is not None and e.acknowledged_at is None
 

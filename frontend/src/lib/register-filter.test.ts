@@ -163,7 +163,11 @@ describe('筛选', () => {
     const filters = { ...defaultFilters(TODAY), person: NOT_CONFIRMED };
     expect(applyFilters(waiting, filters, TODAY).shown.map((e) => e.id)).toEqual(['a']);
     expect(applyFilters(entries, filters, TODAY).shown).toEqual([]);
-    expect(personOptions([], NOT_CONFIRMED).map((o) => o.value)).toEqual([ANYONE, NOT_ASSIGNED, NOT_CONFIRMED]);
+    expect(personOptions([], NOT_CONFIRMED).map((o) => o.value)).toEqual([
+      ANYONE,
+      NOT_ASSIGNED,
+      NOT_CONFIRMED,
+    ]);
   });
 
   it('各状态件数随月份、搜索、律师变，不随正选着的状态变', () => {
