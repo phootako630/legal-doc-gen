@@ -275,7 +275,7 @@ def test_admin_gets_the_agreed_items_and_nothing_else(model):
     case = _case(model, generate=True)
     _case(model, OTHER_NO, defendant_name="虚构另一家有限公司", generate=True)
     register = _register()
-    # 可以指派的账号名单本来就要给管理员看；其余地方只有姓名，没有账号名
+    # 可以指派的账号名单本来就要给管理员看；其余地方只有姓名，几个账号同名时才带账号名
     assert {"username": "jia", "name": "虚构甲律师"} in register.pop("lawyers")
     text = json.dumps(register, ensure_ascii=False)
     assert set(_register()["unregistered"][0]) == {

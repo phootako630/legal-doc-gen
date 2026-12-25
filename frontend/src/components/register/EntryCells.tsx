@@ -1,6 +1,8 @@
 // 登记的状态、时间、超期天数怎么显示：管理员的起诉登记表与律师的「分给我的起诉要求」共用
+import { EmptyCell } from '@/components/layout/DataTable';
 import { Badge } from '@/components/ui/badge';
-import { daysSince, formatDateTime, type RegisterStatus } from '@/lib/register';
+import { daysSince, type RegisterStatus } from '@/lib/register';
+import { shortDay, shortTime, weekday } from '@/lib/short-time';
 
 const STATUS_CLASS: Record<RegisterStatus, string> = {
   not_started: 'border-border bg-muted text-foreground',
@@ -20,22 +22,41 @@ export function StatusBadge({ status, label }: { status: RegisterStatus; label: 
   );
 }
 
-/** 超过 OVERDUE_DAYS 天没开始的，写明收到多少天了 */
-export function OverdueDays({ receivedOn, today }: { receivedOn: string; today: string }) {
+/** 收到邮件的日期；超过 OVERDUE_DAYS 天没开始的，下面写明收到多少天了 */
+export function Received({ day, today, overdue }: {
+  day: string;
+  today: string;
+  overdue: boolean;
+}) {
   return (
-    <span className="text-xs font-medium text-destructive">
-      已收到 {daysSince(receivedOn, today)} 天
-    </span>
+    <>
+      {shortDay(day, today)}
+      {overdue ? (
+        <span className="block text-xs font-medium text-status-missing">
+          已收到 {daysSince(day, today)} 天
+        </span>
+      ) : (
+        <span className="block text-xs text-muted-foreground">{weekday(day)}</span>
+      )}
+    </>
   );
 }
 
-export function When({ seconds }: { seconds: number | null }) {
-  if (seconds === null) return <span className="text-muted-foreground">—</span>;
-  const [day, time] = formatDateTime(seconds).split(' ');
+/** 开始、生成的时间，各占一行；都没有写「—」 */
+export function Progress({ entry, today }: {
+  entry: { started_at: number | null; generated_at: number | null };
+  today: string;
+}) {
+  const { started_at, generated_at } = entry;
+  if (started_at === null && generated_at === null) return <EmptyCell />;
   return (
     <>
-      {day}
-      <span className="block text-xs text-muted-foreground">{time}</span>
+      {started_at !== null && (
+        <span className="block text-xs text-muted-foreground">开始 {shortTime(started_at, today)}</span>
+      )}
+      {generated_at !== null && (
+        <span className="block text-xs">生成 {shortTime(generated_at, today)}</span>
+      )}
     </>
   );
 }

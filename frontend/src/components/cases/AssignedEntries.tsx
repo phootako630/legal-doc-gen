@@ -1,36 +1,30 @@
 // 「我的案件」页最上方：管理员分给本人的起诉要求（#413），只能看。没完成的在前，做完的收起来；没有分给本人的就不显示
 import { useState } from 'react';
-import { OverdueDays, StatusBadge, When } from '@/components/register/EntryCells';
+import { DataRow, DataTable } from '@/components/layout/DataTable';
+import { Progress, Received, StatusBadge } from '@/components/register/EntryCells';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { MyEntriesState } from '@/hooks/useMyEntries';
 import { myStatusLabel, splitEntries, type MyEntry } from '@/lib/my-entries';
 import { OVERDUE_DAYS } from '@/lib/register';
 
 function EntryRows({ entries, today }: { entries: MyEntry[]; today: string }) {
   return entries.map((e) => (
-    <TableRow key={e.id} className={e.overdue ? 'bg-red-50 hover:bg-red-50' : undefined}>
-      <TableCell className="whitespace-normal break-words pl-4 font-medium">{e.defendant}</TableCell>
+    <DataRow key={e.id} overdue={e.overdue}>
+      <TableCell className="whitespace-normal break-words font-medium">{e.defendant}</TableCell>
       <TableCell className="whitespace-normal break-words tabular-nums">{e.contract_no}</TableCell>
-      <TableCell className="tabular-nums">{e.received_on}</TableCell>
+      <TableCell className="tabular-nums">
+        <Received day={e.received_on} today={today} overdue={e.overdue} />
+      </TableCell>
       <TableCell>
         <div className="flex flex-col items-start gap-1">
           <StatusBadge status={e.status} label={myStatusLabel(e.status)} />
-          {e.overdue && <OverdueDays receivedOn={e.received_on} today={today} />}
           {e.by_other && <span className="text-xs text-muted-foreground">由其他律师办理</span>}
         </div>
       </TableCell>
-      <TableCell className="tabular-nums"><When seconds={e.started_at} /></TableCell>
-      <TableCell className="tabular-nums"><When seconds={e.generated_at} /></TableCell>
-    </TableRow>
+      <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
+    </DataRow>
   ));
 }
 
@@ -56,7 +50,7 @@ export function AssignedEntries({ data, error }: Pick<MyEntriesState, 'data' | '
           </p>
         )}
         {!error && data && !data.synced && (
-          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
             有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
           </p>
         )}
@@ -64,24 +58,21 @@ export function AssignedEntries({ data, error }: Pick<MyEntriesState, 'data' | '
           <p className="text-sm text-muted-foreground">分给您的都已完成。</p>
         )}
         {data && (unfinished.length > 0 || showFinished) && (
-          <div className="overflow-hidden rounded-lg border border-border">
-            <Table className="table-fixed">
-              <TableHeader className="bg-muted/60">
-                <TableRow>
-                  <TableHead className="pl-4">被告名称</TableHead>
-                  <TableHead className="w-40">合同编号</TableHead>
-                  <TableHead className="w-32">收到邮件日期</TableHead>
-                  <TableHead className="w-36">状态</TableHead>
-                  <TableHead className="w-28">开始时间</TableHead>
-                  <TableHead className="w-28">生成时间</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                <EntryRows entries={unfinished} today={data.today} />
-                {showFinished && <EntryRows entries={finished} today={data.today} />}
-              </TableBody>
-            </Table>
-          </div>
+          <DataTable className="min-w-200 table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead>被告</TableHead>
+                <TableHead className="w-40">合同编号</TableHead>
+                <TableHead className="w-32">收到邮件</TableHead>
+                <TableHead className="w-36">状态</TableHead>
+                <TableHead className="w-48">进展</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <EntryRows entries={unfinished} today={data.today} />
+              {showFinished && <EntryRows entries={finished} today={data.today} />}
+            </TableBody>
+          </DataTable>
         )}
         {finished.length > 0 && (
           <Button

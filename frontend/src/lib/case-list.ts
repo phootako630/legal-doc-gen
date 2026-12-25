@@ -1,4 +1,5 @@
 // 「我的案件」的显示口径：状态文字、案件名称、几天后清除、还没生成起诉状的案件数。时间一律按北京时间
+import { formatDateTime } from './short-time';
 import type { CaseSummary } from './types';
 
 export const CASE_STATUS_LABEL: Record<CaseSummary['status'], string> = {
@@ -30,14 +31,7 @@ export function caseName(c: CaseSummary): { name: string; hint: string | null } 
 const DAY_MS = 86_400_000;
 const BEIJING_OFFSET_MS = 8 * 3_600_000; // 北京时间没有夏令时，固定加 8 小时
 
-const beijing = (ms: number) => new Date(ms + BEIJING_OFFSET_MS).toISOString();
 const beijingDay = (ms: number) => Math.floor((ms + BEIJING_OFFSET_MS) / DAY_MS);
-
-/** 秒级时间戳 → 「12月22日 15:20」 */
-export function formatCaseTime(seconds: number): string {
-  const iso = beijing(seconds * 1000);
-  return `${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日 ${iso.slice(11, 16)}`;
-}
 
 export interface PurgeInfo {
   /** 「3 天后清除」「今天 15:20 清除」 */
@@ -55,5 +49,5 @@ export function purgeInfo(expiresAt: number, nowMs: number): PurgeInfo {
     return { text: `${Math.floor(left / DAY_MS)} 天后清除`, lastDay: false, expired: false };
   }
   const day = beijingDay(at) === beijingDay(nowMs) ? '今天' : '明天';
-  return { text: `${day} ${beijing(at).slice(11, 16)} 清除`, lastDay: true, expired: false };
+  return { text: `${day} ${formatDateTime(expiresAt).slice(11)} 清除`, lastDay: true, expired: false };
 }
