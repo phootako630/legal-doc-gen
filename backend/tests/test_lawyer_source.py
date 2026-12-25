@@ -81,7 +81,7 @@ def test_old_location_dropped_only_from_lawyer_nodes():
     marks = {"channel": "ocr", "unrecognized_standard": True, "strategic_ref": True, "quoted": True}
     node = {"value": "虚构值", "src": "律师人工确认修改", "page": 3, "anchor": "旧", "anchor_literal": True,
             "source_file": "虚构合同.pdf", "source_candidates": ["虚构合同.pdf"], "verified": True, "confidence": 90,
-            **dict.fromkeys(_SRC_REWRITE_MARK_KEYS, "虚构合同.pdf"), **marks}
+            **dict.fromkeys(_SRC_REWRITE_MARK_KEYS, "旧记号"), **marks}
     assert without_old_location(node) == {"value": "虚构值", "src": "律师人工确认修改", **marks}
     assert "page" in node  # 不改传入的字段
     extracted = {**node, "src": "《虚构合同.pdf》第3页"}
