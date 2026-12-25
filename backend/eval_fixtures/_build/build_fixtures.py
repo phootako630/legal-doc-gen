@@ -3018,6 +3018,17 @@ def case_year_and_month_warranty() -> None:
     )
 
 
+def case_hundred_months_warranty() -> None:
+    """质保期写成「一百二十个月」（#456）→ 120 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读「二十个月」时已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构百月质保期案BJ", "镇江虚构京口置业有限公司",
+        no="61", city="镇江市", district="京口区", project="虚构沂", contact="虚构亥", code="3110321120230000061",
+        sign=("2023-03-06", "2023年3月8日"), accept=("2023-08-01", "2023年7月28日", "2023年8月1日"),
+        warranty="一百二十个月",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3078,4 +3089,5 @@ if __name__ == "__main__":
     case_page_barely_recognized()
     case_split_warranty_months()
     case_year_and_month_warranty()
+    case_hundred_months_warranty()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

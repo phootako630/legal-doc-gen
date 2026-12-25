@@ -66,9 +66,8 @@ def test_year_and_month_are_read_whole(period):
     assert _penalty_start(period)["value"] == "2027-02-02"
 
 
-@pytest.mark.parametrize("period", ["壹佰贰拾个月", "贰（2）年", "24（贰拾肆）个月"])
+@pytest.mark.parametrize("period", ["贰（2）年", "24（贰拾肆）个月"])
 def test_unreadable_numerals_are_left_to_lawyer(period):
-    # 不只读后半截（「壹佰贰拾个月」不是 20 个月）
     claim = apply_derived_fields(_case(period))["claim_amount"]
     assert claim["value"] == "50000" and "待核实" in claim["src"]
 
