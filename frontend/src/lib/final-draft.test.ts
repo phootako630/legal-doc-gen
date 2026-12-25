@@ -64,6 +64,19 @@ describe('各种状态的入口和文字', () => {
     expect(outdated?.listHint).toContain('重新');
   });
 
+  it('写明系统全文什么时候存、撤回删不删它、什么时候起不能再撤回', () => {
+    const text = FINAL_DRAFT_NOTICE.join('');
+    for (const part of [
+      '不交定稿也会存',
+      '「我的案件」',
+      '不会删除系统生成的全文',
+      '不能再撤回',
+    ]) {
+      expect(text).toContain(part);
+    }
+    expect(text).not.toContain('联系管理员'); // 管理员删不了，不能让律师去找
+  });
+
   it('上传前写明用途、保留多久、谁能看到、不交也行', () => {
     const text = FINAL_DRAFT_NOTICE.join('');
     for (const part of ['只用于', '180 天', '其他律师和管理员都看不到', '维护者', '不交也不影响']) {

@@ -3,10 +3,11 @@ import { RequestError } from './request';
 import { beijingToday, shortTime } from './short-time';
 import type { FinalDraft } from './types';
 
-/** 上传前给律师看的说明。180 天 = 后端 SNAPSHOT_RETENTION_DAYS；用途与谁能看见 docs/adr/0003-keep-final-drafts.md */
+/** 上传前给律师看的说明。180 天 = 后端 SNAPSHOT_RETENTION_DAYS，7 天 = CASE_RETENTION_DAYS；用途与谁能看见 docs/adr/0003-keep-final-drafts.md */
 export const FINAL_DRAFT_NOTICE: string[] = [
   '定稿是您下载后修改、实际使用的那份 Word 文件，只用于检查系统写得对不对、改进系统。不交也不影响下载和其他操作。',
-  '定稿和系统当时生成的全文一起存在服务器上，从最后一次生成起诉状算起保存 180 天后自动删除。您可以重新上传，也可以撤回，撤回后服务器上的文件立即删除。',
+  '每次生成起诉状时，系统都会把当时生成的全文存在服务器上，不交定稿也会存。定稿和系统全文从最后一次生成起诉状算起保存 180 天后自动删除。',
+  '案件还在「我的案件」里时（从发起起 7 天），您可以重新上传，也可以撤回；撤回会立即删除服务器上的定稿，不会删除系统生成的全文。案件到期后，页面上不能再撤回。',
   '其他律师和管理员都看不到；系统维护者核对系统是否写错时会看到。',
 ];
 
