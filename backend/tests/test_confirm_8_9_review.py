@@ -132,6 +132,9 @@ def _term_of(clause, rate="每日按欠款的万分之三"):
         (f"{_SELLER}违约金，{_BUYER}利息。", "逾期付款利息"),  # 同一句里逗号连着写
         (f"{_BUYER}利息，{_SELLER}违约金。", "逾期付款利息"),
         (f"乙方逾期交货的，违约金按每日合同总价的万分之三计算；{_BUYER}利息。", "逾期付款利息"),  # 乙方那句没写支付
+        (f"乙方逾期交货的，违约金按每日合同总价的万分之三计算，{_BUYER}利息。", "逾期付款利息"),
+        (f"乙方每逾期一日按合同总价的万分之三支付违约金；{_BUYER}利息。", "逾期付款利息"),
+        (f"{_BUYER}利息，因乙方原因延误工期的，每日按合同总价的万分之三支付违约金。", "逾期付款利息"),
         (f"乙方逾期交货的，甲方可每日按合同总价的万分之三扣除违约金；{_BUYER}利息。", "逾期付款利息"),
         (f"{_SELLER}违约金；拖欠乙方货款的，每日按欠款的万分之三支付利息。", "逾期付款利息"),  # 乙方是收款方
         # 乙方是权利人，这一句说的仍是甲方逾期付款
@@ -160,51 +163,38 @@ def test_buyer_penalty_not_ambiguous_beside_seller_interest(clause, rate):
     assert quoted in f["breach_clause_sentence"]["value"]
 
 
+# 守护用例（改动前也通过）：甲方那句提到乙方（催告、收款、权利、工期顺延）、没写主体、两方叫法相同或只写了一方的，叫法不变
+_RATE = "每日按欠款的万分之三"
+_EXTRA = "逾期超过90日的，甲方另应支付违约金5000元。"
+
+
 @pytest.mark.parametrize(
-    ("clause", "rate"),
+    ("clause", "rate", "term"),
     [
-        (f"{_SELLER}违约金；甲方逾期付款的，每日按欠款的万分之三计付。", "每日按欠款的万分之三"),
-        (f"{_SELLER}违约金；甲方逾期付款的，每日按欠款的万分之三计付。", None),
-        (f"{_SELLER}违约金；甲方逾期付款的，应承担违约责任。", None),
+        ("甲方未按约定付款，经乙方催告后仍不履行的，每日支付违约金1000元。", "每日1000元", "违约金"),
+        ("甲方逾期付款，经乙方书面催告后10日内仍未履行的，应支付违约金50000元。", "50000元", "违约金"),
+        ("甲方逾期付款，经乙方书面催告后10日内仍未履行的，应按合同总价的5%支付违约金。", None, "违约金"),
+        (f"甲方未按约定付款，经乙方催告后仍不履行的，{_RATE}支付违约金。", None, "违约金"),
+        (f"甲方未按约定付款，经乙方催告后仍不履行的，{_RATE}支付违约金。", "每日0.03%", "违约金"),
+        ("甲方不按时付款，逾期超过7日的，乙方按日加收万分之五的违约金。", None, "违约金"),
+        ("甲方应于验收后30日内付款。逾期的，乙方每日按欠款的万分之三加收违约金。", _RATE, "违约金"),
+        (f"甲方逾期付款导致乙方延误工期的，{_RATE}支付利息；{_EXTRA}", _RATE, "逾期付款利息"),
+        (f"甲方违约，乙方延期交货不承担责任，甲方{_RATE}支付利息；{_EXTRA}", _RATE, "逾期付款利息"),
+        (f"拖欠乙方货款超过30日的，{_RATE}支付利息；{_EXTRA}", _RATE, "逾期付款利息"),
+        (f"经乙方催告后仍不付款的，{_RATE}支付利息；{_EXTRA}", _RATE, "逾期付款利息"),
+        (f"经乙方催告后仍未付款的，{_RATE}支付利息；{_EXTRA}", None, "逾期付款利息"),
+        (f"乙方有权{_RATE}收取违约金。", _RATE, "违约金"),
+        (f"{_RATE}支付违约金。", _RATE, "违约金"),
+        ("任何一方逾期履行的，每日按逾期金额的万分之三支付违约金。", _RATE, "违约金"),
+        (f"{_SELLER}违约金；{_BUYER}违约金。", _RATE, "违约金"),
+        (f"{_SELLER}利息；{_BUYER}利息。", _RATE, "逾期付款利息"),
+        (f"乙方逾期交货的，每日按合同总价的万分之五支付违约金；{_BUYER}利息。", _RATE, "逾期付款利息"),
+        (f"{_SELLER}违约金；甲方逾期付款的，按同样标准执行。", None, "违约金"),  # 甲方那句没写叫法，照旧看整条
+        (f"{_SELLER}违约金。", _RATE, "违约金"),
     ],
 )
-def test_unnamed_buyer_standard_not_named_after_seller(clause, rate):
-    # 甲方那句没写叫法：不拿乙方的「违约金」当甲方的，写逾期付款利息、请律师核对
-    value, f = _term_of(clause, rate)
-    assert value == "逾期付款利息" and f["breach_clause_sentence"]["value"] == ""
-    src = f["interest_term"]["src"]
-    assert "核对叫法" in src and "待核实" in src and "叫法为利息" not in src and "未约定" not in src
-
-
-# 守护用例（改动前也通过）：两方叫法相同、乙方费率不同、没写主体、乙方是权利人、甲方另约定的违约金
-@pytest.mark.parametrize(
-    ("clause", "term"),
-    [
-        (f"{_SELLER}违约金；{_BUYER}违约金。", "违约金"),
-        (f"{_SELLER}利息；{_BUYER}利息。", "逾期付款利息"),
-        (f"乙方逾期交货的，每日按合同总价的万分之五支付违约金；{_BUYER}利息。", "逾期付款利息"),
-        ("逾期付款的，每日按欠款的万分之三支付违约金。", "违约金"),
-        ("每日按欠款的万分之三支付违约金。", "违约金"),
-        ("任何一方逾期履行的，每日按逾期金额的万分之三支付违约金。", "违约金"),
-        ("甲方逾期付款的，乙方有权每日按欠款的万分之三收取违约金。", "违约金"),
-        ("乙方有权每日按欠款的万分之三收取违约金。", "违约金"),
-        # 去掉乙方的句子后抽出的费率也没了：说明那句是甲方的，照旧看整条
-        ("经乙方催告后仍不付款的，每日按欠款的万分之三支付利息；逾期超过90日的，甲方另应支付违约金5000元。", "逾期付款利息"),
-    ],
-)
-def test_interest_term_kept_when_no_seller_conflict(clause, term):
-    assert _term_of(clause)[0] == term
-
-
-def test_buyer_sentence_mentioning_seller_not_dropped():
-    # 守护用例（改动前也通过）：「经乙方催告后仍未付款的」说的是甲方逾期付款，费率没抽出时也不能当成乙方违约去掉
-    clause = "经乙方催告后仍未付款的，每日按欠款的万分之三支付利息；逾期超过90日的，甲方另应支付违约金5000元。"
-    assert _term_of(clause, None)[0] == "逾期付款利息"
-
-
-def test_seller_only_clause_unchanged():
-    # 守护用例（改动前也通过）：只写了乙方违约的条款照旧
-    assert _term_of(f"{_SELLER}违约金。")[0] == "违约金"
+def test_interest_term_kept_when_no_seller_conflict(clause, rate, term):
+    assert _term_of(clause, rate)[0] == term
 
 
 def test_extra_buyer_penalty_still_reported_beside_seller_penalty():

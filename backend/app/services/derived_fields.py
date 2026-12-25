@@ -1090,7 +1090,7 @@ class _RatePart:
 class RateTerm:
     """违约条款给计付费率起的叫法（确认单（八）第 4 题）。"""
 
-    ambiguous: bool  # 两种叫法都有或都没写，系统判断不了（叫法标待核实）
+    ambiguous: bool  # 两种叫法都有、系统判断不了（叫法标待核实）
     is_penalty: bool  # 诉请写「违约金」：有叫法按叫法；没有或判断不了时看整条有没有「违约金」
     rate_parts: tuple[_RatePart, ...]  # 定位到的费率分句
 
@@ -1130,15 +1130,18 @@ def _rate_term(fields: dict) -> RateTerm:
     """
     叫法先看抽出的利率字段本身；再看费率所在分句，分句里没有叫法看所在句；几处费率叫法对不上、或同一处
     两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实（确认单（八）第 4 题；#183 评审）。
-    只说乙方违约的句子先去掉（逗号连着写的在「……的，」前切开；#443）；剩下的没写标准也没说逾期付款、或抽出的费率也没了，照旧看整条。
+    说乙方违约、又没说逾期付款的句子先去掉（写完违约金 / 利息的逗号处也切开）；剩下的没写叫法，照旧看整条（#443）。
     """
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
-    pieces = re.split(r"(?<=[；;。])|(?<=[，,])(?=[^，,；;。]*的[，,])", clause)
-    own = "".join(p for p in pieces if _sides_in(p) != (True, False) or _LATE_PAYMENT_RE.search(p))
-    core = _RATE_CORE_RE.search(rate)
-    rate_lost = core and core.group(0) in clause and core.group(0) not in own
-    if not rate_lost and (_has_mark(own) or _LATE_PAYMENT_RE.search(own)):
+    pieces = re.findall(r"(?s).*?(?:(?:违约金|利息)[^，,；;。]*[，,]|[；;。]|$)", clause)
+    own = "".join(
+        p for p in pieces
+        if not (m := _PLAINTIFF_BREACH_RE.search(p))
+        or re.search(_DEFENDANT_SIDE, p[: m.start()])  # 「甲方逾期付款导致乙方延误工期的」
+        or _LATE_PAYMENT_RE.search(p)  # 「拖欠乙方货款超过30日的」
+    )
+    if _TERM_NAME_RE.search(own):
         clause = own
     hits = tuple(_rate_parts(clause, rate))
     for name in get_args(TermName):
@@ -1151,7 +1154,7 @@ def _rate_term(fields: dict) -> RateTerm:
             names.add(name)
     if len(names) == 1 and _AMBIGUOUS not in names:
         return RateTerm(False, names.pop() == "违约金", hits)
-    return RateTerm(bool(names) or not _TERM_NAME_RE.search(clause), "违约金" in clause, hits)
+    return RateTerm(bool(names), "违约金" in clause + rate, hits)
 
 
 _TERM_AMBIGUOUS_NOTE = "；违约条款里违约金、利息两种叫法都有，系统判断不了计付费率用的是哪个，请按条款原文核对叫法，待核实"
@@ -1241,10 +1244,7 @@ def interest_term_field(fields: dict) -> dict:
         return {"value": "逾期付款利息", "src": _loan_rate_src(fields)}
     if unread := _breach_unread(fields):
         return unread
-    lead = "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）"
-    if term.ambiguous:
-        lead = "合同甲方逾期付款条款没写计付费率叫违约金还是利息，请按条款原文核对叫法，待核实"
-    src = _not_penalty_src(fields, term, lead)
+    src = _not_penalty_src(fields, term, "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）")
     return {"value": "逾期付款利息", "src": src or f"合同未约定甲方逾期付款违约金{_breach_toc_note(fields)}"}
 
 
@@ -1258,7 +1258,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
         return {"value": "", "src": f"{_loan_rate_src(fields)}，不引用违约条款"}
     term = _rate_term(fields)
     if not _breach_is_penalty(fields, term):
-        src = _not_penalty_src(fields, term, "诉请写逾期付款利息，不引用违约条款")
+        src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
         unread = (_breach_unread(fields) or {}).get("src")
         return {"value": "", "src": unread or src or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
@@ -1877,12 +1877,6 @@ def _limits_in(text: str) -> str | None:
     return "，".join(m.group(1) for m in limits if m) if all(limits) else None
 
 
-def _sides_in(text: str) -> tuple[bool, bool]:
-    """有没有说到原告侧、被告侧；收款方（「向乙方支付」「拖欠乙方」）、权利人（「乙方有权收取」）不算说到这一方。"""
-    party = rf"(?<![{_PAYEE_MARKS}付欠])(?:%s)(?!有权|可)"
-    return bool(re.search(party % _PLAINTIFF_SIDE, text)), bool(re.search(party % _DEFENDANT_SIDE, text))
-
-
 def _limits_in_clause(clause: str) -> str | None:
     """
     条款原文里甲方逾期付款违约金的限额，返回同 _limits_in。按整句（分号、句号切开）看：说逾期付款、没说乙方的，取；没写谁违约、前面也
@@ -1894,7 +1888,9 @@ def _limits_in_clause(clause: str) -> str | None:
         limits = [p for p in parts if _LIMIT_HINT_RE.search(p) and re.search("最高|累计|欠款|分之|[元价金额%％‰]", p)]
         # 只看到最后一个限额为止：后面写的（「逾期超过30日的，乙方有权解除合同」）不影响它归谁
         sentence = "，".join(parts[: parts.index(limits[-1]) + 1] if limits else parts)
-        plaintiff, defendant = _sides_in(sentence)
+        # 收款方（「向乙方支付」「拖欠乙方」）、权利人（「乙方有权收取」）不算说到这一方
+        party = rf"(?<![{_PAYEE_MARKS}付欠])(?:%s)(?!有权|可)"
+        plaintiff, defendant = (re.search(party % side, sentence) for side in (_PLAINTIFF_SIDE, _DEFENDANT_SIDE))
         # 一句里连写几种违约的，限额跟最后一种走：后面另有「……的，」，或前一种的费率写完又写「每……」「逾期……」「未……」（「每日不低于……」是限额，不算）
         last = re.sub(rf"^.*(?:，(?=[^，]*的，)|(?:{_STANDARD_RE.pattern})[^，]*，(?=.*(?:每|未|{_DELAY_WORDS})[^，超限低]*，))", "", sentence)
         if not plaintiff and (_LATE_PAYMENT_RE.search(last) or not other_before and re.match(rf"{_LIMIT_LEAD}(?:{_LIMIT}|每[日天])", sentence)):
