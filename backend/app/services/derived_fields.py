@@ -927,7 +927,7 @@ def _breach_unread(fields: dict) -> dict | None:
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if _breach_contract_unread(fields):
         return {"value": None, "src": _breach_contract_unread(fields)}
-    if unread_by_budget(fields, *keys):
+    if unread_by_budget(fields, *_unread_breach_keys(fields)):
         return {"value": None, "src": _BREACH_UNREAD_SRC}
     if _empty_with(fields, CLAUSE_QUOTED_HINT, *keys):
         src = f"审批表等材料引述了违约条款，未取得该条款的合同原文（{CLAUSE_QUOTED_HINT}），请查看合同材料"
@@ -941,9 +941,31 @@ def _breach_contract_unread(fields: dict) -> str:
     keys = ("breach_interest_rate_text", "breach_clause_text")
     if unclear := _contract_unclear(fields, *keys):
         return f"{unclear}，违约条款未取，不能认定合同未约定，请查看本案合同"
-    if failed := unread_by_failure(fields, *keys):
-        return f"{failed}，违约条款未读到，不能认定合同未约定，请查看合同材料"
+    if failed := unread_by_failure(fields, *_unread_breach_keys(fields)):
+        got = "抽到的条款没写甲方逾期付款要付什么，" if _str_value(fields, "breach_clause_text") else ""
+        return f"{failed}，{got}违约条款未读到，不能认定合同未约定，请查看合同材料"
     return ""
+
+
+def _unread_breach_keys(fields: dict) -> tuple[str, ...]:
+    """
+    判断违约条款因页数用完、识别失败没读到时看哪几个字段：抽到的「违约条款」没写甲方逾期付款要付什么
+    （`_states_defendant_penalty`，如「甲方逾期付款的，交货期顺延」）时不看它——违约责任那一条还在没读到的页上。
+    """
+    clause = _str_value(fields, "breach_clause_text")
+    if clause and not is_lawyer_confirmed(fields.get("breach_clause_text")) and not _states_defendant_penalty(clause):
+        return ("breach_interest_rate_text",)
+    return ("breach_interest_rate_text", "breach_clause_text")
+
+
+def _clause_beside_unread(fields: dict) -> bool:
+    """
+    合同有页没读到（识别失败、页数用完），抽到的「违约条款」又没写甲方逾期付款要付什么（只说顺延，或是乙方的违约责任）：
+    不拿它定叫法、算违约金或引用，按没读到违约条款处理（`_breach_unread`）。
+    """
+    keys = _unread_breach_keys(fields)
+    return len(keys) == 1 and bool(unread_by_failure(fields, *keys) or unread_by_budget(fields, *keys))
+
 
 # 合同全文读完、仍没有争议解决条款时，写入争议条款出处的标记（`clause_absence.mark_dispute_absent`，validate_node 调用）。
 # 只有带这个标记才按「未约定」处理；出处为空不能证明合同读完了（#176 评审）
@@ -1025,7 +1047,7 @@ def loan_rate_reference(fields: dict) -> str | None:
     LOAN_RATE_ADJUSTED（另有上浮 / 倍数 / 比率）；没有提到贷款利率返回 None。
     确认单（七）第 1 题选 A：PLAIN 写逾期付款利息、按一年期 LPR；ADJUSTED 交律师填写。
     """
-    return _loan_rate_hits(fields)[0]
+    return None if _clause_beside_unread(fields) else _loan_rate_hits(fields)[0]
 
 
 def _loan_rate_src(fields: dict) -> str:
@@ -1041,7 +1063,7 @@ def _breach_is_penalty(fields: dict, term: RateTerm | None = None) -> bool:
     按合同对计付标准本身的叫法（确认单（八）第 4 题）：同一条里「按每日万分之三支付逾期付款利息，逾期超过
     90 日另付合同总价 10% 的违约金」，费率那部分合同叫「利息」，写逾期付款利息（#183 评审），见 _rate_term。
     """
-    if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
+    if loan_rate_reference(fields) == LOAN_RATE_PLAIN or _clause_beside_unread(fields):
         return False
     return (term or _rate_term(fields)).is_penalty
 
@@ -1227,7 +1249,8 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     term = _rate_term(fields)
     if not _breach_is_penalty(fields, term):
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
-        return {"value": "", "src": src or _breach_contract_unread(fields) or "合同未约定违约金，不引用违约条款"}
+        unread = (_breach_unread(fields) or {}).get("src")
+        return {"value": "", "src": unread or src or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
     clause = _str_value(fields, "breach_clause_text")
     raw = clause.rstrip("。；;，, ") if clause and _has_words(clause) else _MISSING
@@ -1465,6 +1488,20 @@ def _own_sentence_parts(text: str) -> list[list[str]]:
             ]
         )
     return result
+
+
+# 违约条款写了付什么的字样：违约金、利息、赔偿、违约责任，或按贷款利率计付（另有费率、金额的看 _has_mark）
+_CONSEQUENCE_RE = re.compile(rf"{_PENALTY_WORD_RE.pattern}|违约责任|赔偿|损失|罚|利率|LPR|计付|计收|加付|加收")
+
+
+def _states_defendant_penalty(clause: str) -> bool:
+    """违约条款里有没有写逾期付款要付什么；乙方违约或由乙方支付的分句不算，只说工期 / 交货期顺延、停工、解除合同的不算。"""
+    for sentence in re.split(r"[；;。]", clause):
+        for m in re.finditer(r"[^，,]+", sentence):
+            part = m.group(0)
+            if (_has_mark(part) or _CONSEQUENCE_RE.search(part)) and not _plaintiff_side_part(sentence, m.start(), part):
+                return True
+    return False
 
 
 def _lead_periods(part: str) -> list[str]:
