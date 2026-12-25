@@ -16,11 +16,11 @@ from __future__ import annotations
 # 律师写回的出处前缀
 LAWYER_SRC_PREFIX = "律师"
 # 节点上只说明「值在材料哪里」的键：写回时只换了值和出处，这些还是改之前那个值的
-# （src_file_by_system 见 extraction.SRC_FILE_BY_SYSTEM）。channel 与 unrecognized_standard、strategic_ref 等标记不在内：
+# （src_ 开头的三个见 extraction._SRC_REWRITE_MARK_KEYS）。channel 与 unrecognized_standard、strategic_ref 等标记不在内：
 # 派生规则与校验要按它们判断，去掉了推出的值会变
 _OLD_LOCATION_KEYS = frozenset({
     "page", "anchor", "anchor_literal", "source_file", "source_candidates", "verified", "confidence",
-    "src_file_by_system",
+    "src_file_cited_by_model", "src_spot_cited_by_model", "src_file_by_system",
 })
 
 
