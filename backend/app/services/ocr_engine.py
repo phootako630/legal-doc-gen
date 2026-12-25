@@ -164,6 +164,36 @@ def _render_page_b64(pdf_bytes: bytes, page_num: int) -> str | None:
     return base64.b64encode(pix.tobytes("png")).decode()
 
 
+# 页面上有字迹的高度占比超过它，就不是只有一两行标题 / 页码的页。真实扫描合同 149 页实测：300 字以上的页 95% 在 0.34 以上，
+# 只有 27–50 个字的页都不超过 0.11
+_SPARSE_INK_SHARE = 0.12
+
+
+def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
+    """第 page_num 页有字迹的像素行占页高的比例（四周各去掉 4%，免得扫描黑边算进来）；打不开、没有这一页返回 0。"""
+    import fitz  # PyMuPDF
+
+    try:
+        pix = fitz.open(stream=pdf_bytes, filetype="pdf")[page_num - 1].get_pixmap(dpi=72, colorspace=fitz.csGRAY)
+    except Exception:  # noqa: BLE001 — 判断不了就不下「没认全」的结论
+        return 0.0
+    top, side = pix.height // 25, pix.width // 25
+    data = pix.samples
+    rows = [data[y * pix.stride + side : y * pix.stride + pix.width - side] for y in range(top, pix.height - top)]
+    if not rows or not rows[0]:
+        return 0.0
+    paper = sorted(b"".join(rows)[::97])  # 抽样取中位数当纸的底色
+    limit = max(paper[len(paper) // 2] - 60, 0)
+    dark = bytes(1 if v < limit else 0 for v in range(256))
+    return sum(row.translate(dark).count(1) > len(row) * 0.01 for row in rows) / len(rows)
+
+
+async def page_full_of_text(pdf_bytes: bytes, page_num: int) -> bool:
+    """这一页印着不少字：识别只回来页码、残句时据此分清是没认全，还是分隔页、空白页本来就没几个字。"""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_RENDER_POOL, _ink_share, pdf_bytes, page_num) > _SPARSE_INK_SHARE
+
+
 async def ocr_page(pdf_bytes: bytes, page_num: int, prompt: str | None = None) -> str:
     """
     对扫描件 PDF 的**指定页**（1 起）做 OCR，返回该页文本（按需 OCR，非整份）。

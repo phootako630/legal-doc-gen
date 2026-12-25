@@ -5,7 +5,8 @@
 # 只要有字就算：文字版 PDF 的页字数再少也是原文（签章页、分隔页）。决定哪些页还要 OCR、页数上限用完时还有没有
 # 没读的页、下「合同已全文读完」的结论时，known_pages 用更严的口径（至少 SCANNED_PAGE_TEXT_THRESHOLD 个字）：
 # OCR 只回来页码、残句的页不能证明那页没有条款。按目录判「条款部分读完」（nodes._toc_clause_sections_read）
-# 仍用本口径：分隔页 OCR 只有几个字，改严会让这条规则不再成立，规则本身待律师确认，不随口径改。
+# 仍用本口径（印满了字却只认出几个字的 partial 页除外）：分隔页 OCR 只有几个字，改严会让这条规则不再成立，
+# 规则本身待律师确认，不随口径改。
 # 有几份合同时，认本案合同识别的开头几页另存在 head_pages（services/case_contract.py，#369），也算已有文字的页。
 # 没读过的常见原因：扫描页因 OCR 页数上限没识别、识别失败，文字版材料里零星的扫描页 / 乱码文字层页（上传解析时已清空）。
 # 另有页码列表写进出处时的写法（format_page_ranges），以及合同哪几页没读到、为什么（page_failure_note / page_failures）。
@@ -73,14 +74,17 @@ def fully_read(f: dict) -> bool:
 
 
 # 合同有页识别失败、或上传材料取不到而没读到时，没读到的字段出处里带这句（agent/nodes.py 用 page_failure_note 写入，#406）：
-# 与页数用完一样不下「合同未约定」的结论，起诉状【待补充】后写明哪份合同（主合同还是战略合同）、哪几页
+# 与页数用完一样不下「合同未约定」的结论，起诉状【待补充】后写明哪份合同（主合同还是战略合同）、哪几页。
+# 文件名自带书名号（「《电梯安装合同》扫描件.pdf」）时，里层写成单书名号，免得外层提前收尾、整句读不出来
 _PAGE_FAILURE_RE = re.compile(r"《[^》]*》(?:第[\d、–]+页|全部页)因(?:识别失败|上传材料取不到)没有读到")
+_INNER_TITLE_MARKS = str.maketrans("《》", "〈〉")
 
 
 def page_failure_note(filename: str, pages: list[int], lost: bool = False) -> str:
     """「《安装合同.pdf》第3–4页因识别失败没有读到」；lost 是上传材料取不到。页码不知道时写「全部页」。"""
     where = f"第{format_page_ranges(pages)}页" if pages else "全部页"
-    return f"《{filename}》{where}因{'上传材料取不到' if lost else '识别失败'}没有读到"
+    name = filename.translate(_INNER_TITLE_MARKS)
+    return f"《{name}》{where}因{'上传材料取不到' if lost else '识别失败'}没有读到"
 
 
 def page_failures(src: object) -> str:
