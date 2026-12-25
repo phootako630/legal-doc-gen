@@ -8,6 +8,7 @@ import {
   coversDay,
   defaultFilters,
   emptyTitle,
+  filtersToShow,
   isNarrowed,
   monthsBetween,
   NOT_ASSIGNED,
@@ -168,6 +169,22 @@ describe('筛选', () => {
       NOT_ASSIGNED,
       NOT_CONFIRMED,
     ]);
+  });
+
+  it('要看某一条：看得到的不动筛选，看不到的换到它那个月、清掉其他条件', () => {
+    const here = entry({ received_on: '2026-12-02' });
+    const earlier = entry({ received_on: '2026-10-15' });
+    const all = [here, earlier];
+    const searched = { ...defaultFilters(TODAY), query: here.defendant };
+    expect(filtersToShow(here, all, searched, TODAY)).toBe(searched);
+    const october = { ...defaultFilters(TODAY), period: oneMonth('2026-10') };
+    expect(filtersToShow(earlier, all, searched, TODAY)).toEqual(october);
+    // 月份对，但被别的条件筛掉了
+    const done = { ...defaultFilters(TODAY), tab: 'done' as const };
+    expect(filtersToShow(here, all, done, TODAY)).toEqual(defaultFilters(TODAY));
+    // 从提醒点进来的「以前月份没完成的」里看得到，也不动
+    const reminder = { ...defaultFilters(TODAY), period: { kind: 'earlier' as const } };
+    expect(filtersToShow(earlier, all, reminder, TODAY)).toBe(reminder);
   });
 
   it('各状态件数随月份、搜索、律师变，不随正选着的状态变', () => {

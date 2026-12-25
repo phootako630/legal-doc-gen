@@ -172,6 +172,17 @@ export function applyFilters(entries: RegisterEntry[], filters: RegisterFilters,
   return { shown: pool.filter(inTab(tab)), tabs };
 }
 
+/** 要在表格里看到这一条时用的筛选：现在看得到的不变，看不到的换到收到它的那个月、清掉其他条件 */
+export function filtersToShow(
+  entry: RegisterEntry,
+  entries: RegisterEntry[],
+  filters: RegisterFilters,
+  today: string,
+): RegisterFilters {
+  if (applyFilters(entries, filters, today).shown.some((e) => e.id === entry.id)) return filters;
+  return { ...defaultFilters(today), period: oneMonth(monthOfDay(entry.received_on)) };
+}
+
 /**
  * 律师下拉框的选项：登记表里出现过的指派律师、经办律师，每个名字一项。正选着的人已经不在表里时（刚改派完）仍列出，
  * 否则下拉框显示的和实际筛选的对不上

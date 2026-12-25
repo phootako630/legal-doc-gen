@@ -1,4 +1,4 @@
-// 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、把案件对到已有登记，以及它们保存时的处理
+// 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、同一被告的登记、把案件对到已有登记，以及它们保存时的处理
 import {
   assigneeChoices,
   entryValues,
@@ -7,15 +7,17 @@ import {
   type RegisterCase,
   type RegisterEntry,
 } from '@/lib/register';
+import type { DefendantIndex } from '@/lib/same-defendant';
 import { addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
 import { AssignmentDialog } from './AssignmentDialog';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
 import { LinkDialog } from './LinkDialog';
+import { SameDefendantDialog } from './SameDefendantDialog';
 
 export type Opened =
   | { kind: 'add'; from?: RegisterCase }
-  | { kind: 'edit' | 'check' | 'history'; entry: RegisterEntry }
+  | { kind: 'edit' | 'check' | 'history' | 'same'; entry: RegisterEntry }
   | { kind: 'link'; target: RegisterCase };
 
 interface RegisterDialogsProps {
@@ -24,13 +26,16 @@ interface RegisterDialogsProps {
   busy: boolean;
   /** 执行一项操作并刷新；返回是否成功 */
   run: (action: () => Promise<string | void>) => Promise<boolean>;
+  defendants: DefendantIndex<RegisterEntry>;
+  /** 在表格里定位到这一条，并关掉弹窗 */
+  onShow: (entry: RegisterEntry) => void;
   /** 这一天收到的，在不在现在看的月份里 */
   isShown: (day: string) => boolean;
   onClose: () => void;
 }
 
 export function RegisterDialogs(props: RegisterDialogsProps) {
-  const { opened, data, busy, run, isShown, onClose } = props;
+  const { opened, data, busy, run, defendants, onShow, isShown, onClose } = props;
   const { entries, lawyers, today } = data;
 
   const save = async (values: EntryValues, allowDuplicate: boolean) => {
@@ -68,6 +73,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           }}
           lawyers={lawyers}
           canPaste={!opened.from}
+          unfinishedOf={(defendant) => defendants.find(defendant).unfinished}
           today={today}
           onSave={save}
           onClose={onClose}
@@ -79,6 +85,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           description="改了合同编号后，会按新编号重新找对应的案件。"
           initial={entryValues(opened.entry)}
           lawyers={assigneeChoices(lawyers, opened.entry.assignee)}
+          unfinishedOf={(defendant) => defendants.find(defendant, opened.entry.id).unfinished}
           today={today}
           onSave={save}
           onClose={onClose}
@@ -95,6 +102,15 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
       )}
       {opened.kind === 'history' && (
         <AssignmentDialog entry={opened.entry} today={today} onClose={onClose} />
+      )}
+      {opened.kind === 'same' && (
+        <SameDefendantDialog
+          entry={opened.entry}
+          others={defendants.find(opened.entry.defendant, opened.entry.id)}
+          today={today}
+          onShow={onShow}
+          onClose={onClose}
+        />
       )}
       {opened.kind === 'link' && (
         <LinkDialog
