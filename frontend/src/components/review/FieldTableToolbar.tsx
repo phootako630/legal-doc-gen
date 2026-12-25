@@ -1,4 +1,5 @@
-// 字段审核表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关
+// 字段审核表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关、重算失败的提示
+import { RECHECK_FAILED_NOTE } from '@/lib/live-validations';
 import { cn } from '@/lib/utils';
 
 export interface GroupJump {
@@ -16,6 +17,8 @@ interface FieldTableToolbarProps {
   onOnlyAttentionChange: (v: boolean) => void;
   groups: GroupJump[];
   onJump: (index: number) => void;
+  /** 最近一次重算失败：提示表里的值与状态可能不是最新 */
+  stale: boolean;
 }
 
 const STATUS_COUNTS = [
@@ -33,6 +36,7 @@ export function FieldTableToolbar({
   onOnlyAttentionChange,
   groups,
   onJump,
+  stale,
 }: FieldTableToolbarProps) {
   return (
     <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
@@ -81,6 +85,15 @@ export function FieldTableToolbar({
           </label>
         )}
       </div>
+
+      {stale && (
+        <p
+          role="status"
+          className="rounded-md bg-status-review-bg px-2 py-1.5 text-xs text-status-review"
+        >
+          {RECHECK_FAILED_NOTE}
+        </p>
+      )}
     </div>
   );
 }

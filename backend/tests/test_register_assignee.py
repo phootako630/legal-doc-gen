@@ -220,6 +220,30 @@ def test_deactivated_lawyer_stays_until_reassigned():
     assert "已停用" in _edit(_entries()[0], status=400, assignee="jia")["detail"]
 
 
+def test_who_handled_it_is_told_apart_from_a_namesake(model):
+    """指派的本人办理时，两处名字相同；同名的另一位办理时不同。管理员的页面和导出都靠名字分辨是不是同一人。"""
+    _namesake()
+    _add(assignee="jia")
+    _case(model, generate=True)
+    [entry] = _entries()
+    assert entry["lawyer"] == entry["assignee"]["name"] == f"{JIA}（jia）"
+
+    _edit(entry, assignee="yi")
+    [entry] = _entries()
+    assert (entry["lawyer"], entry["assignee"]["name"]) == (f"{JIA}（jia）", f"{JIA}（yi）")
+
+
+def test_cases_to_check_or_register_name_the_namesake(model):
+    _namesake()
+    _add(OTHER_NO)
+    _case(model, user="yi", generate=True)  # 只有被告相同，要核对
+    _case(model, "AH9000003", defendant_name="虚构另一家有限公司", generate=True)
+    register = _register()
+    [candidate] = register["entries"][0]["candidates"]
+    assert candidate["lawyer"] == f"{JIA}（yi）"
+    assert {c["contract_no"]: c["lawyer"] for c in register["unregistered"]}["AH9000003"] == f"{JIA}（jia）"
+
+
 def test_lawyers_with_the_same_name_are_told_apart():
     _namesake()
     _add(assignee="yi")
@@ -363,6 +387,17 @@ def test_exported_lawyers_can_be_imported_again():
     assert {e["contract_no"]: e["assignee"] and e["assignee"]["username"] for e in _entries()} == {
         NO: "jia", OTHER_NO: "yi", "AH9000003": None,
     }
+
+
+def test_exported_handler_is_told_apart_from_a_namesake(model):
+    _namesake()
+    _add(assignee="yi")
+    _case(model, generate=True)
+    content = _boss().post("/api/register/export", json={"ids": [_entries()[0]["id"]]}).content
+    head, row = load_workbook(io.BytesIO(content)).active.iter_rows(values_only=True)
+    who = dict(zip(head, row))
+    assert (who["指派律师"], who["经办律师"]) == (f"{JIA}（yi）", f"{JIA}（jia）")
+    assert [r["kind"] for r in _preview(content)["rows"]] == ["same"]
 
 
 # ── 旧库升级 ───────────────────────────────────────────────────────────────────

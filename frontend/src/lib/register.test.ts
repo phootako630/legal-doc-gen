@@ -1,21 +1,17 @@
-// 起诉登记表的前端口径测试：筛选条件、以前月份没完成的、导入时的选择。名称、编号均为虚构
+// 起诉登记表的前端口径测试：文字比对、以前月份没完成的、指派、导入时的选择。名称、编号均为虚构
 import { describe, expect, it } from 'vitest';
 import {
   assigneeChoices,
   assigneeName,
-  beforeThisMonth,
   defaultChoice,
   earlierUnfinished,
   entryValues,
-  formatDateTime,
   importItems,
   KEEP_ASSIGNEE,
   needsReassign,
+  personLines,
   newAssigneeText,
   targetLabel,
-  inRange,
-  monthOf,
-  monthRange,
   textMatches,
   undecidedRows,
   type ImportChoice,
@@ -32,22 +28,6 @@ describe('筛选', () => {
     expect(textMatches('虚构甲', '乙')).toBe(false);
   });
 
-  it('日期两头都算，空日期不落在任何范围里', () => {
-    const range = { from: '2026-12-01', to: '2026-12-31' };
-    const days = ['2026-11-30', '2026-12-01', '2026-12-31', '2027-01-01'];
-    expect(days.map((d) => inRange(d, range))).toEqual([false, true, true, false]);
-    expect(inRange(null, range)).toBe(false);
-    expect(inRange(null, {})).toBe(true);
-  });
-
-  it('月份与日期范围互换', () => {
-    expect(monthRange('2028-02')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
-    expect(monthOf(monthRange('2026-12'))).toBe('2026-12');
-    expect(monthOf({ from: '2026-12-01', to: '2026-12-30' })).toBe('');
-    expect(monthOf(undefined)).toBe('');
-    expect(beforeThisMonth('2026-01-15')).toEqual({ to: '2025-12-31' });
-  });
-
   it('以前月份没完成的：不含本月的，也不含做完的', () => {
     const entry = (received_on: string, status: RegisterEntry['status']) =>
       ({ received_on, status }) as RegisterEntry;
@@ -62,10 +42,6 @@ describe('筛选', () => {
       'not_started',
       'expired',
     ]);
-  });
-
-  it('时间按北京时间', () => {
-    expect(formatDateTime(Date.UTC(2026, 11, 22, 16, 5) / 1000)).toBe('2026-12-23 00:05');
   });
 });
 
@@ -89,6 +65,40 @@ describe('指派律师', () => {
     expect(assigneeChoices([jia], { ...jia, active: true })).toEqual([jia]);
     expect(assigneeChoices([jia], null)).toEqual([jia]);
     expect(assigneeName({ ...jia, active: true })).toBe('虚构甲律师');
+  });
+
+  it('律师一列：有人办了写经办律师，指派的是别人或已停用的要写出来', () => {
+    const line = (lawyer: string | null, assignee: RegisterEntry['assignee']) =>
+      personLines({ ...entry(assignee, 'in_progress'), lawyer });
+    const active = { ...jia, active: true };
+    expect(line(null, null)).toBeNull();
+    expect(line(null, active)).toEqual({ name: '虚构甲律师', detail: '已指派', warn: false });
+    expect(line(null, left)).toEqual({ name: '虚构乙律师', detail: '已指派，账号已停用', warn: true });
+    expect(line('虚构甲律师', null)).toEqual({ name: '虚构甲律师', detail: '经办', warn: false });
+    expect(line('虚构甲律师', active)).toEqual({ name: '虚构甲律师', detail: '经办', warn: false });
+    expect(line('虚构丙律师', active)).toEqual({
+      name: '虚构丙律师',
+      detail: '经办，指派给 虚构甲律师',
+      warn: false,
+    });
+    expect(line('虚构甲律师', left)).toEqual({
+      name: '虚构甲律师',
+      detail: '经办，指派给 虚构乙律师（已停用）',
+      warn: true,
+    });
+    expect(line('虚构乙律师', left)).toEqual({
+      name: '虚构乙律师',
+      detail: '经办，账号已停用',
+      warn: true,
+    });
+  });
+
+  it('同名的带着账号名：本人办理写「经办」，同名的另一位办理写明指派给谁', () => {
+    const assignee = { username: 'a', name: '虚构丁（a）', active: true };
+    const detail = (lawyer: string) =>
+      personLines({ ...entry(assignee, 'in_progress'), lawyer })?.detail;
+    expect(detail('虚构丁（a）')).toBe('经办');
+    expect(detail('虚构丁（b）')).toBe('经办，指派给 虚构丁（a）');
   });
 
   it('只提醒改派没完成的', () => {

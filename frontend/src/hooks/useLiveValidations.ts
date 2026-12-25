@@ -1,5 +1,6 @@
 // 审核页「系统自动校验」的当前结论（#216）：律师改字段后防抖重算（逻辑见 lib/live-validations.ts），
 // 律师再改时取消上一次（未发出的不发、已发出的中止并丢弃响应）。没有修改时不调接口，显示分析时的结论。
+// 重新推出的字段（#422）随结论一起给出，由审核页换进字段表与材料面板。
 import { useEffect, useState } from 'react';
 import { recheckValidations } from '@/lib/api';
 import {

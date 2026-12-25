@@ -42,7 +42,7 @@ class CaseItem(BaseModel):
     contract_no: str
     defendant: str
     project_site: str
-    lawyer: str | None
+    lawyer: str | None  # 几个账号同名时带上账号名
     started_at: float
     generated_at: float | None
 
@@ -234,7 +234,7 @@ def _case_item(c: CaseBrief, lawyers: Lawyers) -> CaseItem:
         contract_no=c.contract_no,
         defendant=c.defendant,
         project_site=c.project_site,
-        lawyer=lawyers.shown(c.owner) if c.owner else None,
+        lawyer=lawyers.label(c.owner) if c.owner else None,
         started_at=c.started_at,
         generated_at=c.generated_at,
     )

@@ -117,6 +117,16 @@ def test_page_expectation():
             parse_spec({"value": "x", "page": bad})
 
 
+def test_page_on_unscored_specs_is_rejected():
+    # 待定字段、交给裁判的字段不打分，页码也不查（#398 评审）：写了 page 就报错，免得以为页码守住了
+    with pytest.raises(ValueError, match="pending.*不检查 page"):
+        parse_spec({"pending": "确认单第 1 题", "page": 2}, "defendant_name")
+    with pytest.raises(ValueError, match="judge.*不检查 page"):
+        parse_spec({"value": "x", "match": "judge", "page": 2}, "jurisdiction_text")
+    # 不在裁判白名单里、退回逐字比对的照常查页码
+    assert parse_spec({"value": "x", "match": "judge", "page": 2}, "defendant_name")["page"] == 2
+
+
 def test_conflict_and_missing_are_not_silent():
     r = score_field("total_amount", 894934, _node(900000, "《虚构审批表.pdf》"), conflict_keys={"total_amount"})
     assert r.verdict == WRONG and r.shown == SHOWN_CONFLICT and not r.silent

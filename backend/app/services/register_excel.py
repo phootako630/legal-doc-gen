@@ -269,7 +269,7 @@ def _time_text(ts: float | None) -> str:
 
 def _handler(view: EntryView, lawyers: Lawyers) -> str:
     owner = view.case.owner if view.case else None
-    return lawyers.shown(owner) if owner else ""
+    return lawyers.label(owner) if owner else ""
 
 
 def _assignee(view: EntryView, lawyers: Lawyers) -> str:

@@ -2,6 +2,7 @@
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
 import { applyEditMap, buildReviewFields, isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
+import type { RefreshedFields } from './live-validations';
 import type {
   CaseState,
   ConflictSource,
@@ -23,6 +24,32 @@ import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './wo
  */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
   Partial<Pick<CaseState, 'extracted_fields'>>;
+
+/**
+ * 审核页当前显示的案件（#422）：分析结果里换进系统按律师的修改重新推出的字段与它们的材料定位，字段表和材料面板都按它
+ * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。律师改过的字段不换：重算还没回来时，上一次的结果里可能还有
+ * 刚改的这一项。只用来显示——自动保存、重算、生成起诉状仍用分析结果加律师修改，重新推出的值不会当成律师的修改提交
+ */
+export function refreshedCase(
+  caseState: CaseState,
+  edits: Record<string, string>,
+  refreshed: RefreshedFields | undefined,
+): CaseState {
+  const fields = Object.entries(refreshed?.refreshed_fields ?? {}).filter(([k]) => !(k in edits));
+  if (fields.length === 0) return caseState;
+  const locations = { ...caseState.material_locations };
+  for (const [key] of fields) {
+    const next = refreshed?.refreshed_locations?.[key];
+    if (next) locations[key] = next;
+    // 没有新定位：判为冲突的仍按分析时的来源列表显示，其余的旧定位指着旧值的页，去掉
+    else if (locations[key]?.reason !== 'conflict') delete locations[key];
+  }
+  return {
+    ...caseState,
+    extracted_fields: { ...caseState.extracted_fields, ...Object.fromEntries(fields) },
+    material_locations: locations,
+  };
+}
 
 export interface WorkspaceInput {
   caseState: WorkspaceCase;
@@ -198,13 +225,11 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
 
 /**
  * 派生字段沿用的上游字段同等命中几份材料（#354，后端 same_hit 带 source）：列出上游的候选材料，材料页上方注明值是推出来的，
- * 写法可能与候选里命中的原文不同。目前只有按规则推出的会走到这里，另两种也写好以防后端以后给
+ * 写法可能与候选里命中的原文不同。沿用上游出处的只有按规则推出的（后端 SameHitLocation.source 只会是 rule），
+ * 原告信息表、律师固定号码类不沿用上游出处，所以只有这一句
  */
-export const DERIVED_SAME_HIT_NOTES: Record<DerivedSource, string> = {
-  rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对',
-};
+export const DERIVED_SAME_HIT_NOTE =
+  '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对';
 
 /**
  * 派生字段的出处没写页码（只写「签章页」「第十二条」等，后端 page_from_anchor）：跳到的是上游字段回原文锚定命中的页
@@ -246,13 +271,37 @@ export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
   scanned: '扫描页暂不标出位置，请在本页核对',
 };
 
-/** 多份材料同等命中时的顶部说明（#256）：选哪份不是原文核实出来的 */
-export function sameHitMessage(others: number): string {
-  return `另有 ${others} 份材料同样命中这个值，可切换查看；系统所选的来源不是原文核实出来的，请核对`;
+/**
+ * 多份材料同等命中时，排第一的那份是怎么来的：system 出处现在写的就是模型写的那份（「系统所选」）；extraction 模型
+ * 写的那份补读后才命中、出处被改写成了另一份没改回（后端 cited_at_extraction，PR #434 维护者决定）；none 一份都没标
+ */
+export type SameHitChoice = 'system' | 'extraction' | 'none';
+
+const SAME_HIT_WHY: Record<SameHitChoice, string> = {
+  system: '系统所选的来源不是原文核实出来的，请核对',
+  // 审核页左侧出处写的与标签不是同一份：两份各指什么都说清，不叫它「系统所选」
+  extraction:
+    '左侧出处写的是系统另挑的一份，标「抽取时所写」的是抽取时出处原本写的那份，系统没能确定取自哪一份，请逐份核对',
+  // 模型写的文件不在候选里、出处没写文件、派生字段列上游候选等（#397 评审）
+  none: '系统没能确定取自哪一份，请逐份核对',
+};
+
+/** 多份材料同等命中时的顶部说明（#256），按排第一的那份怎么来的分开写（SameHitChoice） */
+export function sameHitMessage(others: number, choice: SameHitChoice): string {
+  return `另有 ${others} 份材料同样命中这个值，可切换查看；${SAME_HIT_WHY[choice]}`;
 }
 
-/** 多份材料同等命中的小标签里，系统所选那份的标注 */
+/** 多份材料同等命中的小标签里，系统所选那份（出处现在写的就是它）的标注 */
 export const CHOSEN_TAG = '（系统所选）';
+
+/** 多份材料同等命中的小标签里，抽取时出处原本写、出处现在不写的那份的标注（SameHitChoice 的 extraction） */
+export const CITED_AT_EXTRACTION_TAG = '（抽取时所写）';
+
+function sameHitChoice(candidates: SameHitMaterial[]): SameHitChoice {
+  const chosen = candidates.find((c) => c.chosen);
+  if (!chosen) return 'none';
+  return chosen.cited_at_extraction ? 'extraction' : 'system';
+}
 
 /** 还没有选中字段时的提示 */
 export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
@@ -287,8 +336,8 @@ function sameHitTab(
   fieldKey: string,
   cand: SameHitMaterial,
 ): SameHitTab {
-  // 只有后端明确给了 chosen 才标「系统所选」：出处里认不出是哪一份时，排第一的只是上传顺序在前
-  const tag = cand.chosen ? CHOSEN_TAG : '';
+  // 只有后端明确给了 chosen 才标：出处里认不出是哪一份时，排第一的只是上传顺序在前；出处写的不是它时标「抽取时所写」
+  const tag = !cand.chosen ? '' : cand.cited_at_extraction ? CITED_AT_EXTRACTION_TAG : CHOSEN_TAG;
   if (!cand.material) {
     return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
   }
@@ -393,14 +442,14 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
     const view: MaterialSameHitView = {
       kind: 'same_hit',
       fieldKey: selectedKey,
-      message: sameHitMessage(tabs.length - 1),
+      message: sameHitMessage(tabs.length - 1, sameHitChoice(loc.candidates)),
       tabs,
     };
     // 派生字段列的是上游字段的候选（#354）：注明值是推出来的，免得律师在候选页里找这个值；值是空的，请律师对照填写
     if (!loc.source) return view;
     const note = isBlankValue(caseState, selectedKey)
       ? DERIVED_BLANK_PAGE_NOTICE
-      : DERIVED_SAME_HIT_NOTES[loc.source];
+      : DERIVED_SAME_HIT_NOTE;
     return { ...view, notes: [note] };
   }
   if (loc.reason === 'missing') {

@@ -1,16 +1,10 @@
 // 还没开通的邀请：姓名、手机号、有效期，可重新生成或作废
+import { ActionCell, ActionHead, DataRow, DataTable } from '@/components/layout/DataTable';
+import { RowActions } from '@/components/layout/RowActions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { formatTime } from '@/lib/account-links';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { Invite } from '@/lib/accounts-api';
+import { shortTime } from '@/lib/short-time';
 
 interface InviteTableProps {
   invites: Invite[];
@@ -19,48 +13,47 @@ interface InviteTableProps {
   onRevoke: (invite: Invite) => void;
 }
 
-const HEAD = 'text-xs font-semibold text-muted-foreground';
-
 export function InviteTable({ invites, busy, onRenew, onRevoke }: InviteTableProps) {
   return (
-    <Table>
-      <TableHeader className="bg-muted/60">
+    <DataTable>
+      <TableHeader>
         <TableRow>
-          <TableHead className={HEAD}>姓名</TableHead>
-          <TableHead className={HEAD}>手机号</TableHead>
-          <TableHead className={HEAD}>状态</TableHead>
-          <TableHead className={HEAD}>有效期至</TableHead>
-          <TableHead className={`${HEAD} text-right`}>操作</TableHead>
+          <TableHead>姓名</TableHead>
+          <TableHead>手机号</TableHead>
+          <TableHead>状态</TableHead>
+          <TableHead>有效期至</TableHead>
+          <ActionHead />
         </TableRow>
       </TableHeader>
       <TableBody>
         {invites.map((i) => (
-          <TableRow key={i.id}>
+          <DataRow key={i.id}>
             <TableCell className="font-medium whitespace-normal">{i.display_name}</TableCell>
             <TableCell className="tabular-nums">{i.phone}</TableCell>
             <TableCell>
-              <Badge variant={i.expired ? 'destructive' : 'secondary'}>
+              <Badge
+                variant="outline"
+                className={
+                  i.expired
+                    ? 'border-status-missing-border bg-status-missing-bg text-status-missing'
+                    : 'border-sky-200 bg-sky-50 text-sky-700'
+                }
+              >
                 {i.expired ? '已过期' : '待开通'}
               </Badge>
             </TableCell>
-            <TableCell className="text-muted-foreground">{formatTime(i.expires_at)}</TableCell>
-            <TableCell className="text-right">
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRenew(i)}>
-                重新生成
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+            <TableCell className="text-muted-foreground">{shortTime(i.expires_at)}</TableCell>
+            <ActionCell>
+              <RowActions
+                name={i.display_name}
                 disabled={busy}
-                onClick={() => onRevoke(i)}
-                className="text-destructive hover:text-destructive"
-              >
-                作废
-              </Button>
-            </TableCell>
-          </TableRow>
+                primary={{ label: '重新生成', onSelect: () => onRenew(i) }}
+                more={[{ label: '作废邀请', danger: true, onSelect: () => onRevoke(i) }]}
+              />
+            </ActionCell>
+          </DataRow>
         ))}
       </TableBody>
-    </Table>
+    </DataTable>
   );
 }

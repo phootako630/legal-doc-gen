@@ -25,7 +25,9 @@ from app.services.derived_fields import (
     is_arbitration_application,
     is_daily_amount_penalty,
     is_lump_sum_penalty,
+    lacking_basis_note,
 )
+from app.services.lawyer_source import without_old_location
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import page_failures
 from app.services.prompt_loader import load_prompt
@@ -398,9 +400,9 @@ _DAILY_CALC = (
 def prepare_fields(fields: dict) -> dict:
     """
     渲染与审核页重算校验共用的字段预处理：在副本上按律师规则补推派生字段（原告、台数、利息、管辖、付款比例等），
-    不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）。
+    不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）；审核页显示的重推结果也取自这里（#422）。
     """
-    return apply_derived_fields(dict(fields))
+    return apply_derived_fields({key: without_old_location(node) for key, node in fields.items()})
 
 
 def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:
@@ -438,6 +440,23 @@ def fill_status(
     ]
     missing = {k for k in keys if _MISSING_MARK in _annotate(k, fields, set())}
     return keys, missing
+
+
+def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
+    """
+    正文里写着【待补充】的填空 → 它的出处（为什么留空），按在正文里第一次出现的先后。出处没写的，缺上游字段才推不出的
+    写明缺哪一项（只写在这里，不写回字段，免得审核页多出原来没有的行），其余为空串。
+    值里夹着【待补充】的（如管辖句）也算。只给预览页的提醒面板用（#422），不写进起诉状。
+    与 fill_status 的 missing 不同：律师清空的措辞类填空同样会写成【待补充】，这里要列出来。
+    """
+    fields, template = _prepare(fields, template)
+    out: dict[str, str] = {}
+    for key in _PLACEHOLDER_RE.findall(template):
+        if key not in out and _MISSING_MARK in _annotate(key, fields, set()):
+            node = fields.get(key)
+            src = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
+            out[key] = src or lacking_basis_note(fields, key)
+    return out
 
 
 def render_complaint(

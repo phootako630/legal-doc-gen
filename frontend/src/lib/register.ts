@@ -1,4 +1,4 @@
-// 起诉登记表（#392）的前端口径：状态文字、默认显示的月份与筛选条件、导入时的选择。时间按北京时间
+// 起诉登记表（#392）的前端口径：状态文字、指派律师、以前月份没完成的、导入时的选择。月份与筛选在 register-filter.ts
 export type RegisterStatus =
   | 'not_started'
   | 'in_progress'
@@ -8,7 +8,7 @@ export type RegisterStatus =
   | 'external'
   | 'ignored';
 
-/** 与后端 services/register_match.py 的 STATUS_LABELS 一致；顺序是筛选列表与排序的顺序 */
+/** 与后端 services/register_match.py 的 STATUS_LABELS 一致；顺序是按状态排序的顺序 */
 export const STATUS_LABEL: Record<RegisterStatus, string> = {
   not_started: '未开始',
   check: '请核对',
@@ -110,18 +110,28 @@ export function assigneeChoices(lawyers: Lawyer[], current: Assignee | null): La
   return [{ username: current.username, name: assigneeName(current) }, ...lawyers];
 }
 
+/** 「律师」一列写谁：有人办了写经办律师，没有的写指派律师；warn 是指派给了已停用的账号 */
+export function personLines(
+  e: RegisterEntry,
+): { name: string; detail: string; warn: boolean } | null {
+  const { lawyer, assignee } = e;
+  const warn = assignee?.active === false;
+  if (!lawyer) {
+    if (!assignee) return null;
+    return { name: assignee.name, detail: warn ? '已指派，账号已停用' : '已指派', warn };
+  }
+  // 几个账号同名时，两处的名字都带账号名，名字相同就是同一个人
+  if (!assignee || assignee.name === lawyer)
+    return { name: lawyer, detail: warn ? '经办，账号已停用' : '经办', warn };
+  return { name: lawyer, detail: `经办，指派给 ${assigneeName(assignee)}`, warn };
+}
+
 /** 还没完成、却指派给了已停用账号的：没人看得到，要改派 */
 export function needsReassign(entries: RegisterEntry[]): RegisterEntry[] {
   return entries.filter((e) => e.assignee?.active === false && UNFINISHED.includes(e.status));
 }
 
 // ── 筛选 ──────────────────────────────────────────────────────────────────────
-
-/** 日期范围，两头都算在内；不填的一头不限 */
-export interface DateRange {
-  from?: string;
-  to?: string;
-}
 
 export const looseText = (s: string) =>
   s
@@ -134,49 +144,13 @@ export function textMatches(value: string, query: string): boolean {
   return looseText(value).includes(looseText(query));
 }
 
-/** day 为空（如还没生成）时，只要限定了范围就不算 */
-export function inRange(day: string | null, range: DateRange): boolean {
-  if (!range.from && !range.to) return true;
-  if (!day) return false;
-  return (!range.from || day >= range.from) && (!range.to || day <= range.to);
-}
-
-/** 月份（2026-12）→ 当月第一天到最后一天 */
-export function monthRange(month: string): Required<DateRange> {
-  const [y, m] = month.split('-').map(Number);
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return { from: `${month}-01`, to: `${month}-${last}` };
-}
-
-/** 日期范围正好是一整个月时返回那个月，否则为空 */
-export function monthOf(range: DateRange | undefined): string {
-  const month = range?.from?.slice(0, 7) ?? '';
-  if (!month) return '';
-  const whole = monthRange(month);
-  return whole.from === range?.from && whole.to === range?.to ? month : '';
-}
-
 /** 本月以前收到的、还没完成的 */
 export function earlierUnfinished(entries: RegisterEntry[], today: string): RegisterEntry[] {
   const first = `${today.slice(0, 7)}-01`;
   return entries.filter((e) => e.received_on < first && UNFINISHED.includes(e.status));
 }
 
-/** 「以前月份」的日期范围：到上月最后一天 */
-export function beforeThisMonth(today: string): DateRange {
-  const [y, m] = today.split('-').map(Number);
-  return { to: new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10) };
-}
-
 // ── 时间 ──────────────────────────────────────────────────────────────────────
-
-/** 秒级时间戳 → 「2026-12-23 15:20」 */
-export function formatDateTime(seconds: number): string {
-  return new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
-}
-
-export const dayOf = (seconds: number | null) =>
-  seconds === null ? null : formatDateTime(seconds).slice(0, 10);
 
 export function daysSince(day: string, today: string): number {
   return Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000);

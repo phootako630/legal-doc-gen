@@ -249,7 +249,8 @@ def test_branch_registry_missing_file_leaves_blank():
     fields = apply_derived_fields(
         _f(contract_type="安装合同", plaintiff_branch_raw="集团/营销网络/江苏分公司")
     )
-    assert "plaintiff_credit_code" not in fields
+    for key in ("plaintiff_credit_code", "plaintiff_person_in_charge", "plaintiff_address"):
+        assert fields[key]["value"] is None and "《原告信息表》里没有查到「" in fields[key]["src"]
 
 
 @pytest.mark.parametrize(

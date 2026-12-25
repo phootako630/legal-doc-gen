@@ -17,6 +17,7 @@ import type { EntryValues, Lawyer } from '@/lib/register';
 import { isDuplicate } from '@/lib/register-api';
 import { messageOf } from '@/lib/request';
 import { AssigneeSelect } from './AssigneeSelect';
+import { DatePicker } from './DatePicker';
 
 interface EntryDialogProps {
   title: string;
@@ -117,16 +118,15 @@ export function EntryDialog(props: EntryDialogProps) {
                 className="h-9"
               />
             </label>
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium">收到邮件日期</span>
-              <Input
-                type="date"
-                max={today}
+            <div className="space-y-1.5">
+              <span id="received-on" className="text-sm font-medium">收到邮件日期</span>
+              <DatePicker
+                labelledBy="received-on"
                 value={values.received_on}
-                onChange={(e) => set({ received_on: e.target.value })}
-                className="h-9"
+                today={today}
+                onChange={(received_on) => set({ received_on })}
               />
-            </label>
+            </div>
           </div>
           <div className="space-y-1.5">
             <span className="block text-sm font-medium">指派律师（可以不选）</span>

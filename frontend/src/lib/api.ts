@@ -7,7 +7,6 @@ import type {
   GenerateResponse,
   GeneratedComplaint,
   ValidateResponse,
-  ValidationCheck,
   ExtractedFields,
   ParsedFile,
   SplitPiece,
@@ -380,18 +379,19 @@ export async function generateComplaint(
     text: body.complaint_text,
     paragraphs: body.paragraphs,
     docx: decodeDocx(body.docx_base64),
+    missingFields: body.missing_fields,
   };
 }
 
 /**
  * 审核页律师改字段后重算确定性校验（#216，不调模型）。validatedJson 与生成起诉状时提交的字段同一份；
- * runId 让后端连同读材料原文的提醒一起重算。失败抛错，由调用方保留原结论并提示「可能不是最新」。
+ * runId 让后端连同读材料原文的提醒一起重算。返回新结论与系统重新推出的字段（#422）。失败抛错，由调用方保留原结论并提示「可能不是最新」。
  */
 export async function recheckValidations(
   validatedJson: ExtractedFields,
   runId: string | undefined,
   signal?: AbortSignal,
-): Promise<ValidationCheck[]> {
+): Promise<ValidateResponse> {
   const res = await safeFetch(`${BASE}/validate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -399,8 +399,7 @@ export async function recheckValidations(
     signal,
   });
   if (!res.ok) throw await extractError(res, '重新校验失败');
-  const body = (await res.json()) as ValidateResponse;
-  return body.validations;
+  return res.json() as Promise<ValidateResponse>;
 }
 
 /** 提交律师对某个字段（或整体）的问题反馈 */

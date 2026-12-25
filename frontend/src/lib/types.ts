@@ -367,9 +367,12 @@ export interface SameHitMaterial {
   /** 上传材料的文件名，小标签上显示 */
   name: string;
   /**
-   * 系统所选的那份（出处文字写的）；出处里认不出是哪一份、或出处里的文件是系统按上传顺序挑的（#354）时都为 false
+   * 模型原本在出处里写的那份（排第一）。出处被锚定改写过时它可能不是出处现在写的那份（补读后才命中、出处没改回，
+   * PR #434 维护者决定），这时另带 cited_at_extraction。模型写的文件不在候选里、出处没写文件（#354）时都为 false
    */
   chosen: boolean;
+  /** chosen 的那份不是出处现在写的那份时为 true：标「抽取时所写」，不标「系统所选」；其余候选、旧后端不给 */
+  cited_at_extraction?: boolean;
   /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
   material: string | null;
   page: number | null;
@@ -381,17 +384,18 @@ export interface SameHitMaterial {
 }
 
 /**
- * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：系统按模型标注的出处选了一份（chosen，排第一），
- * 不是原文核实出来的；其余按上传顺序
+ * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：选哪份不是原文核实出来的。模型原本写的那份在候选里
+ * 时排第一（chosen）：出处现在写的就是它时标「系统所选」，出处被改写成别的那份时标「抽取时所写」（cited_at_extraction）；
+ * 其余按上传顺序。一份都没标 chosen 时全部按上传顺序（#354）
  */
 export interface SameHitLocation {
   reason: 'same_hit';
   candidates: SameHitMaterial[];
   /**
-   * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的，值从哪来同 DerivedLocation.source；
-   * 上游字段自己、旧后端不给
+   * 派生字段沿用的上游字段同等命中时给（#354）：候选是上游字段的。沿用上游出处的只有按规则推出的派生字段，
+   * 只会是 rule（后端 SameHitLocation.source）；上游字段自己、旧后端不给
    */
-  source?: DerivedSource;
+  source?: Extract<DerivedSource, 'rule'>;
 }
 
 /**
@@ -500,6 +504,14 @@ export interface GenerateResponse {
   paragraphs: ComplaintParagraph[];
   /** Word 文件内容（base64）；后端还是旧版本时没有 */
   docx_base64?: string;
+  /** 正文里写着【待补充】的字段（#422）；后端还是旧版本时没有 */
+  missing_fields?: MissingField[];
+}
+
+/** 正文里写着【待补充】的一个字段；src 是后端写的出处（为什么留空），没写时为空串 */
+export interface MissingField {
+  key: string;
+  src: string;
 }
 
 /** 生成好的起诉状：预览的全文和要下载的 Word 文件是同一次生成的 */
@@ -509,11 +521,17 @@ export interface GeneratedComplaint {
   /** 全文按段拆开，预览据此排版 */
   paragraphs: ComplaintParagraph[];
   docx: Blob;
+  /** 【待补充】分别是哪些字段：只在提醒面板列出；旧后端没有 */
+  missingFields?: MissingField[];
 }
 
 /** POST /api/validate 的响应：审核页改字段后重算的确定性校验结论（#216），格式同 CaseState.validations */
 export interface ValidateResponse {
   validations: ValidationCheck[];
+  /** 系统按律师的修改重新推出、与提交时不同的字段（#422）；没有律师改过的字段。旧后端不返回 */
+  refreshed_fields?: Record<string, FieldValue>;
+  /** 上面这些字段的材料定位；判为冲突的不给。旧后端不返回 */
+  refreshed_locations?: CaseState['material_locations'];
 }
 
 /** 字段在审核表格中的状态 */

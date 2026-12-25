@@ -1,6 +1,6 @@
 // 「我的案件」的显示口径：未完成案件数、案件名称、清除时间按北京时间且最后一天标红（数据均为虚构）
 import { expect, it } from 'vitest';
-import { caseName, formatCaseTime, purgeInfo, unfinishedCount } from './case-list';
+import { caseName, purgeInfo, unfinishedCount } from './case-list';
 import type { CaseSummary } from './types';
 
 const summary = (over: Partial<CaseSummary> = {}): CaseSummary => ({
@@ -60,8 +60,4 @@ it('清除时间：距清除不足 24 小时算最后一天，写明今天还是
   // 跨北京时间零点（UTC 还是同一天）
   expect(purge('2026-12-23T00:30:00', '2026-12-22T23:50:00').text).toBe('明天 00:30 清除');
   expect(purge('2026-12-22T15:20:00', '2026-12-22T15:20:00').expired).toBe(true);
-});
-
-it('发起时间按北京时间显示', () => {
-  expect(formatCaseTime(Date.parse('2026-12-31T16:05:00Z') / 1000)).toBe('1月1日 00:05');
 });

@@ -151,7 +151,8 @@ def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
     """把 expected.json 的一项展开成 {value, match, note, pending, source, review, page, criteria, warning}；
     简写按值的类型推断比对方式。source / review / page 选填，不填时只比值（旧 expected.json 照常可用）。
     match 为 judge 时带上判断标准（criteria 或字段默认标准）；不在裁判白名单里的字段不许交给裁判，
-    退回逐字比对（text）并在 warning 里说明，报告单列（#90）。"""
+    退回逐字比对（text）并在 warning 里说明，报告单列（#90）。
+    pending、交给裁判的 judge 字段不打分（score_field 提前返回），写了 page 也不会查：报错，免得以为页码守住了（#398 评审）。"""
     if not isinstance(spec, dict):
         spec = {"value": spec}
     spec = dict(spec)
@@ -172,6 +173,8 @@ def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
     extra = {"source": source, "review": review, "page": page, "criteria": None, "warning": "",
              "allow_placeholder": allow_placeholder}
     if "pending" in spec:
+        if page is not None:
+            raise ValueError("pending 待定字段不打分，也不检查 page：要守页码先写出预期值，去掉 pending")
         return {"value": spec.get("value"), "match": "text", "note": str(spec["pending"]),
                 "pending": True, **extra}
     value = spec.get("value")
@@ -191,6 +194,8 @@ def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
         if not judge_allowed(key):
             match = "text"
             extra["warning"] = f"{key} 不是规则拼接的句子，必须严格比对，不交给裁判，已按逐字比对"
+        elif page is not None:
+            raise ValueError("match: judge 交给裁判的字段不打分，也不检查 page：要守页码改用逐字或 contains 比对")
         else:
             extra["criteria"] = judge_criteria(key or "", spec.get("criteria"))
     return {"value": value, "match": match, "note": str(spec.get("note") or ""), "pending": False,

@@ -1,5 +1,10 @@
-// 起诉状全文里的提醒标记计数（预览页右侧面板用），口径与 complaint-paragraph.ts 的着色一致：
+// 起诉状全文里的提醒标记计数，以及【待补充】是哪一栏、为什么留空（#422）；都给预览页右侧面板用。
+// 计数口径与 complaint-paragraph.ts 的着色一致：
 // 缺失 =【待补充】或旧版【高亮缺失：…】，冲突 =【高亮冲突：…】，待核实 = ⚠️ 待核实：…
+import { LAWYER_EDIT_SRC } from './build-review-fields';
+import { fieldNameMap } from './field-map';
+import type { MissingField } from './types';
+
 export interface ComplaintMarks {
   missing: number;
   conflict: number;
@@ -15,4 +20,26 @@ export function countComplaintMarks(text: string): ComplaintMarks {
     conflict: count(text, /【高亮冲突：[^】]*】/g),
     uncertain: count(text, /⚠️\s*待核实[：:]/g),
   };
+}
+
+/** 后端没有写原因时的说法：不替系统编原因 */
+export const NO_MISSING_REASON = '系统没有写明原因，请核对材料后填写';
+
+/** 律师改过、仍有【待补充】的：出处只写着是律师改的，不是留空的原因 */
+export const EDITED_BUT_MISSING = '审核页改过这一栏，仍有内容没有填';
+
+/** 提醒面板「缺失」下的一条：栏目名与留空的原因 */
+export interface MissingNote {
+  key: string;
+  label: string;
+  reason: string;
+}
+
+/** 【待补充】逐条是哪一栏、为什么留空：栏目名与审核页相同，原因照后端写的出处 */
+export function missingNotes(fields: MissingField[] = []): MissingNote[] {
+  return fields.map(({ key, src }) => ({
+    key,
+    label: fieldNameMap[key] ?? '其他字段',
+    reason: src === LAWYER_EDIT_SRC ? EDITED_BUT_MISSING : src || NO_MISSING_REASON,
+  }));
 }

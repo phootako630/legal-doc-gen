@@ -1,9 +1,7 @@
-// 每条登记的操作：编辑，以及「更多」里的手动标记、撤销标记、撤销人工对应、删除
-import { Menu } from '@base-ui/react/menu';
-import { Ellipsis } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+// 每条登记的操作：编辑，以及「⋯」里的手动标记、撤销标记、撤销人工对应、删除；菜单底部写最后是谁改的
+import { RowActions, type RowAction } from '@/components/layout/RowActions';
 import type { RegisterEntry } from '@/lib/register';
-import { cn } from '@/lib/utils';
+import { shortTime } from '@/lib/short-time';
 
 export interface EntryActions {
   onEdit: (entry: RegisterEntry) => void;
@@ -13,64 +11,38 @@ export interface EntryActions {
   onDelete: (entry: RegisterEntry) => void;
 }
 
-interface EntryMenuProps extends EntryActions {
+interface EntryMenuProps extends Omit<EntryActions, 'onCheck'> {
   entry: RegisterEntry;
+  today: string;
   busy: boolean;
 }
 
-const ITEM =
-  'cursor-pointer rounded px-2 py-1.5 outline-none select-none data-highlighted:bg-muted';
-
-export function EntryMenu({ entry, busy, onEdit, onMark, onUnlink, onDelete }: EntryMenuProps) {
+export function EntryMenu(props: EntryMenuProps) {
+  const { entry, today, busy, onEdit, onMark, onUnlink, onDelete } = props;
   const marked = entry.status === 'external' || entry.status === 'ignored';
+  const marks: RowAction[] = marked
+    ? [
+        {
+          label: `撤销「${entry.status === 'external' ? '系统外完成' : '不用处理'}」`,
+          onSelect: () => onMark(entry, null),
+        },
+      ]
+    : [
+        { label: '标为系统外完成', onSelect: () => onMark(entry, 'external') },
+        { label: '标为不用处理', onSelect: () => onMark(entry, 'ignored') },
+      ];
+  const unlink = { label: '撤销人工对应的案件', onSelect: () => onUnlink(entry) };
   return (
-    <div className="flex justify-end gap-1">
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        aria-label={`编辑：${entry.defendant}`}
-        onClick={() => onEdit(entry)}
-      >
-        编辑
-      </Button>
-      <Menu.Root>
-        <Menu.Trigger
-          disabled={busy}
-          aria-label={`更多操作：${entry.defendant}`}
-          render={<Button size="icon-sm" variant="outline" />}
-        >
-          <Ellipsis />
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Positioner sideOffset={4} align="end" className="z-50">
-            <Menu.Popup className="min-w-40 rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
-              {marked ? (
-                <Menu.Item className={ITEM} onClick={() => onMark(entry, null)}>
-                  撤销「{entry.status === 'external' ? '系统外完成' : '不用处理'}」
-                </Menu.Item>
-              ) : (
-                <>
-                  <Menu.Item className={ITEM} onClick={() => onMark(entry, 'external')}>
-                    标为系统外完成
-                  </Menu.Item>
-                  <Menu.Item className={ITEM} onClick={() => onMark(entry, 'ignored')}>
-                    标为不用处理
-                  </Menu.Item>
-                </>
-              )}
-              {entry.linked && (
-                <Menu.Item className={ITEM} onClick={() => onUnlink(entry)}>
-                  撤销人工对应的案件
-                </Menu.Item>
-              )}
-              <Menu.Item className={cn(ITEM, 'text-destructive')} onClick={() => onDelete(entry)}>
-                删除
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
-    </div>
+    <RowActions
+      name={entry.defendant}
+      disabled={busy}
+      primary={{ label: '编辑', onSelect: () => onEdit(entry) }}
+      more={[
+        ...marks,
+        ...(entry.linked ? [unlink] : []),
+        { label: '删除', danger: true, onSelect: () => onDelete(entry) },
+      ]}
+      footer={`最后修改：${entry.updated_by ?? '—'}，${shortTime(entry.updated_at, today)}`}
+    />
   );
 }

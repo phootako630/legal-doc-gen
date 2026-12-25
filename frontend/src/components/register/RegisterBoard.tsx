@@ -1,46 +1,37 @@
-// 起诉登记表的主体：工具栏、表格、导入比对、没登记的案件，以及各项操作的弹窗与确认
-import { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+// 起诉登记表的主体：工具栏、提醒、筛选、表格、导入比对、没登记的案件，以及各项操作
+import { useRef, useState } from 'react';
 import { useRegisterTable } from '@/hooks/useRegisterTable';
 import {
-  assigneeChoices,
   earlierUnfinished,
-  entryValues,
   needsReassign,
-  OVERDUE_DAYS,
-  REGISTER_RETENTION_DAYS,
-  type EntryValues,
   type ImportItem,
   type ImportPreview as Preview,
   type Register,
-  type RegisterCase,
   type RegisterEntry,
 } from '@/lib/register';
 import {
-  addEntry,
   deleteEntry,
-  dismissCase,
   exportEntries,
-  linkCase,
   markEntry,
   previewImport,
   saveImport,
   unlinkCases,
-  updateEntry,
 } from '@/lib/register-api';
-import { peopleOptions } from '@/lib/register-table';
-import { CheckDialog } from './CheckDialog';
-import { EntryDialog } from './EntryDialog';
+import {
+  countByMonth,
+  coversDay,
+  monthOfDay,
+  personOptions,
+  type Period,
+} from '@/lib/register-filter';
 import { ImportPreview } from './ImportPreview';
-import { LinkDialog } from './LinkDialog';
+import { RegisterDialogs, type Opened } from './RegisterDialogs';
+import { RegisterEmpty } from './RegisterEmpty';
+import { RegisterFilterBar } from './RegisterFilterBar';
+import { RegisterReminders } from './RegisterReminders';
 import { RegisterTable } from './RegisterTable';
 import { RegisterToolbar } from './RegisterToolbar';
 import { UnregisteredCases } from './UnregisteredCases';
-
-type Opened =
-  | { kind: 'add'; from?: RegisterCase }
-  | { kind: 'edit' | 'check'; entry: RegisterEntry }
-  | { kind: 'link'; target: RegisterCase };
 
 interface RegisterBoardProps {
   data: Register;
@@ -52,32 +43,29 @@ interface RegisterBoardProps {
 export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
   const { entries, lawyers, today, unregistered } = data;
   const view = useRegisterTable(data);
+  const { filters } = view;
+  const currentMonth = monthOfDay(today);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const close = () => setOpened(null);
+
+  // 「清除筛选」和空状态里的按钮点完就消失，焦点要有去处
+  const searchInput = useRef<HTMLInputElement>(null);
+  const monthButton = useRef<HTMLButtonElement>(null);
+  const clearFilters = () => {
+    view.clear();
+    searchInput.current?.focus();
+  };
+  const showPeriod = (period: Period) => {
+    view.change({ period });
+    monthButton.current?.focus();
+  };
 
   const shown = view.table.getRowModel().rows.map((r) => r.id);
-
-  const save = async (values: EntryValues, allowDuplicate: boolean) => {
-    // 失败要留在弹窗里说明，所以先保存、成功后再刷新
-    if (opened?.kind === 'edit') await updateEntry(opened.entry, values, allowDuplicate);
-    else if (opened?.kind === 'add') await addEntry(values, allowDuplicate, opened.from?.ref);
-    const elsewhere = view.month && !values.received_on.startsWith(view.month);
-    await run(async () =>
-      `已保存「${values.defendant}」。${elsewhere ? `收到日期是 ${values.received_on}，切换到那个月可以看到。` : ''}`,
-    );
-  };
 
   const remove = (e: RegisterEntry) => {
     if (!window.confirm(`确定删除「${e.defendant}」（${e.contract_no}）这条登记吗？删除后不能恢复。`)) return;
     void run(() => deleteEntry(e));
   };
-  const finish = (action: () => Promise<void>) => void run(action).then(close);
-  const differ = (e: RegisterEntry, c: RegisterCase) => {
-    if (!window.confirm('确定不是同一件吗？确定后，这条登记不再提示核对这个案件，也不会自动算上它，不能撤销。')) return;
-    finish(() => dismissCase(e, c.ref));
-  };
-
   const importFile = (file: File) => {
     setPreview(null);
     void run(async () => setPreview(await previewImport(file)));
@@ -92,55 +80,63 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
 
   return (
     <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-semibold">起诉登记表</CardTitle>
-          <CardDescription>
-            收到要求起诉的邮件后在这里登记。指派了律师的，那位律师在「我的案件」里能看到。律师在系统里分析、生成起诉状后，状态按合同编号自动更新，不能手改；状态只说明系统里做没做过，不代表已经起诉或立案。收到超过{' '}
-            {OVERDUE_DAYS} 天还没开始的标红。完成 {REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存请导出。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <RegisterToolbar
-            month={view.month}
-            currentMonth={today.slice(0, 7)}
-            earlier={earlierUnfinished(entries, today).length}
-            reassign={needsReassign(entries).length}
-            shown={shown.length}
-            total={entries.length}
-            filtered={view.filterCount > 0}
-            busy={busy}
-            onMonth={view.setMonth}
-            onCurrentMonth={view.showCurrentMonth}
-            onEarlier={view.showEarlier}
-            onReassign={view.showReassign}
-            onAll={view.showAll}
-            onAdd={() => setOpened({ kind: 'add' })}
-            onFile={importFile}
-            onExport={() => void run(() => exportEntries(shown, today))}
+      <div className="space-y-4">
+        <RegisterToolbar
+          period={filters.period}
+          currentMonth={currentMonth}
+          counts={countByMonth(entries)}
+          shown={shown.length}
+          busy={busy}
+          monthRef={monthButton}
+          onPeriod={(period) => view.change({ period })}
+          onRefresh={() => void run(async () => {})}
+          onAdd={() => setOpened({ kind: 'add' })}
+          onFile={importFile}
+          onExport={() => void run(() => exportEntries(shown, today))}
+        />
+        {preview && (
+          <ImportPreview
+            preview={preview}
+            lawyers={lawyers}
+            saving={busy}
+            onConfirm={(items) => void confirmImport(items)}
+            onCancel={() => setPreview(null)}
           />
-          {preview && (
-            <ImportPreview
-              preview={preview}
-              lawyers={lawyers}
-              saving={busy}
-              onConfirm={(items) => void confirmImport(items)}
-              onCancel={() => setPreview(null)}
+        )}
+        <RegisterReminders
+          earlier={earlierUnfinished(entries, today).length}
+          reassign={needsReassign(entries).length}
+          onShow={view.showOnly}
+        />
+        <RegisterFilterBar
+          filters={filters}
+          tabs={view.tabs}
+          people={personOptions(entries, filters.person)}
+          searchRef={searchInput}
+          onChange={view.change}
+          onClear={clearFilters}
+        />
+        <RegisterTable
+          table={view.table}
+          today={today}
+          busy={busy}
+          empty={
+            <RegisterEmpty
+              filters={filters}
+              currentMonth={currentMonth}
+              busy={busy}
+              onPeriod={showPeriod}
+              onClear={clearFilters}
+              onAdd={() => setOpened({ kind: 'add' })}
             />
-          )}
-          <RegisterTable
-            table={view.table}
-            people={peopleOptions(entries)}
-            today={today}
-            busy={busy}
-            onEdit={(entry) => setOpened({ kind: 'edit', entry })}
-            onCheck={(entry) => setOpened({ kind: 'check', entry })}
-            onMark={(e, mark) => void run(() => markEntry(e, mark))}
-            onUnlink={(e) => void run(() => unlinkCases(e))}
-            onDelete={remove}
-          />
-        </CardContent>
-      </Card>
+          }
+          onEdit={(entry) => setOpened({ kind: 'edit', entry })}
+          onCheck={(entry) => setOpened({ kind: 'check', entry })}
+          onMark={(e, mark) => void run(() => markEntry(e, mark))}
+          onUnlink={(e) => void run(() => unlinkCases(e))}
+          onDelete={remove}
+        />
+      </div>
 
       {unregistered.length > 0 && (
         <UnregisteredCases
@@ -151,55 +147,14 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
         />
       )}
 
-      {opened?.kind === 'add' && (
-        <EntryDialog
-          title={opened.from ? '补登' : '新增登记'}
-          description={
-            opened.from
-              ? '被告和合同编号取自系统里的案件，请核对，并填上收到邮件的日期。'
-              : '一封邮件里有几份合同的，每份合同各登记一条。'
-          }
-          initial={{
-            defendant: opened.from?.defendant ?? '',
-            contract_no: opened.from?.contract_no ?? '',
-            received_on: opened.from ? '' : today,
-            note: '',
-            assignee: null,
-          }}
-          lawyers={lawyers}
-          canPaste={!opened.from}
-          today={today}
-          onSave={save}
-          onClose={close}
-        />
-      )}
-      {opened?.kind === 'edit' && (
-        <EntryDialog
-          title="编辑登记"
-          description="改了合同编号后，会按新编号重新找对应的案件。"
-          initial={entryValues(opened.entry)}
-          lawyers={assigneeChoices(lawyers, opened.entry.assignee)}
-          today={today}
-          onSave={save}
-          onClose={close}
-        />
-      )}
-      {opened?.kind === 'check' && (
-        <CheckDialog
-          entry={opened.entry}
+      {opened && (
+        <RegisterDialogs
+          opened={opened}
+          data={data}
           busy={busy}
-          onSame={(c) => finish(() => linkCase(opened.entry, c.ref))}
-          onDifferent={(c) => differ(opened.entry, c)}
-          onClose={close}
-        />
-      )}
-      {opened?.kind === 'link' && (
-        <LinkDialog
-          target={opened.target}
-          entries={entries}
-          busy={busy}
-          onChoose={(e) => finish(() => linkCase(e, opened.target.ref))}
-          onClose={close}
+          run={run}
+          isShown={(day) => coversDay(filters.period, day)}
+          onClose={() => setOpened(null)}
         />
       )}
     </>
