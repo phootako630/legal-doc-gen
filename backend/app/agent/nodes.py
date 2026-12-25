@@ -179,14 +179,16 @@ def _build_conflict_pending(conflicts: list[ValidationCheck], fields: dict) -> d
 
 
 def _apply_decisions(fields: dict, decisions: dict) -> dict:
-    """把律师在断点处给出的取值写回字段（src 标记为人工确认）。"""
+    """把律师在断点处给出的取值写回字段（src 标记为人工确认；留空的写明是律师留空的）。"""
     for key, value in (decisions or {}).items():
+        blank = value is None or not str(value).strip()
+        src = "律师确认修改：冲突确认时留空，待补充" if blank else "律师确认修改"
         node = fields.get(key)
         if isinstance(node, dict):
             node["value"] = value
-            node["src"] = "律师确认修改"
+            node["src"] = src
         else:
-            fields[key] = {"value": value, "src": "律师确认修改"}
+            fields[key] = {"value": value, "src": src}
     return fields
 
 

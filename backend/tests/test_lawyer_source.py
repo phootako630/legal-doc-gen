@@ -7,7 +7,13 @@ import pytest
 
 from app.agent.nodes import _apply_decisions
 from app.services import derived_fields
-from app.services.lawyer_source import LAWYER_SRC_PREFIX, is_lawyer_confirmed, is_lawyer_src
+from app.services.extraction import SRC_FILE_BY_SYSTEM
+from app.services.lawyer_source import (
+    LAWYER_SRC_PREFIX,
+    is_lawyer_confirmed,
+    is_lawyer_src,
+    without_old_location,
+)
 from app.services.validators import check_elevator_qty
 
 LAWYER_SRCS = [
@@ -61,6 +67,26 @@ def test_conflict_decision_write_back_counts():
     assert is_lawyer_confirmed(fields["elevator_qty"])
     fields = _apply_decisions({}, {"payable_ratio": "95%"})
     assert is_lawyer_confirmed(fields["payable_ratio"])
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_conflict_decision_left_blank_says_so(value):
+    for fields in ({"unpaid_amount": {"value": 1, "src": "《虚构审批表.pdf》第1页"}}, {}):
+        node = _apply_decisions(fields, {"unpaid_amount": value})["unpaid_amount"]
+        assert node["src"] == "律师确认修改：冲突确认时留空，待补充" and is_lawyer_confirmed(node)
+    assert _apply_decisions({}, {"unpaid_amount": 0})["unpaid_amount"]["src"] == "律师确认修改"
+
+
+def test_old_location_dropped_only_from_lawyer_nodes():
+    marks = {"channel": "ocr", "unrecognized_standard": True, "strategic_ref": True, "quoted": True}
+    node = {"value": "虚构值", "src": "律师人工确认修改", "page": 3, "anchor": "旧", "anchor_literal": True,
+            "source_file": "虚构合同.pdf", "source_candidates": ["虚构合同.pdf"], "verified": True, "confidence": 90,
+            SRC_FILE_BY_SYSTEM: True, **marks}
+    assert without_old_location(node) == {"value": "虚构值", "src": "律师人工确认修改", **marks}
+    assert "page" in node  # 不改传入的字段
+    extracted = {**node, "src": "《虚构合同.pdf》第3页"}
+    assert without_old_location(extracted) is extracted
+    assert without_old_location("虚构值") == "虚构值"
 
 
 def test_qty_check_needs_value_beyond_src():

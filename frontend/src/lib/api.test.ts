@@ -94,4 +94,14 @@ describe('案件提交被拒绝', () => {
     expect(err).toBeInstanceOf(CaseChangedError);
     expect((err as CaseChangedError).latest.version).toBe(5);
   });
+
+  it('生成成功：带上【待补充】是哪些字段；旧后端没有时为空', async () => {
+    const generated = { complaint_text: '民事起诉状', paragraphs: [], docx_base64: 'UEsDBA==' };
+    const missing_fields = [{ key: 'addressee', src: '请律师填写「管辖法院（辖区）」' }];
+    reply(200, { ...generated, missing_fields });
+    const generate = () => generateComplaint({} as ExtractedFields, 'a'.repeat(32), 1);
+    expect((await generate()).missingFields).toEqual(missing_fields);
+    reply(200, generated);
+    expect((await generate()).missingFields).toBeUndefined();
+  });
 });

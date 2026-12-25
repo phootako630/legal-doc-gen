@@ -24,7 +24,7 @@ from app.routers.cases import rejected
 from app.services import case_snapshot, run_log
 from app.services.complaint_docx import build_complaint_docx
 from app.services.complaint_layout import Paragraph, split_paragraphs
-from app.services.complaint_renderer import render_complaint
+from app.services.complaint_renderer import missing_fields, render_complaint
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -41,12 +41,20 @@ class GenerateRequest(BaseModel):
     version: int | None = None
 
 
+class MissingField(BaseModel):
+    key: str
+    # 后端写的出处，说明为什么留空；没有写时为空串
+    src: str
+
+
 class GenerateResponse(BaseModel):
     complaint_text: str
     # complaint_text 按段拆开、带段落类型，与 docx 用的是同一份
     paragraphs: list[Paragraph]
     # docx 文件内容，标准 base64（一份约 50 KB）
     docx_base64: str
+    # 正文里写着【待补充】的字段（#422）：只在预览页的提醒面板列出，不写进正文、分段和 docx
+    missing_fields: list[MissingField]
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -71,7 +79,12 @@ async def generate(req: GenerateRequest) -> GenerateResponse | JSONResponse:
             return await rejected(req.run_id, e)
         await _record_final(req.run_id, req.validated_json)
     return GenerateResponse(
-        complaint_text=complaint_text, paragraphs=paragraphs, docx_base64=docx_base64
+        complaint_text=complaint_text,
+        paragraphs=paragraphs,
+        docx_base64=docx_base64,
+        missing_fields=[
+            MissingField(key=key, src=src) for key, src in missing_fields(req.validated_json).items()
+        ],
     )
 
 

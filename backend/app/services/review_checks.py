@@ -4,10 +4,12 @@
 # （complaint_renderer.prepare_fields），字段级校验同为 validators.run_all_checks；另几项提醒
 # （审批表未付款总金额、签约日期疑似识别有误、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
 # 律师确认的取值（出处以「律师」开头，如审核页改过的台数）由各校验按出处自行体现（「律师已确认按 N 台」）。
+# 审核页重算时，系统按律师的修改重新推出的字段一并返回（#422）：律师看到的值与出处就是起诉状会写的那一份。
 from __future__ import annotations
 
 from app.services.complaint_renderer import prepare_fields
 from app.services.extraction import approval_sign_date, approval_unpaid_total
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.validators import (
     ValidationCheck,
     check_materials,
@@ -46,13 +48,19 @@ def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list
 
 def recheck(
     fields: dict, files: list[dict] | None = None, checklist: dict | None = None
-) -> list[ValidationCheck]:
+) -> tuple[list[ValidationCheck], dict[str, dict], dict]:
     """
-    审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算校验，不改调用方数据。
+    审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算，不改调用方数据，返回
+    (校验结论, 重新推出后与提交时不同的字段, 重算用的全部字段)。律师改过的字段不会重推，不在第二项里；
+    第三项给材料定位用：派生字段的定位要看它沿用的上游字段（material_location.locate_noted_fields）。
     files 为 None（会话已过期等，拿不到材料原文）时只算字段级校验，即起诉状渲染判冲突的那一组；
     其余提醒由前端保留分析时的结论。
     """
     prepared = prepare_fields(fields)
-    if files is None:
-        return run_all_checks(prepared)
-    return case_checks(prepared, files, checklist)
+    refreshed = {
+        key: node
+        for key, node in prepared.items()
+        if node != fields.get(key) and not is_lawyer_confirmed(fields.get(key))
+    }
+    checks = run_all_checks(prepared) if files is None else case_checks(prepared, files, checklist)
+    return checks, refreshed, prepared
