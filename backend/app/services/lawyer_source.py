@@ -10,6 +10,7 @@
 # 只看出处，不看值：律师把值清空（审核页删掉、断点选「暂不确定」）也算律师已确认——派生字段不再覆盖、
 # 断点不再重问。需要律师给出具体取值的地方（如 validators.check_elevator_qty 的「律师已确认按 N 台」）
 # 由调用方自己再看值，值为空按未确认处理。
+# 派生字段照抄上游时会把「律师…」出处一并抄来，那不是律师改的这一栏：derived_fields.apply_derived_fields 统一改写（#433）。
 from __future__ import annotations
 
 # 律师写回的出处前缀

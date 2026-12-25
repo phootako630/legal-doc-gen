@@ -51,7 +51,8 @@ def recheck(
 ) -> tuple[list[ValidationCheck], dict[str, dict], dict]:
     """
     审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算，不改调用方数据，返回
-    (校验结论, 重新推出后与提交时不同的字段, 重算用的全部字段)。律师改过的字段不会重推，不在第二项里；
+    (校验结论, 重新推出后与提交时不同的字段, 重算用的全部字段)。律师改过的字段不会重推，不在第二项里——
+    看重推后的出处：#433 之前保存的案件，提交的派生字段可能带着抄来的「律师确认修改」，不是律师改的，照样返回；
     第三项给材料定位用：派生字段的定位要看它沿用的上游字段（material_location.locate_noted_fields）。
     files 为 None（会话已过期等，拿不到材料原文）时只算字段级校验，即起诉状渲染判冲突的那一组；
     其余提醒由前端保留分析时的结论。
@@ -60,7 +61,7 @@ def recheck(
     refreshed = {
         key: node
         for key, node in prepared.items()
-        if node != fields.get(key) and not is_lawyer_confirmed(fields.get(key))
+        if node != fields.get(key) and not is_lawyer_confirmed(node)
     }
     checks = run_all_checks(prepared) if files is None else case_checks(prepared, files, checklist)
     return checks, refreshed, prepared
