@@ -164,9 +164,11 @@ def _render_page_b64(pdf_bytes: bytes, page_num: int) -> str | None:
     return base64.b64encode(pix.tobytes("png")).decode()
 
 
-# 页面上有字迹的高度占比超过它，就不是只有一两行标题 / 页码的页。真实扫描合同 149 页实测：300 字以上的页 95% 在 0.34 以上，
-# 只有 27–50 个字的页都不超过 0.11
-_SPARSE_INK_SHARE = 0.12
+# 一页认出的字数（不计空白）少于「字迹占比 × 每单位字数」就是没认全。真实扫描合同 149 页实测，字数 ÷ 占比：唯一没认全的
+# 一页（报价表只认出印章上的字）是 21，其余最低 203（只有几行标签的附件页），正文页都在 235 以上
+_MIN_CHARS_PER_INK = 150
+# 字迹占比不到它（约三行正文）的页不判断：标题字号大的分隔页、只有页码的空白页占比都在它以下
+_SPARSE_INK_SHARE = 0.045
 
 
 def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
@@ -175,7 +177,8 @@ def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
 
     try:
         pix = fitz.open(stream=pdf_bytes, filetype="pdf")[page_num - 1].get_pixmap(dpi=72, colorspace=fitz.csGRAY)
-    except Exception:  # noqa: BLE001 — 判断不了就不下「没认全」的结论
+    except Exception as exc:  # noqa: BLE001 — 判断不了就不下「没认全」的结论
+        logger.warning("第 %s 页渲染失败，无法核对是否认全：%s", page_num, type(exc).__name__)
         return 0.0
     top, side = pix.height // 25, pix.width // 25
     data = pix.samples
@@ -188,10 +191,16 @@ def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
     return sum(row.translate(dark).count(1) > len(row) * 0.01 for row in rows) / len(rows)
 
 
-async def page_full_of_text(pdf_bytes: bytes, page_num: int) -> bool:
-    """这一页印着不少字：识别只回来页码、残句时据此分清是没认全，还是分隔页、空白页本来就没几个字。"""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_RENDER_POOL, _ink_share, pdf_bytes, page_num) > _SPARSE_INK_SHARE
+async def page_under_read(pdf_bytes: bytes, page_num: int, text: str) -> bool:
+    """
+    这一页没认全：一个字都没有，或认出的字与页面上的字迹明显对不上（只回来页码、页眉、残句）。
+    分隔页、空白页本来就没几个字，不算；只有三行以内正文、又只认出页码的页分不出来，也不算。
+    """
+    chars = len("".join(text.split()))
+    if not chars or chars >= _MIN_CHARS_PER_INK:  # 占比最大是 1，字数够了不用看页面
+        return not chars
+    ink = await asyncio.get_running_loop().run_in_executor(_RENDER_POOL, _ink_share, pdf_bytes, page_num)
+    return ink > _SPARSE_INK_SHARE and chars < ink * _MIN_CHARS_PER_INK
 
 
 async def ocr_page(pdf_bytes: bytes, page_num: int, prompt: str | None = None) -> str:

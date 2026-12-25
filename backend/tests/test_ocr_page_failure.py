@@ -11,10 +11,11 @@ from app.services import derived_fields, file_store, ocr_engine
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, apply_derived_fields
-from app.services.page_reads import page_failure_note, page_failures
+from app.services.page_reads import page_failure_note, page_failures, read_and_unread
 
 _NAME = "虚构安装合同.pdf"
 _FILLER = "附件：电梯技术参数表，额定载重量一千千克，额定速度每秒一米。"
+_FULL_PAGE = "附件：安装施工要求，乙方应按图纸与规范施工，做好成品保护，并接受甲方的检查。" * 8  # 印满字的页认全了
 _PAYMENT = "第五条　付款：验收合格后３０日内，甲方支付合同总价的１００％，逾期另行协商处理。"
 _PAYMENT_CLAUSES = {
     "payment_clause_location": {"value": "第五条", "src": f"《{_NAME}》"},
@@ -43,11 +44,13 @@ def _contract(
     }
 
 
-def _ocr(failing: set[int], texts: dict[int, str] | None = None, error: type[Exception] = TimeoutError) -> AsyncMock:
+def _ocr(
+    failing: set[int], texts: dict[int, str] | None = None, error: type[Exception] = TimeoutError, rest: str = _FILLER
+) -> AsyncMock:
     async def fake(_pdf, n):
         if n in failing:
             raise error(f"第 {n} 页识别失败")
-        return (texts or {}).get(n, _FILLER)
+        return (texts or {}).get(n, rest)
 
     return AsyncMock(side_effect=fake)
 
@@ -152,29 +155,45 @@ def test_blank_page_is_not_a_failure(monkeypatch):
     assert LPR_INTEREST_BASIS in _breach_line(fields)
 
 
-@pytest.mark.parametrize("text", ["- 3 -", "第3页 共4页", "逾期付款"])
-def test_one_page_with_only_a_page_number_counts_as_failed(monkeypatch, text):
-    # 第 3 页印满了字，只认出页码 / 残句：重试一次还是这样，不能说合同没约定
-    ocr = _ocr(set(), {2: _PAYMENT, 3: text})
-    fields = _run(monkeypatch, ocr, [_contract(pdf=_pdf([35] * 4))], _PAYMENT_CLAUSES)["extracted_fields"]
+_PAYMENT_PAGE = _PAYMENT + _FULL_PAGE
+
+
+@pytest.mark.parametrize(
+    ("lines", "text"),
+    [
+        (35, "- 3 -"),
+        (35, "逾期付款"),
+        (35, "合同编号：XG-2099-018　第3页　共4页"),  # 只认出页眉，字数过了 20 个
+        (4, "- 3 -"),  # 条款部分的末页，只印了几行
+        (6, "第3页 共4页"),
+    ],
+)
+def test_page_not_fully_recognized_counts_as_failed(monkeypatch, lines, text):
+    # 第 3 页认出的字与页面上的字迹对不上：重试一次还是这样，不能说合同没约定，也不能说全文读完
+    ocr = _ocr(set(), {2: _PAYMENT_PAGE, 3: text}, rest=_FULL_PAGE)
+    out = _run(monkeypatch, ocr, [_contract(pdf=_pdf([35, 35, lines, 35]))], _PAYMENT_CLAUSES)
+    fields = out["extracted_fields"]
     assert [c.args[1] for c in ocr.await_args_list].count(3) == 2
+    assert read_and_unread(out["files"][0]) == ([1, 2, 4], [3])
     line = _breach_line(fields)
     assert "第3页因识别失败没有读到" in line and "利率" not in line
+    assert "全文读完" not in fields["breach_interest_rate_text"]["src"]
 
 
 @pytest.mark.parametrize("text", ["合同协议书", "- 3 -", "图中没有任何文字内容。"])
 def test_divider_page_is_not_a_failure(monkeypatch, text):
     # 分隔页、空白页本来就没几个字：不重试，照旧按未约定写
-    ocr = _ocr(set(), {2: _PAYMENT, 3: text})
+    ocr = _ocr(set(), {2: _PAYMENT_PAGE, 3: text}, rest=_FULL_PAGE)
     fields = _run(monkeypatch, ocr, [_contract(pdf=_pdf([35, 35, 2, 35]))], _PAYMENT_CLAUSES)["extracted_fields"]
     assert ocr.await_count == 4
     assert LPR_INTEREST_BASIS in _breach_line(fields)
 
 
 def test_partly_read_page_in_the_clause_part_is_not_read_by_toc(monkeypatch):
-    # 按目录估出的条款页里有一页印满了字、只认出页码：不能说条款部分读完了
+    # 按目录估出的条款页里有一页没认全：不能说条款部分读完了
     monkeypatch.setattr(nodes_mod, "toc_priority_pages", lambda _pages, _total, _targets: [1, 2])
-    fields = _run(monkeypatch, _ocr(set(), {2: "- 2 -"}), [_contract(pdf=_pdf([35] * 4))])["extracted_fields"]
+    ocr = _ocr(set(), {2: "- 2 -"}, rest=_FULL_PAGE)
+    fields = _run(monkeypatch, ocr, [_contract(pdf=_pdf([35] * 4))])["extracted_fields"]
     assert "第2页因识别失败没有读到" in _breach_line(fields)
 
 
@@ -196,16 +215,16 @@ def _flaky(bad: dict[int, str | Exception], good: str) -> AsyncMock:
             if isinstance(bad[n], Exception):
                 raise bad[n]
             return bad[n]
-        return good if n in bad else _FILLER
+        return good if n in bad else _FULL_PAGE
 
     return AsyncMock(side_effect=fake)
 
 
 @pytest.mark.parametrize("first", [TimeoutError("超时"), RuntimeError("服务出错"), "", "- 3 -"])
 def test_failed_page_is_retried_once(monkeypatch, first):
-    ocr = _flaky({3: first}, _PAYMENT)
+    ocr = _flaky({3: first}, _PAYMENT_PAGE)
     out = _run(monkeypatch, ocr, [_contract(pdf=_pdf([35] * 4))], _PAYMENT_CLAUSES)
-    assert out["files"][0]["pages"][2] == {"page": 3, "text": _PAYMENT}
+    assert out["files"][0]["pages"][2] == {"page": 3, "text": _PAYMENT_PAGE}
     assert ocr.await_count == 5 and out["ocr_pages_used"] == 4  # 重试不占页数预算
     assert LPR_INTEREST_BASIS in _breach_line(out["extracted_fields"])
 
@@ -226,7 +245,7 @@ def test_retry_that_reads_less_keeps_the_first_result(monkeypatch):
     texts = iter(["附件三　报价单", ""])
 
     async def fake(_pdf, n):
-        return next(texts) if n == 3 else _FILLER
+        return next(texts) if n == 3 else _FULL_PAGE
 
     monkeypatch.setattr(nodes_mod, "ocr_page", fake)
     pages = asyncio.run(nodes_mod._ocr_batch(_pdf([35] * 3), [1, 2, 3]))
@@ -241,6 +260,8 @@ _DELAY_ONLY = "甲方逾期付款的，则交货期相应顺延。"
     [
         (_DELAY_ONLY, False),
         ("甲方逾期付款的，乙方有权停工；乙方逾期完工的，每日按合同总价的0.05%支付违约金", False),
+        ("乙方逾期完工的，每日按合同总价的0.05%向甲方支付违约金", False),
+        ("乙方逾期交货的，按同期贷款利率向甲方支付利息", False),
         ("甲方逾期付款的，应承担违约责任", True),
         ("甲方逾期付款的，乙方有权要求甲方赔偿损失", True),
     ],
@@ -254,7 +275,9 @@ def test_clause_without_any_payment_does_not_hide_the_failed_page(monkeypatch, c
     assert "第3页因识别失败没有读到" in (fields["interest_rate_basis"]["src"] if read else line)
     assert clause.startswith(fields["breach_clause_text"]["value"])  # 抽到的原文照旧给律师看（乙方的那句抽取时已去掉）
     if not read:
-        assert "不能认定合同未约定" in fields["interest_term"]["src"]
+        assert "违约金" not in line and "依据合同" not in line  # 乙方的违约金不引用、不当成甲方的
+        assert "抽到的条款没写甲方逾期付款要付什么" in fields["interest_term"]["src"]
+        assert "没有读到" in fields["breach_clause_sentence"]["src"]
 
 
 def test_clause_without_any_payment_does_not_hide_unread_pages(monkeypatch):

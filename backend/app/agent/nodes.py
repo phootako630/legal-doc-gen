@@ -24,7 +24,6 @@ from app.config import (
     AGENT_MAX_TOTAL_OCR_PAGES,
     OCR_MAX_CONCURRENCY,
     PLAINTIFF_HQ_NAME,
-    SCANNED_PAGE_TEXT_THRESHOLD,
 )
 from app.services import file_store, llm_progress, run_log
 from app.services.acceptance_report import (
@@ -99,9 +98,9 @@ from app.services.derived_fields import (
 from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
-from app.services.ocr_engine import ocr_page, ocr_signature_page, page_full_of_text, pdf_page_count
+from app.services.ocr_engine import ocr_page, ocr_signature_page, page_under_read, pdf_page_count
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import fully_read, is_read, known_pages, page_failure_note
+from app.services.page_reads import fully_read, is_fully_read, is_read, known_pages, page_failure_note
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -506,20 +505,16 @@ async def _timed_ocr(pdf: bytes, page_num: int) -> tuple[str | BaseException, fl
 
 
 async def _ocr_unread(pdf: bytes, page_num: int, res: str | BaseException) -> bool:
-    """
-    这一页没读到：超时、识别出错、返回空串，或页面印满了字却只认出页码 / 残句（不足 SCANNED_PAGE_TEXT_THRESHOLD 个字）。
-    分隔页、空白页本来就没几个字，算读到了。程序出错的异常不归这里管，由 `_ocr_batch` 照原样抛出。
-    """
+    """这一页没读到：超时、识别出错，或没认全（`page_under_read`）。程序出错的异常不归这里管，由 `_ocr_batch` 照原样抛出。"""
     if isinstance(res, BaseException):
         return isinstance(res, (RuntimeError, TimeoutError))
-    text = res.strip()
-    return not text or len(text) < SCANNED_PAGE_TEXT_THRESHOLD and await page_full_of_text(pdf, page_num)
+    return await page_under_read(pdf, page_num, res)
 
 
 async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
     """
     并发 OCR 一批页，返回成功的页；没读到的页（`_ocr_unread`）自动重试一次，仍超时 / 出错的跳过（实测密集表格页偶发超时），
-    仍只认出页码、残句的带 partial 标记返回。一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。
+    仍没认全的带 partial 标记返回。一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。
     重试不另占页数预算：调用方按 page_nums 计。
     """
     results = dict(zip(page_nums, await asyncio.gather(*(_timed_ocr(pdf, n) for n in page_nums))))
@@ -616,7 +611,7 @@ async def _ocr_for_targets(
     按批并发 OCR（每批 OCR_MAX_CONCURRENCY 页），找到目标条款正文即停；返回逐页文本、剩余预算、因识别失败没读到的页码，
     以及是否因找到目标条款而停（后面的页都已有文字层、没跳过任何页的也算）。最后一项交给
     `clause_absence.mark_breach_absent`：提前停的合同违约字段出处按已识别 / 未识别页码写；整批失败而停、或读到
-    最后的都不算（#344）。识别失败的页（#406）：重试后仍抛错、返回空串、印满了字却只认出页码或残句的（`_ocr_unread`，
+    最后的都不算（#344）。识别失败的页（#406）：重试后仍抛错、返回空串、没认全的（`_ocr_unread`，
     开发口径，用户选定 2026-12-25；分隔页、空白页不算），整批失败停下后没再去读的页也算；没有一页认出正文
     （`known_pages` 的口径）时，读过的页全算。因找到目标条款而停的，只列停之前识别失败的，后面没去读的不算（维护者决定，2026-12-24）。
     部分扫描的 PDF 已有文字层的页直接用、不 OCR、不占预算；预算用完后仍继续看后面有文字层的页。
@@ -645,8 +640,7 @@ async def _ocr_for_targets(
         pages = await _ocr_batch(pdf, to_ocr) if to_ocr else []
         budget -= len(to_ocr)
         # 认本案合同时识别过的开头几页，没认出正文的也算没读到
-        got = {p["page"] for p in [*pages, *(known[n] for n in chunk if n in head)]
-               if (p["text"] or "").strip() and not p.get("partial")}
+        got = {p["page"] for p in [*pages, *(known[n] for n in chunk if n in head)] if is_fully_read(p)}
         failed += [n for n in chunk if (n in to_ocr or n in head) and n not in got]
         if to_ocr and not pages and not any(n in head for n in chunk):
             failed += [n for n in order[pos:] if n not in known]
@@ -877,7 +871,7 @@ def _toc_clause_sections_read(f: dict) -> bool:
     if not f.get("is_scanned") or not total:
         return False
     priority = toc_priority_pages(pages, total, {"breach"})
-    known = {p["page"] for p in pages if is_read(p) and not p.get("partial")}
+    known = {p["page"] for p in pages if is_fully_read(p)}
     return bool(priority) and all(n in known for n in priority)
 
 
@@ -1190,8 +1184,8 @@ async def report_ocr_node(state: GraphState) -> dict:
             got = await _ocr_batch(pdf, batch)
             budget -= len(batch)
             used += len(batch)
-            if len(got) < len(batch):
-                incomplete = True  # 有页超时 / 失败
+            if sum(map(is_fully_read, got)) < len(batch):
+                incomplete = True  # 有页超时 / 失败 / 没认全
             if not got:
                 break  # 整批失败 → OCR 不可用，优雅降级
             pages.extend(got)
