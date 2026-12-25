@@ -107,7 +107,7 @@ def test_lawyer_learns_that_someone_else_did_it_but_not_who(model):
     [mine] = body["entries"]
     assert set(mine) == {
         "id", "defendant", "contract_no", "received_on", "status", "started_at", "generated_at", "overdue",
-        "by_other",
+        "by_other", "awaiting_receipt",
     }
     assert mine["by_other"] is True and mine["status"] == "generated"
     text = json.dumps(body, ensure_ascii=False)
@@ -414,7 +414,7 @@ def test_register_from_before_this_feature_keeps_everything(model):
     _act(next(e for e in _entries() if e["contract_no"] == "AH9000003"), "link", case_ref=extra["ref"])
     before = _entries()
     with sqlite3.connect(config.REGISTER_DB_PATH) as con:
-        con.execute("ALTER TABLE entries DROP COLUMN assignee")
+        con.executescript("DROP TRIGGER reassigned; ALTER TABLE entries DROP COLUMN assignee")  # 那时也没有触发器
 
     assert _entries() == before and all(e["assignee"] is None for e in before)
     _edit(next(e for e in _entries() if e["contract_no"] == NO), assignee="jia")

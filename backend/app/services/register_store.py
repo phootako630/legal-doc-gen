@@ -1,5 +1,6 @@
 # 起诉登记库（SQLite，#392）：管理员登记的起诉要求，以及每个案件留下的几项信息（合同编号、被告、工程地点、
-# 经办账号、开始与生成时间）。框架无关的同步函数；对上哪个案件、是什么状态由 register_match 现算。
+# 经办账号、开始与生成时间）、指派律师的确认收到与每次指派（#438）。框架无关的同步函数；对上哪个案件、是什么状态由
+# register_match 现算。
 #
 # 单独一个库文件（config.REGISTER_DB_PATH），不放进 checkpoint 库：登记是手工录入的，要随每日备份保存；
 # 案件内容按约定不备份。案件的这几项由 agent/register_sync.py 从会话登记抄来，保留期见 purge()。
@@ -10,6 +11,7 @@ import os
 import sqlite3
 import time
 import uuid
+from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -31,6 +33,8 @@ from app.services.register_match import (
 
 DEFENDANT_MAX, CONTRACT_NO_MAX, NOTE_MAX = 200, 100, 1000
 
+# receipts：现在的指派律师点了「已收到」（#438）；assignments：每次指派、改派、取消指派。
+# 另建表而不在 entries 上加列：旧代码照常读写 entries，旧库也不用补列。
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
     id TEXT PRIMARY KEY,
@@ -67,6 +71,33 @@ CREATE TABLE IF NOT EXISTS dismissed (
     PRIMARY KEY (entry_id, case_ref)
 );
 CREATE TABLE IF NOT EXISTS launched (at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS receipts (
+    entry_id TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assignments (
+    id INTEGER PRIMARY KEY,
+    entry_id TEXT NOT NULL,
+    assignee_before TEXT,
+    assignee TEXT,
+    at REAL NOT NULL,
+    assigned_by TEXT
+);
+"""
+
+# 换人后前一位的确认作废，改回原来的律师也要重新确认：中间换过人，他可能以为不归自己了。登记删除时两张表的记录一起删。
+# 写成触发器：回滚到不认识这两张表的旧代码后，改派、删除登记也照样执行。要用到 assignee，补完列再建。
+_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS reassigned AFTER UPDATE OF assignee ON entries
+WHEN OLD.assignee IS NOT NEW.assignee
+BEGIN
+    DELETE FROM receipts WHERE entry_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS entry_deleted AFTER DELETE ON entries
+BEGIN
+    DELETE FROM receipts WHERE entry_id = OLD.id;
+    DELETE FROM assignments WHERE entry_id = OLD.id;
+END;
 """
 
 
@@ -108,6 +139,16 @@ class ImportItem:
 
 
 @dataclass
+class Assignment:
+    """一次指派：before 为空是从没指派改为指派，assignee 为空是取消指派。都是账号。"""
+
+    before: str | None
+    assignee: str | None
+    at: float
+    by: str | None
+
+
+@dataclass
 class SyncedCase:
     """从会话登记抄来的一个案件；contract_no 等为 None 表示这次没读到，保留原来的。"""
 
@@ -134,6 +175,7 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(_SCHEMA)
     _add_assignee_column(conn)
+    conn.executescript(_TRIGGERS)
     return conn
 
 
@@ -180,6 +222,9 @@ _ENTRY_COLUMNS = (
     "id, defendant, contract_no, received_on, note, mark, marked_at, created_at, updated_at, updated_by, version, "
     "assignee"
 )
+_ENTRY_SELECT = (
+    f"SELECT {_ENTRY_COLUMNS}, (SELECT r.at FROM receipts r WHERE r.entry_id = entries.id) FROM entries"
+)
 _BRIEF_COLUMNS = (
     "ref, owner, contract_no, defendant, project_site, started_at, expires_at, generated_at, linked_entry, linked_at"
 )
@@ -190,7 +235,7 @@ def _entry(row: tuple) -> Entry:
 
 
 def _entries(conn: sqlite3.Connection) -> list[Entry]:
-    return [_entry(r) for r in conn.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries")]
+    return [_entry(r) for r in conn.execute(_ENTRY_SELECT)]
 
 
 def _view(conn: sqlite3.Connection, now: float) -> RegisterView:
@@ -207,6 +252,16 @@ def load_view(now: float | None = None) -> RegisterView:
 def list_entries() -> list[Entry]:
     with _read() as conn:
         return _entries(conn)
+
+
+def assignment_history() -> dict[str, list[Assignment]]:
+    """登记编号 → 先后指派给过谁，先发生的在前。#438 上线前的没有记录。"""
+    history: dict[str, list[Assignment]] = defaultdict(list)
+    with _read() as conn:
+        rows = conn.execute("SELECT entry_id, assignee_before, assignee, at, assigned_by FROM assignments ORDER BY id")
+        for entry_id, *rest in rows:
+            history[entry_id].append(Assignment(*rest))
+    return history
 
 
 # ── 登记的增删改 ───────────────────────────────────────────────────────────────
@@ -253,7 +308,7 @@ def _require_assignable(assignee: str | None, active: set[str], before: str | No
 
 
 def _require(conn: sqlite3.Connection, entry_id: str, version: int | None = None) -> Entry:
-    row = conn.execute(f"SELECT {_ENTRY_COLUMNS} FROM entries WHERE id = ?", (entry_id,)).fetchone()
+    row = conn.execute(f"{_ENTRY_SELECT} WHERE id = ?", (entry_id,)).fetchone()
     if row is None:
         raise EntryNotFound("这条登记已被删除，请刷新后再看")
     entry = _entry(row)
@@ -279,7 +334,20 @@ def _insert(conn: sqlite3.Connection, v: EntryInput, user: str | None, now: floa
         f"INSERT INTO entries ({_ENTRY_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 1, ?)",
         (entry_id, v.defendant, v.contract_no, v.received_on.isoformat(), v.note, now, now, user, v.assignee),
     )
+    _record_assignment(conn, entry_id, None, v.assignee, user)
     return entry_id
+
+
+def _record_assignment(
+    conn: sqlite3.Connection, entry_id: str, before: str | None, assignee: str | None, user: str | None
+) -> None:
+    """换了人才记；前一位的确认由触发器作废（见 _TRIGGERS）。"""
+    if before == assignee:
+        return
+    conn.execute(
+        "INSERT INTO assignments (entry_id, assignee_before, assignee, at, assigned_by) VALUES (?, ?, ?, ?, ?)",
+        (entry_id, before, assignee, time.time(), user),
+    )
 
 
 def _update(conn: sqlite3.Connection, entry_id: str, user: str | None, assignments: str, *args: object) -> None:
@@ -298,6 +366,7 @@ def _update_values(
         conn, before.id, user, "defendant = ?, contract_no = ?, received_on = ?, note = ?, assignee = ?",
         v.defendant, v.contract_no, v.received_on.isoformat(), v.note, assignee,
     )
+    _record_assignment(conn, before.id, before.assignee, assignee, user)
 
 
 def add_entry(
@@ -331,6 +400,21 @@ def set_mark(entry_id: str, version: int, mark: Mark | None, user: str | None) -
     with _write() as conn:
         _require(conn, entry_id, version)
         _update(conn, entry_id, user, "mark = ?, marked_at = ?", mark, time.time() if mark else None)
+
+
+def acknowledge(entry_id: str, user: str) -> None:
+    """
+    指派律师确认收到，记第一次的时间。不算修改登记：version、最后修改人都不变，否则管理员正在编辑的会保存不了。
+    打开页面后登记的状态变了（如已经开始）也照记，律师确实看到了。
+    """
+    with _write() as conn:
+        # 不存在与不是本人的不区分：律师不能借此知道别人有没有这条登记
+        if conn.execute("SELECT 1 FROM entries WHERE id = ? AND assignee = ?", (entry_id, user)).fetchone() is None:
+            raise EntryNotFound("这条起诉要求已不在您名下，可能已改派或删除")
+        conn.execute(
+            "INSERT INTO receipts (entry_id, at) VALUES (?, ?) ON CONFLICT(entry_id) DO NOTHING",
+            (entry_id, time.time()),
+        )
 
 
 def _delete(conn: sqlite3.Connection, entry_id: str) -> None:

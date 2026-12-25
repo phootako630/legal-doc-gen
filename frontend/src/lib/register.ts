@@ -1,4 +1,6 @@
 // 起诉登记表（#392）的前端口径：状态文字、指派律师、以前月份没完成的、导入时的选择。月份与筛选在 register-filter.ts
+import { shortTime } from './short-time';
+
 export type RegisterStatus =
   | 'not_started'
   | 'in_progress'
@@ -49,6 +51,14 @@ export interface Lawyer {
   name: string;
 }
 
+/** 一次指派：before 为空是原来没指派，assignee 为空是取消指派；都是显示的名字 */
+export interface Assignment {
+  before: string | null;
+  assignee: string | null;
+  at: number;
+  by: string | null;
+}
+
 /** 登记指派给了谁；active 为 false 是账号已停用，要改派 */
 export interface Assignee extends Lawyer {
   active: boolean;
@@ -69,6 +79,12 @@ export interface RegisterEntry extends Omit<EntryValues, 'assignee'> {
   status: RegisterStatus;
   /** 管理员指派的律师；实际发起案件的是 lawyer（经办律师），两者可以不同 */
   assignee: Assignee | null;
+  /** 现在的指派律师点「已收到」的时间 */
+  acknowledged_at: number | null;
+  /** 还没开始，指派律师也还没点「已收到」 */
+  awaiting_receipt: boolean;
+  /** 先后指派给过谁，先发生的在前；本功能上线前的没有记录 */
+  assignments: Assignment[];
   lawyer: string | null;
   project_site: string | null;
   started_at: number | null;
@@ -110,20 +126,33 @@ export function assigneeChoices(lawyers: Lawyer[], current: Assignee | null): La
   return [{ username: current.username, name: assigneeName(current) }, ...lawyers];
 }
 
+/** 还没人办的登记，指派律师看到了没有：管理员据此分清该催办，还是律师还没看到 */
+function receiptText(e: RegisterEntry, today: string): string {
+  if (e.acknowledged_at !== null) return `已确认收到（${shortTime(e.acknowledged_at, today)}）`;
+  return e.awaiting_receipt ? '已指派，还没确认收到' : '已指派';
+}
+
 /** 「律师」一列写谁：有人办了写经办律师，没有的写指派律师；warn 是指派给了已停用的账号 */
 export function personLines(
   e: RegisterEntry,
+  today: string,
 ): { name: string; detail: string; warn: boolean } | null {
   const { lawyer, assignee } = e;
   const warn = assignee?.active === false;
   if (!lawyer) {
     if (!assignee) return null;
-    return { name: assignee.name, detail: warn ? '已指派，账号已停用' : '已指派', warn };
+    return { name: assignee.name, detail: warn ? '已指派，账号已停用' : receiptText(e, today), warn };
   }
   // 几个账号同名时，两处的名字都带账号名，名字相同就是同一个人
   if (!assignee || assignee.name === lawyer)
     return { name: lawyer, detail: warn ? '经办，账号已停用' : '经办', warn };
   return { name: lawyer, detail: `经办，指派给 ${assigneeName(assignee)}`, warn };
+}
+
+/** 指派记录里的一条怎么写 */
+export function assignmentText({ before, assignee }: Assignment): string {
+  if (!assignee) return `取消指派，原来是 ${before}`;
+  return before ? `从 ${before} 改派给 ${assignee}` : `指派给 ${assignee}`;
 }
 
 /** 还没完成、却指派给了已停用账号的：没人看得到，要改派 */

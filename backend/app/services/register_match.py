@@ -62,6 +62,7 @@ class Entry:
     updated_by: str | None = None
     version: int = 1
     assignee: str | None = None  # 指派律师的账号：只决定哪位律师看得到，不参与对应案件
+    acknowledged_at: float | None = None  # 现在的指派律师点「已收到」的时间，同样不参与对应案件、不影响状态
 
 
 @dataclass
@@ -89,6 +90,12 @@ class EntryView:
     case: CaseBrief | None = None
     candidates: list[CaseBrief] = field(default_factory=list)
     overdue: bool = False
+
+    @property
+    def unconfirmed(self) -> bool:
+        """指派了、律师还没点「已收到」，不管账号停没停用（见 Lawyers.awaits_receipt）。只有「未开始」的要确认：「请核对」的该由管理员先核对，其余的已经有结果。"""
+        e = self.entry
+        return self.status == "not_started" and e.assignee is not None and e.acknowledged_at is None
 
 
 @dataclass

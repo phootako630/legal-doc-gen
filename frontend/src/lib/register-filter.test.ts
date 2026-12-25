@@ -11,6 +11,7 @@ import {
   isNarrowed,
   monthsBetween,
   NOT_ASSIGNED,
+  NOT_CONFIRMED,
   oneMonth,
   periodLabel,
   periodPresets,
@@ -34,6 +35,9 @@ const entry = (over: Partial<RegisterEntry>): RegisterEntry => ({
   note: '',
   status: 'not_started',
   assignee: null,
+  acknowledged_at: null,
+  awaiting_receipt: false,
+  assignments: [],
   lawyer: null,
   project_site: null,
   started_at: null,
@@ -153,6 +157,19 @@ describe('筛选', () => {
     expect(ids({ person: NOT_ASSIGNED })).toEqual(['b', 'c', 'd']);
   });
 
+  it('只看指派律师还没确认收到的', () => {
+    const [a, ...others] = entries;
+    const waiting = [{ ...a, awaiting_receipt: true }, ...others];
+    const filters = { ...defaultFilters(TODAY), person: NOT_CONFIRMED };
+    expect(applyFilters(waiting, filters, TODAY).shown.map((e) => e.id)).toEqual(['a']);
+    expect(applyFilters(entries, filters, TODAY).shown).toEqual([]);
+    expect(personOptions([], NOT_CONFIRMED).map((o) => o.value)).toEqual([
+      ANYONE,
+      NOT_ASSIGNED,
+      NOT_CONFIRMED,
+    ]);
+  });
+
   it('各状态件数随月份、搜索、律师变，不随正选着的状态变', () => {
     const counts = (change: Partial<RegisterFilters>) =>
       applyFilters(entries, { ...defaultFilters(TODAY), ...change }, TODAY).tabs.map((t) => t.count);
@@ -181,6 +198,7 @@ describe('筛选', () => {
       { value: '虚构甲律师', label: '虚构甲律师' },
       { value: '虚构乙律师', label: '虚构乙律师（已停用）' },
       { value: NOT_ASSIGNED, label: '（没指派）' },
+      { value: NOT_CONFIRMED, label: '（没确认）' },
     ]);
     expect(personOptions([], '虚构丁律师').map((o) => o.value)).toContain('虚构丁律师');
   });

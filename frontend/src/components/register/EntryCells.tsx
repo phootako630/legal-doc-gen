@@ -22,7 +22,7 @@ export function StatusBadge({ status, label }: { status: RegisterStatus; label: 
   );
 }
 
-/** 收到邮件的日期；超过 OVERDUE_DAYS 天没开始的，下面写明收到多少天了 */
+/** 收到邮件的日期；超过 OVERDUE_DAYS 天没开始的，下面写明邮件到了多少天。不写「已收到」：那是律师点的确认 */
 export function Received({ day, today, overdue }: {
   day: string;
   today: string;
@@ -33,7 +33,7 @@ export function Received({ day, today, overdue }: {
       {shortDay(day, today)}
       {overdue ? (
         <span className="block text-xs font-medium text-status-missing">
-          已收到 {daysSince(day, today)} 天
+          邮件已到 {daysSince(day, today)} 天
         </span>
       ) : (
         <span className="block text-xs text-muted-foreground">{weekday(day)}</span>

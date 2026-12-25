@@ -1,4 +1,4 @@
-// 起诉登记表的弹窗：新增、补登、编辑、核对案件、把案件对到已有登记，以及它们保存时的处理
+// 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、把案件对到已有登记，以及它们保存时的处理
 import {
   assigneeChoices,
   entryValues,
@@ -8,13 +8,14 @@ import {
   type RegisterEntry,
 } from '@/lib/register';
 import { addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
+import { AssignmentDialog } from './AssignmentDialog';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
 import { LinkDialog } from './LinkDialog';
 
 export type Opened =
   | { kind: 'add'; from?: RegisterCase }
-  | { kind: 'edit' | 'check'; entry: RegisterEntry }
+  | { kind: 'edit' | 'check' | 'history'; entry: RegisterEntry }
   | { kind: 'link'; target: RegisterCase };
 
 interface RegisterDialogsProps {
@@ -91,6 +92,9 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           onDifferent={(c) => differ(opened.entry, c)}
           onClose={onClose}
         />
+      )}
+      {opened.kind === 'history' && (
+        <AssignmentDialog entry={opened.entry} today={today} onClose={onClose} />
       )}
       {opened.kind === 'link' && (
         <LinkDialog

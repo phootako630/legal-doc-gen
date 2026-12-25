@@ -49,14 +49,18 @@ function HeadCell({ table, id, label, className }: HeadCellProps) {
   );
 }
 
-function PersonCell({ entry }: { entry: RegisterEntry }) {
-  const person = personLines(entry);
+function PersonCell({ entry, today }: { entry: RegisterEntry; today: string }) {
+  const person = personLines(entry, today);
   if (!person) return <EmptyCell />;
   return (
     <>
       {person.name}
       <span
-        className={cn('block text-xs', person.warn ? 'text-status-missing' : 'text-muted-foreground')}
+        className={cn(
+          'block text-xs text-muted-foreground',
+          entry.awaiting_receipt && 'text-status-review',
+          person.warn && 'text-status-missing',
+        )}
       >
         {person.detail}
       </span>
@@ -123,7 +127,9 @@ export function RegisterTable(props: RegisterTableProps) {
                 )}
               </div>
             </TableCell>
-            <TableCell className="max-w-48 whitespace-normal"><PersonCell entry={e} /></TableCell>
+            <TableCell className="max-w-48 whitespace-normal">
+              <PersonCell entry={e} today={today} />
+            </TableCell>
             <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
             <TableCell className="max-w-64 whitespace-pre-line break-words">{e.note || <EmptyCell />}</TableCell>
             <ActionCell>

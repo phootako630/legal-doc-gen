@@ -35,16 +35,18 @@ export interface StatusCount {
   count: number;
 }
 
-/** 律师下拉框的两个特殊选项；姓名里没有冒号，不会与它们相同 */
+/** 律师下拉框的特殊选项；姓名里没有冒号，不会与它们相同 */
 export const ANYONE = '';
 export const NOT_ASSIGNED = ':none';
+/** 指派了，那位律师还没点「已收到」 */
+export const NOT_CONFIRMED = ':unconfirmed';
 
 export interface RegisterFilters {
   period: Period;
   tab: StatusTab;
   /** 被告、合同编号、项目、备注里包含的文字 */
   query: string;
-  /** 指派律师或经办律师的名字，或 ANYONE、NOT_ASSIGNED */
+  /** 指派律师或经办律师的名字，或 ANYONE、NOT_ASSIGNED、NOT_CONFIRMED */
   person: string;
 }
 
@@ -143,6 +145,7 @@ function inPeriod(entries: RegisterEntry[], period: Period, today: string): Regi
 function hasPerson(e: RegisterEntry, person: string): boolean {
   if (person === ANYONE) return true;
   if (person === NOT_ASSIGNED) return !e.assignee;
+  if (person === NOT_CONFIRMED) return e.awaiting_receipt;
   return e.assignee?.name === person || e.lawyer === person;
 }
 
@@ -180,7 +183,8 @@ export function personOptions(
   const labels = new Map<string, string>();
   for (const { lawyer } of entries) if (lawyer) labels.set(lawyer, lawyer);
   for (const { assignee } of entries) if (assignee) labels.set(assignee.name, assigneeName(assignee));
-  if (chosen !== ANYONE && chosen !== NOT_ASSIGNED && !labels.has(chosen)) labels.set(chosen, chosen);
+  const special = [ANYONE, NOT_ASSIGNED, NOT_CONFIRMED].includes(chosen);
+  if (!special && !labels.has(chosen)) labels.set(chosen, chosen);
   const people = [...labels]
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label, 'zh'));
@@ -188,5 +192,6 @@ export function personOptions(
     { value: ANYONE, label: '所有律师' },
     ...people,
     { value: NOT_ASSIGNED, label: '（没指派）' },
+    { value: NOT_CONFIRMED, label: '（没确认）' },
   ];
 }

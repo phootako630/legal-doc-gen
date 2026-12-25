@@ -29,7 +29,7 @@ from app.services.register_match import (
     unregistered,
 )
 from app.services.register_people import Lawyers
-from app.services.register_store import EntryInput, ImportItem
+from app.services.register_store import Assignment, EntryInput, ImportItem
 
 router = APIRouter(prefix="/register", dependencies=[Depends(require_admin)])
 
@@ -65,6 +65,13 @@ class AssigneeItem(LawyerItem):
     active: bool  # False：账号已停用，要改派
 
 
+class AssignmentItem(BaseModel):
+    before: str | None  # 律师的名字；为空是原来没指派
+    assignee: str | None  # 为空是取消指派
+    at: float
+    by: str | None
+
+
 class EntryItem(BaseModel):
     id: str
     defendant: str
@@ -72,6 +79,9 @@ class EntryItem(BaseModel):
     received_on: date
     note: str
     assignee: AssigneeItem | None  # 指派律师
+    acknowledged_at: float | None  # 指派律师点「已收到」的时间
+    awaiting_receipt: bool  # 还没开始，指派律师也还没点「已收到」；账号已停用的不算，要改派
+    assignments: list[AssignmentItem]  # 先后指派给过谁，先发生的在前
     status: Status
     lawyer: str | None
     project_site: str | None
@@ -252,8 +262,20 @@ def _assignee_item(username: str, lawyers: Lawyers) -> AssigneeItem:
     )
 
 
-def _entry_item(view: EntryView, whole: RegisterView, lawyers: Lawyers) -> EntryItem:
+def _assignment_item(a: Assignment, lawyers: Lawyers) -> AssignmentItem:
+    return AssignmentItem(
+        before=lawyers.label(a.before) if a.before else None,
+        assignee=lawyers.label(a.assignee) if a.assignee else None,
+        at=a.at,
+        by=lawyers.shown(a.by) if a.by else None,
+    )
+
+
+def _entry_item(
+    view: EntryView, whole: RegisterView, lawyers: Lawyers, history: list[Assignment]
+) -> EntryItem:
     e = view.entry
+    assignee = _assignee_item(e.assignee, lawyers) if e.assignee else None
     case = _case_item(view.case, lawyers) if view.case else None
     return EntryItem(
         id=e.id,
@@ -261,7 +283,10 @@ def _entry_item(view: EntryView, whole: RegisterView, lawyers: Lawyers) -> Entry
         contract_no=e.contract_no,
         received_on=e.received_on,
         note=e.note,
-        assignee=_assignee_item(e.assignee, lawyers) if e.assignee else None,
+        assignee=assignee,
+        acknowledged_at=e.acknowledged_at,
+        awaiting_receipt=lawyers.awaits_receipt(view),
+        assignments=[_assignment_item(a, lawyers) for a in history],
         status=view.status,
         lawyer=case.lawyer if case else None,
         project_site=case.project_site if case else None,
@@ -279,9 +304,10 @@ def _entry_item(view: EntryView, whole: RegisterView, lawyers: Lawyers) -> Entry
 def _load() -> RegisterResponse:
     now = time.time()
     view, lawyers = register_store.load_view(now), Lawyers.load()
+    history = register_store.assignment_history()
     return RegisterResponse(
         today=cn_date(now),
-        entries=[_entry_item(v, view, lawyers) for v in view.entries],
+        entries=[_entry_item(v, view, lawyers, history.get(v.entry.id, [])) for v in view.entries],
         lawyers=[LawyerItem(username=u, name=n) for u, n in lawyers.assignable()],
         unregistered=[_case_item(c, lawyers) for c in unregistered(view)],
         synced=True,

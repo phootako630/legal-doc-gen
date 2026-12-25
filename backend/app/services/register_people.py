@@ -1,4 +1,4 @@
-# 起诉登记表上的律师（#413）：账号显示成什么名字、能不能指派、表格里写的名字是哪个账号。纯查找，不改账号。
+# 起诉登记表上的律师（#413）：账号显示成什么名字、能不能指派、要不要等他确认收到、表格里写的名字是哪个账号。纯查找，不改账号。
 #
 # 登记按账号保存指派律师，不按姓名：姓名可能重复，也可能改。
 from __future__ import annotations
@@ -7,7 +7,7 @@ from collections import Counter
 
 from app.services import auth_store
 from app.services.auth_store import UserInfo
-from app.services.register_match import normalize_key
+from app.services.register_match import EntryView, normalize_key
 
 
 class Lawyers:
@@ -34,6 +34,11 @@ class Lawyers:
     def is_active(self, username: str) -> bool:
         user = self._users.get(username)
         return user is not None and user.active
+
+    def awaits_receipt(self, view: EntryView) -> bool:
+        """管理员该等指派律师点「已收到」。账号已停用的点不了，要改派，不算（#438）。"""
+        assignee = view.entry.assignee
+        return view.unconfirmed and assignee is not None and self.is_active(assignee)
 
     def assignable(self) -> list[tuple[str, str]]:
         """可以指派的（账号, 显示的名字），按名字排。"""
