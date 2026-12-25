@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from app import config
 from app.services import case_snapshot
+from app.services.case_contract import mentions_contract_no
 from app.services.docx_check import docx_text
 from app.services.snapshot_store import write_bytes, write_text
 
@@ -152,14 +153,26 @@ def _plain(text: str) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
+# 名称后面接着「（南京）分公司」「第二工程分公司」的是分公司，与本公司是两个被告；中间隔着另一家「公司」的不是它的分公司
+_NOT_BRANCH = r"(?!(?:[\s()]*(?!公司)\w){0,12}?[\s()]*分公司)"
+
+
+def _mentions_name(text: str, name: str) -> bool:
+    wanted = _plain(name)
+    if len(wanted) < 2:  # 「无」这样的一个字，哪份文书里都有
+        return False
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return re.search(r"[\W_]*".join(map(re.escape, wanted)) + _NOT_BRANCH, text) is not None
+
+
 def _mentions_case(text: str, final: dict[str, Any]) -> bool:
     """文字里有没有本案的合同编号或被告名称（以律师最终确认的为准；两项都空的认不出，也请律师确认）。"""
-    text = _plain(text)
-    for key in ("contract_no", "defendant_name"):
+
+    def parts(key: str) -> list[str]:
         node = final.get(key)
         value = node.get("value") if isinstance(node, dict) else node
-        # 几份合同的编号写在一栏里：有一个就算
-        for part in re.split(r"[、，,；;\n]", str(value or "")):
-            if (wanted := _plain(part)) and wanted in text:
-                return True
-    return False
+        return re.split(r"[、，,；;\n]", str(value or ""))  # 几个写在一栏里：有一个就算
+
+    return any(mentions_contract_no(text, no) for no in parts("contract_no")) or any(
+        _mentions_name(text, name) for name in parts("defendant_name")
+    )

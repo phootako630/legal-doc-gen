@@ -67,7 +67,7 @@ async def _run(
         log("failed")
         logger.warning("处理定稿失败：%s", type(exc).__name__)
         raise HTTPException(status_code=500, detail=_SERVER_ERROR) from None
-    log("saved")
+    log("ok")
     return draft
 
 

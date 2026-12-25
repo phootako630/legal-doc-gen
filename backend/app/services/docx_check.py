@@ -27,14 +27,18 @@ _MAIN_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 _MACRO_TYPE = "application/vnd.ms-word.document.macroEnabled.main+xml"
 # 按「接受全部修订」读：删掉的、移走前的不算；Fallback 是同一段内容给旧版软件看的副本
 _SKIPPED = frozenset({"del", "moveFrom", "Fallback"})
+# 不在文字里、另用标记写的字符；丢掉的话，前后的字会连成一串（编号后面换行的「2、」接成编号的一部分）
+_MARKS = {"br": "\n", "cr": "\n", "tab": "\t", "noBreakHyphen": "-"}
 
 
 class _Damaged(Exception):
     """压缩包或内部 XML 不合要求。"""
 
 
+# NotImplementedError：压缩包写的解压版本太高、用了强加密；LookupError：缺部件（KeyError），或 XML 声明了不存在的编码
 _UNREADABLE = (
-    _Damaged, zipfile.BadZipFile, zlib.error, struct.error, expat.ExpatError, KeyError, ValueError, EOFError
+    _Damaged, zipfile.BadZipFile, zlib.error, struct.error, expat.ExpatError, NotImplementedError, LookupError,
+    ValueError, EOFError,
 )
 
 
@@ -133,6 +137,8 @@ def _body_text(xml: bytes) -> str:
             skipped += 1
         elif local == "t":
             in_text = True
+        elif local in _MARKS:
+            out.append(_MARKS[local])
 
     def end(name: str) -> None:
         nonlocal skipped, in_text

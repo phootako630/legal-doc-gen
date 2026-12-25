@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import os
+import struct
 import time
 import zipfile
 from pathlib import Path
@@ -250,6 +251,20 @@ def _bit_flipped() -> bytes:
     return bytes(data)
 
 
+def _zip_header(version: int | None = None, flags: int | None = None) -> bytes:
+    """改掉压缩包目录里各部件的「解压所需版本」或标志位（部件自己的头里有同样的标志位，一并改）。"""
+    data = bytearray(_saved(_unrelated(DEFENDANT)))
+    for signature, at in ((b"PK\x01\x02", 6), (b"PK\x03\x04", 4)):
+        pos = data.find(signature)
+        while pos >= 0:
+            if version is not None:
+                struct.pack_into("<H", data, pos + at, version)
+            if flags is not None:
+                struct.pack_into("<H", data, pos + at + 2, flags)
+            pos = data.find(signature, pos + 4)
+    return bytes(data)
+
+
 _BODY = "word/document.xml"
 _XXE = b'<!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/hostname">]><w:document'
 BAD_FILES = {
@@ -262,6 +277,11 @@ BAD_FILES = {
     "中间损坏": ("定稿.docx", _bit_flipped, "无法读取"),
     "正文不完整": ("定稿.docx", lambda: _with_part(_BODY, lambda b: b[:-30]), "无法读取"),
     "引用外部实体": ("定稿.docx", lambda: _with_part(_BODY, lambda b: b.replace(b"<w:document", _XXE, 1)), "无法读取"),
+    "zip 版本过高": ("定稿.docx", lambda: _zip_header(version=99), "无法读取"),
+    "强加密标志": ("定稿.docx", lambda: _zip_header(flags=0x40), "无法读取"),
+    "XML 声明不存在的编码": (
+        "定稿.docx", lambda: _with_part(_BODY, lambda b: b.replace(b"UTF-8", b"x-xugou", 1)), "无法读取",
+    ),
     "带宏": (
         "定稿.docx",
         lambda: _with_part(
@@ -348,6 +368,99 @@ def test_either_name_or_number_is_enough(text):
     assert not _asks(c, run_id, _saved(_unrelated(text)))
 
 
+def _written(*paragraphs: str) -> bytes:
+    """一份文书：每项一段；其中的 \\n、\\t 写成 Word 的段内换行、制表符，\u2011 写成 Word 的不间断连字符。"""
+    document = docx.Document()
+    for text in paragraphs:
+        paragraph = document.add_paragraph()
+        for i, part in enumerate(text.split("\u2011")):
+            if i:
+                paragraph.add_run()._r.append(OxmlElement("w:noBreakHyphen"))
+            paragraph.add_run(part)
+    return _saved(document)
+
+
+@pytest.mark.parametrize(
+    ("contract_no", "text"),
+    [
+        ("XG-2099-1", "合同编号：XG-2099-12"),
+        ("XG-2099-1", "合同编号：XG-2099-1-2"),
+        ("2099-001", "合同编号：XG-2099-001"),
+        ("9000071", "统一社会信用代码：91440000MA9000071X"),
+        ("XG-2099-001、12", "合同编号：XG-2099-12，电梯 12 台"),  # 简写拆出的「12」不单独作依据
+        ("XG-2099-1-12", "合同编号：XG-2099-11-2"),
+        ("无", "双方对金额无异议"),
+    ],
+)
+def test_number_of_another_contract_is_not_this_one(contract_no, text):
+    c = _client()
+    run_id, _ = _case(c, contract_no=contract_no)
+    assert _asks(c, run_id, _written("被告：虚构庚辛置业有限公司", text))
+
+
+@pytest.mark.parametrize(
+    ("contract_no", "paragraphs"),
+    [
+        ("XG-2099-001", ["合同编号XG-2099-001号"]),
+        ("XG-2099-001", ["合同编号：ＸＧ－２０９９－００１"]),
+        ("XG-2099-001", ["合同编号：XG - 2099 - 001"]),
+        ("XG-2099-001", ["合同编号：XG-2099-\n001"]),
+        ("XG-2099-001", ["合同编号：XG–2099—001"]),
+        ("XG-2099-001", ["合同编号：XG\u20112099\u2011001"]),
+        ("XG-2099-001", ["合同编号：XG-20\u200b99-001"]),  # 从别处粘贴带来的零宽空格
+        ("XG-2099-001", ["XG-2099-001-虚构小区"]),
+        ("XG-2099-001、002", ["合同编号：XG-2099-001"]),
+        ("AH9000071", ["（合同编号：AH9000071）2099年1月"]),
+        ("AH9000071", ["合同编号：AH9000071", "2、判令被告支付"]),
+        ("AH9000071", ["合同编号：AH9000071\n2、判令被告支付"]),
+        ("AH9000071", ["合同编号：AH9000071\t2099年1月"]),
+        ("AH9000071", ["合同编号：AH-9000071"]),
+        ("AH-9000071", ["合同编号：AH9000071"]),
+    ],
+)
+def test_ways_of_writing_this_contract_number_are_recognised(contract_no, paragraphs):
+    """文中没有被告名称，只凭编号认。"""
+    c = _client()
+    run_id, _ = _case(c, contract_no=contract_no)
+    assert not _asks(c, run_id, _written(*paragraphs))
+
+
+@pytest.mark.parametrize(
+    "paragraphs",
+    [
+        [f"被告：{DEFENDANT}南京分公司"],
+        [f"被告：{DEFENDANT}（南京）分公司"],
+        [f"被告：{DEFENDANT}第2分公司"],
+        [f"被告：{DEFENDANT}", "第二工程分公司"],
+    ],
+)
+def test_branch_of_the_defendant_is_another_party(paragraphs):
+    c = _client()
+    run_id, _ = _case(c)
+    assert _asks(c, run_id, _written(*paragraphs))
+
+
+@pytest.mark.parametrize(
+    "paragraphs",
+    [
+        [f"{DEFENDANT}与原告虚构电梯有限公司江苏分公司签订合同"],
+        [f"被告：{DEFENDANT}", "原告：虚构电梯有限公司江苏分公司"],
+        [f"被告：{DEFENDANT}", f"被告：{DEFENDANT}南京分公司"],
+    ],
+)
+def test_defendant_named_next_to_some_other_branch_still_counts(paragraphs):
+    c = _client()
+    run_id, _ = _case(c)
+    assert not _asks(c, run_id, _written(*paragraphs))
+
+
+@pytest.mark.parametrize("name", ["无", "甲"])
+def test_one_character_is_not_a_defendant_name(name):
+    c = _client()
+    run_id, _ = _case(c, defendant_name=name)
+    assert _asks(c, run_id, _written("双方对金额无异议，甲方已付款"))
+
+
 def test_tracked_changes_are_read_as_accepted():
     """修订痕迹按「接受全部修订」读：删掉的不算有，新加的算；批注等原样保存。"""
     c = _client()
@@ -428,11 +541,11 @@ def test_log_has_no_name_or_content(caplog):
     raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     events = [e for e in map(json.loads, raw.splitlines()) if e["event"] == "final_draft"]
     assert [(e["action"], e["result"]) for e in events] == [
-        ("upload", "saved"),
+        ("upload", "ok"),
         ("upload", "needs_confirmation"),
         ("upload", "refused"),
-        ("unmodified", "saved"),
-        ("withdraw", "saved"),
+        ("unmodified", "ok"),
+        ("withdraw", "ok"),
     ]
     assert events[0]["size"] == len(draft)
     assert set().union(*events) == {"ts", "event", "run_id", "user", "action", "size", "result"}
