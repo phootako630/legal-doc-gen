@@ -7,7 +7,7 @@ export interface LoginProgress {
   submitting: boolean;
 }
 
-/** 主轿厢空表单时停的楼层：在画面中下部，往上还有两层半的余量不出画面 */
+/** 主轿厢空表单时停的楼层：在画面中下部，升满三层后仍在画面内 */
 const START_FLOOR = 4;
 
 /** 填一项升一层；登录提交后从填满的位置再升一层，登录失败密码被清空，自然落回 */

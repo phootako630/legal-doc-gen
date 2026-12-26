@@ -10,7 +10,8 @@ describe('主轿厢', () => {
     expect(mainCabFloor({ ...empty, hasUsername: true })).toBe(start + 1);
     expect(mainCabFloor({ ...empty, hasPassword: true })).toBe(start + 1);
     expect(mainCabFloor({ ...empty, hasUsername: true, hasPassword: true })).toBe(start + 2);
-    expect(mainCabFloor({ hasUsername: true, hasPassword: true, submitting: true })).toBe(start + 3);
+    const submitting = { hasUsername: true, hasPassword: true, submitting: true };
+    expect(mainCabFloor(submitting)).toBe(start + 3);
   });
 });
 

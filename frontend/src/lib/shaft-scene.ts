@@ -41,10 +41,12 @@ const LOBBY_WIDTH = 3.4;
 const DEPTH = 2.8;
 const BAY_WIDTH = SHAFT_WIDTH + LOBBY_WIDTH;
 const HEIGHT = FLOOR_HEIGHT * FLOORS;
-/** 主轿厢在第 0 开间；两边多铺几间，超宽屏也不露出建筑边缘 */
+/** 主轿厢在第 0 开间；两边铺到够 MAX_VIEW_WIDTH 用 */
 const BAYS = [-2, -1, 0, 1, 2, 3];
 /** 画面竖向看到的高度，以及镜头对准的点 */
 const VIEW_HEIGHT = 18.5;
+/** 横向最多看到的宽度：窗口再宽就拉近镜头，不露出建筑边缘（左侧先到头，已留出视角转动的余量） */
+const MAX_VIEW_WIDTH = 26;
 const LOOK_AT = new Vector3(4.4, 16.2, 0);
 const CAMERA_DISTANCE = 40;
 /** 这么久没有鼠标键盘操作就停下画面：登录过期后页面常整晚开着，不白耗显卡 */
@@ -75,7 +77,7 @@ class Model {
   private readonly boxes = new Map<Material, Matrix4[]>();
   private readonly people = new Map<Material, Vector3[]>();
   private readonly edges: number[] = [];
-  private static readonly unitBox = new BoxGeometry(1, 1, 1);
+  static readonly unitBox = new BoxGeometry(1, 1, 1);
   private static readonly unitEdges = new EdgesGeometry(Model.unitBox).getAttribute('position');
 
   /** size、at 都是 宽 / 高 / 深（x / y / z），at 是中心点；outlined = 描边 */
@@ -207,7 +209,8 @@ function addLights(scene: Scene) {
   sun.target.position.set(6, 16, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 90 });
+  const bounds = { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 90 };
+  Object.assign(sun.shadow.camera, bounds);
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.03;
   sun.shadow.radius = 3;
@@ -292,7 +295,8 @@ export function createShaftScene(container: HTMLElement, onLost: () => void): Sh
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
     renderer.setSize(width, height);
-    const half = { x: (VIEW_HEIGHT * width) / height / 2, y: VIEW_HEIGHT / 2 };
+    const viewHeight = Math.min(VIEW_HEIGHT, (MAX_VIEW_WIDTH * height) / width);
+    const half = { x: (viewHeight * width) / height / 2, y: viewHeight / 2 };
     Object.assign(camera, { left: -half.x, right: half.x, top: half.y, bottom: -half.y });
     camera.updateProjectionMatrix();
     draw(0);
@@ -320,6 +324,8 @@ export function createShaftScene(container: HTMLElement, onLost: () => void): Sh
       window.removeEventListener('keydown', wake);
       canvas.removeEventListener('webglcontextlost', onLost);
       // 登录后不再用到，连同显存里的网格、阴影图一起放掉
+      // unitBox 是各次画面共用的，不清就会一直引用着这次的 renderer；下次用到时 three 会重新上传
+      Model.unitBox.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();

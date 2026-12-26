@@ -54,7 +54,11 @@ export function ShaftScene({
 
   return (
     <div aria-hidden className={cn('overflow-hidden bg-accent', className)}>
-      <img src={poster} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_65%]" />
+      <img
+        src={poster}
+        alt=""
+        className="absolute inset-0 h-full w-full object-cover object-[50%_65%]"
+      />
       <div
         ref={stage}
         className={cn(

@@ -139,7 +139,7 @@
     --status-ok: oklch(0.50 0.12 155);
     --status-ok-bg: oklch(0.97 0.03 155);
     --status-ok-border: oklch(0.87 0.07 155);
-    --login-accent: oklch(0.62 0.21 38);    /* 登录页强调色：井道画面里主轿厢的橙色 */
+    --login-accent: oklch(0.62 0.21 38);    /* 登录页强调色：与井道画面里主轿厢的橙色同色相、略深，白底上的细线才看得清 */
     --chart-1: oklch(0.809 0.105 251.813);
     --chart-2: oklch(0.623 0.214 259.815);
     --chart-3: oklch(0.546 0.245 262.881);
