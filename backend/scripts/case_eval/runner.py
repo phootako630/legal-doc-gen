@@ -21,6 +21,7 @@ from app.services.file_parser import parse_file, parse_pdf_piece
 from app.services.complaint_readiness import conflict_keys
 from scripts.case_eval.cache import ReplayCache, patched
 from scripts.case_eval.context_length import case_groups
+from scripts.case_eval.draft_export import review_status
 from scripts.case_eval.judge import JUDGE_MODEL, call_judge, judge_results
 from scripts.case_eval.judge_rubrics import JUDGE_PARAGRAPH_KEYS
 from scripts.case_eval.tracing import NoopTracer, Tracing
@@ -144,6 +145,8 @@ async def run_case(case_dir: str, mode: str = "replay", strict: bool = False,
     # LLM 输入长度与逐字段打分的对照（context_length.py）：只有长度、计数与字段 key，不影响打分与基线
     result["llm_inputs"] = list(cache.calls)
     result["context_length"] = case_groups(cache.calls, result.get("results") or []) if not result["error"] else {}
+    if status := review_status(case_dir):  # 只有线上导出的案卷才有；只在报告里列出，不影响打分
+        result["final_draft"] = status
     result["duration_s"] = round(time.monotonic() - started, 1)
     return result
 

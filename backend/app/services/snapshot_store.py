@@ -23,6 +23,11 @@ def ensure_dir(path: str) -> None:
 
 def write_bytes(path: str, data: bytes) -> None:
     ensure_dir(os.path.dirname(path))
+    replace_bytes(path, data)
+
+
+def replace_bytes(path: str, data: bytes) -> None:
+    """整份换掉一个文件（0600）。不管目录：快照库以外的文件用这个，ensure_dir 会把上级目录都改成 0700。"""
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as fh:

@@ -266,7 +266,7 @@ docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --
 
 ### 6.1 案件 eval（开发用）
 
-用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
+用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**；从线上案件导出的案卷也可以放维护者电脑（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
 
 一次性准备（容器里的 app 用户 uid 为 10001，目录须归它所有）：
 
@@ -282,6 +282,44 @@ sudo chown 10001:10001 /srv/eval-cases && sudo chmod 700 /srv/eval-cases
 sudo tar -xzf /tmp/eval-cases.tar.gz -C /srv/eval-cases
 sudo chown -R 10001:10001 /srv/eval-cases && rm /tmp/eval-cases.tar.gz
 ```
+
+案卷里有从线上案件导出的，律师后来交了定稿时只补定稿（不改 `expected.json`，可以反复跑；核对状态的含义见 `backend/scripts/export_snapshots.py` 文件头）。律师撤回定稿后，已导出的那一份也靠这条命令删掉：
+
+```bash
+docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
+```
+
+案卷在维护者电脑上的，从服务器取回要补的案件的快照记录，在本机补：`expected.json` 不离开本机，也不会被覆盖。只取要补的案件，不要整个 `cases/` 都取：里面还有没交定稿的案件，放到个人电脑上超出律所同意的范围（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。没取的案件，本机案卷不会动。
+
+先看要取哪几个（本机案卷以 `~/eval-cases` 为例）：
+
+```bash
+# 服务器（在仓库目录）：交过定稿的案件，只列 run_id（一个都没有时报 No such file）
+docker compose exec -T backend sh -c 'cd /srv/backend/data/snapshots/cases && ls -d */final_draft.json' | cut -d/ -f1
+# 本机：各案卷的 run_id；带 submitted_at 的已有定稿
+grep -HE '"(run_id|submitted_at)"' ~/eval-cases/*/snapshot.json
+```
+
+两边都有的要取；本机已有定稿、服务器没列出的也要取：案件还在的，是律师撤回了，要删掉本机那份。
+
+再取回、补定稿：
+
+```bash
+# ① 服务器（在仓库目录）：打包原告信息表和要补的案件，几个案件就写几个 cases/<run_id>；有一样取不到就不留压缩包
+(umask 077; docker compose exec -T backend tar -czf - -C /srv/backend/data/snapshots branch cases/<run_id> cases/<run_id> > ~/drafts-snap.tar.gz) || rm -f ~/drafts-snap.tar.gz
+# ② 本机（在仓库的 backend 目录）：先删掉上次的，再取回、解开、补定稿；中间有一步失败，后面的都不执行
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz && mkdir -m 700 ~/drafts-snap \
+  && scp <用户>@<服务器>:drafts-snap.tar.gz ~/ \
+  && tar -xzf ~/drafts-snap.tar.gz -C ~/drafts-snap \
+  && python scripts/export_snapshots.py ~/drafts-snap ~/eval-cases --drafts-only
+# ③ 取回的记录和压缩包含当事人信息，用完两边都删
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz    # 本机
+rm -f ~/drafts-snap.tar.gz                   # 服务器
+```
+
+- ① 报 `cases/<run_id>` 不存在的，是快照已到期清除（或 run_id 写错了）：去掉它再打包，本机那份案卷不动。
+- 本机代码要与服务器同一版本（系统全文和提示按代码里的模板推算），并装好 `backend/requirements.txt`。Windows 上用 Git Bash 或 WSL。
+- 取回之后的步骤用两个本地目录走过，**docker 命令没有在真实服务器上试过**。
 
 运行（在仓库目录；用当前部署的代码，`--rm` 跑完即删临时容器）：
 
