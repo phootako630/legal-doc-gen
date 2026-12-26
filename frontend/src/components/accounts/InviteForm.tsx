@@ -10,7 +10,8 @@ import { InvitePreview } from './InvitePreview';
 
 interface InviteFormProps {
   busy: boolean;
-  /** 返回是否全部生成成功；失败原因由页面底部显示，填写内容保留 */
+  /** 返回是否全部生成成功；失败时填写内容保留，原因由账号管理页显示：
+      平时在页面底部，账号列表一次都没读到时在「账号」卡片里 */
   onSubmit: (people: Person[]) => Promise<boolean>;
 }
 

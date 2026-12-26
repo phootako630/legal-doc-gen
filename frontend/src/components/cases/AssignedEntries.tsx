@@ -66,7 +66,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
   const [showFinished, setShowFinished] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
-  const resultLine = useRef<HTMLParagraphElement>(null);
+  const resultLine = useRef<HTMLSpanElement>(null);
   const { unfinished, finished } = splitEntries(data?.entries ?? []);
   const defendants = useMemo(() => defendantIndex(data?.entries ?? []), [data]);
   const total = unfinished.length + finished.length;
@@ -79,7 +79,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
       await acknowledgeEntry(e.id);
       setResult({ text: `已告诉管理员您收到了「${e.defendant}」。`, failed: false });
     } catch (err) {
-      setResult({ text: `「${e.defendant}」：${messageOf(err)}`, failed: true });
+      setResult({ text: `「${e.defendant}」：${messageOf(err)}。`, failed: true });
     }
     await reload(); // 失败多半是刚被改派：列表换成最新的
     setBusy(false);
@@ -98,21 +98,26 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
         <CardDescription>
           分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
         </CardDescription>
-        {/* 出错、点过「已收到」时只换掉这一行，不另占一行，表格不跳动 */}
-        {!error && !result && <CardDescription>看到后请点「已收到」。</CardDescription>}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
-          </p>
-        )}
-        {/* 一直在页面上，内容变了读屏才会念 */}
-        <p
-          ref={resultLine}
-          role="status"
-          tabIndex={-1}
-          className={cn('text-sm outline-none', result?.failed && 'text-destructive', !result && 'sr-only')}
-        >
-          {result?.text}
+        {/* 这一段平时是操作提示，出错、点过「已收到」时换成对应的话；两样都有时接着写，不另起一行，
+            表格不跳动（窗口窄、一行放不下时会折行） */}
+        <p className="text-sm">
+          {!error && !result && (
+            <span className="text-muted-foreground">看到后请点「已收到」。</span>
+          )}
+          {/* 一直在页面上，内容变了读屏才会念 */}
+          <span
+            ref={resultLine}
+            role="status"
+            tabIndex={-1}
+            className={cn('outline-none', result?.failed && 'text-destructive', !result && 'sr-only')}
+          >
+            {result?.text}
+          </span>
+          {error && (
+            <span role="alert" className="text-destructive">
+              {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
+            </span>
+          )}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">

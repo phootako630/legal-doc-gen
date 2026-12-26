@@ -1,5 +1,5 @@
 // 「起诉登记表」页（仅管理员，#392）：登记收到的起诉要求，对照系统里做没做过。看不到别人案件的内容
-import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
 import { PageMessages } from '@/components/layout/PageMessages';
 import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
@@ -32,7 +32,7 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
           onClick={() => void run(async () => {})}
           className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
         >
-          <RefreshCw className={busy ? 'animate-spin' : undefined} />
+          {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           刷新
         </Button>
       )}

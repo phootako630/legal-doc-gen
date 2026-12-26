@@ -1,6 +1,6 @@
 // 「账号管理」页（仅管理员）：邀请律师、待开通的邀请、账号列表。只管账号，打不开别人的案件
 import { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { PageMessages } from '@/components/layout/PageMessages';
 import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
@@ -150,7 +150,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
                 onClick={() => void refresh()}
                 className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
               >
-                <RefreshCw className={loading ? 'animate-spin' : undefined} />
+                {loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                 刷新
               </Button>
             </CardAction>
@@ -169,7 +169,8 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
           ) : reading ? (
             <TableSkeleton label="正在读取账号" columns={6} rows={8} />
           ) : (
-            <p role="alert" className="text-sm text-destructive">
+            // 邀请和重新读取都失败时有两个原因，各占一行
+            <p role="alert" className="text-sm whitespace-pre-line text-destructive">
               {error}
             </p>
           )}

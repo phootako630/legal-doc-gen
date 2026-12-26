@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CaseWatching } from '@/hooks/useCaseWatch';
 import type { MyEntriesState } from '@/hooks/useMyEntries';
+import { messageOf } from '@/lib/request';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { AssignedEntries } from './AssignedEntries';
 import { CaseTable, type CaseAction } from './CaseTable';
@@ -24,8 +25,6 @@ interface MyCasesPageProps {
   onReanalyze: (runId: string) => Promise<void>;
   onBack: () => void;
 }
-
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操作失败，请重试');
 
 export function MyCasesPage(props: MyCasesPageProps) {
   const { list, assigned, savedVersion, onOpen, onReanalyze, onBack } = props;

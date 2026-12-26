@@ -43,7 +43,7 @@ export function RegisterToolbar(props: RegisterToolbarProps) {
       <div className="flex flex-wrap items-center gap-2">
         <RulesPopover />
         <Button size="icon" variant="outline" title="刷新" aria-label="刷新" disabled={busy} onClick={props.onRefresh}>
-          <RefreshCw className={busy ? 'animate-spin' : undefined} />
+          {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
         </Button>
         <Button variant="outline" onClick={() => inputRef.current?.click()} disabled={busy}>
           {busy ? <Loader2 className="animate-spin" /> : <Upload />}
