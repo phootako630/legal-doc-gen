@@ -1,0 +1,35 @@
+# 后端依赖漏洞审计（pip-audit）忽略清单 —— 只在 CI 的 audit job 用。
+# 作用：列出“截至建单日已知的存量告警”，审计只对清单之外的【新增】漏洞失败（纵深防御）。
+# 维护：每条注明 包==当前版本 → 修复版本 与原因；Dependabot 升级后对应条目应随之删除。
+#       orjson 几条目前官方无补丁，待上游发布后由 Dependabot 清理；langgraph 全家桶需跨大版本升级，另案评估。
+# 复核来源：pip-audit -r backend/requirements.txt（建单日全量结果，共 22 条）。
+
+# --- starlette 1.0.1（#450 已从 0.41.3 升上来；上游又有新告警，修复需再升，另案/交 Dependabot）---
+PYSEC-2026-2280   # starlette==1.0.1 → 1.1.0
+PYSEC-2026-2281   # starlette==1.0.1 → 1.1.0
+PYSEC-2026-248    # starlette==1.0.1 → 1.3.0
+PYSEC-2026-249    # starlette==1.0.1 → 1.3.1
+
+# --- requests / python-dotenv / pytest（有补丁，低风险小版本升级，交 Dependabot）---
+PYSEC-2026-2275   # requests==2.32.4 → 2.33.0
+PYSEC-2026-2270   # python-dotenv==1.0.1 → 1.2.2
+PYSEC-2026-1845   # pytest==8.3.4 → 9.0.3（仅测试依赖）
+
+# --- langgraph 全家桶（钉在 0.2.x，修复多为大版本，需回归验证，另案）---
+PYSEC-2026-83     # langgraph==0.2.76 → 1.0.10
+PYSEC-2026-2194   # langgraph==0.2.76 → 0.3.15
+PYSEC-2026-2575   # langgraph-sdk==0.1.74 → 0.3.15
+PYSEC-2026-4240   # langgraph-sdk==0.1.74 → 0.4.4
+PYSEC-2026-1527   # langgraph-checkpoint==2.1.2 → 3.0.0
+PYSEC-2026-2573   # langgraph-checkpoint==2.1.2 → 4.1.1
+PYSEC-2026-2574   # langgraph-checkpoint==2.1.2 → 4.0.0
+CVE-2025-67644    # langgraph-checkpoint-sqlite==2.0.11 → 3.0.1
+PYSEC-2026-3636   # langgraph-checkpoint-sqlite==2.0.11 → 3.1.1
+PYSEC-2026-2193   # langchain-core==0.3.86 → 1.2.22
+PYSEC-2026-2562   # langchain-core==0.3.86 → 1.2.11
+
+# --- orjson（目前官方无补丁，待上游发布）---
+PYSEC-2026-4403   # orjson==3.13.0 → 暂无补丁
+PYSEC-2026-4404   # orjson==3.13.0 → 暂无补丁
+PYSEC-2026-4405   # orjson==3.13.0 → 暂无补丁
+PYSEC-2026-4406   # orjson==3.13.0 → 暂无补丁

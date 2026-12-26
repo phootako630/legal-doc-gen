@@ -1,0 +1,40 @@
+# Dependabot 版本更新：每周扫描依赖，有新版本（尤其修漏洞的）自动提 PR，交人审阅合并。
+# 说明：本文件只开启“版本更新”。Dependabot 漏洞告警 / 安全更新还需在仓库
+#   Settings → Code security 里打开（代码里改不了）。pnpm 用 npm 生态；pip 读 backend/requirements.txt。
+#   小版本 / 补丁按生态合并成一个 PR 降噪；大版本（如 langgraph）单独成 PR，便于单独评估回归。
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      backend-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      frontend-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        update-types:
+          - minor
+          - patch
