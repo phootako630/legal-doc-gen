@@ -1,0 +1,247 @@
+# 案件到期后补传定稿（#453）：待补传列表列哪些、只显示哪几项、谁看得到、去掉以后不再出现、不延长保留期。
+# 与 test_final_draft 同一接缝，经 HTTP 接口走真实流程；到期清除走每小时的那一套。全部虚构数据。
+import asyncio
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+import pytest
+
+from app import config
+from app.agent import runner
+from app.services import case_snapshot, register_store, run_log
+from tests.test_final_draft import (  # noqa: F401 — accounts、online、drafts_on 是夹具
+    CONTRACT_NO,
+    DEFENDANT,
+    _age_snapshots,
+    _analyzed,
+    _case,
+    _client,
+    _generate,
+    _kept,
+    _listed,
+    _revised,
+    _snapshot_files,
+    _submit,
+    _url,
+    drafts_on,
+    online,
+)
+from tests.test_my_cases import _age
+
+PENDING = "/api/final-drafts/pending"
+
+pytestmark = pytest.mark.usefixtures("accounts")
+
+
+@pytest.fixture(autouse=True)
+def launched(accounts):
+    """起诉登记表早就上线了：之后开始的案件都抄进登记库。"""
+    register_store.launched_at()
+    _register_sql("UPDATE launched SET at = ?", time.time() - 300 * 86400)
+
+
+def _register_sql(sql: str, *args) -> None:
+    with sqlite3.connect(config.REGISTER_DB_PATH) as con:
+        con.execute(sql, args)
+
+
+def _expire(run_id: str) -> None:
+    """满 7 天，由每小时一次的清理清除。"""
+    _age(run_id, 8)
+    asyncio.run(runner.purge_expired_cases())
+
+
+def _pending(c) -> list[dict]:
+    res = c.get(PENDING)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _pending_ids(c) -> list[str]:
+    return [x["run_id"] for x in _pending(c)]
+
+
+def _dismiss(c, run_id: str):
+    return c.post(f"{_url(run_id)}/dismiss")
+
+
+def _expired_case(c, **edits: str) -> tuple[str, bytes]:
+    run_id, word = _case(c, **edits)
+    _expire(run_id)
+    return run_id, word
+
+
+# ── 列出哪些、显示什么 ─────────────────────────────────────────────────────────
+
+
+def test_expired_case_shows_only_what_identifies_it_and_cannot_be_opened():
+    c = _client()
+    before = time.time()
+    run_id, _ = _case(c)
+    after = time.time()
+    assert _pending(c) == []  # 没到期的在「我的案件」里，不重复列
+    _expire(run_id)
+
+    [row] = _pending(c)
+    assert before <= row.pop("generated_at") <= after
+    assert row == {"run_id": run_id, "defendant": DEFENDANT, "project_site": ""}
+    assert c.get("/api/cases").json() == []
+    assert c.get(f"/api/case/{run_id}").status_code == 404
+
+
+@pytest.mark.parametrize("opened_register", [False, True])
+def test_case_that_has_just_expired_is_already_listed(opened_register):
+    """到期与每小时一次的清理之间：「我的案件」已经不列，登记库里可能还没有它，或还是没生成时抄的。"""
+    c = _client()
+    case = _analyzed(c)
+    if opened_register:
+        assert _pending(c) == []  # 抄了一遍，那时还没生成
+    _generate(c, case)
+    _age(case["run_id"], 7.01)
+    assert c.get("/api/cases").json() == []
+    [row] = _pending(c)
+    assert (row["run_id"], row["defendant"]) == (case["run_id"], DEFENDANT) and row["generated_at"]
+    asyncio.run(runner.purge_expired_cases())
+    assert _pending(c) == [row]
+
+
+def test_lists_only_cases_that_can_still_be_handed_in():
+    c = _client()
+    never_generated = _analyzed(c)["run_id"]
+    submitted, word = _case(c)
+    _submit(c, submitted, _revised(word))
+    unmodified, _ = _case(c)
+    c.post(f"{_url(unmodified)}/unmodified")
+    first, _ = _case(c)
+    second, _ = _case(c)
+    for run_id in (never_generated, submitted, unmodified, first, second):
+        _expire(run_id)
+    assert _pending_ids(c) == [second, first]  # 最近生成的在前
+
+
+def test_generated_before_the_feature_was_switched_on(monkeypatch):
+    monkeypatch.setattr(config, "FINAL_DRAFT_ENABLED", False)
+    c = _client()
+    uploaded, word = _expired_case(c)
+    unmodified, _ = _expired_case(c)
+    monkeypatch.setattr(config, "FINAL_DRAFT_ENABLED", True)
+    assert _pending_ids(c) == [unmodified, uploaded]
+    draft = _revised(word)
+    assert _submit(c, uploaded, draft).json()["status"] == "uploaded" and _kept(draft)
+    assert c.post(f"{_url(unmodified)}/unmodified").json()["status"] == "unmodified"
+    assert _pending(c) == []
+
+
+@pytest.mark.parametrize("off", ["FINAL_DRAFT_ENABLED", "SNAPSHOT_ENABLED"])
+def test_switched_off(monkeypatch, off):
+    c = _client()
+    run_id, _ = _expired_case(c)
+    monkeypatch.setattr(config, off, False)
+    assert c.get(PENDING).status_code == 404 == _dismiss(c, run_id).status_code
+    monkeypatch.setattr(config, off, True)
+    assert _pending_ids(c) == [run_id]
+
+
+# ── 补传、去掉 ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("action", ["upload", "unmodified", "dismiss"])
+def test_handled_case_leaves_the_list_for_good_and_the_register_stays_the_same(action):
+    c, boss = _client(), _client("boss")
+    entry = {"defendant": DEFENDANT, "contract_no": "XG-2099-0001", "received_on": "2020-01-01"}
+    assert boss.post("/api/register/entries", json=entry).status_code == 204
+    other, _ = _expired_case(c)
+    run_id, word = _expired_case(c)
+    register = boss.get("/api/register").json()
+    assert [e["status"] for e in register["entries"]] == ["generated"]
+    assert _pending_ids(c) == [run_id, other]
+
+    if action == "upload":
+        res = _submit(c, run_id, _revised(word))
+    elif action == "unmodified":
+        res = c.post(f"{_url(run_id)}/unmodified")
+    else:
+        res = _dismiss(c, run_id)
+        assert _dismiss(c, run_id).status_code == 204  # 再点一次也不报错
+    assert res.status_code in (200, 204), res.text
+
+    assert _pending_ids(c) == [other]
+    asyncio.run(runner.purge_expired_cases())
+    assert _pending_ids(_client()) == [other]  # 重新登录、清理过也一样
+    assert boss.get("/api/register").json() == register
+
+
+def test_wrong_file_is_questioned_before_it_is_saved():
+    """快照还在，到期后同样认得出是不是本案的。"""
+    c = _client()
+    run_id, word = _expired_case(c)
+    _, other = _case(c, defendant_name="虚构庚辛置业有限公司", contract_no="XG-2099-0009")
+    assert _submit(c, run_id, other).status_code == 409
+    assert _pending_ids(c) == [run_id]
+    assert _submit(c, run_id, word).status_code == 200
+
+
+# ── 谁看得到、保留多久 ─────────────────────────────────────────────────────────
+
+
+def test_others_neither_see_nor_dismiss_it():
+    c = _client()
+    run_id, _ = _expired_case(c)
+    missing = _dismiss(c, "0" * 32)
+    assert missing.status_code == 404
+    for user in ("yi", "boss"):  # 管理员没有例外
+        other = _client(user)
+        assert _pending(other) == []
+        res = _dismiss(other, run_id)
+        assert (res.status_code, res.json()) == (404, missing.json())
+    assert _pending_ids(c) == [run_id]
+
+
+def test_owner_is_taken_from_the_snapshot():
+    """登记库里记的是别人也不算数：到期前后都只看快照里的发起账号。"""
+    c = _client()
+    run_id, _ = _expired_case(c)
+    _register_sql("UPDATE case_briefs SET owner = 'yi'")
+    assert _pending(_client("yi")) == []
+    assert _submit(_client("yi"), run_id, b"").status_code == 404
+
+
+def test_nothing_is_kept_longer():
+    c = _client()
+    dismissed, _ = _expired_case(c)
+    submitted, word = _expired_case(c)
+    left, _ = _expired_case(c)
+    _age_snapshots(179)
+    _dismiss(c, dismissed)
+    _submit(c, submitted, _revised(word))
+    assert _pending_ids(c) == [left]
+    case_snapshot.purge_old(retention_days=178)
+    # 去掉的记号随快照一起删；登记库里还有这几件，但交不了了，不再列出
+    ids = (dismissed, submitted, left)
+    assert not [p for p in _snapshot_files() if "calls" not in p.parts and any(i in str(p) for i in ids)]
+    assert _pending(c) == []
+    assert _dismiss(c, left).status_code == 404
+
+    # 登记信息照原来的天数清除，列出、补传、去掉都不影响
+    now = time.time()
+    keep = config.REGISTER_RETENTION_DAYS * 86400
+    assert register_store.purge(now + keep - 3600) == (0, 0)
+    assert register_store.purge(now + keep + 1) == (0, 3)
+
+
+def test_marker_is_private_and_nothing_personal_is_logged(caplog):
+    c = _client()
+    with caplog.at_level("INFO"):
+        run_id, _ = _expired_case(c)
+        assert _pending_ids(c) == [run_id]
+        _dismiss(c, run_id)
+        _dismiss(_client("yi"), run_id)
+    for path in [Path(config.SNAPSHOT_DIR), *Path(config.SNAPSHOT_DIR).rglob("*")]:
+        assert path.stat().st_mode & 0o777 == (0o700 if path.is_dir() else 0o600), path
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
+    [event] = [e for e in map(json.loads, raw.splitlines()) if e["event"] == "final_draft"]
+    assert (event["run_id"], event["action"], event["result"]) == (run_id, "dismiss", "ok")
+    for secret in (DEFENDANT, CONTRACT_NO):
+        assert secret not in raw and secret not in caplog.text

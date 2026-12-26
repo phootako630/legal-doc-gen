@@ -1,4 +1,4 @@
-# 我的案件（#359）：列出本人的案件、保存律师的修改、记下生成过起诉状。
+# 我的案件（#359）：列出本人的案件、到期后待补传定稿的案件，保存律师的修改、记下生成过起诉状。
 #
 # 案件就是一次分析会话，登记与修改存在 checkpoint 库的 run_meta（见 checkpoint.py），状态由 runner.read_case 推出。
 # 提交时都带所见版本，不是最新的抛 CaseChanged，由路由返回冲突和最新内容；内容含当事人名称，一律不进运行日志。
@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import asyncio
 
-from app.agent import checkpoint, runner
+from app.agent import checkpoint, register_sync, runner
 from app.agent.state import CaseSummary
-from app.services import final_draft, run_log
+from app.services import final_draft, register_store, run_log
+from app.services.register_store import ExpiredCase
 
 
 async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
@@ -45,6 +46,20 @@ async def list_cases(user: str | None) -> list[CaseSummary]:
 def _add_final_drafts(cases: list[CaseSummary], user: str | None) -> None:
     for case in cases:
         case.final_draft = final_draft.state(case.run_id, user)
+
+
+async def pending_final_drafts(user: str | None) -> list[ExpiredCase]:
+    """
+    该账号已到期、还能补传定稿的案件（#453），最近生成的在前。显示的几项只取自登记库；快照只用来判断是谁的、
+    生成过没有、交过没有、还在不在，不拿里面的内容给律师看（律所同意的用途只限评测与统计）。
+    """
+    # 刚到期、还没等到每小时一次清理的案件，登记库里可能没有，或还是生成之前抄的：先抄一遍
+    await register_sync.sync()
+
+    def load() -> list[ExpiredCase]:
+        return [c for c in register_store.expired_cases(user) if final_draft.is_pending(c.run_id, user)]
+
+    return await asyncio.to_thread(load)
 
 
 async def _reject(run_id: str, user: str | None) -> None:

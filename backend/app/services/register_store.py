@@ -164,6 +164,16 @@ class SyncedCase:
     settled: bool
 
 
+@dataclass
+class ExpiredCase:
+    """到期案件给发起律师本人看的几项（范围见 docs/adr/0003），补传定稿时认得出是哪一件。没识别出来的名称为空串。"""
+
+    run_id: str
+    defendant: str
+    project_site: str
+    generated_at: float | None  # 第一次生成起诉状的时间；没记上的为空
+
+
 def _connect() -> sqlite3.Connection:
     path = config.REGISTER_DB_PATH
     if not os.path.exists(path):
@@ -252,6 +262,17 @@ def load_view(now: float | None = None) -> RegisterView:
 def list_entries() -> list[Entry]:
     with _read() as conn:
         return _entries(conn)
+
+
+def expired_cases(owner: str | None, now: float | None = None) -> list[ExpiredCase]:
+    """这个账号发起、已经到期的案件，最近生成的在前；到期的界线与「我的案件」（checkpoint.list_runs）相接，不重不漏。"""
+    with _read() as conn:
+        rows = conn.execute(
+            "SELECT run_id, defendant, project_site, generated_at FROM case_briefs "
+            "WHERE owner IS ? AND expires_at < ? ORDER BY COALESCE(generated_at, started_at) DESC",
+            (owner, time.time() if now is None else now),
+        )
+        return [ExpiredCase(*r) for r in rows]
 
 
 def assignment_history() -> dict[str, list[Assignment]]:

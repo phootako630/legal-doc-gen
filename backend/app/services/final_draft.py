@@ -4,6 +4,8 @@
 # 放在该案件的快照目录里（布局见 case_snapshot.py）：
 #   final_draft.json        交的是文件还是「未修改」、时间，以及交上时所对应的系统全文、最终字段和生成时间
 #   final_draft-<编号>.docx  定稿原文件；不存原来的文件名，它常含当事人名称
+#   final_draft_dismissed   空文件：律师把这个到期案件从「待补传定稿」里去掉了（#453）。放在这里而不放登记库：
+#                           只跟定稿有关，不该影响登记状态、进每日备份；随快照一起删，不用另外清理
 # 与 case.json 分开：重新生成会整份改写 case.json；清理按 case.json 的修改时间算保留期，这里从不碰它，所以不延长。
 #
 # 归属只看快照里记的发起账号：案件 7 天到期后会话登记已清除，只有快照还知道是谁的。
@@ -28,6 +30,7 @@ from app.services.snapshot_store import write_bytes, write_text
 logger = logging.getLogger(__name__)
 _RECORD = "final_draft.json"
 _DOCX_PREFIX = "final_draft-"
+_DISMISSED = "final_draft_dismissed"
 
 DraftStatus = Literal["none", "unmodified", "uploaded", "outdated"]
 
@@ -81,6 +84,20 @@ def state(run_id: str, user: str | None) -> FinalDraft | None:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning("读取定稿状态失败：%s", type(exc).__name__)
         return None
+
+
+def is_pending(run_id: str, user: str | None) -> bool:
+    """能交、还没交过、也没有从待补传里去掉。交过之后又重新生成的算交过。案件到没到期由调用方判断。"""
+    draft = state(run_id, user)
+    dismissed = os.path.join(case_snapshot.case_dir(run_id), _DISMISSED)
+    return draft is not None and draft.status == "none" and not os.path.exists(dismissed)
+
+
+def dismiss(run_id: str, user: str | None) -> None:
+    """从待补传里去掉，不影响交定稿本身。"""
+    with case_snapshot.CASES_LOCK:
+        _load_case(run_id, user)
+        write_text(os.path.join(case_snapshot.case_dir(run_id), _DISMISSED), "")
 
 
 def submit(run_id: str, user: str | None, filename: str, content: bytes, confirmed: bool) -> FinalDraft:
