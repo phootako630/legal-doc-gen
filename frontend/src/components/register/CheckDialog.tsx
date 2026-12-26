@@ -1,4 +1,5 @@
 // 核对「请核对」的登记：左边是登记的内容，下面逐个列出可能是同一件的案件，由管理员确认是不是
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -40,6 +41,8 @@ const CHECK_REASONS =
   '已经算在先登记的一条上，或另一条同编号的登记已对上别的案件、标为不用处理。';
 
 export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: CheckDialogProps) {
+  /** 点了「不是同一件」、等着再确认一次的案件 */
+  const [confirming, setConfirming] = useState<string | null>(null);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
@@ -78,12 +81,25 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
                 上。选「是同一件」会改算到这一条，原来那条按没有这个案件重新显示状态；选「不是同一件」，原来那条不变。
               </p>
             )}
+            {confirming === c.ref && (
+              <p role="alert">
+                确定不是同一件吗？确定后，这条登记不再提示核对这个案件，也不会自动算上它，不能撤销。
+              </p>
+            )}
+            {/* 确认时原位换成「返回」：焦点还在按钮上，连点两下也只是退回来 */}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" disabled={busy} onClick={() => onDifferent(c)}>
-                不是同一件
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => setConfirming(confirming === c.ref ? null : c.ref)}
+              >
+                {confirming === c.ref ? '返回' : '不是同一件'}
               </Button>
-              <Button disabled={busy} onClick={() => onSame(c)}>
-                是同一件
+              <Button
+                disabled={busy}
+                onClick={() => (confirming === c.ref ? onDifferent(c) : onSame(c))}
+              >
+                {confirming === c.ref ? '确定不是同一件' : '是同一件'}
               </Button>
             </div>
           </section>

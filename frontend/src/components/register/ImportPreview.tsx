@@ -31,7 +31,8 @@ interface ImportPreviewProps {
 }
 
 const KIND: Record<'add' | 'update' | 'choose' | 'error', { label: string; className: string }> = {
-  add: { label: '新增', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  // 新增是正常情况，只写普通文字；透明边框让它与下面几种对齐
+  add: { label: '新增', className: 'border-transparent text-muted-foreground' },
   update: { label: '内容不同', className: 'bg-amber-50 text-amber-800 border-amber-200' },
   choose: { label: '编号已登记过', className: 'bg-amber-50 text-amber-800 border-amber-200' },
   error: { label: '不能导入', className: 'bg-red-50 text-red-700 border-red-200' },

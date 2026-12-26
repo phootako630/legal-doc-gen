@@ -1,6 +1,11 @@
-fastapi==0.115.6
+fastapi==0.133.1
+# 显式钉 starlette（fastapi 的传递依赖，fastapi 0.133 起不设上限）：1.0.1 修复两个 CVE——
+# CVE-2026-48710（用不可信 Host 头重建 request.url）与 CVE-2025-62727（FileResponse 多段 Range
+# 合并随段数平方增长的 DoS，实测直到 1.0.0 才改成线性）。升级后 material.py 的单段 Range 自管解析
+# 不再依赖 starlette 私有方法。注：fastapi 0.132+ 起无 Content-Type 的 JSON 请求体一律 422（真实前端都带）。
+starlette==1.0.1
 uvicorn[standard]==0.34.0
-python-multipart==0.0.20
+python-multipart==0.0.31
 python-dotenv==1.0.1
 pydantic==2.10.4
 pydantic-settings==2.7.0
@@ -16,7 +21,7 @@ openpyxl==3.1.5
 # OCR（扫描件 PDF）—— Qwen-VL-OCR 云端 API（阿里云 DashScope），通过 requests 调用
 # 备用方案 RapidOCR 已在 ocr_engine.py 注释保留，需要时再装：
 #   pip install rapidocr-onnxruntime onnxruntime
-requests==2.32.3
+requests==2.32.4
 
 # LLM 调用（OpenAI SDK 兼容 DeepSeek）
 openai==1.61.0

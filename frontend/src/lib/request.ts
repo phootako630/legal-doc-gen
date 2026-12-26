@@ -45,3 +45,7 @@ export function jsonBody(body: unknown, method = 'POST'): RequestInit {
 
 export const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : '操作失败，请重试';
+
+/** 操作失败、随后重新读取也失败：两个原因各占一行；原因相同（如断网）只写一次 */
+export const joinReasons = (action: string | null, reload: string) =>
+  action && action !== reload ? `${action}\n${reload}` : reload;

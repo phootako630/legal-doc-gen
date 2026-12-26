@@ -1,6 +1,5 @@
-// 审核表格的单行（紧凑行高）：字段名 | 值（可点击编辑）| 来源（一行，悬停看全文）+ 页码 | 状态 Badge + 反馈按钮
+// 审核表格的单行（紧凑行高）：字段名 | 值（可点击编辑）| 来源（一行，悬停看全文）+ 页码 | 状态 + 反馈按钮
 import { useState, useRef, useEffect, useImperativeHandle, type Ref } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { changedDraft } from '@/lib/draft';
 import { cn } from '@/lib/utils';
@@ -176,12 +175,7 @@ export function FieldRow({
               </TooltipContent>
             </Tooltip>
             {field.page != null && (
-              <Badge
-                variant="outline"
-                className="w-fit shrink-0 border-sky-200 bg-sky-50 px-1.5 py-0 text-xs font-normal text-sky-700"
-              >
-                材料第 {field.page} 页
-              </Badge>
+              <span className="shrink-0 text-xs text-muted-foreground">材料第 {field.page} 页</span>
             )}
           </div>
         ) : (
@@ -190,9 +184,9 @@ export function FieldRow({
         {pageNote && <p className="mt-0.5 text-right text-xs text-muted-foreground">{pageNote}</p>}
       </td>
 
-      {/* Badge */}
+      {/* 状态 */}
       <td className="py-2 pr-4 align-top">
-        {/* 徽标与「反馈」上下排，状态列保持窄，把宽度留给值列 */}
+        {/* 状态与「反馈」上下排，状态列保持窄，把宽度留给值列 */}
         <div className="flex flex-col items-start gap-1">
         <FieldStatusBadge status={field.status} />
         {/* 常驻但低调：律师不熟悉“悬停才出现”的按钮，所以始终可见，悬停时加深 */}

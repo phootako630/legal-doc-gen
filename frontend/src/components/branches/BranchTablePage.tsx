@@ -1,5 +1,7 @@
 // 「原告信息表」页面：所有人可查看、下载；管理员可上传新版本或恢复历史版本
 import { useEffect, useState } from 'react';
+import { TableSkeleton } from '@/components/layout/TableSkeleton';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -8,7 +10,7 @@ import { BRANCH_EXPORT_URL, fetchBranchTable, formatBranchDate } from '@/lib/bra
 import type { BranchTable } from '@/lib/types';
 import { BranchAdminPanel } from './BranchAdminPanel';
 import { BranchList } from './BranchList';
-import { ArrowLeft, CircleCheck, Download, Loader2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Download, TriangleAlert } from 'lucide-react';
 
 /** 「（上传人：xxx）」；没有记录上传人（本地开发或旧版本）时为空 */
 const uploader = (user?: string | null) => (user ? `（上传人：${user}）` : '');
@@ -22,7 +24,6 @@ interface BranchTablePageProps {
 export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
   const [table, setTable] = useState<BranchTable | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     fetchBranchTable()
@@ -30,6 +31,7 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
       .catch((e: Error) => setError(e.message));
   }, []);
 
+  const loading = !table && !error;
   const hasTable = !!table && table.entries.length > 0;
 
   return (
@@ -39,12 +41,20 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
           <CardTitle className="text-base font-semibold">当前版本与维护</CardTitle>
           <CardDescription>
             生成起诉状时，原告的统一社会信用代码、法定代表人 / 负责人、住所地都从这张表自动填入。
-            全所共用一份，由管理员维护。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          {!table && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {loading && (
+            <div className="flex h-8 items-center justify-between gap-3">
+              <Skeleton className="h-4 w-96" />
+              <Skeleton className="h-8 w-36" />
+            </div>
+          )}
 
           {table && (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -75,20 +85,13 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
             </Alert>
           )}
 
-          {notice && (
-            <p className="flex items-center gap-1.5 text-sm text-emerald-700">
-              <CircleCheck className="h-4 w-4" />
-              {notice}
-            </p>
-          )}
-
           {isAdmin && (
             <div className="border-t border-border pt-4">
               <BranchAdminPanel
                 currentVersion={table?.updated_at ?? null}
-                onUpdated={(t, msg) => {
-                  setTable(t);
-                  setNotice(msg);
+                onUpdated={(next) => {
+                  setTable(next);
+                  setError(null); // 打开页面时没读到的原因，现在已经有表了
                 }}
               />
             </div>
@@ -96,10 +99,14 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
         </CardContent>
       </Card>
 
-      {hasTable && (
+      {(loading || hasTable) && (
         <Card>
           <CardContent className="pt-2">
-            <BranchList entries={table.entries} />
+            {hasTable ? (
+              <BranchList entries={table.entries} />
+            ) : (
+              <TableSkeleton label="正在读取原告信息表" columns={4} rows={8} />
+            )}
           </CardContent>
         </Card>
       )}

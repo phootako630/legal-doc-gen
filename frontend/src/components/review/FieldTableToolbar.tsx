@@ -53,7 +53,7 @@ export function FieldTableToolbar({
             ),
         )}
         <span className="ml-auto text-muted-foreground">
-          点击值可直接编辑，改过的显示为蓝色；↑ / ↓ 切换字段，回车编辑
+          改过的值显示为蓝色；↑ / ↓ 切换字段，回车编辑
         </span>
       </div>
 

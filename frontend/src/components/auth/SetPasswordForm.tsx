@@ -1,7 +1,6 @@
 // 开通账号 / 重设密码的表单：显示姓名和登录名（不可改），设两遍密码；开通时还要看完数据存放说明并勾选「已知晓」
-import { useState } from 'react';
-import { Loader2, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useEffect, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
 import { PASSWORD_MIN_LENGTH, newPasswordProblem } from '@/lib/account-links';
 import {
   LinkUnusableError,
@@ -10,7 +9,9 @@ import {
   type AuthStatus,
 } from '@/lib/auth-api';
 import { DATA_NOTICE } from '@/lib/data-notice';
-import { PasswordField } from './PasswordField';
+import { countFilled, type FormProgress } from '@/lib/shaft-motion';
+import { AuthButton } from './AuthButton';
+import { AuthField } from './AuthField';
 
 interface SetPasswordFormProps {
   token: string;
@@ -18,15 +19,21 @@ interface SetPasswordFormProps {
   onDone: (status: AuthStatus) => void;
   /** 填写期间链接被用掉、作废或过期 */
   onUnusable: (message: string) => void;
+  /** 填写进度变化时报给页面，驱动井道画面 */
+  onProgress: (progress: FormProgress) => void;
 }
 
-export function SetPasswordForm({ token, info, onDone, onUnusable }: SetPasswordFormProps) {
+export function SetPasswordForm(props: SetPasswordFormProps) {
+  const { token, info, onDone, onUnusable, onProgress } = props;
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInvite = info.kind === 'invite';
+
+  const filled = countFilled(password, confirm);
+  useEffect(() => onProgress({ filled, submitting: saving }), [onProgress, filled, saving]);
 
   // 按钮一直可点，缺什么点了就说：置灰的按钮看不出哪里没填好
   const submit = async (e: React.FormEvent) => {
@@ -47,11 +54,8 @@ export function SetPasswordForm({ token, info, onDone, onUnusable }: SetPassword
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <h2 className="text-center text-base font-semibold">
-        {isInvite ? '开通账号' : '重设密码'}
-      </h2>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg bg-muted/60 px-3 py-2.5 text-sm">
+    <form onSubmit={submit} className="space-y-5">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 bg-muted/60 px-3 py-2.5 text-sm">
         <dt className="text-muted-foreground">姓名</dt>
         <dd className="font-medium break-all">{info.display_name}</dd>
         <dt className="text-muted-foreground">{isInvite ? '手机号' : '登录账号'}</dt>
@@ -72,13 +76,15 @@ export function SetPasswordForm({ token, info, onDone, onUnusable }: SetPassword
         aria-hidden
         className="sr-only"
       />
-      <PasswordField
+      <AuthField
+        type="password"
         label={`设置密码（至少 ${PASSWORD_MIN_LENGTH} 位）`}
         value={password}
         onChange={setPassword}
         autoComplete="new-password"
       />
-      <PasswordField
+      <AuthField
+        type="password"
         label="再输入一次密码"
         value={confirm}
         onChange={setConfirm}
@@ -86,7 +92,7 @@ export function SetPasswordForm({ token, info, onDone, onUnusable }: SetPassword
       />
 
       {isInvite && (
-        <div className="space-y-2.5 rounded-lg border border-border px-3 py-2.5">
+        <div className="space-y-2.5 border border-border px-3 py-2.5">
           <p className="text-sm font-medium">数据存放说明</p>
           <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground">
             {DATA_NOTICE.map((item) => (
@@ -111,10 +117,9 @@ export function SetPasswordForm({ token, info, onDone, onUnusable }: SetPassword
           {error}
         </p>
       )}
-      <Button type="submit" disabled={saving} className="h-10 w-full gap-2">
-        {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+      <AuthButton type="submit" loading={saving}>
         {isInvite ? '开通并进入系统' : '重设密码并登录'}
-      </Button>
+      </AuthButton>
     </form>
   );
 }

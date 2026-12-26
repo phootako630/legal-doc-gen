@@ -35,6 +35,7 @@ import { MyCasesPage } from '@/components/cases/MyCasesPage';
 import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
+import { CaseSkeleton } from '@/components/review/CaseSkeleton';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import { PreviewStep } from '@/components/preview/PreviewStep';
 import { BranchTablePage } from '@/components/branches/BranchTablePage';
@@ -180,7 +181,9 @@ function Workspace({ auth }: { auth: AuthState }) {
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
   const workspaceReview = view === 'flow' && flow.step === 'review';
-  const contentWidth = workspaceReview
+  // 正在取回案件时先按审核页摆放（骨架也是审核页的样子），取回后内容不横移
+  const reviewLayout = workspaceReview || (view === 'flow' && flow.restoring === 'loading');
+  const contentWidth = reviewLayout
     ? 'max-w-none'
     : flow.step === 'preview'
       ? 'max-w-[1600px]'
@@ -205,7 +208,7 @@ function Workspace({ auth }: { auth: AuthState }) {
           if (await signOut()) flow.discardLost();
         }}
         collapsed={
-          (workspaceReview && tier !== 'wide') ||
+          (reviewLayout && tier !== 'wide') ||
           (view === 'flow' && flow.step === 'preview' && tier === 'drawer')
         }
       />
@@ -268,12 +271,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         )}
 
         {/* 刷新后直接回到案件：正在取回，或网络等原因没取到 */}
-        {flow.restoring === 'loading' && (
-          <p className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            正在打开案件…
-          </p>
-        )}
+        {flow.restoring === 'loading' && <CaseSkeleton />}
         {flow.restoring === 'failed' && (
           <div className="flex gap-3">
             <Button onClick={flow.retryRestore}>重试</Button>

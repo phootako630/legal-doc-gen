@@ -22,12 +22,15 @@ interface IssuedLinksDialogProps {
 
 export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
   const [copied, setCopied] = useState<string[]>([]);
+  /** 没能自动复制的那一条 */
+  const [failed, setFailed] = useState<string | null>(null);
   const isReset = links[0]?.kind === 'reset';
 
   const copy = async (link: IssuedLink) => {
     const url = buildAccountLink(link.kind, link.token, window.location.origin);
-    if (await copyText(url)) setCopied((ids) => [...ids, link.id]);
-    else window.alert('没能自动复制，请点一下链接，手动全选复制');
+    const ok = await copyText(url);
+    if (ok) setCopied((ids) => [...ids, link.id]);
+    setFailed(ok ? null : link.id);
   };
 
   return (
@@ -50,6 +53,12 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
               <li key={link.id} className="space-y-1.5">
                 <p className="flex items-baseline justify-between gap-3">
                   <span className="text-sm font-medium">{link.display_name}</span>
+                  {/* 写在同一行里，不另占一行，弹窗不跳动；有效期一直显示，手动复制后也要告诉对方 */}
+                  {failed === link.id && (
+                    <span role="alert" className="text-xs text-destructive">
+                      没能自动复制，请点链接后手动复制
+                    </span>
+                  )}
                   <span className="text-xs text-muted-foreground">
                     {formatTime(link.expires_at)} 前有效
                   </span>
