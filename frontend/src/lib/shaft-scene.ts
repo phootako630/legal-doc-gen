@@ -1,4 +1,4 @@
-// 登录页右侧的井道剖面（three.js）：白模建筑和一排电梯井，橙色主轿厢随登录表单升降。
+// 登录前页面右侧的井道剖面（three.js）：白模建筑和一排电梯井，橙色主轿厢随表单填写进度升降。
 // 只管画面；升降规则在 shaft-motion.ts。three 体积大，本文件只由 ShaftScene.tsx 动态引入，不进首屏
 import {
   BoxGeometry,
@@ -25,10 +25,10 @@ import {
   type Material,
   type Object3D,
 } from 'three';
-import { idleCabFloor, mainCabFloor, type LoginProgress } from './shaft-motion';
+import { EMPTY_FORM, idleCabFloor, mainCabFloor, type FormProgress } from './shaft-motion';
 
 export interface ShaftScene {
-  setProgress: (progress: LoginProgress) => void;
+  setProgress: (progress: FormProgress) => void;
   dispose: () => void;
 }
 
@@ -245,7 +245,7 @@ export function createShaftScene(container: HTMLElement, onLost: () => void): Sh
   building.build(scene, materials.edge);
 
   const camera = new OrthographicCamera(-1, 1, 1, -1, -60, 120);
-  let goal = mainCabFloor({ hasUsername: false, hasPassword: false, submitting: false });
+  let goal = mainCabFloor(EMPTY_FORM);
   let floor = goal;
   let seconds = 0;
   const pointer = { x: 0, y: 0 };

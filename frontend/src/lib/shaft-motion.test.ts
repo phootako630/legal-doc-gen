@@ -1,17 +1,18 @@
-// 登录页井道画面运动规则的测试：主轿厢跟表单进度走，其余轿厢停在整层、起停连续
+// 登录前页面井道画面运动规则的测试：主轿厢跟表单进度走，其余轿厢停在整层、起停连续
 import { describe, expect, it } from 'vitest';
-import { idleCabFloor, mainCabFloor } from './shaft-motion';
+import { EMPTY_FORM, countFilled, idleCabFloor, mainCabFloor } from './shaft-motion';
 
 describe('主轿厢', () => {
-  const empty = { hasUsername: false, hasPassword: false, submitting: false };
+  const floor = (first: string, second: string, submitting = false) =>
+    mainCabFloor({ filled: countFilled(first, second), submitting });
 
   it('填一项升一层，提交再升一层', () => {
-    const start = mainCabFloor(empty);
-    expect(mainCabFloor({ ...empty, hasUsername: true })).toBe(start + 1);
-    expect(mainCabFloor({ ...empty, hasPassword: true })).toBe(start + 1);
-    expect(mainCabFloor({ ...empty, hasUsername: true, hasPassword: true })).toBe(start + 2);
-    const submitting = { hasUsername: true, hasPassword: true, submitting: true };
-    expect(mainCabFloor(submitting)).toBe(start + 3);
+    const start = mainCabFloor(EMPTY_FORM);
+    expect(floor('', '')).toBe(start);
+    expect(floor('a', '')).toBe(start + 1);
+    expect(floor('', 'b')).toBe(start + 1);
+    expect(floor('a', 'b')).toBe(start + 2);
+    expect(floor('a', 'b', true)).toBe(start + 3);
   });
 });
 

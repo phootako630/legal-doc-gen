@@ -48,7 +48,7 @@
   --color-status-ok: var(--status-ok);
   --color-status-ok-bg: var(--status-ok-bg);
   --color-status-ok-border: var(--status-ok-border);
-  --color-login-accent: var(--login-accent);
+  --color-auth-accent: var(--auth-accent);
 }
 
 /* 中文排版：英文 / 数字用 Geist，中文明确落到苹方 / 微软雅黑（不写则 Windows 个别环境会落到宋体）；
@@ -139,7 +139,7 @@
     --status-ok: oklch(0.50 0.12 155);
     --status-ok-bg: oklch(0.97 0.03 155);
     --status-ok-border: oklch(0.87 0.07 155);
-    --login-accent: oklch(0.62 0.21 38);    /* 登录页强调色：与井道画面里主轿厢的橙色同色相、略深，白底上的细线才看得清 */
+    --auth-accent: oklch(0.62 0.21 38);    /* 登录前页面的强调色：与井道画面里主轿厢的橙色同色相、略深，白底上的细线才看得清 */
     --chart-1: oklch(0.809 0.105 251.813);
     --chart-2: oklch(0.623 0.214 259.815);
     --chart-3: oklch(0.546 0.245 262.881);
