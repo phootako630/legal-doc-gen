@@ -2,7 +2,7 @@
 
 写、改或评审代码时读本文件。这里只列测试和 lint 查不出、要靠人判断的规则，一条一个判断；律师确认的填写规则等领域事实不在这里，见 [AGENTS.md](AGENTS.md)「按需阅读」与 [docs/agents/complaint-rules.md](docs/agents/complaint-rules.md)。
 
-能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
+能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`（彩色左边条只拦常见写法，仍要对照）、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
 
 ## 分层与文件
 
@@ -23,15 +23,15 @@
 
 约束新写和改到的界面；没改到的旧界面不为此单独返工。
 
-- **强调不用彩色左边条**：卡片、列表项靠留白、字重和底色区分主次。唯一例外是审核页选中字段的竖条（`FieldRow.tsx` 的 `SELECTED_SHADOW`）：行底色已用来表示字段状态，竖条用来和材料面板对应。
+- **强调不用彩色左边条**：卡片、列表项靠留白、字重和底色区分主次，除非有强业务理由。目前只有一处例外：审核页选中的字段，字段表的行（`FieldRow.tsx`）和材料面板标题条（`FieldHeading.tsx`）用同款竖条，因为行底色已用来表示字段状态，竖条让两边对得上。测试只拦常见写法，评审仍要对照；新增例外先在这里写明理由，再加进测试的例外名单。
 - **说明文字默认不写**：表单字段、按钮下面只留律师做这一步必须知道的。来源、缺失 / 待核实 / 冲突提醒、出错原因、操作的后果（不能撤销、会丢内容、到期清除）属于必须知道的，不能为了简洁删掉。
 - **文案朴实**：标题、按钮、标签用完整、直接的日常说法，按钮写清动作（「重新生成」）；不写口号，不把句子压成短语堆叠。
-- **弹窗只有一层**：弹窗里还要确认或填写时，在同一个弹窗内换内容，或改成页面内流程；`window.confirm` 也算一层。
+- **弹窗只有一层**：弹窗里还要确认或填写时，在同一个弹窗内换内容，或改成页面内流程；`window.confirm` 也算一层，日期选择、下拉菜单这类浮层不算。
 - **徽章只给例外**：`Badge` 用于需要留意或处理的状态；正常状态、角色、页码等用普通文字。审核页的字段状态每一行都要写出来，「正常」也写，只是不用徽章。
-- **整行可点**：表格、列表的行有「打开」「查看」这类主操作时，点整行就执行；行内按钮保留给键盘和读屏，点它不再触发整行。修改、重新分析、作废、删除等会改动数据的操作只放按钮，不绑到整行。
+- **整行可点**：行对应的内容能打开查看时（如「我的案件」里的案件），点整行就打开，主按钮是「重新分析」、「打开」收在「⋯」里的行也一样；行内按钮和菜单保留给键盘和读屏，点它们不再触发整行。编辑、重新分析、作废、删除等其他操作只放按钮；没有内容可打开的行（如起诉登记表）不绑。
 - **加载不抖动**：异步内容出现前先占好最终尺寸的位置，加载完、出错时周围内容不移位。
-- **骨架屏只有一种**：内容区加载统一用 shadcn 的 `Skeleton`，形状照最终内容；按钮里「正在处理」用 `Loader2` 转圈。
-- **参考真实产品**：新页面或大改版先沿用本项目已有组件（`DataTable`、`RowActions`、`Notice`），没有先例的再看 Stripe、Linear、Notion 同类界面怎么做，不拿 AI 生成的示例当参考。
+- **骨架屏只有一种**：内容区加载统一用 shadcn 的 `Skeleton`（`components/ui/` 里没有就用 shadcn CLI 添加，不手写），形状照最终内容；按钮和进度提示里的「正在处理」用 `Loader2` 转圈。
+- **参考真实产品**：新页面或大改版定布局和流程前，先看 Stripe、Linear、Notion 同类界面怎么做，不拿 AI 生成的示例当参考；组件沿用本项目已有的（`DataTable`、`RowActions`、`Notice`）。
 - **做完再删一轮**：交付前逐个看本次新增的文字和元素，去掉后律师照样能看懂、能操作的就删掉。
 
 ## 依赖与框架

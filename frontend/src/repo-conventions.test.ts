@@ -20,6 +20,26 @@ const files = walk(SRC)
   .map((f) => relative(SRC, f).split('\\').join('/'))
   .filter((f) => !GENERATED.some((g) => f.startsWith(g)));
 
+// 彩色左边条：只认几种常见写法，拆在 cn() 几个参数里、用窄色块拼的认不出，靠评审。
+// 灰色分隔线（border-l border-border）不算；2px 起的左边框不论颜色都算
+const LEFT_EDGE = /\bborder-[ls]\b(?!-(?:0|transparent)\b)/;
+const THICK = /\bborder-[ls]-(?:[2-9]|\d\d|[[(])/;
+const HUES =
+  'red|orange|amber|yellow|lime|green|emerald|teal|cyan|' +
+  'sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+const COLORED = new RegExp(
+  `\\bborder-(?:[ls]-)?(?:primary|destructive|ring|status-|(?:${HUES})-)`,
+);
+const OTHER_BAR =
+  /\bborder(?:Left|InlineStart)|\binset_(?!0(?:px)?_)[\d.]+(?:px|rem)_0(?:px)?_0/;
+
+/** 按引号和换行切开，一段就是一个类名字符串：左边框和颜色写在同一段里才算一起用 */
+function hasAccentBar(source: string): boolean {
+  return source
+    .split(/['"`\n]/)
+    .some((s) => (LEFT_EDGE.test(s) && (THICK.test(s) || COLORED.test(s))) || OTHER_BAR.test(s));
+}
+
 describe('前端编码约定', () => {
   it('组件文件 PascalCase', () => {
     const bad = files.filter(
@@ -48,15 +68,38 @@ describe('前端编码约定', () => {
 
   it('卡片、列表项不加彩色左边条', () => {
     // 审核页选中字段的竖条是有意的例外，原因见 CODING_STANDARDS.md「界面与文案」。
-    // 只认带粗细或颜色的写法；单独的 border-l 是中性分隔线，不算
     const allowed = ['components/review/FieldRow.tsx', 'components/review/FieldHeading.tsx'];
-    const accent = /\bborder-[ls]-(?!0\b)|\bborderLeft|\binset_\d+px_0_0_/;
     const bad = files.filter(
       (f) =>
         f.endsWith('.tsx') &&
         !allowed.includes(f) &&
-        accent.test(readFileSync(join(SRC, f), 'utf8')),
+        hasAccentBar(readFileSync(join(SRC, f), 'utf8')),
     );
     expect(bad).toEqual([]);
+  });
+
+  it.each([
+    'border-l-4 border-primary',
+    'border-s-2 border-amber-400',
+    'border-l border-red-500',
+    'border-primary border-l',
+    'border-l-red-500',
+    'shadow-[inset_0.25rem_0_0_var(--color-primary)]',
+    'style={{ borderLeft: 3 }}',
+  ])('算彩色左边条：%s', (source) => {
+    expect(hasAccentBar(source)).toBe(true);
+  });
+
+  it.each([
+    'border-l',
+    'border-l border-border',
+    'border-l border-l-border',
+    'border border-red-300',
+    'border border-red-300 border-l-0',
+    'border border-red-300 border-l-transparent',
+    `'border-l' 'border-red-300'`,
+    'shadow-[inset_0_0_0_1px_var(--color-primary)]',
+  ])('不算彩色左边条：%s', (source) => {
+    expect(hasAccentBar(source)).toBe(false);
   });
 });
