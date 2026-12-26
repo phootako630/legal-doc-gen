@@ -107,12 +107,13 @@ export function MyCasesPage(props: MyCasesPageProps) {
           )}
         </CardContent>
       </Card>
-      <PendingDrafts {...pending} offline={error !== null} />
 
       <Button variant="outline" onClick={onBack} className="gap-2">
         <ArrowLeft className="h-4 w-4" />
         返回起诉状生成
       </Button>
+      {/* 放在最后：多数律师没有要补传的，不先占位；读到后才出现，也不会推动上面的内容 */}
+      <PendingDrafts {...pending} offline={error !== null} />
       <PageMessages error={failure} onDismissError={() => setFailure(null)} />
     </div>
   );

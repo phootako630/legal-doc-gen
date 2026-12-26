@@ -65,7 +65,8 @@ async def pending_final_drafts(user: str | None) -> tuple[list[ExpiredCase], boo
             pending = final_draft.is_pending(case.run_id, user)
             if pending:
                 rows.append(case)
-            elif pending is None and case.generated_at is not None:  # 没生成过的本来就不列
+            elif pending is None and case.generated_at is not None:
+                # 登记库里没有生成时间的不算：多半没生成过，本来就不列；也可能生成过、还没抄到，这里分不出来
                 unread = True
         # 没抄进登记库、快照又读不出的，不知道是谁的，不提示
         missing = set(expired) - {c.run_id for c in rows}

@@ -30,7 +30,7 @@ interface FinalDraftDialogProps {
   current: FinalDraft | null | undefined;
   /** 案件已到期，这是补传：交上后不能再更换、撤回 */
   late?: boolean;
-  /** 交上、撤回后，重新读取案件列表 */
+  /** 交上、标记未修改或撤回成功后调用；列表怎么更新由打开窗口的一方决定 */
   onChanged: () => void;
   onClose: () => void;
 }
