@@ -42,15 +42,16 @@ interface AccountsPageProps {
 const nameOf = (a: Account) => a.display_name ?? a.username;
 
 export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps) {
-  const { data, error, busy, run, refresh, dismiss } = useAccounts();
+  const { data, error, busy, run, refresh, dismissError } = useAccounts();
   const [issued, setIssued] = useState<IssuedLink[]>([]);
   const [editing, setEditing] = useState<Account | null>(null);
 
   // 首次读取还没返回时也算在读取：这时再点刷新，先发后到的旧结果会盖掉新的
   const loading = busy || (!data && !error);
 
-  /** 还不知道有没有待开通的邀请：下面两块先合成一块骨架，免得邀请插进来把账号往下推 */
-  const firstLoad = !data && !error && !busy;
+  /** 一次都没读到、正在读（包括失败后再点刷新）：还不知道有没有待开通的邀请，账号卡片连标题一起用骨架，
+      免得先写出「账号」再被插进来的邀请往下推 */
+  const reading = !data && loading;
 
   const refreshSelf = async (account: Account) => {
     if (account.username === selfUsername) await onSelfChanged();
@@ -107,17 +108,6 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
         </CardContent>
       </Card>
 
-      {firstLoad && (
-        <Card>
-          <CardHeader>
-            <Skeleton className="h-6 w-24" />
-          </CardHeader>
-          <CardContent>
-            <TableSkeleton label="正在读取账号" columns={6} rows={8} />
-          </CardContent>
-        </Card>
-      )}
-
       {data && data.invites.length > 0 && (
         <Card>
           <CardHeader>
@@ -132,44 +122,62 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
         </Card>
       )}
 
-      {!firstLoad && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-semibold">账号</CardTitle>
-            <CardDescription>
-              律师忘记密码时，在「⋯」里点「重设密码」，把链接发给本人。管理员打不开其他律师的案件。
-            </CardDescription>
-            {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
+      <Card>
+        <CardHeader>
+          {reading ? (
+            <>
+              {/* 连同上下边距与「刷新」、说明各自的行高一致，下面的表格换上时不移位 */}
+              <Skeleton className="my-1 h-5 w-24" />
+              <Skeleton className="my-1.25 h-4 w-96" />
+            </>
+          ) : (
+            <>
+              <CardTitle className="text-base font-semibold">账号</CardTitle>
+              <CardDescription>
+                律师忘记密码时，在「⋯」里点「重设密码」，把链接发给本人。管理员打不开其他律师的案件。
+              </CardDescription>
+            </>
+          )}
+          {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表。第一次读取时不显示；没读到、再点刷新时
+              一直在，不会中途消失、丢掉焦点 */}
+          {(data || error || busy) && (
             <CardAction>
-              <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loading}
+                focusableWhenDisabled
+                onClick={() => void refresh()}
+                className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              >
                 <RefreshCw className={loading ? 'animate-spin' : undefined} />
                 刷新
               </Button>
             </CardAction>
-          </CardHeader>
-          <CardContent>
-            {data ? (
-              <AccountTable
-                accounts={data.accounts}
-                busy={busy}
-                onEdit={setEditing}
-                onResetPassword={resetPassword}
-                onToggleRole={toggleRole}
-                onToggleActive={toggleActive}
-              />
-            ) : error ? (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            ) : (
-              <TableSkeleton label="正在读取账号" columns={6} />
-            )}
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardHeader>
+        <CardContent>
+          {data ? (
+            <AccountTable
+              accounts={data.accounts}
+              busy={busy}
+              onEdit={setEditing}
+              onResetPassword={resetPassword}
+              onToggleRole={toggleRole}
+              onToggleActive={toggleActive}
+            />
+          ) : reading ? (
+            <TableSkeleton label="正在读取账号" columns={6} rows={8} />
+          ) : (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       {/* 一次都没读到时，原因写在上面的卡片里 */}
-      <PageMessages error={data ? error : null} onDismiss={dismiss} />
+      <PageMessages error={data ? error : null} onDismissError={dismissError} />
       {issued.length > 0 && <IssuedLinksDialog links={issued} onClose={() => setIssued([])} />}
       {editing && (
         <EditProfileDialog

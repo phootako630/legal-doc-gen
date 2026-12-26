@@ -2,6 +2,7 @@
 // 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）。
 // 最上方是管理员分给本人的起诉要求（#413）
 import { useEffect, useState } from 'react';
+import { PageMessages } from '@/components/layout/PageMessages';
 import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,10 +29,10 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操�
 
 export function MyCasesPage(props: MyCasesPageProps) {
   const { list, assigned, savedVersion, onOpen, onReanalyze, onBack } = props;
-  const { cases, loading, reload } = list;
+  const { cases, loading, error, reload } = list;
   const [busy, setBusy] = useState<CaseAction | null>(null);
+  /** 打开、重新分析失败的原因：浮在页面底部，列表再长、点的是哪一行都看得到 */
   const [failure, setFailure] = useState<string | null>(null);
-  const error = failure ?? list.error;
 
   // 不等保存就先列出来；切到本页时还在存的修改（如改了被告名称）存上后版本会变，再取一次
   useEffect(() => {
@@ -64,7 +65,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">
             <CardTitle className="text-base font-semibold">我的案件</CardTitle>
-            {/* 出错时换掉这一行说明，不另占一行，表格不跳动 */}
+            {/* 列表没读到时换掉这一行说明，不另占一行，表格不跳动 */}
             {error ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -106,6 +107,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
         <ArrowLeft className="h-4 w-4" />
         返回起诉状生成
       </Button>
+      <PageMessages error={failure} onDismissError={() => setFailure(null)} />
     </div>
   );
 }

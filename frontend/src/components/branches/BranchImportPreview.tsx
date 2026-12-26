@@ -13,7 +13,8 @@ interface BranchImportPreviewProps {
 
 const KIND_LABEL = { added: '新增', removed: '删除', changed: '变更' } as const;
 const KIND_STYLE = {
-  added: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  // 新增是正常情况，只写普通文字；透明边框让它与下面两种对齐
+  added: 'border-transparent text-muted-foreground',
   removed: 'bg-red-50 text-red-700 border-red-200',
   changed: 'bg-amber-50 text-amber-800 border-amber-200',
 } as const;

@@ -124,7 +124,7 @@ function PageRow({
             第 {p} 页
           </Button>
         ) : (
-          <span key={p} className="rounded border px-1.5 py-0.5 tabular-nums">
+          <span key={p} className="px-1 tabular-nums">
             第 {p} 页
           </span>
         ),

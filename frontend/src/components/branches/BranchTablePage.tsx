@@ -44,7 +44,11 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           {loading && (
             <div className="flex h-8 items-center justify-between gap-3">
               <Skeleton className="h-4 w-96" />
@@ -85,7 +89,10 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
             <div className="border-t border-border pt-4">
               <BranchAdminPanel
                 currentVersion={table?.updated_at ?? null}
-                onUpdated={setTable}
+                onUpdated={(next) => {
+                  setTable(next);
+                  setError(null); // 打开页面时没读到的原因，现在已经有表了
+                }}
               />
             </div>
           )}

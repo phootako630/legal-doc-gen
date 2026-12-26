@@ -24,14 +24,13 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const dismiss = useCallback(() => {
-    setError(null);
-    setNotice(null);
-  }, []);
+  const dismissError = useCallback(() => setError(null), []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    dismiss();
+    setError(null);
+    setNotice(null);
     try {
       await action();
     } catch (err) {
@@ -91,7 +90,12 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
         />
       )}
       <BranchHistory refreshKey={currentVersion} busy={busy} onRestore={restore} />
-      <PageMessages error={error} notice={notice} onDismiss={dismiss} />
+      <PageMessages
+        error={error}
+        onDismissError={dismissError}
+        notice={notice}
+        onDismissNotice={dismissNotice}
+      />
     </div>
   );
 }

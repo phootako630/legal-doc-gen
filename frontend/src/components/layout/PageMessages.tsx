@@ -6,9 +6,10 @@ import { cn } from '@/lib/utils';
 
 interface PageMessagesProps {
   error: string | null;
+  onDismissError: () => void;
   notice?: string | null;
-  /** 关掉现在显示的 */
-  onDismiss: () => void;
+  /** 点「×」或时间到了；要传固定的函数，换了会重新计时。只关成功说明，同时出现的失败原因留着 */
+  onDismissNotice?: () => void;
 }
 
 /** 成功说明自己消失；失败原因要律师看到，只能手动关掉，或在下一次操作时换掉 */
@@ -36,19 +37,22 @@ function Message({ failed, text, onDismiss }: {
   );
 }
 
-export function PageMessages({ error, notice = null, onDismiss }: PageMessagesProps) {
+export function PageMessages(props: PageMessagesProps) {
+  const { error, onDismissError, notice, onDismissNotice } = props;
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(onDismiss, NOTICE_MS);
+    if (!notice || !onDismissNotice) return;
+    const timer = setTimeout(onDismissNotice, NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [notice, onDismiss]);
+  }, [notice, onDismissNotice]);
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 mx-auto flex w-fit max-w-xl flex-col gap-2 px-4">
       {/* 两个外框一直留着：读屏软件只念已有的 status 里新出现的字 */}
       <div role="alert">
-        {error && <Message failed text={error} onDismiss={onDismiss} />}
+        {error && <Message failed text={error} onDismiss={onDismissError} />}
       </div>
-      <div role="status">{notice && <Message text={notice} onDismiss={onDismiss} />}</div>
+      <div role="status">
+        {notice && onDismissNotice && <Message text={notice} onDismiss={onDismissNotice} />}
+      </div>
     </div>
   );
 }

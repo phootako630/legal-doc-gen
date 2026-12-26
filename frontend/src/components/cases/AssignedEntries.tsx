@@ -78,12 +78,11 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
     <Card>
       <CardHeader>
         <CardTitle className="text-base font-semibold">分给我的起诉要求</CardTitle>
-        {/* 出错、点过「已收到」时换掉这一行说明，不另占一行，表格不跳动 */}
-        {!error && !result && (
-          <CardDescription>
-            看到后请点「已收到」，分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
-          </CardDescription>
-        )}
+        <CardDescription>
+          分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
+        </CardDescription>
+        {/* 出错、点过「已收到」时只换掉这一行，不另占一行，表格不跳动 */}
+        {!error && !result && <CardDescription>看到后请点「已收到」。</CardDescription>}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。

@@ -53,16 +53,15 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
               <li key={link.id} className="space-y-1.5">
                 <p className="flex items-baseline justify-between gap-3">
                   <span className="text-sm font-medium">{link.display_name}</span>
-                  {/* 没能复制时换掉有效期，不另占一行，弹窗不跳动 */}
-                  {failed === link.id ? (
+                  {/* 写在同一行里，不另占一行，弹窗不跳动；有效期一直显示，手动复制后也要告诉对方 */}
+                  {failed === link.id && (
                     <span role="alert" className="text-xs text-destructive">
-                      没能自动复制，请点一下链接，手动全选复制
-                    </span>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      {formatTime(link.expires_at)} 前有效
+                      没能自动复制，请点链接后手动复制
                     </span>
                   )}
+                  <span className="text-xs text-muted-foreground">
+                    {formatTime(link.expires_at)} 前有效
+                  </span>
                 </p>
                 <div className="flex gap-2">
                   <Input
