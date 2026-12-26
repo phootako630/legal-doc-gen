@@ -10,7 +10,8 @@ import { InvitePreview } from './InvitePreview';
 
 interface InviteFormProps {
   busy: boolean;
-  /** 返回是否全部生成成功；失败原因由页面顶部显示，填写内容保留 */
+  /** 返回是否全部生成成功；失败时填写内容保留，原因由账号管理页显示：
+      平时在页面底部，账号列表一次都没读到时在「账号」卡片里 */
   onSubmit: (people: Person[]) => Promise<boolean>;
 }
 
@@ -52,7 +53,7 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
     <div className="space-y-4">
       <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-        已经有账号的律师不要再发邀请：在下面的「账号」里点「改资料」补上手机号，就能用手机号登录。再发邀请会变成一人两个账号，案件分散在两处。
+        已经有账号的律师不要再发邀请，否则一人两个账号，案件分散在两处；请在下面的「账号」里点「改资料」补上手机号。
       </p>
       <Tabs defaultValue="one">
         <TabsList>

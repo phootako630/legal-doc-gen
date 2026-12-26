@@ -2,18 +2,12 @@
 // ≥1280 两栏并排，中间分隔条可拖动、宽度存浏览器本地；<1280 侧栏改为右侧抽屉，点字段时滑出。
 // 抽屉不遮挡整页、不加遮罩：律师开着抽屉也能继续点左边的字段；抽屉收起时侧栏仍挂载，材料不重新下载。
 // 窗口跨过 1280 时两种布局互换，侧栏会重新挂载（材料重新加载当前页），这种切换少见，不为它共用一棵树。
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { PanelRightOpen, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { useLayoutTier, useStoredSidebarWidth } from '@/hooks/useReviewLayout';
-import {
-  MIN_SIDEBAR_WIDTH,
-  MIN_TABLE_WIDTH,
-  SPLITTER_WIDTH,
-  clampSidebarWidth,
-  defaultSidebarWidth,
-} from '@/lib/review-layout';
+import { useLayoutTier, useSidebarWidth } from '@/hooks/useReviewLayout';
+import { MIN_SIDEBAR_WIDTH } from '@/lib/review-layout';
 import { PanelSplitter } from './PanelSplitter';
 
 interface ReviewWorkspaceLayoutProps {
@@ -45,22 +39,7 @@ function SideBySide({
   sidebar,
   tier,
 }: Pick<ReviewWorkspaceLayoutProps, 'table' | 'sidebar'> & { tier: 'wide' | 'compact' }) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [rowWidth, setRowWidth] = useState(0);
-  const stored = useStoredSidebarWidth();
-
-  // 绘制前量出容器宽度，避免先按 0 宽收拢再跳回
-  useLayoutEffect(() => {
-    const el = rowRef.current;
-    if (!el) return;
-    setRowWidth(el.clientWidth);
-    const observer = new ResizeObserver(() => setRowWidth(el.clientWidth));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const width = clampSidebarWidth(stored.width ?? defaultSidebarWidth(tier), rowWidth);
-  const max = Math.max(MIN_SIDEBAR_WIDTH, rowWidth - MIN_TABLE_WIDTH - SPLITTER_WIDTH);
+  const { rowRef, width, max, setWidth, commit } = useSidebarWidth(tier);
 
   return (
     <div ref={rowRef} className={cn('flex', ROW_HEIGHT)}>
@@ -69,8 +48,8 @@ function SideBySide({
         width={width}
         min={MIN_SIDEBAR_WIDTH}
         max={max}
-        onResize={stored.setWidth}
-        onCommit={stored.commit}
+        onResize={setWidth}
+        onCommit={commit}
       />
       <div className="flex min-h-0 shrink-0 flex-col" style={{ width }}>
         {sidebar}

@@ -2,10 +2,13 @@
 // 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）。
 // 最上方是管理员分给本人的起诉要求（#413）
 import { useEffect, useState } from 'react';
+import { PageMessages } from '@/components/layout/PageMessages';
+import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CaseWatching } from '@/hooks/useCaseWatch';
 import type { MyEntriesState } from '@/hooks/useMyEntries';
+import { messageOf } from '@/lib/request';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { AssignedEntries } from './AssignedEntries';
 import { CaseTable, type CaseAction } from './CaseTable';
@@ -23,14 +26,12 @@ interface MyCasesPageProps {
   onBack: () => void;
 }
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : '操作失败，请重试');
-
 export function MyCasesPage(props: MyCasesPageProps) {
   const { list, assigned, savedVersion, onOpen, onReanalyze, onBack } = props;
-  const { cases, loading, reload } = list;
+  const { cases, loading, error, reload } = list;
   const [busy, setBusy] = useState<CaseAction | null>(null);
+  /** 打开、重新分析失败的原因：浮在页面底部，列表再长、点的是哪一行都看得到 */
   const [failure, setFailure] = useState<string | null>(null);
-  const error = failure ?? list.error;
 
   // 不等保存就先列出来；切到本页时还在存的修改（如改了被告名称）存上后版本会变，再取一次
   useEffect(() => {
@@ -63,10 +64,16 @@ export function MyCasesPage(props: MyCasesPageProps) {
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">
             <CardTitle className="text-base font-semibold">我的案件</CardTitle>
-            <CardDescription>
-              只列出您自己发起的案件，别人打不开。审核页的修改会自动保存。案件从发起起保留 7
-              天，到期后不能再打开，请在此之前下载起诉状。
-            </CardDescription>
+            {/* 列表没读到时换掉这一行说明，不另占一行，表格不跳动 */}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : (
+              <CardDescription>
+                案件从发起起保留 7 天，到期后不能再打开，请在此之前下载起诉状。
+              </CardDescription>
+            )}
           </div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading} className="gap-1.5">
             {loading ? (
@@ -77,13 +84,8 @@ export function MyCasesPage(props: MyCasesPageProps) {
             刷新
           </Button>
         </CardHeader>
-        <CardContent className="space-y-4">
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {!cases && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
+        <CardContent>
+          {!cases && !error && <TableSkeleton label="正在读取案件列表" columns={6} tall />}
           {cases?.length === 0 && (
             <p className="py-6 text-center text-sm text-muted-foreground">
               还没有案件。上传材料、开始分析后，案件会出现在这里。
@@ -105,6 +107,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
         <ArrowLeft className="h-4 w-4" />
         返回起诉状生成
       </Button>
+      <PageMessages error={failure} onDismissError={() => setFailure(null)} />
     </div>
   );
 }

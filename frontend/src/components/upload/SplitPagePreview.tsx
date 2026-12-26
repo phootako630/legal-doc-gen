@@ -2,6 +2,7 @@
 import { useRef } from 'react';
 import { ChevronLeft, ChevronRight, Scissors } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { usePanelWidth } from '@/hooks/usePanelWidth';
 import { usePdfCanvas } from '@/hooks/usePdfCanvas';
 import type { PdfDocument } from '@/lib/pdf-document';
@@ -34,7 +35,8 @@ export function SplitPagePreview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const width = Math.max(usePanelWidth(boxRef) - PADDING, 0);
   const failed = usePdfCanvas(canvasRef, doc, page, width);
-  const message = loadError ?? (failed ? `第 ${page} 页无法显示` : doc ? null : '正在打开文件…');
+  const message = loadError ?? (failed ? `第 ${page} 页无法显示` : null);
+  const opening = !doc && !message;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-2">
@@ -60,10 +62,12 @@ export function SplitPagePreview({
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll rounded-md border bg-muted/30 p-2"
       >
         {message && <p className="py-10 text-center text-sm text-muted-foreground">{message}</p>}
+        {/* 按 A4 的比例占位 */}
+        {opening && <Skeleton role="status" aria-label="正在打开文件" className="aspect-[1/1.414]" />}
         <canvas
           ref={canvasRef}
           aria-label={`第 ${page} 页`}
-          className={message ? 'hidden' : 'block bg-white shadow-sm'}
+          className={message || opening ? 'hidden' : 'block bg-white shadow-sm'}
         />
       </div>
     </div>

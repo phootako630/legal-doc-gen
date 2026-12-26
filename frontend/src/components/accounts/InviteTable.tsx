@@ -31,16 +31,16 @@ export function InviteTable({ invites, busy, onRenew, onRevoke }: InviteTablePro
             <TableCell className="font-medium whitespace-normal">{i.display_name}</TableCell>
             <TableCell className="tabular-nums">{i.phone}</TableCell>
             <TableCell>
-              <Badge
-                variant="outline"
-                className={
-                  i.expired
-                    ? 'border-status-missing-border bg-status-missing-bg text-status-missing'
-                    : 'border-sky-200 bg-sky-50 text-sky-700'
-                }
-              >
-                {i.expired ? '已过期' : '待开通'}
-              </Badge>
+              {i.expired ? (
+                <Badge
+                  variant="outline"
+                  className="border-status-missing-border bg-status-missing-bg text-status-missing"
+                >
+                  已过期
+                </Badge>
+              ) : (
+                '待开通'
+              )}
             </TableCell>
             <TableCell className="text-muted-foreground">{shortTime(i.expires_at)}</TableCell>
             <ActionCell>

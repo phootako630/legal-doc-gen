@@ -102,7 +102,7 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
             {isDragging ? '松开即可上传' : '拖拽文件至此，或点击选择'}
           </p>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            支持 {ACCEPTED_FORMATS_LABEL} &nbsp;·&nbsp; 合计不超过 {MAX_TOTAL_MB} MB &nbsp;·&nbsp; 可多文件同时选择，合并成一份的 PDF 上传后可拆分
+            支持 {ACCEPTED_FORMATS_LABEL} &nbsp;·&nbsp; 合计不超过 {MAX_TOTAL_MB} MB &nbsp;·&nbsp; 合并成一份的 PDF 上传后可拆分
           </p>
         </div>
 
