@@ -1,14 +1,16 @@
 // 「我的案件」页面（#359）：本人发起、还没清除的案件，最新的在前；点开继续审核、回答问题或查看分析进度。
 // 分析结束时状态自动更新（hooks/useCaseWatch）；分析失败的可以直接重新分析（#373）。
-// 最上方是管理员分给本人的起诉要求（#413）
+// 最上方是管理员分给本人的起诉要求（#413），最下方是已到期、还能补传定稿的案件（#453）
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { CaseWatching } from '@/hooks/useCaseWatch';
 import type { MyEntriesState } from '@/hooks/useMyEntries';
+import { usePendingDrafts } from '@/hooks/usePendingDrafts';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { AssignedEntries } from './AssignedEntries';
 import { CaseTable, type CaseAction } from './CaseTable';
+import { PendingDrafts } from './PendingDrafts';
 
 interface MyCasesPageProps {
   list: Pick<CaseWatching, 'cases' | 'loading' | 'error' | 'reload'>;
@@ -30,6 +32,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
   const { cases, loading, reload } = list;
   const [busy, setBusy] = useState<CaseAction | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const pending = usePendingDrafts();
   const error = failure ?? list.error;
 
   // 不等保存就先列出来；切到本页时还在存的修改（如改了被告名称）存上后版本会变，再取一次
@@ -44,6 +47,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
       await (action === 'open' ? onOpen : onReanalyze)(runId);
       if (action === 'reanalyze') await reload();
     } catch (err) {
+      void pending.reload(); // 刚到期的移到「待补传定稿」里
       await reload(); // 可能刚到期清除、或状态已经变了：列表换成最新的，再说明原因
       setFailure(messageOf(err));
     } finally {
@@ -54,6 +58,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
     setFailure(null);
     void reload();
     void assigned.reload();
+    void pending.reload();
   };
 
   return (
@@ -100,6 +105,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
           )}
         </CardContent>
       </Card>
+      <PendingDrafts {...pending} offline={list.error !== null} />
 
       <Button variant="outline" onClick={onBack} className="gap-2">
         <ArrowLeft className="h-4 w-4" />

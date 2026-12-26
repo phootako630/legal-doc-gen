@@ -1,14 +1,25 @@
-// 定稿（#452）：什么状态显示什么入口和文字、上传前的说明与文件检查、可能传错案件时先问律师
+// 定稿（#452）：什么状态显示什么入口和文字、上传前的说明与文件检查、可能传错案件时先问律师；案件到期后补传（#453）
 import { RequestError } from './request';
 import { beijingToday, shortTime } from './short-time';
-import type { FinalDraft } from './types';
+import type { ExpiredCase, FinalDraft } from './types';
+
+const WHO_CAN_SEE = '其他律师和管理员都看不到；系统维护者核对系统是否写错时会看到。';
 
 /** 上传前给律师看的说明。180 天 = 后端 SNAPSHOT_RETENTION_DAYS，7 天 = CASE_RETENTION_DAYS；用途与谁能看见 docs/adr/0003-keep-final-drafts.md */
 export const FINAL_DRAFT_NOTICE: string[] = [
   '定稿是您下载后修改、实际使用的那份 Word 文件，只用于检查系统写得对不对、改进系统。不交也不影响下载和其他操作。',
   '每次生成起诉状时，系统都会把当时生成的全文存在服务器上，不交定稿也会存。定稿和系统全文从最后一次生成起诉状算起保存 180 天后自动删除。',
-  '案件还在「我的案件」里时（从发起起 7 天），您可以重新上传，也可以撤回；撤回会立即删除服务器上的定稿，不会删除系统生成的全文。案件到期后，页面上不能再撤回。',
-  '其他律师和管理员都看不到；系统维护者核对系统是否写错时会看到。',
+  '案件还在「我的案件」里时（从发起起 7 天），您可以重新上传，也可以撤回；撤回会立即删除服务器上的定稿，不会删除系统生成的全文。',
+  '案件到期后，还没交的可以在「待补传定稿」里补传；已经交上的，页面上不能再更换或撤回。',
+  WHO_CAN_SEE,
+];
+
+/** 案件到期后补传之前的说明：交上后页面上就没有入口了，与到期前不同 */
+export const LATE_DRAFT_NOTICE: string[] = [
+  '定稿是您下载后修改、实际使用的那份 Word 文件，只用于检查系统写得对不对、改进系统。',
+  '案件已到期：上传或标记「未修改」后，会从「待补传定稿」里消失，页面上不能再更换或撤回，请先核对好。',
+  '定稿和系统生成的全文从最后一次生成起诉状算起保存 180 天后自动删除，现在补传不延长。',
+  WHO_CAN_SEE,
 ];
 
 export interface FinalDraftView {
@@ -19,8 +30,8 @@ export interface FinalDraftView {
   entry: string;
   /** 「我的案件」状态一栏的提示；还没交的不催 */
   listHint: string | null;
-  /** 上传按钮 */
-  upload: string;
+  /** 上传按钮；不能再传的为 null */
+  upload: string | null;
   canMarkUnmodified: boolean;
   /** 撤回按钮；没有可撤回的为 null */
   withdraw: string | null;
@@ -74,6 +85,23 @@ export function finalDraftView(
         canMarkUnmodified: true,
         withdraw: '撤回',
       };
+  }
+}
+
+/** 案件到期后补传：没交时与到期前一样；交上就不能再更换、撤回，只显示收到了 */
+export function lateDraftView(draft: FinalDraft, today?: string): FinalDraftView | null {
+  const view = finalDraftView(draft, today);
+  if (!view || draft.status === 'none') return view;
+  return { ...view, upload: null, canMarkUnmodified: false, withdraw: null };
+}
+
+/** 读取待补传的案件。后端说没有这个接口（功能没开，或升级途中还是旧版）就当作没有；其他错误照常抛出 */
+export async function pendingOrNone(load: () => Promise<ExpiredCase[]>): Promise<ExpiredCase[]> {
+  try {
+    return await load();
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) return [];
+    throw err;
   }
 }
 

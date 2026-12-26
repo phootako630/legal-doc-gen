@@ -1,6 +1,7 @@
-// 定稿 API 客户端（#452）：上传、标记未修改、撤回，都返回最新的定稿状态
-import { request } from './request';
-import type { FinalDraft } from './types';
+// 定稿 API 客户端（#452）：上传、标记未修改、撤回，都返回最新的定稿状态；到期后待补传的案件（#453）
+import { pendingOrNone } from './final-draft';
+import { request, send } from './request';
+import type { ExpiredCase, FinalDraft } from './types';
 
 const urlOf = (runId: string) => `/api/case/${encodeURIComponent(runId)}/final-draft`;
 
@@ -18,4 +19,15 @@ export function markUnmodified(runId: string): Promise<FinalDraft> {
 
 export function withdrawFinalDraft(runId: string): Promise<FinalDraft> {
   return request<FinalDraft>(urlOf(runId), { method: 'DELETE' }, '没有撤回，请重试');
+}
+
+export function fetchPendingDrafts(): Promise<ExpiredCase[]> {
+  return pendingOrNone(() =>
+    request<ExpiredCase[]>('/api/final-drafts/pending', {}, '读取待补传定稿的案件失败'),
+  );
+}
+
+/** 从待补传里去掉 */
+export async function dismissPendingDraft(runId: string): Promise<void> {
+  await send(`${urlOf(runId)}/dismiss`, { method: 'POST' }, '没有去掉，请重试');
 }
