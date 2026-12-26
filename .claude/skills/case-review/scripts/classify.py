@@ -50,21 +50,7 @@ def _compact(text: str) -> str:
 
 def diffs(lawyer_text: str, system_text: str) -> list[dict]:
     """与 compare.py 同一套切句和对齐：返回每处差异 {n, kind, lawyer, system}。"""
-    import difflib
-
-    compare = _load_compare()
-    a, b = compare.sentences(lawyer_text), compare.sentences(system_text)
-    out: list[dict] = []
-    sm = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
-    for op, a1, a2, b1, b2 in sm.get_opcodes():
-        if op == "equal":
-            continue
-        left, right = a[a1:a2], b[b1:b2]
-        kind = {"replace": "不同", "delete": "系统缺", "insert": "系统多"}[op]
-        for i in range(max(len(left), len(right))):
-            out.append({"n": len(out) + 1, "kind": kind,
-                        "lawyer": left[i] if i < len(left) else "", "system": right[i] if i < len(right) else ""})
-    return out
+    return _load_compare().load_shared().diffs(lawyer_text, system_text)
 
 
 def load_materials(folder: Path, lawyer: Path | None = None) -> dict[str, str]:
