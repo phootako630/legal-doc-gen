@@ -266,7 +266,7 @@ docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --
 
 ### 6.1 案件 eval（开发用）
 
-用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录或维护者电脑，不进仓库**。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
+用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**；从线上案件导出的案卷也可以放维护者电脑（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
 
 一次性准备（容器里的 app 用户 uid 为 10001，目录须归它所有）：
 
@@ -291,11 +291,16 @@ docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python script
 
 案卷在维护者电脑上的，从服务器取回要补的案件的快照记录，在本机补：`expected.json` 不离开本机，也不会被覆盖。只取要补的案件，不要整个 `cases/` 都取：里面还有没交定稿的案件，放到个人电脑上超出律所同意的范围（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。没取的案件，本机案卷不会动。
 
-先在本机找出 run_id（以 `~/eval-cases` 为例）：
+先看要取哪几个（本机案卷以 `~/eval-cases` 为例）：
 
 ```bash
-grep -H '"run_id"' ~/eval-cases/*/snapshot.json
+# 服务器（在仓库目录）：交过定稿的案件，只列 run_id（一个都没有时报 No such file）
+docker compose exec -T backend sh -c 'cd /srv/backend/data/snapshots/cases && ls -d */final_draft.json' | cut -d/ -f1
+# 本机：各案卷的 run_id；带 submitted_at 的已有定稿
+grep -HE '"(run_id|submitted_at)"' ~/eval-cases/*/snapshot.json
 ```
+
+两边都有的要取；本机已有定稿、服务器没列出的也要取：案件还在的，是律师撤回了，要删掉本机那份。
 
 再取回、补定稿：
 
