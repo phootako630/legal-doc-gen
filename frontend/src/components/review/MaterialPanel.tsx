@@ -5,23 +5,23 @@
 // 律师点另一个字段时回到该字段所在页；同一份材料不重新下载（PDF.js 按需分段读取）。
 // 面板宽度变了（拖动分隔条、窗口缩放）按新宽度重新适配页面（#295，规则在 lib/material-fit）。
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
-// 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染。
+// 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染；
+// 材料加载中、加载失败时也显示（#469）。
 // 顶部标题条注明当前字段、它的值与状态（panelFieldLabel / panelFieldValue / panelFieldStatus），律师看 PDF 时
 // 不会跟丢是哪个字段的出处。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import {
   boxesOnPage,
-  openPdf,
   pageWidth,
   renderPage,
   type PdfDocument,
   type ScreenRect,
 } from '@/lib/pdf-document';
 import { usePanelWidth } from '@/hooks/usePanelWidth';
+import { usePdfDocument } from '@/hooks/usePdfDocument';
 import { fitScale } from '@/lib/material-fit';
 import {
-  materialLoadErrorMessage,
   panelFieldLabel,
   type MaterialPageView,
   type MaterialPanelView,
@@ -36,11 +36,6 @@ import PanelContent from './PanelContent';
 import WordText from './WordText';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
-
-type DocLoad =
-  | { kind: 'loading' }
-  | { kind: 'ok'; doc: PdfDocument }
-  | { kind: 'error'; message: string };
 
 type MaterialPanelProps = {
   view: MaterialPanelView;
@@ -87,33 +82,23 @@ function MaterialViewer({ view, merged }: MaterialViewerProps) {
 }
 
 function PdfViewer({ view, merged }: MaterialViewerProps) {
-  const [load, setLoad] = useState<DocLoad>({ kind: 'loading' });
-  useEffect(() => {
-    setLoad({ kind: 'loading' });
-    const pdf = openPdf(view.materialUrl);
-    let alive = true;
-    pdf.promise.then(
-      (doc) => alive && setLoad({ kind: 'ok', doc }),
-      (e: unknown) => alive && setLoad({ kind: 'error', message: materialLoadErrorMessage(e) }),
-    );
-    return () => {
-      alive = false;
-      pdf.destroy();
-    };
-  }, [view.materialUrl]);
-
-  if (load.kind === 'loading') return <MaterialLoading />;
-  if (load.kind === 'error') return <MaterialLoadError message={load.message} />;
-  // key：换字段时重置到该字段所在页
+  const load = usePdfDocument(view.materialUrl);
+  // 加载中、加载失败、读完都在同一个提示层里：提示从一开始就占好位置，读完时不把翻页栏和材料页往下推（#469）。
+  // 提示层放在本组件里面而不是外面：有没有提示时它的结构不同，放外面的话换字段会重新挂载本组件、重新下载材料
   return (
     <MaterialNotice notice={view.notice} notes={view.notes}>
-      <PageCanvas
-        key={`${view.fieldKey}:${view.page}`}
-        doc={load.doc}
-        startPage={view.page}
-        boxes={view.boxes}
-        mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
-      />
+      {load.kind === 'loading' && <MaterialLoading />}
+      {load.kind === 'error' && <MaterialLoadError message={load.message} />}
+      {load.kind === 'ok' && (
+        // key：换字段时重置到该字段所在页
+        <PageCanvas
+          key={`${view.fieldKey}:${view.page}`}
+          doc={load.doc}
+          startPage={view.page}
+          boxes={view.boxes}
+          mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
+        />
+      )}
     </MaterialNotice>
   );
 }
