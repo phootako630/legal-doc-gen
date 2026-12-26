@@ -21,16 +21,23 @@ from app.services.text_layer import PageKind, is_image_page, page_kind
 logger = logging.getLogger(__name__)
 
 
-def _unreadable(filename: str, exc: BaseException) -> UnsupportedFileError:
+def unreadable_file(filename: str, exc: BaseException) -> UnsupportedFileError:
     """
     文件本身读不了（损坏、截断、扩展名与内容不符）：上传页把异常原文给律师看，解析库的英文报错
     （「File is not a zip file」「Failed to open stream」）换成中文说明；异常类名只写日志（排查用），
-    不进给律师看的文字。只给下面两处按解析库列出的格式异常用；磁盘写满（OSError）、内存不足
+    不进给律师看的文字。只给按解析库列出的格式异常用；磁盘写满（OSError）、内存不足
     （MemoryError）等环境故障照常抛出，不说成文件损坏误导律师。
     """
     # 不记文件名：案卷名常含当事人名称（#84 评审）
     logger.warning("文件无法读取：%s", type(exc).__name__)
     return UnsupportedFileError(f"文件《{filename}》无法读取：文件可能已损坏，或内容与扩展名不符")
+
+
+def legacy_word_file(filename: str) -> UnsupportedFileError:
+    """旧版 Word（.doc）是另一种格式，python-docx 读不了：按扩展名直接说明，不去读了再说成「文件损坏」。"""
+    return UnsupportedFileError(
+        f"文件《{filename}》是旧版 Word（.doc）格式，系统不支持：请用 Word 打开后「另存为」.docx 再上传"
+    )
 
 
 # PDF / Word 解析是同步的 CPU 活（上百页的合同要几秒）：放进专用线程，不卡住事件循环，
@@ -196,10 +203,7 @@ async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
     if filename.lower().endswith(".pdf"):
         result = await _parse_pdf(filename, content, identified_type)
     elif filename.lower().endswith(".doc"):
-        # 旧版 Word（.doc）是另一种格式，python-docx 读不了：按扩展名直接说明，不去读了再说成「文件损坏」
-        raise UnsupportedFileError(
-            f"文件《{filename}》是旧版 Word（.doc）格式，系统不支持：请用 Word 打开后「另存为」.docx 再上传"
-        )
+        raise legacy_word_file(filename)
     elif filename.lower().endswith(".docx"):
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
@@ -279,7 +283,7 @@ async def _parse_pdf(
         traced = await loop.run_in_executor(_PARSE_POOL, _pdf_page_texts, content)
     except fitz.FileDataError as exc:
         # PyMuPDF 打不开的文件（不是 PDF、截断、空文件 EmptyFileError）；页面内部的小损坏 MuPDF 自行修复、不抛
-        raise _unreadable(filename, exc) from exc
+        raise unreadable_file(filename, exc) from exc
     # 扫描文字层、乱码文字层的页按扫描页处理（#202）：文字不当原文用，判形态时也按没有文字层算。
     # 扫描文字层另存为 scan_layer_pages：按需 OCR 最终没读到（页数上限、识别失败）的页才退回去用，出处照样标 OCR 待核实
     per_page = [t if kind in ("text", "no_text") else "" for t, kind in traced]
@@ -408,7 +412,7 @@ def _parse_docx(filename: str, content: bytes, identified_type: str) -> dict[str
         # 只包住打开文档这一步，以下都是 python-docx 读到坏文件时的报错：BadZipFile —— 不是 zip
         # （截断、乱码、旧版 .doc 改了扩展名）；KeyError —— zip 里缺 [Content_Types].xml 等部件；ValueError ——
         # 别的 Office 文件改了扩展名（如 .xlsx）；SyntaxError —— lxml 的 XMLSyntaxError，内部 XML 损坏
-        raise _unreadable(filename, exc) from exc
+        raise unreadable_file(filename, exc) from exc
     text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
 
     if not text.strip():

@@ -6,7 +6,7 @@
 
 > **v1 → v2**：v1 是固定流水线（`upload → 清点 → 抽取 → 校验 → 生成`，控制流写死）。v2 将核心处理改为 **agentic**：由带工具的 LangGraph agent 驱动控制流，按需 OCR 扫描页，用确定性代码自校验，在关键分歧点暂停问律师（human-in-the-loop）。
 >
-> **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号凭管理员的邀请链接开通，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量。
+> **当前状态**：已部署上线供律师试用（UAT），用于验证 AI 抽取准确率和律师使用体验。站点有中文登录页，账号凭管理员的邀请链接开通，走 HTTPS。案件状态存在本机 SQLite 里，服务重启后可以接着审核，超过 7 天自动清除。另有**线上案件快照**（原件、模型调用返回、律师最终确认的字段）保留 180 天（律所合伙人与负责人同意），只用于导出成 eval 案卷、统计抽取质量；另可存系统生成的全文和律师自愿交回的定稿，默认关闭。
 >
 > **新近上线**：**审核工作区**（[#243](https://github.com/phootako630/legal-doc-gen/issues/243)）把字段表和上传材料并排放，已通过生产验收（[#259](https://github.com/phootako630/legal-doc-gen/issues/259)），现为唯一的审核界面；功能开关和旧「材料第 N 页」弹窗已删除（[#260](https://github.com/phootako630/legal-doc-gen/issues/260)）。
 
@@ -95,7 +95,7 @@
 | 登录与账号 | 管理员在「账号管理」页生成邀请链接，律师点开后自己设密码，之后用手机号登录（不开放注册，不发短信）；忘记密码由管理员发重设链接。7 天免登录，律师可自行改密码，连续输错密码会锁定。只有「律师」「管理员」两种角色：管理员可邀请、停用账号，更新原告信息表和维护起诉登记表，打不开其他律师的案件 |
 | 起诉登记表 | 管理员登记律所收到的起诉要求（可粘贴附件文件名，可导入 / 导出 Excel），系统按合同编号标出谁在做、什么时候生成了起诉状，收到超过 3 天没开始的标红。只显示合同编号、被告、项目、经办律师和时间，不显示案件内容。可指派律师，该律师只能看这条登记，看不到备注和实际由谁办理；律师点「已收到」后，管理员能看到谁还没确认，另可查看指派记录。同一被告有几条没完成的登记时会提示，方便律师决定是否合并起诉 |
 | 运维 | 运行日志只记字段名、耗时、token 和账号名，不记案件内容。在此基础上：<br>• 按账号统计使用量，查看律师反馈（审核页的字段反馈，以及任何一步都能点页头「意见反馈」提交的意见反馈）<br>• 按配置的单价统计每案 / 每节点 / 每模型的成本，错误按固定类别统计，律师在断点停留时长与放弃率<br>• 每天在服务器上写运行小结，超过阈值的项单列「需要关注」（分析中断、OCR 失败率、改用备用模型、启用付费 key、Key 连通性）；配了发信邮箱时另发一封每日反馈汇总邮件给维护者（小结 + 前一天的意见反馈 + 字段反馈与近 7 天统计，字段反馈不带说明原文）<br>• 前端上报浏览器报错与接口 5xx（只报错误类型和所在步骤，不报错误原文）<br>GitHub Actions 审批后自动部署。健康检查分存活（`/healthz`）和就绪（`/readyz`：数据库读写、磁盘余量、Key 已配置）两层，新版本不就绪自动回滚 |
-| 线上案件快照 | 每个案件留一份快照：上传的原件、LLM / OCR 调用的返回、断点处的问题与律师回答、交给律师的字段与校验结论、律师最终确认的字段。保留 180 天，目录 0700、文件 0600，写快照失败不影响律师的流程。用途：<br>• 导出成 eval 案卷，在开发者电脑上零费用严格回放，律师的最终版本就是标准答案<br>• 直接统计抽取质量：哪些字段律师最常改、静默错误、confidence 与改动率是否对得上、断点是否总选同一个候选 |
+| 线上案件快照 | 每个案件留一份快照：上传的原件、LLM / OCR 调用的返回、断点处的问题与律师回答、交给律师的字段与校验结论、律师最终确认的字段。保留 180 天，目录 0700、文件 0600，写快照失败不影响律师的流程。打开 `FINAL_DRAFT_ENABLED` 后，每次生成都把系统全文存进快照；律师可在预览页或「我的案件」自愿交回定稿（实际使用的 Word），或标记「未修改，直接使用」，同样存进快照、一起到期删除（见 [ADR 0003](docs/adr/0003-keep-final-drafts.md)）。用途：<br>• 导出成 eval 案卷，在开发者电脑上零费用严格回放，律师的最终版本就是标准答案<br>• 直接统计抽取质量：哪些字段律师最常改、静默错误、confidence 与改动率是否对得上、断点是否总选同一个候选 |
 
 ---
 
@@ -286,7 +286,7 @@ legal-doc-gen/
 ├── backend/                         # Python FastAPI 后端
 │   ├── app/
 │   │   ├── main.py  config.py
-│   │   ├── routers/{auth,accounts,files,analyze,resume,cases,validate,generate,branches,feedback,general_feedback,
+│   │   ├── routers/{auth,accounts,files,analyze,resume,cases,final_draft,validate,generate,branches,feedback,general_feedback,
 │   │   │            material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,cases,checkpoint}.py  # LangGraph 状态图 + SQLite checkpoint
 │   │   └── services/                                         # 框架无关纯函数工具
@@ -300,7 +300,7 @@ legal-doc-gen/
 │   │       ├── auth_store  account_links  phone_number  login_guard  rate_limit  run_log  progress_table  llm_progress  upload_progress
 │   │       ├── daily_summary  cost_summary  error_category  feedback_records  feedback_digest  mailer
 │   │       ├── complaint_readiness（就绪度与冲突字段，agent / eval / 快照统计共用）  readiness（/readyz）
-│   │       └── case_snapshot  call_recorder  call_keys  snapshot_store              # 线上案件快照与调用录制
+│   │       └── case_snapshot  final_draft  docx_check  case_mention  call_recorder  call_keys  snapshot_store  # 线上案件快照、定稿与调用录制
 │   ├── scripts/{manage_users,list_feedback,usage_report,cost_report,daily_summary}.py  # 账号 / 反馈 / 使用统计 / 成本与错误 / 每日小结
 │   ├── scripts/eval_cases.py + case_eval/                    # 案件 eval：真实案卷逐字段打分（案卷不进仓库）
 │   ├── scripts/judge_calibrate.py                            # LLM 裁判校准（与人工判断对照）
@@ -374,7 +374,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
 
 - 部署方式：`docker compose up -d --build` 一键启动 nginx、HTTPS、登录和案件数据卷。
 - 自动部署：合入 master 且 CI 通过后，由管理员在 GitHub 上批准，再自动部署到服务器，失败自动回滚。
-- 功能开关：文字版 PDF 暂存（`TEXT_PDF_STAGING_ENABLED`）经律所确认，在 `docker-compose.yml` 里默认打开，出问题在根目录 `.env` 设 0 回退；审核工作区已上线，没有开关；旧服务器 `backend/.env` 里残留的 `REVIEW_WORKSPACE_ENABLED` 一行已不起作用，可删除。
+- 功能开关：文字版 PDF 暂存（`TEXT_PDF_STAGING_ENABLED`）经律所确认，在 `docker-compose.yml` 里默认打开，出问题在根目录 `.env` 设 0 回退；收集定稿（`FINAL_DRAFT_ENABLED`）默认关闭，在同一处设 1 打开；审核工作区已上线，没有开关；旧服务器 `backend/.env` 里残留的 `REVIEW_WORKSPACE_ENABLED` 一行已不起作用，可删除。
 - 每日反馈汇总邮件：在 `backend/.env` 配好 `SMTP_*` 与 `FEEDBACK_MAIL_TO`，每天把运行小结与律师反馈发给维护者；不配只写小结文件。
 - 完整步骤：账号管理、证书、备份、查看反馈与使用统计，见 [deploy/README.md](./deploy/README.md)。
 

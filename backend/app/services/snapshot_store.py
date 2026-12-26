@@ -1,5 +1,5 @@
 # 快照库（#157）的落盘工具：SNAPSHOT_DIR 下各级目录 0700、文件 0600（内容是案卷原文），
-# 先写临时文件再改名，读的一方不会读到写了一半的文件。call_recorder 与 case_snapshot 共用。
+# 先写临时文件再改名，读的一方不会读到写了一半的文件。call_recorder、case_snapshot 与 final_draft 共用。
 from __future__ import annotations
 
 import os

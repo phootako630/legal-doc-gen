@@ -9,7 +9,9 @@
 #                   code_version（部署的提交号）、prompts（提示词模板的哈希：模板变了，旧快照回放会缓存未命中）、模型
 #       断点作答时  恢复成功后才追加这一轮回答与当时的断点（问题、候选项）（恢复失败、律师重试不会留下没被接受的回答）
 #       导出起诉状时 delivered（交给律师审核的字段）、delivered_review（交付时的校验结论与就绪度）、
-#                   final（律师确认后的字段）、branch_table
+#                   final（律师确认后的字段）、branch_table；定稿功能开着时另有 system_text（当时生成的全文，
+#                   带 ⟦⟧ 填空标记）
+#       同一目录里还有律师交的定稿，见 final_draft.py
 #   LLM / OCR 调用的返回另由 call_recorder 录在 calls/。
 #
 # - 开关 SNAPSHOT_ENABLED；保留 SNAPSHOT_RETENTION_DAYS（默认 180 天，律所同意），超期由定时清理循环删除。
@@ -26,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -42,6 +45,8 @@ _FILE_KEYS = (
 )
 # 没有案件引用的上传材料留多久：律师上传后可能隔一阵才点开始分析，案件快照到那时才写
 _UNUSED_MATERIAL_DAYS = 1
+# 清理到期案件与存、删定稿（final_draft.py）互斥。只在线程池里拿，不在事件循环里等
+CASES_LOCK = threading.Lock()
 _PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
 
 
@@ -49,8 +54,13 @@ def _root(*parts: str) -> str:
     return os.path.join(config.SNAPSHOT_DIR, *parts)
 
 
+def case_dir(run_id: str) -> str:
+    """案件的快照目录；run_id 须是 load() 认过的。"""
+    return _root("cases", run_id)
+
+
 def _case_path(run_id: str) -> str | None:
-    return _root("cases", run_id, "case.json") if _RUN_ID_RE.match(run_id or "") else None
+    return os.path.join(case_dir(run_id), "case.json") if _RUN_ID_RE.match(run_id or "") else None
 
 
 def _warn(step: str, exc: Exception) -> None:
@@ -179,11 +189,12 @@ def add_decisions(run_id: str, decisions: dict, pending: dict | None = None) -> 
 
 
 def finish(run_id: str | None, delivered: dict | None, final: dict, user: str | None,
-           review: dict | None = None) -> None:
+           review: dict | None = None, system_text: str | None = None) -> None:
     """
     律师导出起诉状：记下交付字段、律师最终字段和当时的原告信息表。多次导出以最后一次为准。
     review 是交付时审核页的其余状态：validations（确定性校验结论，审核页据此把字段标为冲突）、
     readiness（就绪度），统计「系统标正常、律师却改了」时按审核页口径还原字段状态（#74）。
+    system_text 是这次生成的全文，只在定稿功能开着时传（#452）；没传就把上一次的去掉，免得与这次的字段对不上。
     只更新这个账号自己发起的案件（别人的 run_id 不能改写别人的快照）。
     """
     if not config.SNAPSHOT_ENABLED or not run_id:
@@ -194,6 +205,9 @@ def finish(run_id: str | None, delivered: dict | None, final: dict, user: str | 
             return
         case.update(delivered=delivered, final=final, generated_at=time.time(),
                     delivered_review=review, branch_table=_snapshot_branch_table())
+        case.pop("system_text", None)
+        if system_text is not None:
+            case["system_text"] = system_text
         _save(run_id, case)
         _touch_materials(case.get("files") or [])
     except Exception as exc:  # noqa: BLE001
@@ -259,12 +273,13 @@ def purge_old(retention_days: float | None = None) -> int:
             path = os.path.join(cases, run_id, "case.json")
             if not os.path.exists(path):
                 path = os.path.join(cases, run_id)  # 写了一半没有 case.json：按目录时间清
-            try:
-                if os.path.getmtime(path) < cutoff:
-                    shutil.rmtree(os.path.join(cases, run_id))
-                    removed += 1
-            except FileNotFoundError:
-                continue
+            with CASES_LOCK:
+                try:
+                    if os.path.getmtime(path) < cutoff:
+                        shutil.rmtree(os.path.join(cases, run_id))
+                        removed += 1
+                except FileNotFoundError:
+                    continue
     for kind in ("materials", "branch"):
         folder = _root(kind)
         if not os.path.isdir(folder):

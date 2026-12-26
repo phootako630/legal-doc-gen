@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, TypedDict
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from app.services.derived_fields import DerivedSource, RuleSource
+from app.services.final_draft import FinalDraft
 from app.services.material_highlight import NoBoxReason
 
 
@@ -298,6 +299,8 @@ class CaseSummary(BaseModel):
     changed_since_generated: bool = False
     # 分析失败、可以从中断处接着跑；失败而为 False 的只能重新上传
     can_reanalyze: bool = False
+    # 定稿状态（#452）；为空时不显示入口：功能没开，或这个案件不能交（还没生成起诉状、没有快照）
+    final_draft: FinalDraft | None = None
 
 
 class CaseState(BaseModel):
