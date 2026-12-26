@@ -289,6 +289,26 @@ sudo chown -R 10001:10001 /srv/eval-cases && rm /tmp/eval-cases.tar.gz
 docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
 ```
 
+案卷在维护者电脑上的，把材料（`materials/`）、录制（`cache/`）和运行结果（`_runs/`）以外的文件整个打包来回。`expected.json`、`snapshot.json` 和上次补的定稿缺了会补不了，或判错有没有变化。下面以本机 `~/eval-cases` 为例；打包、补定稿、拿回的顺序用两个本地目录模拟过，**docker 命令没有在真实服务器上试过**：
+
+```bash
+# ① 本机：打包并传上去
+(umask 077; tar --exclude=materials --exclude=cache --exclude=_runs -czf drafts-up.tar.gz -C ~/eval-cases .)
+scp drafts-up.tar.gz <用户>@<服务器>:/tmp/
+# ② 服务器（在仓库目录）：在临时目录里补定稿，再打包
+sudo mkdir -m 700 /srv/eval-drafts && sudo tar -xzf /tmp/drafts-up.tar.gz -C /srv/eval-drafts && sudo chown -R 10001:10001 /srv/eval-drafts
+docker compose run --rm -v /srv/eval-drafts:/srv/eval-drafts backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-drafts --drafts-only
+(umask 077; sudo tar -czf - -C /srv/eval-drafts . > /tmp/drafts-down.tar.gz)
+# ③ 本机：拿回来，确认压缩包完整了再删旧定稿（律师撤回的才会跟着删掉），然后解开
+scp <用户>@<服务器>:/tmp/drafts-down.tar.gz .
+tar -tzf drafts-down.tar.gz > /dev/null && find ~/eval-cases -mindepth 2 -maxdepth 2 -name 'final_draft*' -delete && tar -xzf drafts-down.tar.gz -C ~/eval-cases
+# ④ 两边的压缩包和服务器上的临时目录含当事人信息，用完即删
+rm drafts-up.tar.gz drafts-down.tar.gz                                                      # 本机
+sudo rm -rf /srv/eval-drafts /tmp/drafts-up.tar.gz /tmp/drafts-down.tar.gz                    # 服务器
+```
+
+来回期间不要改本机的 `expected.json`、`snapshot.json`：解开时会被带回来的那一份覆盖。
+
 运行（在仓库目录；用当前部署的代码，`--rm` 跑完即删临时容器）：
 
 ```bash
