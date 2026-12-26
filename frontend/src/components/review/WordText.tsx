@@ -13,7 +13,14 @@ type TextLoad =
   | { kind: 'ok'; text: string }
   | { kind: 'error'; message: string };
 
-export default function WordText({ url, word }: { url: string; word: WordTextView }) {
+interface WordTextProps {
+  url: string;
+  word: WordTextView;
+  /** 正在看哪个字段（冲突时含来源）：换了就重新滚到标记处，没有标记的回到开头 */
+  target: string;
+}
+
+export default function WordText({ url, word, target }: WordTextProps) {
   const [load, setLoad] = useState<TextLoad>({ kind: 'loading' });
   const boxRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLElement>(null);
@@ -46,7 +53,7 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
       return;
     }
     revealMark(box, mark);
-  }, [text, markStart, markEnd]);
+  }, [text, markStart, markEnd, target]);
 
   if (load.kind === 'loading') return <MaterialLoading />;
   if (load.kind === 'error') return <MaterialLoadError message={load.message} />;

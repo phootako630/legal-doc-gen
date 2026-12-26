@@ -11,7 +11,8 @@ import SameHitMaterials from './SameHitMaterials';
 
 interface PanelContentProps {
   view: Exclude<MaterialPanelView, MaterialPageView>;
-  renderPage: (page: MaterialPageView) => ReactNode;
+  /** source：冲突字段当前切到的来源，同一份材料的同一页也要分清是哪个来源 */
+  renderPage: (page: MaterialPageView, source?: string) => ReactNode;
 }
 
 export default function PanelContent({ view, renderPage }: PanelContentProps) {

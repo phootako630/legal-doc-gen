@@ -52,12 +52,11 @@ export default function MaterialPanel({
   fieldStatus,
   merged,
 }: MaterialPanelProps) {
+  const renderPage = (page: MaterialPageView, source?: string) => (
+    <MaterialViewer view={page} source={source} merged={merged} />
+  );
   const content =
-    view.kind === 'page' ? (
-      <MaterialViewer view={view} merged={merged} />
-    ) : (
-      <PanelContent view={view} renderPage={(p) => <MaterialViewer view={p} merged={merged} />} />
-    );
+    view.kind === 'page' ? renderPage(view) : <PanelContent view={view} renderPage={renderPage} />;
   const label = panelFieldLabel(view);
   if (!label) return content;
   return (
@@ -69,37 +68,50 @@ export default function MaterialPanel({
 
 interface MaterialViewerProps {
   view: MaterialPageView;
+  /** 冲突字段当前切到的来源（ConflictSources 给）；其余情形不给 */
+  source?: string;
   merged?: MergedMaterial[];
 }
 
-function MaterialViewer({ view, merged }: MaterialViewerProps) {
-  if (!view.word) return <PdfViewer view={view} merged={merged} />;
+/**
+ * 提示层套在材料外面：加载中、加载失败、读完时提示都在，读完时不把翻页栏和材料页往下推（#469）。
+ * key 用材料地址：换材料时整个重来，不拿新字段的页码、标记去套还没换掉的旧材料。同一份材料换字段、换来源时不重新
+ * 下载，只按 target 回到新的位置；改值不改变 target，律师翻到的页、滚到的位置都留着（#473）
+ */
+function MaterialViewer({ view, source = '', merged }: MaterialViewerProps) {
+  const { materialUrl, word } = view;
+  const target = `${view.fieldKey}:${source}:${view.page}`;
   return (
     <MaterialNotice notice={view.notice} notes={view.notes}>
-      <WordText url={view.materialUrl} word={view.word} />
+      {word ? (
+        <WordText key={materialUrl} url={materialUrl} word={word} target={target} />
+      ) : (
+        <PdfViewer key={materialUrl} view={view} target={target} merged={merged} />
+      )}
     </MaterialNotice>
   );
 }
 
-function PdfViewer({ view, merged }: MaterialViewerProps) {
+function PdfViewer({
+  view,
+  target,
+  merged,
+}: {
+  view: MaterialPageView;
+  target: string;
+  merged?: MergedMaterial[];
+}) {
   const load = usePdfDocument(view.materialUrl);
-  // 加载中、加载失败、读完都在同一个提示层里：提示从一开始就占好位置，读完时不把翻页栏和材料页往下推（#469）。
-  // 提示层放在本组件里面而不是外面：有没有提示时它的结构不同，放外面的话换字段会重新挂载本组件、重新下载材料
+  if (load.kind === 'loading') return <MaterialLoading />;
+  if (load.kind === 'error') return <MaterialLoadError message={load.message} />;
   return (
-    <MaterialNotice notice={view.notice} notes={view.notes}>
-      {load.kind === 'loading' && <MaterialLoading />}
-      {load.kind === 'error' && <MaterialLoadError message={load.message} />}
-      {load.kind === 'ok' && (
-        // key：换字段时重置到该字段所在页
-        <PageCanvas
-          key={`${view.fieldKey}:${view.page}`}
-          doc={load.doc}
-          startPage={view.page}
-          boxes={view.boxes}
-          mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
-        />
-      )}
-    </MaterialNotice>
+    <PageCanvas
+      key={target}
+      doc={load.doc}
+      startPage={view.page}
+      boxes={view.boxes}
+      mergedPage={(p) => mergedPageOfUrl(merged, view.materialUrl, p)}
+    />
   );
 }
 
@@ -123,6 +135,8 @@ function PageCanvas({
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const panelWidth = usePanelWidth(boxRef);
+  // 按内容比较框：改别的字段后重算，会给这个字段换上内容相同的新定位，不能因此重画、把律师滚开的页拉回框处（#473）
+  const boxesKey = JSON.stringify(boxes ?? []);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -141,8 +155,9 @@ function PageCanvas({
       if (cancelled) return task.cancel();
       await task.promise;
       // 框与页面按同一 scale 换算：缩放后重新算，位置仍对得上
-      if (page === startPage && boxes?.length) {
-        const rects = await boxesOnPage(doc, page, scale, boxes);
+      const shown = JSON.parse(boxesKey) as HighlightBox[];
+      if (page === startPage && shown.length) {
+        const rects = await boxesOnPage(doc, page, scale, shown);
         if (cancelled) return;
         setMarks(rects);
         revealMark(box, canvas, rects[0]);
@@ -156,7 +171,7 @@ function PageCanvas({
       cancelled = true;
       cancelRender?.();
     };
-  }, [doc, page, zoom, startPage, boxes, panelWidth]);
+  }, [doc, page, zoom, startPage, boxesKey, panelWidth]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
