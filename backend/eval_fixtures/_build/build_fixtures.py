@@ -1421,7 +1421,8 @@ def case_mixed_interest_penalty_cap() -> None:
     合同约定的上限照写（确认单（九）第 4 题、（八）第 3 题）：文字版安装合同第 3.2 条「每逾期一日按……万分之三
     支付逾期付款利息，逾期超过90日的，另应按合同总价的5%支付违约金，逾期付款利息累计最高不超过合同总价的10%」，
     **LLM 缓存是人为改过的**——利率字段改成未识别（同虚构未识别费率案V）→ 诉请写逾期付款利息（费率所在分句叫「利息」），
-    利率先按一年期 LPR 写、标待核实，括号末尾照写「最高不超过合同总价的10%」。"""
+    利率先按一年期 LPR 写、标待核实，括号末尾照写「累计最高不超过合同总价的10%」，
+    不取第 3.1 条乙方逾期竣工的上限（「最高不超过合同总价的5%」），也不按 3.1 条的「违约金」定叫法（费率数字与甲方的相同，#443）。"""
     case = "虚构利息违约金连写案X"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     _approval(case, "AH9000024常州虚构置业有限公司诉讼审批表.pdf", {
@@ -1448,7 +1449,7 @@ def case_mixed_interest_penalty_cap() -> None:
 2.2 电梯进场后10日内，甲方支付合同价款的50%；电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
 
 三、违约责任
-3.1 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+3.1 乙方未按约定期限竣工的，每逾期一日按合同总价的万分之三向甲方支付违约金，最高不超过合同总价的5%。
 3.2 甲方未按本合同约定付款的，每逾期一日按应付未付款项的万分之三向乙方支付逾期付款利息，逾期超过90日的，甲方另应按合同总价的5%向乙方支付违约金，逾期付款利息累计最高不超过合同总价的10%。
 
 四、争议解决
@@ -2881,25 +2882,83 @@ def case_page_ocr_failed() -> None:
     })
 
 
-def case_split_warranty_months() -> None:
-    """质保期的月数断在两行（#407）：「2」换行「4个月」→ 24 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
-    只读后一段时是 4 个月、已届满，诉请金额写成未付款全额，出处也不提醒。"""
-    case, buyer = "虚构断行质保期案BG", "徐州虚构泉山置业有限公司"
-    site = "徐州市泉山区虚构路58号虚构澜"
+def case_page_barely_recognized() -> None:
+    """扫描合同第 2 页没认全、付款条款里又有一句「甲方逾期付款的，工期顺延」（PR #446）：违约金、争议解决条款都写在第 2 页，
+    这页印了不少字，识别只回来页码；第 1 页那句没写要付什么，不是违约条款。都不能当成「合同未约定」写 LPR。
+    第 2 页的 OCR 缓存、抽取返回里的那句是手工放的（见该案 NOTES.md）。"""
+    case = "虚构没认全案BI"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
-    _approval(case, f"AH9000058{buyer}诉讼审批表.pdf", {
-        "serial": "SS2099-000158", "title": f"AH9000058{buyer}虚构澜项目",
-        "contract_no": "AH9000058", "branch_path": "集团/营销网络/梧桐分公司",
-        "buyer": buyer, "contact": "虚构申", "contact_phone": "13800000058",
-        "buyer_address": "徐州市泉山区虚构路58号", "site": site,
-        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2025-03-06", "qty": "2", "qty_actual": "2",
-        "total": "100,000.00", "paid": "50,000.00", "unpaid": "50,000.00", "retention": "5,000.00元",
-        "gov_accept": "2026-01-10", "last_pay_date": "2025-04-01", "reason": "电梯已验收并移交，买方未支付验收款。",
+    buyer, site = "泰州虚构置业有限公司", "泰州市海陵区虚构路60号虚构汀"
+    _approval(case, f"AH9000060{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000160", "title": f"AH9000060{buyer}虚构汀项目",
+        "contract_no": "AH9000060", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构戌", "contact_phone": "13800000060",
+        "buyer_address": "泰州市高港区虚构路60号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-13", "qty": "1", "qty_actual": "1",
+        "total": "60,000.00", "paid": "30,000.00", "unpaid": "30,000.00",
+        "gov_accept": "2024-10-18", "last_pay_date": "2024-06-03", "reason": "电梯已验收，买方未支付验收款。",
     })
-    _text_pdf(os.path.join(ROOT, case, "materials", "徐州虚构澜项目电梯安装合同.pdf"), [
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "泰州虚构汀项目电梯安装合同.pdf"), [
         f"""电梯安装合同
 
-合同编号：AH9000058
+合同编号：AH9000060
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+一、总则
+工程地点：{site}。乙方负责安装电梯1台。
+
+二、合同价格
+2.1 本合同安装总价为人民币60,000元（大写：陆万元整）。
+
+三、付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%；
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+3.3 甲方逾期付款的，工期相应顺延。""",
+        """四、违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。
+4.2 乙方未按约定期限竣工的，应承担甲方因此造成的直接损失。
+
+五、争议解决
+5.1 因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。""",
+        f"""六、其他
+6.1 本合同未尽事宜，双方另行协商。
+6.2 本合同一式肆份，甲乙双方各执贰份。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月13日""",
+    ])
+    _report(case, "电梯监督检验报告1.pdf", {
+        "report_no": "XG-DTJ-2024-6001", "user": buyer,
+        "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": "31103204022024000601",
+        "inspect_date": "2024年10月11日", "approve_date": "2024年10月18日",
+        "site": site, "model": "HGP",
+    })
+
+
+def _warranty_period_case(
+    case: str, buyer: str, *, no: str, city: str, district: str, project: str, contact: str, code: str,
+    sign: tuple[str, str], accept: tuple[str, str, str], warranty: str,
+) -> None:
+    """文字版安装合同，欠款 50000 元里含未到期的质保金 5000 元；warranty 是质保金条款里质保期的写法。
+    sign：审批表签约日期、合同签订日期；accept：审批表验收日期、报告检验日期、报告批准日期。"""
+    site = f"{city}{district}虚构路{no}号{project}"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    _approval(case, f"AH90000{no}{buyer}诉讼审批表.pdf", {
+        "serial": f"SS2099-0001{no}", "title": f"AH90000{no}{buyer}{project}项目",
+        "contract_no": f"AH90000{no}", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": contact, "contact_phone": f"138000000{no}",
+        "buyer_address": f"{city}{district}虚构路{no}号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": sign[0], "qty": "2", "qty_actual": "2",
+        "total": "100,000.00", "paid": "50,000.00", "unpaid": "50,000.00", "retention": "5,000.00元",
+        "gov_accept": accept[0], "last_pay_date": "2025-04-01", "reason": "电梯已验收并移交，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", f"{city.removesuffix('市')}{project}项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH90000{no}
 甲方：{buyer}
 乙方：日立电梯（中国）有限公司梧桐分公司
 
@@ -2916,8 +2975,7 @@ def case_split_warranty_months() -> None:
 4.1 甲方须采用电汇方式向乙方付款。
 4.2 甲方在安装前7日向乙方支付合同总价的40%作为动工款。
 4.3 电梯经技术监督部门验收合格后15日内，甲方支付至合同总价的95%。
-4.4 余款5%为质保金，质保期（自验收合格之日起2
-4个月）满后30日内无息付清。""",
+4.4 余款5%为质保金，质保期（自验收合格之日起{warranty}）满后30日内无息付清。""",
         f"""第五条 违约责任
 甲方逾期付款的，应向乙方支付逾期付款利息。
 
@@ -2927,15 +2985,48 @@ def case_split_warranty_months() -> None:
 （以下无正文）
 甲方（盖章）：{buyer}
 乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
-签订日期：2025年3月8日""",
+签订日期：{sign[1]}""",
     ])
-    for i, code in enumerate(["31103203202600000581", "31103203202600000582"], start=1):
+    for i in (1, 2):
         _report(case, f"电梯监督检验报告{i}.pdf", {
-            "report_no": f"XG-DTJ-2026-58{i:02d}", "user": buyer,
-            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
-            "inspect_date": "2026年1月5日", "approve_date": "2026年1月10日",
+            "report_no": f"XG-DTJ-{accept[0][:4]}-{no}{i:02d}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"{code}{i}",
+            "inspect_date": accept[1], "approve_date": accept[2],
             "site": site, "model": "HGP",
         })
+
+
+def case_split_warranty_months() -> None:
+    """质保期的月数断在两行（#407）：「2」换行「4个月」→ 24 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读后一段时是 4 个月、已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构断行质保期案BG", "徐州虚构泉山置业有限公司",
+        no="58", city="徐州市", district="泉山区", project="虚构澜", contact="虚构申", code="3110320320260000058",
+        sign=("2025-03-06", "2025年3月8日"), accept=("2026-01-10", "2026年1月5日", "2026年1月10日"),
+        warranty="2\n4个月",
+    )
+
+
+def case_year_and_month_warranty() -> None:
+    """质保期写成「一年六个月」（#432）→ 18 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读「一年」时已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构年月质保期案BH", "淮安虚构清江置业有限公司",
+        no="59", city="淮安市", district="清江浦区", project="虚构汀", contact="虚构酉", code="3110320820250000059",
+        sign=("2025-03-06", "2025年3月8日"), accept=("2025-08-01", "2025年7月28日", "2025年8月1日"),
+        warranty="一年六个月",
+    )
+
+
+def case_hundred_months_warranty() -> None:
+    """质保期写成「一百二十个月」（#456）→ 120 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读「二十个月」时已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构百月质保期案BJ", "镇江虚构京口置业有限公司",
+        no="61", city="镇江市", district="京口区", project="虚构沂", contact="虚构亥", code="3110321120230000061",
+        sign=("2023-03-06", "2023年3月8日"), accept=("2023-08-01", "2023年7月28日", "2023年8月1日"),
+        warranty="一百二十个月",
+    )
 
 
 if __name__ == "__main__":
@@ -2995,5 +3086,8 @@ if __name__ == "__main__":
     case_split_day_date()
     case_two_scanned_contracts()
     case_page_ocr_failed()
+    case_page_barely_recognized()
     case_split_warranty_months()
+    case_year_and_month_warranty()
+    case_hundred_months_warranty()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

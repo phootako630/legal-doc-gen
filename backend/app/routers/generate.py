@@ -21,10 +21,10 @@ from pydantic import BaseModel
 from app.agent import cases
 from app.agent.runner import CaseChanged, delivered_state
 from app.routers.cases import rejected
-from app.services import case_snapshot, run_log
+from app.services import case_snapshot, final_draft, run_log
 from app.services.complaint_docx import build_complaint_docx
 from app.services.complaint_layout import Paragraph, split_paragraphs
-from app.services.complaint_renderer import render_complaint
+from app.services.complaint_renderer import missing_fields, render_complaint
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -41,12 +41,20 @@ class GenerateRequest(BaseModel):
     version: int | None = None
 
 
+class MissingField(BaseModel):
+    key: str
+    # 后端写的出处，说明为什么留空；没有写时为空串
+    src: str
+
+
 class GenerateResponse(BaseModel):
     complaint_text: str
     # complaint_text 按段拆开、带段落类型，与 docx 用的是同一份
     paragraphs: list[Paragraph]
     # docx 文件内容，标准 base64（一份约 50 KB）
     docx_base64: str
+    # 正文里写着【待补充】的字段（#422）：只在预览页的提醒面板列出，不写进正文、分段和 docx
+    missing_fields: list[MissingField]
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -69,9 +77,14 @@ async def generate(req: GenerateRequest) -> GenerateResponse | JSONResponse:
             await cases.mark_generated(req.run_id, run_log.current_user(), req.version)
         except (KeyError, CaseChanged) as e:
             return await rejected(req.run_id, e)
-        await _record_final(req.run_id, req.validated_json)
+        await _record_final(req.run_id, req.validated_json, complaint_text)
     return GenerateResponse(
-        complaint_text=complaint_text, paragraphs=paragraphs, docx_base64=docx_base64
+        complaint_text=complaint_text,
+        paragraphs=paragraphs,
+        docx_base64=docx_base64,
+        missing_fields=[
+            MissingField(key=key, src=src) for key, src in missing_fields(req.validated_json).items()
+        ],
     )
 
 
@@ -89,7 +102,7 @@ def _build_docx(complaint_text: str) -> tuple[list[Paragraph], str]:
     return paragraphs, base64.b64encode(data).decode("ascii")
 
 
-async def _record_final(run_id: str, final: dict) -> None:
+async def _record_final(run_id: str, final: dict, complaint_text: str) -> None:
     """统计律师相对 agent 的改动，并把最终字段记进线上案件快照。"""
     try:
         state = await delivered_state(run_id, run_log.current_user())
@@ -98,6 +111,7 @@ async def _record_final(run_id: str, final: dict) -> None:
     delivered = state["fields"] if state else None
     run_log.log_lawyer_edits(run_id, delivered, final)
     # 线上案件快照（#157）：律师最终确认的字段就是这个案件的标准答案；
-    # 交付时的校验结论与就绪度一并记下，统计时按审核页口径还原字段状态（#74）
+    # 交付时的校验结论与就绪度一并记下，统计时按审核页口径还原字段状态（#74）；全文留给定稿对比，功能没开不存（#452）
     case_snapshot.finish(run_id, delivered, final, run_log.current_user(),
-                         review={k: state[k] for k in ("validations", "readiness")} if state else None)
+                         review={k: state[k] for k in ("validations", "readiness")} if state else None,
+                         system_text=complaint_text if final_draft.enabled() else None)

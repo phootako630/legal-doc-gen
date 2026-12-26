@@ -35,16 +35,18 @@ export interface StatusCount {
   count: number;
 }
 
-/** 律师下拉框的两个特殊选项；姓名里没有冒号，不会与它们相同 */
+/** 律师下拉框的特殊选项；姓名里没有冒号，不会与它们相同 */
 export const ANYONE = '';
 export const NOT_ASSIGNED = ':none';
+/** 指派了，那位律师还没点「已收到」 */
+export const NOT_CONFIRMED = ':unconfirmed';
 
 export interface RegisterFilters {
   period: Period;
   tab: StatusTab;
   /** 被告、合同编号、项目、备注里包含的文字 */
   query: string;
-  /** 指派律师或经办律师的名字，或 ANYONE、NOT_ASSIGNED */
+  /** 指派律师或经办律师的名字，或 ANYONE、NOT_ASSIGNED、NOT_CONFIRMED */
   person: string;
 }
 
@@ -143,6 +145,7 @@ function inPeriod(entries: RegisterEntry[], period: Period, today: string): Regi
 function hasPerson(e: RegisterEntry, person: string): boolean {
   if (person === ANYONE) return true;
   if (person === NOT_ASSIGNED) return !e.assignee;
+  if (person === NOT_CONFIRMED) return e.awaiting_receipt;
   return e.assignee?.name === person || e.lawyer === person;
 }
 
@@ -169,6 +172,17 @@ export function applyFilters(entries: RegisterEntry[], filters: RegisterFilters,
   return { shown: pool.filter(inTab(tab)), tabs };
 }
 
+/** 要在表格里看到这一条时用的筛选：现在看得到的不变，看不到的换到收到它的那个月、清掉其他条件 */
+export function filtersToShow(
+  entry: RegisterEntry,
+  entries: RegisterEntry[],
+  filters: RegisterFilters,
+  today: string,
+): RegisterFilters {
+  if (applyFilters(entries, filters, today).shown.some((e) => e.id === entry.id)) return filters;
+  return { ...defaultFilters(today), period: oneMonth(monthOfDay(entry.received_on)) };
+}
+
 /**
  * 律师下拉框的选项：登记表里出现过的指派律师、经办律师，每个名字一项。正选着的人已经不在表里时（刚改派完）仍列出，
  * 否则下拉框显示的和实际筛选的对不上
@@ -180,7 +194,8 @@ export function personOptions(
   const labels = new Map<string, string>();
   for (const { lawyer } of entries) if (lawyer) labels.set(lawyer, lawyer);
   for (const { assignee } of entries) if (assignee) labels.set(assignee.name, assigneeName(assignee));
-  if (chosen !== ANYONE && chosen !== NOT_ASSIGNED && !labels.has(chosen)) labels.set(chosen, chosen);
+  const special = [ANYONE, NOT_ASSIGNED, NOT_CONFIRMED].includes(chosen);
+  if (!special && !labels.has(chosen)) labels.set(chosen, chosen);
   const people = [...labels]
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label, 'zh'));
@@ -188,5 +203,6 @@ export function personOptions(
     { value: ANYONE, label: '所有律师' },
     ...people,
     { value: NOT_ASSIGNED, label: '（没指派）' },
+    { value: NOT_CONFIRMED, label: '（没确认）' },
   ];
 }

@@ -8,9 +8,11 @@ import {
   coversDay,
   defaultFilters,
   emptyTitle,
+  filtersToShow,
   isNarrowed,
   monthsBetween,
   NOT_ASSIGNED,
+  NOT_CONFIRMED,
   oneMonth,
   periodLabel,
   periodPresets,
@@ -34,6 +36,9 @@ const entry = (over: Partial<RegisterEntry>): RegisterEntry => ({
   note: '',
   status: 'not_started',
   assignee: null,
+  acknowledged_at: null,
+  awaiting_receipt: false,
+  assignments: [],
   lawyer: null,
   project_site: null,
   started_at: null,
@@ -153,6 +158,35 @@ describe('筛选', () => {
     expect(ids({ person: NOT_ASSIGNED })).toEqual(['b', 'c', 'd']);
   });
 
+  it('只看指派律师还没确认收到的', () => {
+    const [a, ...others] = entries;
+    const waiting = [{ ...a, awaiting_receipt: true }, ...others];
+    const filters = { ...defaultFilters(TODAY), person: NOT_CONFIRMED };
+    expect(applyFilters(waiting, filters, TODAY).shown.map((e) => e.id)).toEqual(['a']);
+    expect(applyFilters(entries, filters, TODAY).shown).toEqual([]);
+    expect(personOptions([], NOT_CONFIRMED).map((o) => o.value)).toEqual([
+      ANYONE,
+      NOT_ASSIGNED,
+      NOT_CONFIRMED,
+    ]);
+  });
+
+  it('要看某一条：看得到的不动筛选，看不到的换到它那个月、清掉其他条件', () => {
+    const here = entry({ received_on: '2026-12-02' });
+    const earlier = entry({ received_on: '2026-10-15' });
+    const all = [here, earlier];
+    const searched = { ...defaultFilters(TODAY), query: here.defendant };
+    expect(filtersToShow(here, all, searched, TODAY)).toBe(searched);
+    const october = { ...defaultFilters(TODAY), period: oneMonth('2026-10') };
+    expect(filtersToShow(earlier, all, searched, TODAY)).toEqual(october);
+    // 月份对，但被别的条件筛掉了
+    const done = { ...defaultFilters(TODAY), tab: 'done' as const };
+    expect(filtersToShow(here, all, done, TODAY)).toEqual(defaultFilters(TODAY));
+    // 从提醒点进来的「以前月份没完成的」里看得到，也不动
+    const reminder = { ...defaultFilters(TODAY), period: { kind: 'earlier' as const } };
+    expect(filtersToShow(earlier, all, reminder, TODAY)).toBe(reminder);
+  });
+
   it('各状态件数随月份、搜索、律师变，不随正选着的状态变', () => {
     const counts = (change: Partial<RegisterFilters>) =>
       applyFilters(entries, { ...defaultFilters(TODAY), ...change }, TODAY).tabs.map((t) => t.count);
@@ -181,6 +215,7 @@ describe('筛选', () => {
       { value: '虚构甲律师', label: '虚构甲律师' },
       { value: '虚构乙律师', label: '虚构乙律师（已停用）' },
       { value: NOT_ASSIGNED, label: '（没指派）' },
+      { value: NOT_CONFIRMED, label: '（没确认）' },
     ]);
     expect(personOptions([], '虚构丁律师').map((o) => o.value)).toContain('虚构丁律师');
   });

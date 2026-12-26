@@ -170,6 +170,26 @@ def test_page_ocr_failure_marks_incomplete(monkeypatch):
         assert "部分扫描报告未识别，可能不全，待核实" in f[key]["src"]
 
 
+def test_page_timed_out_then_barely_recognized_marks_incomplete(monkeypatch):
+    # 第 2 页先超时、重试只认出页码：不算读到，出处同样注明可能不全
+    second = iter([TimeoutError("第 2 页 OCR 超时"), "- 2 -"])
+
+    async def fake(_pdf, n):
+        if n == 2 and isinstance(res := next(second), Exception):
+            raise res
+        return res if n == 2 else _report_page(f"0{n}", f"2022年12月{20 + n}日")
+
+    async def under_read(_pdf, _n, text):
+        return text == "- 2 -"
+
+    monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
+    monkeypatch.setattr(nodes_mod, "page_under_read", under_read)
+    state = {"extracted_fields": {}, "files": [_scanned_report(3)]}
+    fields = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
+    for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
+        assert "部分扫描报告未识别，可能不全，待核实" in fields[key]["src"]
+
+
 def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch):
     # OCR 整体不可用、一页没读到：已有日期 / 台数只来自其余材料，注明可能不全；不是页数上限，不写上限提示
     from app.services.complaint_renderer import OCR_BUDGET_HINT

@@ -2,14 +2,15 @@
 // 链接不能用时显示原因；浏览器里已登录着某个账号时，先问是否退出再继续。主要在手机微信里打开
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   LinkUnusableError,
   openAccountLink,
   type AccountLinkInfo,
   type AuthStatus,
 } from '@/lib/auth-api';
-import { AuthCard } from './AuthCard';
+import { EMPTY_FORM, type FormProgress } from '@/lib/shaft-motion';
+import { AuthButton } from './AuthButton';
+import { AuthLayout } from './AuthLayout';
 import { SetPasswordForm } from './SetPasswordForm';
 
 interface AccountLinkPageProps {
@@ -35,6 +36,7 @@ export function AccountLinkPage(props: AccountLinkPageProps) {
   const { token, signedInAs, hasOpenCase, onSignOut, onDone, onLeave } = props;
   const [info, setInfo] = useState<AccountLinkInfo | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [progress, setProgress] = useState<FormProgress>(EMPTY_FORM);
 
   const open = useCallback(() => {
     setFailure(null);
@@ -46,104 +48,87 @@ export function AccountLinkPage(props: AccountLinkPageProps) {
 
   if (failure) {
     return (
-      <AuthCard>
-        <div className="space-y-5 text-center">
-          <TriangleAlert className="mx-auto h-8 w-8 text-amber-600" />
-          <h2 className="text-base font-semibold">
-            {failure.unusable ? '这个链接不能使用' : '暂时打不开这个链接'}
-          </h2>
-          <p role="alert" className="text-sm leading-relaxed text-muted-foreground">
-            {failure.message}
-          </p>
-          <div className="space-y-2">
-            {!failure.unusable && (
-              <Button onClick={open} className="h-10 w-full">
-                重试
-              </Button>
-            )}
-            <Button variant="outline" onClick={onLeave} className="h-10 w-full">
-              {signedInAs ? '返回系统' : '去登录'}
-            </Button>
-          </div>
+      <AuthLayout title={failure.unusable ? '这个链接不能使用' : '暂时打不开这个链接'}>
+        <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed">
+          <TriangleAlert className="mt-1 h-4 w-4 shrink-0 text-amber-600" />
+          {failure.message}
+        </p>
+        <div className="space-y-2">
+          {!failure.unusable && <AuthButton onClick={open}>重试</AuthButton>}
+          <AuthButton variant="outline" onClick={onLeave}>
+            {signedInAs ? '返回系统' : '去登录'}
+          </AuthButton>
         </div>
-      </AuthCard>
+      </AuthLayout>
     );
   }
 
   if (!info) {
-    return (
-      <AuthCard>
-        <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          正在打开链接…
-        </p>
-      </AuthCard>
+    const opening = (
+      <span className="flex items-center gap-3">
+        <Loader2 className="h-6 w-6 shrink-0 animate-spin" />
+        正在打开链接…
+      </span>
     );
+    return <AuthLayout title={opening} />;
   }
 
   if (signedInAs) {
     return (
-      <AuthCard>
+      <AuthLayout title={`当前已登录「${signedInAs}」`}>
         <SwitchAccount
-          signedInAs={signedInAs}
           info={info}
           hasOpenCase={hasOpenCase}
           onSignOut={onSignOut}
           onLeave={onLeave}
         />
-      </AuthCard>
+      </AuthLayout>
     );
   }
 
   return (
-    <AuthCard>
+    <AuthLayout title={info.kind === 'invite' ? '开通账号' : '重设密码'} progress={progress}>
       <SetPasswordForm
         token={token}
         info={info}
         onDone={onDone}
         onUnusable={(message) => setFailure({ message, unusable: true })}
+        onProgress={setProgress}
       />
-    </AuthCard>
+    </AuthLayout>
   );
 }
 
 /** 已登录着账号时点开链接（管理员自己试点、同一台电脑换人）：不悄悄换掉当前登录 */
 function SwitchAccount({
-  signedInAs,
   info,
   hasOpenCase,
   onSignOut,
   onLeave,
 }: Pick<AccountLinkPageProps, 'hasOpenCase' | 'onSignOut' | 'onLeave'> & {
-  signedInAs: string;
   info: AccountLinkInfo;
 }) {
   const [leaving, setLeaving] = useState(false);
   const purpose = info.kind === 'invite' ? '开通账号' : '重设密码';
   return (
-    <div className="space-y-5 text-center">
-      <h2 className="text-base font-semibold">当前已登录「{signedInAs}」</h2>
+    <>
       <p className="text-sm leading-relaxed text-muted-foreground">
         这个链接是给「{info.display_name}」{purpose}用的。继续的话会先退出当前账号
         {hasOpenCase ? '，页面上打开的案件会关闭，之后可在「我的案件」里接着做' : ''}。
       </p>
       <div className="space-y-2">
-        <Button onClick={onLeave} className="h-10 w-full">
-          返回系统，不使用链接
-        </Button>
-        <Button
+        <AuthButton onClick={onLeave}>返回系统，不使用链接</AuthButton>
+        <AuthButton
           variant="outline"
-          disabled={leaving}
-          className="h-10 w-full gap-2"
+          loading={leaving}
           onClick={() => {
             setLeaving(true);
             void onSignOut().finally(() => setLeaving(false));
           }}
         >
-          {leaving && <Loader2 className="h-4 w-4 animate-spin" />}
           退出当前账号并继续
-        </Button>
+        </AuthButton>
       </div>
-    </div>
+    </>
   );
 }

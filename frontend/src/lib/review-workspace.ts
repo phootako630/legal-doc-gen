@@ -2,6 +2,7 @@
 // 输出材料面板要显示的内容。界面组件只按它的输出渲染，不自己判断显示哪份材料、哪一页。
 import { applyEditMap, buildReviewFields, isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
+import type { RefreshedFields } from './live-validations';
 import type {
   CaseState,
   ConflictSource,
@@ -23,6 +24,32 @@ import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './wo
  */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
   Partial<Pick<CaseState, 'extracted_fields'>>;
+
+/**
+ * 审核页当前显示的案件（#422）：分析结果里换进系统按律师的修改重新推出的字段与它们的材料定位，字段表和材料面板都按它
+ * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。律师改过的字段不换：重算还没回来时，上一次的结果里可能还有
+ * 刚改的这一项。只用来显示——自动保存、重算、生成起诉状仍用分析结果加律师修改，重新推出的值不会当成律师的修改提交
+ */
+export function refreshedCase(
+  caseState: CaseState,
+  edits: Record<string, string>,
+  refreshed: RefreshedFields | undefined,
+): CaseState {
+  const fields = Object.entries(refreshed?.refreshed_fields ?? {}).filter(([k]) => !(k in edits));
+  if (fields.length === 0) return caseState;
+  const locations = { ...caseState.material_locations };
+  for (const [key] of fields) {
+    const next = refreshed?.refreshed_locations?.[key];
+    if (next) locations[key] = next;
+    // 没有新定位：判为冲突的仍按分析时的来源列表显示，其余的旧定位指着旧值的页，去掉
+    else if (locations[key]?.reason !== 'conflict') delete locations[key];
+  }
+  return {
+    ...caseState,
+    extracted_fields: { ...caseState.extracted_fields, ...Object.fromEntries(fields) },
+    material_locations: locations,
+  };
+}
 
 export interface WorkspaceInput {
   caseState: WorkspaceCase;

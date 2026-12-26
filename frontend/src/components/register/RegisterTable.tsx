@@ -1,4 +1,5 @@
-// 起诉登记表的表格：各列可排序；超过 OVERDUE_DAYS 天没开始的整行标红，「请核对」的行给核对入口
+// 起诉登记表的表格：各列可排序；超过 OVERDUE_DAYS 天没开始的整行标红，「请核对」的行给核对入口，
+// 同一被告另有没完成的登记的写明几件
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   ActionCell,
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { RegisterTableModel } from '@/hooks/useRegisterTable';
 import { personLines, STATUS_LABEL, type RegisterEntry } from '@/lib/register';
+import type { DefendantIndex } from '@/lib/same-defendant';
 import { cn } from '@/lib/utils';
 import { Progress, Received, StatusBadge } from './EntryCells';
 import { EntryMenu, type EntryActions } from './EntryMenu';
@@ -49,14 +51,49 @@ function HeadCell({ table, id, label, className }: HeadCellProps) {
   );
 }
 
-function PersonCell({ entry }: { entry: RegisterEntry }) {
-  const person = personLines(entry);
+interface DefendantCellProps {
+  entry: RegisterEntry;
+  /** 同一被告另有几条没完成的 */
+  otherCount: number;
+  onOpen: () => void;
+}
+
+function DefendantCell({ entry, otherCount, onOpen }: DefendantCellProps) {
+  return (
+    <>
+      {entry.defendant}
+      {entry.project_site && (
+        <span className="block text-xs font-normal text-muted-foreground">
+          项目：{entry.project_site}
+        </span>
+      )}
+      {otherCount > 0 && (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={onOpen}
+          aria-label={`同一被告另有 ${otherCount} 件：${entry.defendant}`}
+          className="mt-1 flex"
+        >
+          同一被告另有 {otherCount} 件
+        </Button>
+      )}
+    </>
+  );
+}
+
+function PersonCell({ entry, today }: { entry: RegisterEntry; today: string }) {
+  const person = personLines(entry, today);
   if (!person) return <EmptyCell />;
   return (
     <>
       {person.name}
       <span
-        className={cn('block text-xs', person.warn ? 'text-status-missing' : 'text-muted-foreground')}
+        className={cn(
+          'block text-xs text-muted-foreground',
+          entry.awaiting_receipt && 'text-status-review',
+          person.warn && 'text-status-missing',
+        )}
       >
         {person.detail}
       </span>
@@ -68,12 +105,20 @@ interface RegisterTableProps extends EntryActions {
   table: RegisterTableModel;
   today: string;
   busy: boolean;
+  /** 按整张表算的，不受筛选影响 */
+  defendants: DefendantIndex<RegisterEntry>;
+  onSameDefendant: (entry: RegisterEntry) => void;
+  /** 从「同一被告的登记」跳到的那一行 */
+  targetId: string | null;
+  targetRef: React.Ref<HTMLTableRowElement>;
   /** 一条都没有时显示的内容 */
   empty: React.ReactNode;
 }
 
 export function RegisterTable(props: RegisterTableProps) {
-  const { table, today, busy, empty, onCheck, ...actions } = props;
+  const { table, today, busy, empty, defendants, onSameDefendant, targetId, targetRef, ...rest } =
+    props;
+  const { onCheck, ...actions } = rest;
   const rows = table.getRowModel().rows;
   return (
     <DataTable>
@@ -100,14 +145,17 @@ export function RegisterTable(props: RegisterTableProps) {
           </TableRow>
         )}
         {rows.map(({ original: e }) => (
-          <DataRow key={e.id} overdue={e.overdue}>
+          <DataRow
+            key={e.id}
+            overdue={e.overdue}
+            ref={e.id === targetId ? targetRef : undefined}
+          >
             <TableCell className="max-w-72 whitespace-normal break-words font-medium">
-              {e.defendant}
-              {e.project_site && (
-                <span className="block text-xs font-normal text-muted-foreground">
-                  项目：{e.project_site}
-                </span>
-              )}
+              <DefendantCell
+                entry={e}
+                otherCount={defendants.unfinishedOthers(e).length}
+                onOpen={() => onSameDefendant(e)}
+              />
             </TableCell>
             <TableCell className="tabular-nums">{e.contract_no}</TableCell>
             <TableCell className="tabular-nums">
@@ -123,7 +171,9 @@ export function RegisterTable(props: RegisterTableProps) {
                 )}
               </div>
             </TableCell>
-            <TableCell className="max-w-48 whitespace-normal"><PersonCell entry={e} /></TableCell>
+            <TableCell className="max-w-48 whitespace-normal">
+              <PersonCell entry={e} today={today} />
+            </TableCell>
             <TableCell className="tabular-nums"><Progress entry={e} today={today} /></TableCell>
             <TableCell className="max-w-64 whitespace-pre-line break-words">{e.note || <EmptyCell />}</TableCell>
             <ActionCell>

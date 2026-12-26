@@ -1,7 +1,7 @@
 // 「只看需处理的」（#216）：律师改字段后状态随重算变化，筛选不卡住、不出空表、改过的行不消失。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import { buildReviewFields, withValidations } from './build-review-fields';
-import { attentionView } from './field-groups';
+import { attentionView, keepAttention } from './field-groups';
 import type { ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from './types';
 
 const AMOUNT_KEYS = ['total_amount', 'paid_amount', 'unpaid_amount'];
@@ -106,5 +106,24 @@ describe('attentionView', () => {
     const shuffled = [...withValidations(initial, FIELDS, [amount(false)])].reverse();
     const view = attentionView(shuffled, initialOf(initial), true);
     expect(view.listed.map((r) => r.key).sort()).toEqual([...AMOUNT_KEYS].sort());
+  });
+});
+
+describe('keepAttention', () => {
+  it('刷新后才变成需处理的行记下来，再刷新成正常时仍列出；没有新变化时返回原来那份', () => {
+    const initial = buildReviewFields(FIELDS, [amount(false)]);
+    const init = initialOf(initial);
+    expect(keepAttention(init, initial)).toBe(init);
+
+    const broken = withValidations(initial, FIELDS, [amount(true)]);
+    const kept = keepAttention(init, broken);
+    expect([...kept].filter(([, s]) => s === 'conflict').map(([k]) => k)).toEqual(AMOUNT_KEYS);
+    expect(init.get('total_amount')).toBe('normal');
+    expect(keepAttention(kept, broken)).toBe(kept);
+
+    const fixed = withValidations(initial, FIELDS, [amount(false)]);
+    expect(attentionView(fixed, keepAttention(kept, fixed), true).listed.map((r) => r.key)).toEqual(
+      AMOUNT_KEYS,
+    );
   });
 });

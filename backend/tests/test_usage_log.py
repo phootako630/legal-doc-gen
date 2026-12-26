@@ -29,7 +29,7 @@ def _request(token: str | None):
         state=SimpleNamespace(),
         cookies={auth_router.COOKIE_NAME: token} if token else {},
         headers={},
-        url=SimpleNamespace(path="/api/analyze"),
+        scope={"path": "/api/analyze"},
     )
 
 

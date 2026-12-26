@@ -1,0 +1,115 @@
+// 定稿（#452）：什么状态显示什么入口和文字、上传前的说明与文件检查、可能传错案件时先问律师
+import { RequestError } from './request';
+import { beijingToday, shortTime } from './short-time';
+import type { FinalDraft } from './types';
+
+/** 上传前给律师看的说明。180 天 = 后端 SNAPSHOT_RETENTION_DAYS，7 天 = CASE_RETENTION_DAYS；用途与谁能看见 docs/adr/0003-keep-final-drafts.md */
+export const FINAL_DRAFT_NOTICE: string[] = [
+  '定稿是您下载后修改、实际使用的那份 Word 文件，只用于检查系统写得对不对、改进系统。不交也不影响下载和其他操作。',
+  '每次生成起诉状时，系统都会把当时生成的全文存在服务器上，不交定稿也会存。定稿和系统全文从最后一次生成起诉状算起保存 180 天后自动删除。',
+  '案件还在「我的案件」里时（从发起起 7 天），您可以重新上传，也可以撤回；撤回会立即删除服务器上的定稿，不会删除系统生成的全文。案件到期后，页面上不能再撤回。',
+  '其他律师和管理员都看不到；系统维护者核对系统是否写错时会看到。',
+];
+
+export interface FinalDraftView {
+  /** 现在是什么状态 */
+  status: string;
+  tone: 'muted' | 'done' | 'warn';
+  /** 打开定稿窗口的按钮 */
+  entry: string;
+  /** 「我的案件」状态一栏的提示；还没交的不催 */
+  listHint: string | null;
+  /** 上传按钮 */
+  upload: string;
+  canMarkUnmodified: boolean;
+  /** 撤回按钮；没有可撤回的为 null */
+  withdraw: string | null;
+}
+
+/** 为空是功能没开、或这个案件不能交：不显示任何入口 */
+export function finalDraftView(
+  draft: FinalDraft | null | undefined,
+  today: string = beijingToday(),
+): FinalDraftView | null {
+  if (!draft) return null;
+  const time = draft.at === null ? '' : `（${shortTime(draft.at, today)}）`;
+  switch (draft.status) {
+    case 'none':
+      return {
+        status: '还没有交定稿',
+        tone: 'muted',
+        entry: '交定稿',
+        listHint: null,
+        upload: '上传定稿',
+        canMarkUnmodified: true,
+        withdraw: null,
+      };
+    case 'unmodified':
+      return {
+        status: `已标记「未修改，直接使用」${time}`,
+        tone: 'done',
+        entry: '管理定稿',
+        listHint: '定稿：未修改',
+        upload: '上传定稿',
+        canMarkUnmodified: false,
+        withdraw: '撤回标记',
+      };
+    case 'uploaded':
+      return {
+        status: `已收到定稿${time}`,
+        tone: 'done',
+        entry: '管理定稿',
+        listHint: '已收到定稿',
+        upload: '重新上传',
+        canMarkUnmodified: false,
+        withdraw: '撤回定稿',
+      };
+    case 'outdated':
+      return {
+        status: `交定稿${time}之后又重新生成过起诉状，请按最新的重新交一次`,
+        tone: 'warn',
+        entry: '重新交定稿',
+        listHint: '交定稿后又重新生成过，请重新交',
+        upload: '重新上传',
+        canMarkUnmodified: true,
+        withdraw: '撤回',
+      };
+  }
+}
+
+const MAX_MB = 20; // 与后端 services/docx_check.py 的 MAX_MB 一致
+
+/** 选好文件先在本地查一遍，不用等传完；返回中文原因，没问题为 null。文件是否损坏由后端判断 */
+export function finalDraftFileError(file: Pick<File, 'name' | 'size'>): string | null {
+  const name = file.name.toLowerCase();
+  if (/\.(doc|wps)$/.test(name)) {
+    return `《${file.name}》不是 .docx 格式：请用 Word 或 WPS 打开后「另存为」.docx 再上传`;
+  }
+  if (!name.endsWith('.docx')) return `《${file.name}》格式不支持：定稿只收 Word（.docx）文件`;
+  if (file.size === 0) return `《${file.name}》是空文件，请检查后重新选择`;
+  if (file.size > MAX_MB * 1024 * 1024) {
+    return `《${file.name}》超过 ${MAX_MB} MB 的上限：请用 Word 或 WPS 打开，删去或压缩图片后再上传`;
+  }
+  return null;
+}
+
+/** 后端认不出是本案的文件（没有保存）：返回给律师看的说明；其他错误为 null */
+function doubtOf(err: unknown): string | null {
+  if (!(err instanceof RequestError)) return null;
+  const body = err.body as { reason?: unknown } | null;
+  return body?.reason === 'needs_confirmation' ? err.message : null;
+}
+
+/** 上传；后端认不出是本案的，先问律师，确认了再传一次。律师说不是本案的返回 null，其他错误照常抛出 */
+export async function uploadConfirmed(
+  send: (confirmed: boolean) => Promise<FinalDraft>,
+  ask: (reason: string) => Promise<boolean>,
+): Promise<FinalDraft | null> {
+  try {
+    return await send(false);
+  } catch (err) {
+    const doubt = doubtOf(err);
+    if (doubt === null) throw err;
+    return (await ask(doubt)) ? send(true) : null;
+  }
+}

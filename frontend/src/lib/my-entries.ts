@@ -15,6 +15,8 @@ export interface MyEntry {
   overdue: boolean;
   /** 对上的案件是其他律师办理的 */
   by_other: boolean;
+  /** 要本人点「已收到」，让管理员知道看到了 */
+  awaiting_receipt: boolean;
 }
 
 export interface MyEntries {

@@ -145,6 +145,10 @@ TEXT_PDF_STAGING_ENABLED = os.getenv("TEXT_PDF_STAGING_ENABLED", "0") == "1"
 SNAPSHOT_ENABLED = os.getenv("SNAPSHOT_ENABLED", "0") == "1"
 SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", os.path.join(_DATA_DIR, "snapshots"))
 SNAPSHOT_RETENTION_DAYS = int(os.getenv("SNAPSHOT_RETENTION_DAYS", "180"))
+# 定稿（#452）：律师自愿交回自己最终使用的 Word 文件，存进案件快照。打开后每次生成起诉状还会把系统全文存进快照，不交
+# 定稿也存；两样都随快照到期删除，只用于评测与质量统计。默认关闭；案件快照没开时也不起作用
+# （见 services/final_draft.enabled、docs/adr/0003-keep-final-drafts.md）
+FINAL_DRAFT_ENABLED = os.getenv("FINAL_DRAFT_ENABLED", "0") == "1"
 # 起诉登记表（#392）：管理员登记的起诉要求，与每个案件留下的几项信息（合同编号、被告、经办账号、时间，不含案件内容）。
 # 单独一个库：登记要随每日备份保存，案件内容不备份。完成的登记保留天数由律所同意（见 docs/adr/0002），没完成的一直留着。
 # 页面上写给管理员、律师看的天数在前端 lib/register.ts，改天数时一起改

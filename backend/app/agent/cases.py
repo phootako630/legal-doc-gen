@@ -4,9 +4,11 @@
 # 提交时都带所见版本，不是最新的抛 CaseChanged，由路由返回冲突和最新内容；内容含当事人名称，一律不进运行日志。
 from __future__ import annotations
 
+import asyncio
+
 from app.agent import checkpoint, runner
 from app.agent.state import CaseSummary
-from app.services import run_log
+from app.services import final_draft, run_log
 
 
 async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
@@ -33,7 +35,16 @@ async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
 
 async def list_cases(user: str | None) -> list[CaseSummary]:
     """该账号发起、还没到期的案件，最新的在前。"""
-    return [await _summary(record) for record in await checkpoint.list_runs(user)]
+    cases = [await _summary(record) for record in await checkpoint.list_runs(user)]
+    if final_draft.enabled():
+        # 每个案件读两个小文件，用默认线程池
+        await asyncio.to_thread(_add_final_drafts, cases, user)
+    return cases
+
+
+def _add_final_drafts(cases: list[CaseSummary], user: str | None) -> None:
+    for case in cases:
+        case.final_draft = final_draft.state(case.run_id, user)
 
 
 async def _reject(run_id: str, user: str | None) -> None:

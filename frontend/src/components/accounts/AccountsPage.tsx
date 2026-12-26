@@ -130,7 +130,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
         <CardHeader>
           <CardTitle className="text-base font-semibold">账号</CardTitle>
           <CardDescription>
-            律师忘记密码时，在「⋯」里点「重设密码」，生成链接发给本人。管理员打不开其他律师的案件，只能在「起诉登记表」看到合同编号、被告、项目、经办律师和开始、生成时间。把起诉要求分给某位律师后，那位律师在「我的案件」里能看到这条登记，看不到备注，也看不到是谁办理的。
+            律师忘记密码时，在「⋯」里点「重设密码」，生成链接发给本人。管理员打不开其他律师的案件，只能在「起诉登记表」看到合同编号、被告、项目、经办律师和开始、生成时间。把起诉要求分给某位律师后，那位律师在「我的案件」里能看到这条登记，看不到备注，也看不到是谁办理的；点「已收到」后，您能看到确认时间。
           </CardDescription>
           {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
           <CardAction>

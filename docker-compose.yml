@@ -1,6 +1,6 @@
 # UAT / 生产一键部署：backend（FastAPI，仅内网）+ web（nginx：静态页面 + /api 反代 + Basic 认证）。
 #
-# 用法见 deploy/README.md。可选参数（端口、http/https、国内镜像源、文字版 PDF 暂存开关）放根目录 .env，
+# 用法见 deploy/README.md。可选参数（端口、http/https、国内镜像源、文字版 PDF 暂存与定稿的开关）放根目录 .env，
 # 模板为 deploy/compose.env.example；API 密钥放 backend/.env（均不进仓库）。
 services:
   backend:
@@ -24,6 +24,10 @@ services:
       # 审核页文字版材料的「第 N 页」也能点开对照材料页。默认打开；出问题要回退时，在根目录 .env
       # 加一行 TEXT_PDF_STAGING_ENABLED=0，再执行 docker compose up -d 重建 backend 容器（.env 不进 git，自动部署不会冲掉）
       TEXT_PDF_STAGING_ENABLED: "${TEXT_PDF_STAGING_ENABLED:-1}"
+      # 定稿（#452）：律师自愿交回实际使用的 Word 文件，存进案件快照。打开后每次生成起诉状还会把系统全文存进快照，
+      # 不交定稿也存；两样都随快照到期删除（docs/adr/0003-keep-final-drafts.md）。
+      # 默认关闭；验收通过后由维护者在根目录 .env 加一行 FINAL_DRAFT_ENABLED=1，再执行 docker compose up -d 打开
+      FINAL_DRAFT_ENABLED: "${FINAL_DRAFT_ENABLED:-0}"
     volumes:
       # 案件数据（checkpoint、上传的扫描件与文字版 PDF、原告信息表、运行日志）：命名卷，重建容器不丢
       - case-data:/srv/backend/data

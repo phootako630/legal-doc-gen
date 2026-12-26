@@ -224,6 +224,13 @@ export interface FieldOption {
 /** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
 export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
 
+/** 定稿状态（#452）；outdated 是交上（或标记未修改）之后又重新生成过起诉状 */
+export interface FinalDraft {
+  status: 'none' | 'unmodified' | 'uploaded' | 'outdated';
+  /** 什么时候交上、标记的 */
+  at: number | null;
+}
+
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
 export interface CaseSummary {
   run_id: string;
@@ -238,6 +245,8 @@ export interface CaseSummary {
   changed_since_generated: boolean;
   /** 分析失败、可以从中断处重新分析；失败而为 false 的只能重新上传 */
   can_reanalyze: boolean;
+  /** 定稿状态；为空时不显示入口（功能没开，或这个案件不能交） */
+  final_draft?: FinalDraft | null;
 }
 
 /**
@@ -504,6 +513,14 @@ export interface GenerateResponse {
   paragraphs: ComplaintParagraph[];
   /** Word 文件内容（base64）；后端还是旧版本时没有 */
   docx_base64?: string;
+  /** 正文里写着【待补充】的字段（#422）；后端还是旧版本时没有 */
+  missing_fields?: MissingField[];
+}
+
+/** 正文里写着【待补充】的一个字段；src 是后端写的出处（为什么留空），没写时为空串 */
+export interface MissingField {
+  key: string;
+  src: string;
 }
 
 /** 生成好的起诉状：预览的全文和要下载的 Word 文件是同一次生成的 */
@@ -513,11 +530,17 @@ export interface GeneratedComplaint {
   /** 全文按段拆开，预览据此排版 */
   paragraphs: ComplaintParagraph[];
   docx: Blob;
+  /** 【待补充】分别是哪些字段：只在提醒面板列出；旧后端没有 */
+  missingFields?: MissingField[];
 }
 
 /** POST /api/validate 的响应：审核页改字段后重算的确定性校验结论（#216），格式同 CaseState.validations */
 export interface ValidateResponse {
   validations: ValidationCheck[];
+  /** 系统按律师的修改重新推出、与提交时不同的字段（#422）；没有律师改过的字段。旧后端不返回 */
+  refreshed_fields?: Record<string, FieldValue>;
+  /** 上面这些字段的材料定位；判为冲突的不给。旧后端不返回 */
+  refreshed_locations?: CaseState['material_locations'];
 }
 
 /** 字段在审核表格中的状态 */

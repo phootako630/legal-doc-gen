@@ -1,4 +1,4 @@
-// 登录前页面的居中卡片：产品标志与名称 + 内容；登录页与邀请 / 重设链接页共用（手机宽度下收窄内边距）
+// 居中卡片：产品标志与名称 + 内容；离线页使用（手机宽度下收窄内边距）
 import type { ReactNode } from 'react';
 import { AppLogo } from '@/components/layout/AppLogo';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';

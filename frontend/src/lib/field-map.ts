@@ -79,6 +79,10 @@ export const fieldNameMap: Record<string, string> = {
   penalty_start_date: '违约金起算日',
   penalty_until_date: '违约金暂计至',
   warranty_period: '质保期',
+  // 以下由系统按合同类型和原告选定，不在审核页上；预览页列【待补充】时用
+  plaintiff_rep_label: '原告代表人称谓（法定代表人 / 负责人）',
+  contract_action: '原告承担的工作（安装 / 供货）',
+  price_term: '价款称谓（安装价格 / 产品价格）',
 };
 
 /** 审核表格中展示的字段（有序） */

@@ -1,0 +1,92 @@
+# 定稿（#452）：
+# POST /api/case/{run_id}/final-draft：上传定稿（.docx），重新上传即替换；confirmed 是律师已确认这是本案的文件
+# POST /api/case/{run_id}/final-draft/unmodified：标记「未修改，直接使用」
+# DELETE /api/case/{run_id}/final-draft：撤回
+#
+# 都返回最新的定稿状态。功能没开、不是本人的、不存在、已清除、没生成过起诉状的一律 404，不说是哪一种。
+# 文件不能用 400；认不出是本案的 409（reason 为 needs_confirmation），不保存，律师确认后带 confirmed 再传一次。
+import asyncio
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
+
+from app.services import final_draft, run_log
+from app.services.docx_check import MAX_BYTES
+from app.services.error_category import UnsupportedFileError
+from app.services.final_draft import FinalDraft
+
+logger = logging.getLogger(__name__)
+
+NOT_FOUND = "这个案件现在不能交定稿：案件不存在或已清除，或还没有生成起诉状"
+_NEEDS_CONFIRMATION = (
+    "这份文件里没有找到本案的合同编号，也没有找到被告名称，可能传成了别的案件。请核对，确认是本案的定稿再保存"
+)
+_SERVER_ERROR = "服务器处理时出错，这次没有存上，请稍后重试；仍不成功请联系管理员"
+
+# 解压、解析、写盘都是同步的活：放本模块自己的线程池，不占事件循环，也不占上传材料、排 Word 的线程
+_DRAFT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="final-draft")
+
+
+def _require_enabled() -> None:
+    if not final_draft.enabled():
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+router = APIRouter(prefix="/case/{run_id}/final-draft", dependencies=[Depends(_require_enabled)])
+
+
+async def _run(
+    run_id: str,
+    action: Literal["upload", "unmodified", "withdraw"],
+    work: Callable[[], FinalDraft],
+    size: int | None = None,
+) -> FinalDraft | JSONResponse:
+    """在线程池里做，记一条日志：只有案件编号、哪种操作、文件大小和结果，不记文件名、内容。"""
+
+    def log(result: str) -> None:
+        run_log.log_event("final_draft", run_id=run_id, action=action, size=size, result=result)
+
+    try:
+        draft = await asyncio.get_running_loop().run_in_executor(_DRAFT_POOL, work)
+    except final_draft.NotSubmittable:
+        # 不记：编号是请求里随便写的，不一定是案件编号
+        raise HTTPException(status_code=404, detail=NOT_FOUND) from None
+    except final_draft.NeedsConfirmation:
+        log("needs_confirmation")
+        body = {"detail": _NEEDS_CONFIRMATION, "reason": "needs_confirmation"}
+        return JSONResponse(body, status_code=409)
+    except UnsupportedFileError as exc:
+        log("refused")
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — 磁盘写满等：异常原文是英文、可能带路径，只记类型
+        log("failed")
+        logger.warning("处理定稿失败：%s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=_SERVER_ERROR) from None
+    log("ok")
+    return draft
+
+
+@router.post("", response_model=FinalDraft)
+async def submit(
+    run_id: str, file: UploadFile = File(...), confirmed: bool = Form(default=False)
+) -> FinalDraft | JSONResponse:
+    content = await file.read(MAX_BYTES + 1)  # 多读一个字节就知道超没超，不必整份读进内存
+    name = file.filename or "未知文件"
+    work = partial(final_draft.submit, run_id, run_log.current_user(), name, content, confirmed)
+    return await _run(run_id, "upload", work, size=file.size)
+
+
+@router.post("/unmodified", response_model=FinalDraft)
+async def mark_unmodified(run_id: str) -> FinalDraft | JSONResponse:
+    user = run_log.current_user()
+    return await _run(run_id, "unmodified", partial(final_draft.mark_unmodified, run_id, user))
+
+
+@router.delete("", response_model=FinalDraft)
+async def withdraw(run_id: str) -> FinalDraft | JSONResponse:
+    return await _run(run_id, "withdraw", partial(final_draft.withdraw, run_id, run_log.current_user()))

@@ -1,0 +1,27 @@
+{
+  "title": "虚构百月质保期案 BJ（质保期写成「一百二十个月」→ 120 个月，生成当日未届满，诉请金额只诉到期的 45000，#456）",
+  "as_of": "2026-12-25",
+  "decisions": {
+    "payable_ratio": "95%"
+  },
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "镇江虚构京口置业有限公司",
+    "contract_sign_date": "2023年3月8日",
+    "total_amount": 100000,
+    "paid_amount": 50000,
+    "unpaid_amount": 50000,
+    "retention_unpaid_amount": 5000,
+    "claim_amount": {"value": 45000, "review": "待核实"},
+    "payable_ratio": "95%",
+    "payable_amount": 95000,
+    "debt_term": "到期合同款",
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2023年8月1日",
+    "warranty_period": "一百二十个月",
+    "warranty_expiry_sentence": null,
+    "payment_cite_location": {"value": "4.3", "match": "contains"},
+    "interest_term": "逾期付款利息",
+    "court_district": "镇江市京口区"
+  }
+}

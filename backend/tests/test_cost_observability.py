@@ -163,6 +163,7 @@ def test_ocr_batch_records_timing_and_failures(monkeypatch, tmp_path):
     assert batch["node"] == "ocr_augment"
     assert (batch["requested"], batch["ok"], batch["failed"]) == (4, 2, 2)
     assert batch["timeouts"] == 1 and batch["rate_limited"] == 1
+    assert batch["retried"] == 2
     assert isinstance(batch["p50_ms"], int) and batch["max_ms"] >= batch["p50_ms"]
 
 
