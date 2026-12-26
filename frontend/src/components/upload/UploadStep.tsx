@@ -11,7 +11,7 @@ import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
 import type { UploadDraft } from '@/hooks/useUploadDraft';
 import { materialStatus } from '@/lib/materials';
-import { ACCEPTED_FORMATS_LABEL, formatMB } from '@/lib/upload-limits';
+import { formatMB } from '@/lib/upload-limits';
 import type { DocType } from '@/lib/types';
 import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
 
@@ -42,8 +42,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
         <CardDescription>
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及
-          <strong className="font-medium text-foreground/80">验收报告</strong>，
-          支持 {ACCEPTED_FORMATS_LABEL}
+          <strong className="font-medium text-foreground/80">验收报告</strong>
         </CardDescription>
       </CardHeader>
 

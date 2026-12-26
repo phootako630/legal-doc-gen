@@ -9,7 +9,6 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/compon
 import type { MyEntriesState } from '@/hooks/useMyEntries';
 import { myStatusLabel, splitEntries, type MyEntry } from '@/lib/my-entries';
 import { acknowledgeEntry } from '@/lib/my-entries-api';
-import { OVERDUE_DAYS } from '@/lib/register';
 import { messageOf } from '@/lib/request';
 import { cn } from '@/lib/utils';
 
@@ -79,20 +78,15 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
     <Card>
       <CardHeader>
         <CardTitle className="text-base font-semibold">分给我的起诉要求</CardTitle>
-        <CardDescription>
-          管理员收到要求起诉的邮件后分给您的。看到后请点「已收到」，让管理员知道您看到了。上传这个案件的材料并分析后，状态会按合同编号自动更新；分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。邮件收到超过{' '}
-          {OVERDUE_DAYS} 天还没开始的标红。
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        {/* 出错、点过「已收到」时换掉这一行说明，不另占一行，表格不跳动 */}
+        {!error && !result && (
+          <CardDescription>
+            看到后请点「已收到」，分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
+          </CardDescription>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
-          </p>
-        )}
-        {!error && data && !data.synced && (
-          <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
-            有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
           </p>
         )}
         {/* 一直在页面上，内容变了读屏才会念 */}
@@ -104,6 +98,13 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
         >
           {result?.text}
         </p>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {!error && data && !data.synced && (
+          <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
+            有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
+          </p>
+        )}
         {data && total > 0 && unfinished.length === 0 && (
           <p className="text-sm text-muted-foreground">分给您的都已完成。</p>
         )}

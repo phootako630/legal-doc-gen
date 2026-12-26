@@ -1,5 +1,6 @@
 // 管理员操作区：上传新版 Excel（先预览变更再确认）、恢复历史版本。只给管理员显示，后端另行校验角色
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { PageMessages } from '@/components/layout/PageMessages';
 import { Button } from '@/components/ui/button';
 import {
   formatBranchDate,
@@ -14,7 +15,7 @@ import { Loader2, Upload } from 'lucide-react';
 
 interface BranchAdminPanelProps {
   currentVersion: string | null;
-  onUpdated: (table: BranchTable, message: string) => void;
+  onUpdated: (table: BranchTable) => void;
 }
 
 export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanelProps) {
@@ -22,10 +23,15 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
   const [preview, setPreview] = useState<BranchPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const dismiss = useCallback(() => {
+    setError(null);
+    setNotice(null);
+  }, []);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    setError(null);
+    dismiss();
     try {
       await action();
     } catch (err) {
@@ -46,7 +52,8 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
       if (!preview) return;
       const table = await saveBranchTable(preview.entries, preview.source_file);
       setPreview(null);
-      onUpdated(table, `已更新为《${preview.source_file}》，共 ${table.entries.length} 家`);
+      onUpdated(table);
+      setNotice(`已更新为《${preview.source_file}》，共 ${table.entries.length} 家`);
     });
 
   const restore = (item: BranchHistoryItem) => {
@@ -54,7 +61,8 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
     if (!window.confirm(`确定把原告信息表恢复为 ${label} 吗？当前版本会存入历史。`)) return;
     void run(async () => {
       const table = await restoreBranchVersion(item.id);
-      onUpdated(table, `已恢复为 ${label}`);
+      onUpdated(table);
+      setNotice(`已恢复为 ${label}`);
     });
   };
 
@@ -74,7 +82,6 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
           onChange={onFile}
         />
       </div>
-      {error && <p className="text-sm text-destructive">{error}</p>}
       {preview && (
         <BranchImportPreview
           preview={preview}
@@ -84,6 +91,7 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
         />
       )}
       <BranchHistory refreshKey={currentVersion} busy={busy} onRestore={restore} />
+      <PageMessages error={error} notice={notice} onDismiss={dismiss} />
     </div>
   );
 }

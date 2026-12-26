@@ -1,10 +1,10 @@
 // 审核页右侧侧栏（审核工作区，#246）：「材料」「校验报告」「高亮列表」三个标签，律师点字段自动切到「材料」。
 import { Suspense, lazy } from 'react';
-import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValidationReport } from './ValidationReport';
 import { HighlightList } from './HighlightList';
+import { MaterialLoading } from './MaterialLoadStatus';
 import type { LiveValidations } from '@/lib/live-validations';
 import type { MaterialPanelView } from '@/lib/review-workspace';
 import type { CaseState, FieldStatus } from '@/lib/types';
@@ -55,14 +55,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
         </TabsList>
         {/* 切到别的标签再回来不重新下载材料 */}
         <TabsContent value="material" keepMounted className="mt-3 min-h-0 flex-1">
-          <Suspense
-            fallback={
-              <div className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                正在加载材料面板…
-              </div>
-            }
-          >
+          <Suspense fallback={<MaterialLoading />}>
             <MaterialPanel
               view={workspace.material}
               fieldValue={workspace.fieldValue}

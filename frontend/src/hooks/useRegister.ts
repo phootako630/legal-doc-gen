@@ -27,7 +27,7 @@ export function useRegister(onOverdue: (count: number) => void) {
     void reload();
   }, [reload]);
 
-  /** 执行一项操作并刷新整张表；返回是否成功。操作返回的文字显示在表格上方 */
+  /** 执行一项操作并刷新整张表；返回是否成功。操作返回的文字显示在页面底部 */
   const run = useCallback(
     async (action: () => Promise<string | void>): Promise<boolean> => {
       setBusy(true);
@@ -47,5 +47,11 @@ export function useRegister(onOverdue: (count: number) => void) {
     [reload],
   );
 
-  return { data, error, notice, busy, run };
+  /** 关掉失败原因和成功说明 */
+  const dismiss = useCallback(() => {
+    setError(null);
+    setNotice(null);
+  }, []);
+
+  return { data, error, notice, busy, run, dismiss };
 }

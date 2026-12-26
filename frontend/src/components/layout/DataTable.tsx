@@ -2,10 +2,31 @@
 import { Table, TableCell, TableHead, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
-/** 一行；overdue 是要标红的。底色不透明：横向滚动时，固定在右边的操作列要盖住下面的内容 */
-export function DataRow({ overdue, children }: { overdue?: boolean; children: React.ReactNode }) {
+interface DataRowProps {
+  /** 要标红的 */
+  overdue?: boolean;
+  /** 点整行就打开；没有内容可打开的行不传。键盘和读屏用行内的「打开」按钮 */
+  onOpen?: () => void;
+  children: React.ReactNode;
+}
+
+/** 点在行内的按钮、菜单上，或刚拖选了文字要复制，都不算点行。「⋯」菜单画在表格外面，但点击事件仍会传到行上 */
+function isRowClick(e: React.MouseEvent<HTMLElement>): boolean {
+  const target = e.target as Element;
+  if (!e.currentTarget.contains(target) || target.closest('button, a')) return false;
+  return !window.getSelection()?.toString();
+}
+
+/** 一行。底色不透明：横向滚动时，固定在右边的操作列要盖住下面的内容 */
+export function DataRow({ overdue, onOpen, children }: DataRowProps) {
   return (
-    <TableRow className={overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted'}>
+    <TableRow
+      onClick={onOpen && ((e) => isRowClick(e) && onOpen())}
+      className={cn(
+        overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted',
+        onOpen && 'cursor-pointer',
+      )}
+    >
       {children}
     </TableRow>
   );

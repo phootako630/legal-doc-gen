@@ -4,19 +4,17 @@ import { Badge } from '@/components/ui/badge';
 import { daysSince, type RegisterStatus } from '@/lib/register';
 import { shortDay, shortTime, weekday } from '@/lib/short-time';
 
-const STATUS_CLASS: Record<RegisterStatus, string> = {
-  not_started: 'border-border bg-muted text-foreground',
+/** 要留意的状态才用徽章，其余写普通文字 */
+const BADGE_CLASS: Partial<Record<RegisterStatus, string>> = {
   check: 'border-status-conflict-border bg-status-conflict-bg text-status-conflict',
-  in_progress: 'border-sky-200 bg-sky-50 text-sky-700',
   expired: 'border-status-missing-border bg-status-missing-bg text-status-missing',
-  generated: 'border-status-ok-border bg-status-ok-bg text-status-ok',
-  external: 'border-border bg-muted text-muted-foreground',
-  ignored: 'border-border bg-muted text-muted-foreground',
 };
 
 export function StatusBadge({ status, label }: { status: RegisterStatus; label: string }) {
+  const badge = BADGE_CLASS[status];
+  if (!badge) return <span>{label}</span>;
   return (
-    <Badge variant="outline" className={STATUS_CLASS[status]}>
+    <Badge variant="outline" className={badge}>
       {label}
     </Badge>
   );

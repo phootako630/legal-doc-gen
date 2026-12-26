@@ -66,18 +66,15 @@ export function AccountTable(props: AccountTableProps) {
               {a.phone ?? <EmptyCell />}
             </TableCell>
             <TableCell>
-              <Badge
-                variant="outline"
-                className={
-                  a.active
-                    ? 'border-status-ok-border bg-status-ok-bg text-status-ok'
-                    : 'border-border bg-muted text-muted-foreground'
-                }
-              >
-                {a.active ? '启用中' : '已停用'}
-              </Badge>
+              {a.active ? (
+                '启用中'
+              ) : (
+                <Badge variant="outline" className="border-border bg-muted text-muted-foreground">
+                  已停用
+                </Badge>
+              )}
             </TableCell>
-            <TableCell>{a.role === 'admin' ? <Badge>管理员</Badge> : '律师'}</TableCell>
+            <TableCell>{a.role === 'admin' ? '管理员' : '律师'}</TableCell>
             <TableCell className="text-muted-foreground">
               {a.last_login_at ? shortTime(a.last_login_at) : <EmptyCell />}
             </TableCell>

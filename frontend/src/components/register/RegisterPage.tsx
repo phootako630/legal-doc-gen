@@ -1,6 +1,9 @@
 // 「起诉登记表」页（仅管理员，#392）：登记收到的起诉要求，对照系统里做没做过。看不到别人案件的内容
-import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { PageMessages } from '@/components/layout/PageMessages';
+import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useRegister } from '@/hooks/useRegister';
 import { RegisterBoard } from './RegisterBoard';
 
@@ -10,14 +13,13 @@ interface RegisterPageProps {
 }
 
 export function RegisterPage({ onOverdue }: RegisterPageProps) {
-  const { data, error, notice, busy, run } = useRegister(onOverdue);
+  const { data, error, notice, busy, run, dismiss } = useRegister(onOverdue);
   return (
     <div className="space-y-6">
-      {/* 吸在顶栏下方：登记多时在列表底部操作，失败原因也看得到 */}
-      {error && (
+      {!data && error && (
         <p
           role="alert"
-          className="sticky top-[calc(var(--spacing-header)+0.75rem)] z-10 flex items-start gap-2 rounded-lg border border-status-missing-border bg-status-missing-bg px-4 py-3 text-sm text-status-missing"
+          className="flex items-start gap-2 rounded-lg border border-status-missing-border bg-status-missing-bg px-4 py-3 text-sm text-status-missing"
         >
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           {error}
@@ -28,8 +30,6 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
           有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
         </p>
       )}
-      {/* 一直留着：读屏软件只念已有的 status 里新出现的字；没有内容时不占位置 */}
-      <p role="status" className="text-sm text-status-ok empty:sr-only">{notice}</p>
       {data && <RegisterBoard data={data} busy={busy} run={run} />}
       {/* 第一次没读到，表格上方的「刷新」还没有。重试时 error 先清空，所以也看 busy，按钮不会中途消失、丢掉焦点 */}
       {!data && (error || busy) && (
@@ -45,8 +45,14 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
         </Button>
       )}
       {!data && !error && !busy && (
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        <div className="space-y-4">
+          <Skeleton className="h-9 w-72" />
+          <Skeleton className="h-9 w-full" />
+          <TableSkeleton label="正在读取起诉登记表" columns={8} rows={8} tall />
+        </div>
       )}
+      {/* 一次都没读到时，原因写在页面上 */}
+      <PageMessages error={data ? error : null} notice={notice} onDismiss={dismiss} />
     </div>
   );
 }

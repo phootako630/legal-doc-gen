@@ -14,14 +14,23 @@ import { shortTime } from '@/lib/short-time';
 import type { CaseSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
-const STATUS_CLASS: Record<CaseSummary['status'], string> = {
-  analyzing: 'border-sky-200 bg-sky-50 text-sky-700',
+/** 要律师留意的状态才用徽章，其余写普通文字 */
+const BADGE_CLASS: Partial<Record<CaseSummary['status'], string>> = {
   pending: 'border-status-conflict-border bg-status-conflict-bg text-status-conflict',
-  review: 'border-status-review-border bg-status-review-bg text-status-review',
-  generated: 'border-status-ok-border bg-status-ok-bg text-status-ok',
   failed: 'border-status-missing-border bg-status-missing-bg text-status-missing',
   unreadable: 'border-border bg-muted text-muted-foreground',
 };
+
+function CaseStatus({ status }: { status: CaseSummary['status'] }) {
+  const badge = BADGE_CLASS[status];
+  const label = CASE_STATUS_LABEL[status];
+  if (!badge) return label;
+  return (
+    <Badge variant="outline" className={badge}>
+      {label}
+    </Badge>
+  );
+}
 
 function statusHint(c: CaseSummary): string | null {
   if (c.status === 'failed') return c.can_reanalyze ? null : '请重新上传材料';
@@ -74,7 +83,7 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) 
           const purge = purgeInfo(c.expires_at, now);
           const reminder = statusHint(c);
           return (
-            <DataRow key={c.run_id}>
+            <DataRow key={c.run_id} onOpen={busy ? undefined : () => onOpen(c.run_id)}>
               <TableCell className="whitespace-normal break-words">
                 <p className={cn('font-medium', !c.defendant_name && 'text-muted-foreground')}>{name}</p>
                 {hint && <p className="mt-0.5 text-xs text-muted-foreground">材料：{hint}</p>}
@@ -87,9 +96,7 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze }: CaseTableProps) 
                 {shortTime(c.created_at)}
               </TableCell>
               <TableCell className="whitespace-normal">
-                <Badge variant="outline" className={STATUS_CLASS[c.status]}>
-                  {CASE_STATUS_LABEL[c.status]}
-                </Badge>
+                <CaseStatus status={c.status} />
                 {reminder && <p className="mt-1 text-xs text-muted-foreground">{reminder}</p>}
               </TableCell>
               <TableCell

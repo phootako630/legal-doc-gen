@@ -44,10 +44,6 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
   };
 
   const finish = (action: () => Promise<void>) => void run(action).then(onClose);
-  const differ = (e: RegisterEntry, c: RegisterCase) => {
-    if (!window.confirm('确定不是同一件吗？确定后，这条登记不再提示核对这个案件，也不会自动算上它，不能撤销。')) return;
-    finish(() => dismissCase(e, c.ref));
-  };
 
   return (
     <>
@@ -89,7 +85,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           entry={opened.entry}
           busy={busy}
           onSame={(c) => finish(() => linkCase(opened.entry, c.ref))}
-          onDifferent={(c) => differ(opened.entry, c)}
+          onDifferent={(c) => finish(() => dismissCase(opened.entry, c.ref))}
           onClose={onClose}
         />
       )}
