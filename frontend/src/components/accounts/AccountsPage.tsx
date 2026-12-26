@@ -1,6 +1,8 @@
 // 「账号管理」页（仅管理员）：邀请律师、待开通的邀请、账号列表。只管账号，打不开别人的案件
 import { useState } from 'react';
-import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { PageMessages } from '@/components/layout/PageMessages';
+import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -10,6 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAccounts } from '@/hooks/useAccounts';
 import {
   createInvites,
@@ -39,12 +42,16 @@ interface AccountsPageProps {
 const nameOf = (a: Account) => a.display_name ?? a.username;
 
 export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps) {
-  const { data, error, busy, run, refresh } = useAccounts();
+  const { data, error, busy, run, refresh, dismissError } = useAccounts();
   const [issued, setIssued] = useState<IssuedLink[]>([]);
   const [editing, setEditing] = useState<Account | null>(null);
 
   // 首次读取还没返回时也算在读取：这时再点刷新，先发后到的旧结果会盖掉新的
   const loading = busy || (!data && !error);
+
+  /** 一次都没读到、正在读（包括失败后再点刷新）：还不知道有没有待开通的邀请，账号卡片连标题一起用骨架，
+      免得先写出「账号」再被插进来的邀请往下推 */
+  const reading = !data && loading;
 
   const refreshSelf = async (account: Account) => {
     if (account.username === selfUsername) await onSelfChanged();
@@ -89,22 +96,11 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
 
   return (
     <div className="space-y-6">
-      {/* 吸在顶栏下方：账号多时在列表底部操作，失败原因也看得到 */}
-      {error && (
-        <p
-          role="alert"
-          className="sticky top-[calc(var(--spacing-header)+0.75rem)] z-10 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm whitespace-pre-line text-destructive"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          {error}
-        </p>
-      )}
-
       <Card>
         <CardHeader>
           <CardTitle className="text-base font-semibold">邀请律师</CardTitle>
           <CardDescription>
-            填写姓名和手机号生成邀请链接，一人一条，用微信发给本人。对方点开后自己设密码，之后用手机号登录。
+            把生成的链接用微信发给本人，对方点开后自己设密码，之后用手机号登录。
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -128,17 +124,37 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base font-semibold">账号</CardTitle>
-          <CardDescription>
-            律师忘记密码时，在「⋯」里点「重设密码」，生成链接发给本人。管理员打不开其他律师的案件，只能在「起诉登记表」看到合同编号、被告、项目、经办律师和开始、生成时间。把起诉要求分给某位律师后，那位律师在「我的案件」里能看到这条登记，看不到备注，也看不到是谁办理的；点「已收到」后，您能看到确认时间。
-          </CardDescription>
-          {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表 */}
-          <CardAction>
-            <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
-              <RefreshCw className={loading ? 'animate-spin' : undefined} />
-              刷新
-            </Button>
-          </CardAction>
+          {reading ? (
+            <>
+              {/* 连同上下边距与「刷新」、说明各自的行高一致，下面的表格换上时不移位 */}
+              <Skeleton className="my-1 h-5 w-24" />
+              <Skeleton className="my-1.25 h-4 w-96" />
+            </>
+          ) : (
+            <>
+              <CardTitle className="text-base font-semibold">账号</CardTitle>
+              <CardDescription>
+                律师忘记密码时，在「⋯」里点「重设密码」，把链接发给本人。管理员打不开其他律师的案件。
+              </CardDescription>
+            </>
+          )}
+          {/* 同时更新上面的「待开通的邀请」：律师开通后从那里移到账号列表。第一次读取时不显示；没读到、再点刷新时
+              一直在，不会中途消失、丢掉焦点 */}
+          {(data || error || busy) && (
+            <CardAction>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loading}
+                focusableWhenDisabled
+                onClick={() => void refresh()}
+                className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              >
+                {loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                刷新
+              </Button>
+            </CardAction>
+          )}
         </CardHeader>
         <CardContent>
           {data ? (
@@ -150,12 +166,19 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
               onToggleRole={toggleRole}
               onToggleActive={toggleActive}
             />
+          ) : reading ? (
+            <TableSkeleton label="正在读取账号" columns={6} rows={8} />
           ) : (
-            !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            // 邀请和重新读取都失败时有两个原因，各占一行
+            <p role="alert" className="text-sm whitespace-pre-line text-destructive">
+              {error}
+            </p>
           )}
         </CardContent>
       </Card>
 
+      {/* 一次都没读到时，原因写在上面的卡片里 */}
+      <PageMessages error={data ? error : null} onDismissError={dismissError} />
       {issued.length > 0 && <IssuedLinksDialog links={issued} onClose={() => setIssued([])} />}
       {editing && (
         <EditProfileDialog

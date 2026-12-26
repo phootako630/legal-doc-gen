@@ -17,7 +17,7 @@ function DeterministicChecks({ checks, stale }: { checks: ValidationCheck[]; sta
 
   return (
     <section className="mb-4">
-      <p className="mb-2 text-xs font-semibold text-muted-foreground">系统自动校验（代码判定）</p>
+      <p className="mb-2 text-xs font-semibold text-muted-foreground">系统自动校验</p>
       {stale && (
         <p
           role="status"

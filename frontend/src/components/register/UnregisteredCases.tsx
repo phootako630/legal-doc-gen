@@ -27,8 +27,8 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
           系统里有、登记表里没有的（{cases.length} 件）
         </CardTitle>
         <CardDescription>
-          这些案件生成过起诉状，但没有对上任何一条登记。可以补登，或在「⋯」里对到已有的登记；不处理的，生成{' '}
-          {REGISTER_RETENTION_DAYS} 天后自动删除。
+          可以补登，或在「⋯」里对到已有的登记；不处理的，生成起诉状 {REGISTER_RETENTION_DAYS}{' '}
+          天后自动删除。
         </CardDescription>
       </CardHeader>
       <CardContent>

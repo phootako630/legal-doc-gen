@@ -118,7 +118,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
           <DialogHeader>
             <DialogTitle>意见反馈</DialogTitle>
             <DialogDescription>
-              请描述遇到的问题或改进建议，提交后转给系统维护人员。当前所在页面会自动记录。
+              提交后转给系统维护人员，当前所在页面会自动记录。
             </DialogDescription>
           </DialogHeader>
 

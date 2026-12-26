@@ -140,7 +140,7 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
     <Card className="shadow-sm">
       <CardHeader className="border-b border-border pb-5">
         <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
-        <CardDescription>系统正在清点材料、抽取字段并交叉校验，通常需要几分钟</CardDescription>
+        <CardDescription>通常需要几分钟</CardDescription>
       </CardHeader>
       <CardContent className="px-10 py-10">
         <StepProgress
