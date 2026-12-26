@@ -50,6 +50,10 @@ class NeedsConfirmation(Exception):
     """文件里既没有本案合同编号，也没有被告名称，可能传成了别的案件。"""
 
 
+class AlreadySubmitted(Exception):
+    """补传时已经交过了：案件到期后不能再更换，已交的原样不动。"""
+
+
 def enabled() -> bool:
     return config.FINAL_DRAFT_ENABLED and config.SNAPSHOT_ENABLED
 
@@ -113,18 +117,23 @@ def dismiss(run_id: str, user: str | None) -> None:
         write_text(os.path.join(case_snapshot.case_dir(run_id), _DISMISSED), "")
 
 
-def submit(run_id: str, user: str | None, filename: str, content: bytes, confirmed: bool) -> FinalDraft:
-    """存下定稿，换掉之前交的。文件不能用抛 UnsupportedFileError；认不出是本案的、律师又没确认过，抛 NeedsConfirmation。"""
+def submit(
+    run_id: str, user: str | None, filename: str, content: bytes, confirmed: bool, late: bool
+) -> FinalDraft:
+    """
+    存下定稿，换掉之前交的。文件不能用抛 UnsupportedFileError；认不出是本案的、律师又没确认过，抛 NeedsConfirmation。
+    late：从「待补传定稿」里交的，已经交过就不换，抛 AlreadySubmitted。
+    """
     case = _load_case(run_id, user)
     text = docx_text(filename, content)
     if not confirmed and not mentions_case(text, case["final"]):
         raise NeedsConfirmation
-    return _store(run_id, user, "uploaded", content)
+    return _store(run_id, user, "uploaded", content, late)
 
 
-def mark_unmodified(run_id: str, user: str | None) -> FinalDraft:
-    """律师没改，直接用了系统生成的那一份；之前交过文件的一并删掉。"""
-    return _store(run_id, user, "unmodified", None)
+def mark_unmodified(run_id: str, user: str | None, late: bool) -> FinalDraft:
+    """律师没改，直接用了系统生成的那一份；之前交过文件的一并删掉。late 同 submit。"""
+    return _store(run_id, user, "unmodified", None, late)
 
 
 def withdraw(run_id: str, user: str | None) -> FinalDraft:
@@ -141,12 +150,16 @@ def withdraw(run_id: str, user: str | None) -> FinalDraft:
 
 
 def _store(
-    run_id: str, user: str | None, kind: Literal["unmodified", "uploaded"], content: bytes | None
+    run_id: str, user: str | None, kind: Literal["unmodified", "uploaded"], content: bytes | None, late: bool
 ) -> FinalDraft:
     # 同一案件一次只存一份，也不与到期清理同时进行：否则清理刚删掉的目录会被重新建出来，多留 180 天
     with case_snapshot.CASES_LOCK:
         case = _load_case(run_id, user)  # 检查文件期间可能到期清除、重新生成过，以现在的为准
         folder = case_snapshot.case_dir(run_id)
+        # 待补传列表可能是旧的：另一个标签页交过了，或上次已经存上、只是没收到答复。拿着锁看，两份同时到也只存一份；
+        # 只看记录在不在，损坏了也是交过
+        if late and os.path.exists(os.path.join(folder, _RECORD)):
+            raise AlreadySubmitted
         previous = (_load_record(run_id) or {}).get("file")
         name = f"{_DOCX_PREFIX}{uuid.uuid4().hex}.docx" if content is not None else None
         record = {

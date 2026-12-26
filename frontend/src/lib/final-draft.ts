@@ -95,6 +95,24 @@ export function lateDraftView(draft: FinalDraft, today?: string): FinalDraftView
   return { ...view, upload: null, canMarkUnmodified: false, withdraw: null };
 }
 
+/** 补传时后端说已经交过（另一个标签页交的，或上次其实存上了）：返回给律师看的说明；其他错误为 null */
+export function alreadySubmitted(err: unknown): string | null {
+  return refusal(err, 'already_submitted');
+}
+
+/** 已经交过的补传窗口：只写明原因，不再写「还没有交定稿」，也不能再交 */
+export function submittedElsewhereView(reason: string): FinalDraftView {
+  return {
+    status: reason,
+    tone: 'warn',
+    entry: '',
+    listHint: null,
+    upload: null,
+    canMarkUnmodified: false,
+    withdraw: null,
+  };
+}
+
 /** 读取待补传的案件。后端说没有这个接口（功能没开，或升级途中还是旧版）就当作没有；其他错误照常抛出 */
 export async function pendingOrNone(
   load: () => Promise<PendingDraftList>,
@@ -144,11 +162,11 @@ export function finalDraftFileError(file: Pick<File, 'name' | 'size'>): string |
   return null;
 }
 
-/** 后端认不出是本案的文件（没有保存）：返回给律师看的说明；其他错误为 null */
-function doubtOf(err: unknown): string | null {
+/** 后端因为 reason 没有保存：返回给律师看的说明；其他错误为 null */
+function refusal(err: unknown, reason: 'needs_confirmation' | 'already_submitted'): string | null {
   if (!(err instanceof RequestError)) return null;
   const body = err.body as { reason?: unknown } | null;
-  return body?.reason === 'needs_confirmation' ? err.message : null;
+  return body?.reason === reason ? err.message : null;
 }
 
 /** 上传；后端认不出是本案的，先问律师，确认了再传一次。律师说不是本案的返回 null，其他错误照常抛出 */
@@ -159,7 +177,7 @@ export async function uploadConfirmed(
   try {
     return await send(false);
   } catch (err) {
-    const doubt = doubtOf(err);
+    const doubt = refusal(err, 'needs_confirmation'); // 认不出是本案的文件
     if (doubt === null) throw err;
     return (await ask(doubt)) ? send(true) : null;
   }

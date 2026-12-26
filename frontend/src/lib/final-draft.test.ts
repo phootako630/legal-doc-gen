@@ -1,6 +1,7 @@
 // 定稿：各种状态显示什么入口和文字、上传前的文件检查、可能传错案件时先问律师（数据均为虚构）
 import { describe, expect, it, vi } from 'vitest';
 import {
+  alreadySubmitted,
   FINAL_DRAFT_NOTICE,
   finalDraftFileError,
   finalDraftView,
@@ -8,6 +9,7 @@ import {
   lateDraftView,
   pendingOrNone,
   showsPending,
+  submittedElsewhereView,
   uploadConfirmed,
   withoutCase,
 } from './final-draft';
@@ -157,6 +159,25 @@ describe('案件到期后补传', () => {
     expect(showsPending(null, '读取失败', false)).toBe(true);
     expect(showsPending(null, '网络连接失败', true)).toBe(false);
     expect(showsPending(null, null, false)).toBe(false);
+  });
+});
+
+describe('补传时发现已经交过', () => {
+  const REASON = '这个案件已经交过定稿，案件到期后不能再更换';
+
+  it('认得出后端说的是已经交过，其他错误不算', () => {
+    const taken = new RequestError(REASON, { reason: 'already_submitted' }, 409);
+    expect(alreadySubmitted(taken)).toBe(REASON);
+    const doubt = new RequestError('没有找到', { reason: 'needs_confirmation' }, 409);
+    for (const err of [doubt, new RequestError('出错', null, 500), new Error('网络连接失败')]) {
+      expect(alreadySubmitted(err)).toBeNull();
+    }
+  });
+
+  it('窗口写明原因，不再写「还没有交」，也没有可点的提交', () => {
+    const view = submittedElsewhereView(REASON);
+    expect(view).toMatchObject({ status: REASON, tone: 'warn' });
+    expect([view.upload, view.canMarkUnmodified, view.withdraw]).toEqual([null, false, null]);
   });
 });
 

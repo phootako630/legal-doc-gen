@@ -5,16 +5,29 @@ import type { FinalDraft, PendingDraftList } from './types';
 
 const urlOf = (runId: string) => `/api/case/${encodeURIComponent(runId)}/final-draft`;
 
-/** confirmed：律师已确认这是本案的文件 */
-export function uploadFinalDraft(runId: string, file: File, confirmed: boolean): Promise<FinalDraft> {
+/** confirmed：律师已确认这是本案的文件；late：案件到期后补传，已经交过的后端会拒绝，不会换掉 */
+export function uploadFinalDraft(
+  runId: string,
+  file: File,
+  confirmed: boolean,
+  late: boolean,
+): Promise<FinalDraft> {
   const form = new FormData();
   form.append('file', file);
   form.append('confirmed', String(confirmed));
+  form.append('late', String(late));
   return request<FinalDraft>(urlOf(runId), { method: 'POST', body: form }, '定稿没有传上，请重试');
 }
 
-export function markUnmodified(runId: string): Promise<FinalDraft> {
-  return request<FinalDraft>(`${urlOf(runId)}/unmodified`, { method: 'POST' }, '没有标记上，请重试');
+/** late 同上 */
+export function markUnmodified(runId: string, late: boolean): Promise<FinalDraft> {
+  const form = new FormData();
+  form.append('late', String(late));
+  return request<FinalDraft>(
+    `${urlOf(runId)}/unmodified`,
+    { method: 'POST', body: form },
+    '没有标记上，请重试',
+  );
 }
 
 export function withdrawFinalDraft(runId: string): Promise<FinalDraft> {

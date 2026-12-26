@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 
 from app import config
 from app.agent import runner
-from app.services import case_snapshot, register_store, run_log
+from app.services import case_snapshot, final_draft, register_store, run_log
 from tests.test_final_draft import (  # noqa: F401 — accounts、online、drafts_on 是夹具
     CONTRACT_NO,
     DEFENDANT,
@@ -309,6 +310,78 @@ def test_wrong_file_is_questioned_before_it_is_saved():
     assert _submit(c, run_id, other).status_code == 409
     assert _pending_ids(c) == [run_id]
     assert _submit(c, run_id, word).status_code == 200
+
+
+# ── 补传时已经交过了：另一个标签页交的，或上次其实存上了、只是没收到答复 ─────────────
+
+
+def _hand_in(c, run_id: str, action: str, content: bytes, **form):
+    if action == "upload":
+        return _submit(c, run_id, content, **form)
+    return c.post(f"{_url(run_id)}/unmodified", data=form)
+
+
+@pytest.mark.parametrize("again", ["upload", "unmodified"])
+@pytest.mark.parametrize("first", ["upload", "unmodified"])
+def test_late_draft_never_replaces_one_already_handed_in(first, again):
+    c = _client()
+    run_id, word = _expired_case(c)
+    assert _hand_in(c, run_id, first, _revised(word, "先交的"), late="true").status_code == 200
+    before = _snapshot_files()
+    res = _hand_in(c, run_id, again, _revised(word, "旧页面上再交的"), late="true")
+    assert (res.status_code, res.json().get("reason")) == (409, "already_submitted")
+    assert "已经交过定稿" in res.json()["detail"]
+    assert _snapshot_files() == before
+
+
+def test_late_draft_does_not_replace_one_whose_record_is_damaged():
+    """记录读不出来也是交过。"""
+    c = _client()
+    run_id, word = _expired_case(c)
+    _submit(c, run_id, _revised(word), late="true")
+    (_snapshot(run_id).parent / "final_draft.json").write_text("{坏了", encoding="utf-8")
+    before = _snapshot_files()
+    for action in ("upload", "unmodified"):
+        assert _hand_in(c, run_id, action, word, late="true").status_code == 409
+    assert _snapshot_files() == before
+
+
+def test_only_one_of_two_late_drafts_sent_together_is_kept(monkeypatch):
+    """两份都检查完文件、都还没存时才放行：只在收到时看一眼交没交过的，两份都会存上。"""
+    c = _client()
+    run_id, word = _expired_case(c)
+    drafts = [_revised(word, "第一份"), _revised(word, "第二份")]
+    both_checked = threading.Barrier(len(drafts))
+    read = final_draft.docx_text
+
+    def read_then_wait(*args):
+        text = read(*args)
+        both_checked.wait(timeout=20)
+        return text
+
+    monkeypatch.setattr(final_draft, "docx_text", read_then_wait)
+    results = {}
+    threads = [
+        threading.Thread(target=lambda d=d: results.update({d: _submit(_client(), run_id, d, late="true")}))
+        for d in drafts
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(res.status_code for res in results.values()) == [200, 409]
+    assert [_kept(d) for d in drafts] == [results[d].status_code == 200 for d in drafts]
+
+
+def test_replacing_before_the_case_expires_is_unchanged():
+    c = _client()
+    run_id, word = _case(c)
+    first, second = _revised(word, "第一稿"), _revised(word, "第二稿")
+    assert _submit(c, run_id, first).status_code == 200
+    assert _submit(c, run_id, second).json()["status"] == "uploaded"
+    assert _kept(second) and not _kept(first)
+    assert c.post(f"{_url(run_id)}/unmodified").json()["status"] == "unmodified"
+    assert not _kept(second)
 
 
 # ── 谁看得到、保留多久 ─────────────────────────────────────────────────────────

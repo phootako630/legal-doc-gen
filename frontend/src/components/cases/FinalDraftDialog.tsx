@@ -17,6 +17,7 @@ import {
   finalDraftView,
   LATE_DRAFT_NOTICE,
   lateDraftView,
+  submittedElsewhereView,
 } from '@/lib/final-draft';
 import type { FinalDraft } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -30,17 +31,19 @@ interface FinalDraftDialogProps {
   current: FinalDraft | null | undefined;
   /** 案件已到期，这是补传：交上后不能再更换、撤回 */
   late?: boolean;
-  /** 交上、标记未修改或撤回成功后调用；列表怎么更新由打开窗口的一方决定 */
+  /** 交上、标记未修改或撤回成功，或补传时发现已经交过后调用；列表怎么更新由打开窗口的一方决定 */
   onChanged: () => void;
   onClose: () => void;
 }
 
 export function FinalDraftDialog(props: FinalDraftDialogProps) {
-  const { runId, name, current, late, onChanged, onClose } = props;
+  const { runId, name, current, late = false, onChanged, onClose } = props;
   const input = useRef<HTMLInputElement>(null);
-  const draft = useFinalDraft(runId, onChanged);
+  const draft = useFinalDraft(runId, late, onChanged);
   const latest = draft.saved ?? current;
-  const view = latest && (late ? lateDraftView(latest) : finalDraftView(latest));
+  const view = draft.taken
+    ? submittedElsewhereView(draft.taken)
+    : latest && (late ? lateDraftView(latest) : finalDraftView(latest));
   if (!view) return null;
   const { busy, error, doubt } = draft;
   // 还在传时不关：关掉就看不到有没有传上；正在问是不是本案的，关掉就是「不是」
