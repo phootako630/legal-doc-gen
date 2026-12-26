@@ -68,7 +68,7 @@ def _load_record(run_id: str) -> dict[str, Any] | None:
 
 def load_draft(run_id: str) -> tuple[dict[str, Any], bytes | None] | None:
     """
-    定稿的记录与文件内容（标记未修改的没有文件），没交过为 None。只给维护者在服务器上导出 eval 案卷用（#454）：
+    定稿的记录与文件内容（标记未修改的没有文件），没交过为 None。只给维护者导出 eval 案卷用（#454）：
     不看开关（关掉之后已有的仍可导出）、不核对归属，不能给接口用。
     """
     record = _load_record(run_id)
