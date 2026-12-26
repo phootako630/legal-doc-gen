@@ -266,7 +266,7 @@ docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --
 
 ### 6.1 案件 eval（开发用）
 
-用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
+用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录或维护者电脑，不进仓库**。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
 
 一次性准备（容器里的 app 用户 uid 为 10001，目录须归它所有）：
 
@@ -289,25 +289,32 @@ sudo chown -R 10001:10001 /srv/eval-cases && rm /tmp/eval-cases.tar.gz
 docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
 ```
 
-案卷在维护者电脑上的，把材料（`materials/`）、录制（`cache/`）和运行结果（`_runs/`）以外的文件整个打包来回。`expected.json`、`snapshot.json` 和上次补的定稿缺了会补不了，或判错有没有变化。下面以本机 `~/eval-cases` 为例；打包、补定稿、拿回的顺序用两个本地目录模拟过，**docker 命令没有在真实服务器上试过**：
+案卷在维护者电脑上的，从服务器取回要补的案件的快照记录，在本机补：`expected.json` 不离开本机，也不会被覆盖。只取要补的案件，不要整个 `cases/` 都取：里面还有没交定稿的案件，放到个人电脑上超出律所同意的范围（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。没取的案件，本机案卷不会动。
+
+先在本机找出 run_id（以 `~/eval-cases` 为例）：
 
 ```bash
-# ① 本机：打包并传上去
-(umask 077; tar --exclude=materials --exclude=cache --exclude=_runs -czf drafts-up.tar.gz -C ~/eval-cases .)
-scp drafts-up.tar.gz <用户>@<服务器>:/tmp/
-# ② 服务器（在仓库目录）：在临时目录里补定稿，再打包
-sudo mkdir -m 700 /srv/eval-drafts && sudo tar -xzf /tmp/drafts-up.tar.gz -C /srv/eval-drafts && sudo chown -R 10001:10001 /srv/eval-drafts
-docker compose run --rm -v /srv/eval-drafts:/srv/eval-drafts backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-drafts --drafts-only
-(umask 077; sudo tar -czf - -C /srv/eval-drafts . > /tmp/drafts-down.tar.gz)
-# ③ 本机：拿回来，确认压缩包完整了再删旧定稿（律师撤回的才会跟着删掉），然后解开
-scp <用户>@<服务器>:/tmp/drafts-down.tar.gz .
-tar -tzf drafts-down.tar.gz > /dev/null && find ~/eval-cases -mindepth 2 -maxdepth 2 -name 'final_draft*' -delete && tar -xzf drafts-down.tar.gz -C ~/eval-cases
-# ④ 两边的压缩包和服务器上的临时目录含当事人信息，用完即删
-rm drafts-up.tar.gz drafts-down.tar.gz                                                      # 本机
-sudo rm -rf /srv/eval-drafts /tmp/drafts-up.tar.gz /tmp/drafts-down.tar.gz                    # 服务器
+grep -H '"run_id"' ~/eval-cases/*/snapshot.json
 ```
 
-来回期间不要改本机的 `expected.json`、`snapshot.json`：解开时会被带回来的那一份覆盖。
+再取回、补定稿：
+
+```bash
+# ① 服务器（在仓库目录）：打包原告信息表和要补的案件，几个案件就写几个 cases/<run_id>；有一样取不到就不留压缩包
+(umask 077; docker compose exec -T backend tar -czf - -C /srv/backend/data/snapshots branch cases/<run_id> cases/<run_id> > ~/drafts-snap.tar.gz) || rm -f ~/drafts-snap.tar.gz
+# ② 本机（在仓库的 backend 目录）：先删掉上次的，再取回、解开、补定稿；中间有一步失败，后面的都不执行
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz && mkdir -m 700 ~/drafts-snap \
+  && scp <用户>@<服务器>:drafts-snap.tar.gz ~/ \
+  && tar -xzf ~/drafts-snap.tar.gz -C ~/drafts-snap \
+  && python scripts/export_snapshots.py ~/drafts-snap ~/eval-cases --drafts-only
+# ③ 取回的记录和压缩包含当事人信息，用完两边都删
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz    # 本机
+rm -f ~/drafts-snap.tar.gz                   # 服务器
+```
+
+- ① 报 `cases/<run_id>` 不存在的，是快照已到期清除（或 run_id 写错了）：去掉它再打包，本机那份案卷不动。
+- 本机代码要与服务器同一版本（系统全文和提示按代码里的模板推算），并装好 `backend/requirements.txt`。Windows 上用 Git Bash 或 WSL。
+- 取回之后的步骤用两个本地目录走过，**docker 命令没有在真实服务器上试过**。
 
 运行（在仓库目录；用当前部署的代码，`--rm` 跑完即删临时容器）：
 

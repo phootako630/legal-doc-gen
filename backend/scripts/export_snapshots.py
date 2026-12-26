@@ -20,9 +20,8 @@ snapshot.json 的 final_draft.status 是核对状态：没有定稿 / 未修改 
         python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
 可以反复跑：同一份定稿不重写，「已核对」保留；律师换了一份的，文件替换、状态回到「待核对」；撤回了的，删掉之前导出的定稿文件。
 差异文件会被替换，备注不要只写在里面。写到一半中断的，状态是「待核对」，再跑一次就会写全。
-案卷在自己电脑上的：把 materials/、cache/、_runs/ 以外的文件整个打包放到服务器上，补完再整个拿回来，
-命令见 deploy/README.md 6.1 节（docker 命令没有在真实服务器上试过）。只放 snapshot.json 不够：
-要对照 expected.json 才知道标准答案与交上定稿时的字段是否一致。
+案卷在自己电脑上的：从服务器只取要补的案件的快照记录（cases/<run_id>）和原告信息表（branch/），在本机补，案卷不上传；
+命令见 deploy/README.md 6.1 节（docker 命令没有在真实服务器上试过）。只处理取来的案件，没取的不动。
 """
 from __future__ import annotations
 
