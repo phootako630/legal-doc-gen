@@ -191,7 +191,7 @@ def add_final_draft(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, 
         with open(os.path.join(case_dir, "expected.json"), encoding="utf-8") as fh:
             fields = json.load(fh)["fields"]
     except FileNotFoundError:
-        raise SkipCase(f"{name}：缺 expected.json，要和 snapshot.json 一起放上来") from None
+        raise SkipCase(f"{name}：缺 expected.json，先找回来再补定稿") from None
     except (OSError, ValueError, KeyError) as exc:
         raise SkipCase(f"{name}：expected.json 读不了（{type(exc).__name__}），先改好再补定稿") from exc
     files, draft = draft_export.collect(case, run_id, fields)

@@ -5,6 +5,7 @@ import io
 import json
 import re
 import resource
+import shutil
 import subprocess
 import sys
 import time
@@ -21,7 +22,7 @@ from app.services import case_snapshot, final_draft, llm_client, ocr_engine
 from scripts import export_snapshots
 from scripts.case_eval.report import write_report
 from scripts.case_eval.runner import run_case
-from scripts.case_eval.snapshot_export import add_final_draft, export_case
+from scripts.case_eval.snapshot_export import add_final_draft, completed_runs, export_case
 from tests.test_final_draft import (  # noqa: F401 — drafts_on、online 是夹具
     _analyzed,
     _case,
@@ -186,12 +187,16 @@ def test_empty_lines_are_never_blamed_on_another_field(tmp_path, change, filled)
     [
         pytest.param([("经原告多次催付未果", "经原告多次书面催告仍未支付")], {}, id="措辞"),
         pytest.param([("256266.8", "256,266.80")], {"claim_amount": "256266.80"}, id="千分位"),
+        pytest.param([("¥256266.8元", "¥256,266.80")], {"claim_amount": "256266.80"}, id="补小数、没写元"),
         pytest.param([("¥256266.8元", "25.62668万元")], {"claim_amount": "256266.80"}, id="万元"),
         pytest.param(
             [("2024年3月5日", "2024-03-05")], {"contract_sign_date": "2024年3月5日"}, id="日期",
         ),
         pytest.param([("100,000元", "100000.00元")], {"payment_cite_text": CLAUSE}, id="条款里的金额补小数"),
         pytest.param([("100,000元", "10万元")], {"payment_cite_text": CLAUSE}, id="条款里的金额写成万元"),
+        pytest.param([("100,000元", "10 万元")], {"payment_cite_text": CLAUSE}, id="数字与万元之间有空格"),
+        pytest.param([("100,000元", "100,000元整")], {"payment_cite_text": CLAUSE}, id="元整"),
+        pytest.param([("100,000元", "100,000.00 元")], {"payment_cite_text": CLAUSE}, id="数字与元之间有空格"),
         pytest.param([("2024年5月6日", "2024年05月06日"), ("7月8日", "07月08日")], {"payment_cite_text": CLAUSE},
                      id="条款里的日期补零"),
     ],
@@ -210,6 +215,11 @@ def test_wording_and_number_format_get_no_hint(tmp_path, changes, fields):
         ("contract_no", "XG-2099-1", "XG-2099-2"),
         ("defendant_name", "虚构丁戊置业有限公司", "虚构丁己置业有限公司"),
         ("claim_amount", "300", "1,300"),  # 原来的数字成了新数字的一段
+        ("claim_amount", "256266.85", "256266.86"),  # 差一分也是改了
+        ("claim_amount", "300", "300.01"),
+        ("defendant_credit_code", "913201007260857289", "913201007260857288"),  # 整段是数字的代码、编号只改末位
+        ("contract_no", "20240305001234567", "20240305001234568"),
+        ("contract_no", "0012", "12"),  # 编号前面的 0 不是写法
         ("payment_cite_location", "第2条", "第9条"),  # 「2、判令」不是第 2 条
     ],
 )
@@ -512,8 +522,32 @@ def test_missing_answers_are_told_apart_from_broken_ones(tmp_path):
     with pytest.raises(ValueError, match="读不了"):
         _add(tmp_path, run_id)
     (case_dir / "expected.json").unlink()
-    with pytest.raises(ValueError, match="和 snapshot.json 一起放上来"):
+    with pytest.raises(ValueError, match="先找回来再补定稿"):
         _add(tmp_path, run_id)
+
+
+def test_only_the_chosen_case_records_are_needed(tmp_path):
+    """案卷在维护者电脑上的，从服务器只取要补的案件和原告信息表：不用材料和录制，没取的案件不动。"""
+    c = _client()
+    run_id, word = _case(c)
+    other, _ = _case(c)
+    _submit(c, other, word)
+    case_dir, untouched = _export(tmp_path, run_id), _export(tmp_path, other)
+    _mark(untouched, "已核对")
+    answers, rest = (case_dir / "expected.json").read_bytes(), _files(untouched)
+    _submit(c, run_id, _edit(word, ("300", "310")))
+    c.delete(_url(other))  # 没取的案件，律师在这期间撤回了：等取到它的记录再处理
+
+    taken, stored = tmp_path / "taken", Path(config.SNAPSHOT_DIR)
+    shutil.copytree(stored / "cases" / run_id, taken / "cases" / run_id)
+    shutil.copytree(stored / "branch", taken / "branch")
+    assert completed_runs(str(taken)) == [run_id]
+    assert add_final_draft(str(taken), run_id, str(tmp_path / "exported"))["changed"]
+    assert _meta(case_dir)["maybe_edited"] and DRAFT_FILES <= {p.name for p in case_dir.iterdir()}
+    assert (case_dir / "expected.json").read_bytes() == answers
+    with pytest.raises(ValueError, match="没有快照"):
+        add_final_draft(str(taken), other, str(tmp_path / "exported"))
+    assert _files(untouched) == rest
 
 
 def test_expired_snapshot_leaves_the_exported_case_alone(tmp_path):

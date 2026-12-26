@@ -29,7 +29,8 @@ from scripts.case_eval.scoring import _TO_FILL, REVIEW_FIELD_KEYS, _blank
 # 合同类型是系统归的类，文书里不写它；「安装合同」几个字只是碰巧出现在合同名称里
 _KEYS = tuple(key for key in REVIEW_FIELD_KEYS if key != "contract_type")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-_MONEY_RE = re.compile(r"(?<![\d.])(\d{1,15}(?:\.\d{1,6})?)(?:(万)元?|元)")
+_MONEY_RE = re.compile(r"(?<![\d.])(\d{1,15}(?:\.\d{1,6})?)[ \t]*(?:(万)元?|元)整?")
+_NUMBER_RE = re.compile(r"(?<![\d.])(?!0\d)\d+(?:\.\d+)?")  # 0 开头的是编号、电话，不按数值比
 _DATE_RE = re.compile(DATE_PATTERN)
 _GAP_RE = re.compile(rf"[^\n】]{{0,4}}{_TO_FILL}")  # 连同一行前面最多 4 个字，用来认是哪一处
 
@@ -51,9 +52,16 @@ def _contains(text: str, key: str, value: Any) -> bool:
     """
     全文（已过 _plain）里有没有这个值：先取它写进文书的样子（条款去掉了条目编号等），再过同一个 _plain。
     台数要挨着「台」等字才算；条款位置按字面找，按条号认的话，「第2条」会在「2、判令」里命中。
+    整段是数字的（多是金额）另按数值精确比，「256266.8」与「256266.80」相同。不用回原文核对的金额等价：
+    那边容许差一分，长数字又转成浮点，差一分的金额、信用代码和合同编号改了末位都会当成没改。
     """
-    kind = "qty" if field_value_kind(key) == "qty" else "text"
-    return anchor_value(_plain(_base_display(key, value)), text, kind).hit
+    shown = _plain(_base_display(key, value))
+    if field_value_kind(key) == "qty":
+        return anchor_value(shown, text, "qty").hit
+    if anchor_value(shown, text).literal:
+        return True
+    number = _NUMBER_RE.fullmatch(shown.removeprefix("¥").removesuffix("元"))
+    return number is not None and any(Decimal(n) == Decimal(number[0]) for n in _NUMBER_RE.findall(text))
 
 
 def _values(node: Any) -> list[Any]:
