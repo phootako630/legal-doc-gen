@@ -330,6 +330,14 @@ def test_no_case_documents_outside_fixtures():
     assert not offenders, f"案卷类文件不能放在这些位置（真实案卷绝不进仓库）：{offenders}"
 
 
+def test_exported_final_drafts_are_gitignored():
+    """导出的定稿、系统全文、差异（.txt、.md 不在上面的扩展名里）含当事人信息，放在仓库哪里都不能提交。"""
+    from scripts.case_eval.draft_export import FILES
+
+    paths = [f"{folder}{name}" for folder in ("", "backend/", "20991231-0a1b2c3d/") for name in FILES]
+    assert set(_git("check-ignore", "--no-index", "--stdin", stdin=paths)) == set(paths)
+
+
 # ── 前后端字段契约 ─────────────────────────────────────────────────────────────
 
 
@@ -485,7 +493,7 @@ def _path_exists(doc: Path, ref: str) -> bool:
 
 # 文档里提到的运行产物（脚本输出、会话临时目录、backend/data/ 运行数据），不是仓库文件
 _OUTPUT_SUFFIXES = (".json", ".txt")
-_RUNTIME_OUTPUTS = {"summary.md"}
+_RUNTIME_OUTPUTS = {"summary.md", "final_draft_diff.md"}
 
 
 def _runtime_data_names() -> set[str]:

@@ -66,6 +66,20 @@ def _load_record(run_id: str) -> dict[str, Any] | None:
         return None
 
 
+def load_draft(run_id: str) -> tuple[dict[str, Any], bytes | None] | None:
+    """
+    定稿的记录与文件内容（标记未修改的没有文件），没交过为 None。只给维护者在服务器上导出 eval 案卷用（#454）：
+    不看开关（关掉之后已有的仍可导出）、不核对归属，不能给接口用。
+    """
+    record = _load_record(run_id)
+    if record is None:
+        return None
+    if not record["file"]:
+        return record, None
+    with open(os.path.join(case_snapshot.case_dir(run_id), record["file"]), "rb") as fh:
+        return record, fh.read()
+
+
 def state(run_id: str, user: str | None) -> FinalDraft | None:
     """定稿状态，页面据此显示入口；功能没开、或这个案件不能提交时为 None。读不出时也为 None，不影响案件列表。"""
     if not enabled():

@@ -283,6 +283,12 @@ sudo tar -xzf /tmp/eval-cases.tar.gz -C /srv/eval-cases
 sudo chown -R 10001:10001 /srv/eval-cases && rm /tmp/eval-cases.tar.gz
 ```
 
+案卷里有从线上案件导出的，律师后来交了定稿时只补定稿（不改 `expected.json`，可以反复跑；核对状态的含义见 `backend/scripts/export_snapshots.py` 文件头）。律师撤回定稿后，已导出的那一份也靠这条命令删掉：
+
+```bash
+docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
+```
+
 运行（在仓库目录；用当前部署的代码，`--rm` 跑完即删临时容器）：
 
 ```bash

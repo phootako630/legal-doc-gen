@@ -63,3 +63,8 @@ deploy/certbot/
 
 # 案件 eval 的运行报告（虚构案卷集也不提交，每次运行生成）
 backend/eval_fixtures/_runs/
+
+# 导出 eval 案卷时带上的定稿（scripts/export_snapshots.py）：含当事人信息，单独拷出来也不能提交
+final_draft*.docx
+final_draft*.txt
+final_draft*.md
