@@ -1,5 +1,5 @@
 // 起诉登记表的主体：工具栏、提醒、筛选、表格、导入比对、没登记的案件，以及各项操作
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRegisterTable } from '@/hooks/useRegisterTable';
 import {
   earlierUnfinished,
@@ -24,6 +24,7 @@ import {
   personOptions,
   type Period,
 } from '@/lib/register-filter';
+import { defendantIndex } from '@/lib/same-defendant';
 import { ImportPreview } from './ImportPreview';
 import { RegisterDialogs, type Opened } from './RegisterDialogs';
 import { RegisterEmpty } from './RegisterEmpty';
@@ -47,6 +48,21 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
   const currentMonth = monthOfDay(today);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const defendants = useMemo(() => defendantIndex(entries), [entries]);
+
+  // 从「同一被告的登记」跳到某一条：先让它出现在表格里，再滚过去、焦点落在那一行
+  const [target, setTarget] = useState<{ id: string } | null>(null);
+  const targetRow = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!target) return;
+    targetRow.current?.scrollIntoView({ block: 'center' });
+    targetRow.current?.focus({ preventScroll: true });
+  }, [target]);
+  const showEntry = (entry: RegisterEntry) => {
+    view.reveal(entry);
+    setTarget({ id: entry.id });
+    setOpened(null);
+  };
 
   // 「清除筛选」和空状态里的按钮点完就消失，焦点要有去处
   const searchInput = useRef<HTMLInputElement>(null);
@@ -120,6 +136,10 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           table={view.table}
           today={today}
           busy={busy}
+          defendants={defendants}
+          onSameDefendant={({ id }) => setOpened({ kind: 'same', id })}
+          targetId={target?.id ?? null}
+          targetRef={targetRow}
           empty={
             <RegisterEmpty
               filters={filters}
@@ -154,6 +174,8 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           data={data}
           busy={busy}
           run={run}
+          defendants={defendants}
+          onShow={showEntry}
           isShown={(day) => coversDay(filters.period, day)}
           onClose={() => setOpened(null)}
         />

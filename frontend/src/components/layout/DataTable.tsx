@@ -2,10 +2,26 @@
 import { Table, TableCell, TableHead, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
-/** 一行；overdue 是要标红的。底色不透明：横向滚动时，固定在右边的操作列要盖住下面的内容 */
-export function DataRow({ overdue, children }: { overdue?: boolean; children: React.ReactNode }) {
+interface DataRowProps {
+  /** 要标红的 */
+  overdue?: boolean;
+  /** 要从别处跳过来的行，焦点落在这一行上 */
+  ref?: React.Ref<HTMLTableRowElement>;
+  children: React.ReactNode;
+}
+
+/** 一行。底色不透明：横向滚动时，固定在右边的操作列要盖住下面的内容 */
+export function DataRow({ overdue, ref, children }: DataRowProps) {
   return (
-    <TableRow className={overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted'}>
+    <TableRow
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
+      className={cn(
+        // 焦点框画在各个格子上：画在行上会被固定的操作列盖住
+        'outline-none focus:*:inset-shadow-[0_2px_var(--color-ring),0_-2px_var(--color-ring)]',
+        overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted',
+      )}
+    >
       {children}
     </TableRow>
   );
