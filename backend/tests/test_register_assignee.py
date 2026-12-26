@@ -49,8 +49,13 @@ def _edit(entry: dict, status: int = 204, **change) -> dict | None:
 
 
 def _put(entry: dict, status: int = 204) -> None:
-    """entry 原样提交。按 JSON 转义写：不成对的代理字符编不成 UTF-8。"""
-    res = _boss().put(f"/api/register/entries/{entry['id']}", content=json.dumps(entry))
+    """entry 原样提交。按 JSON 转义写：不成对的代理字符编不成 UTF-8（故用 content= 而非 json=）。
+    手动发裸体须自带 Content-Type：fastapi 0.132+ 起无此头的 JSON 体一律 422（真实前端请求都带）。"""
+    res = _boss().put(
+        f"/api/register/entries/{entry['id']}",
+        content=json.dumps(entry),
+        headers={"Content-Type": "application/json"},
+    )
     assert res.status_code == status, res.text
 
 
@@ -197,6 +202,7 @@ def test_only_active_accounts_can_be_assigned():
             content=json.dumps(
                 {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day(), "assignee": name}
             ),
+            headers={"Content-Type": "application/json"},
         )
         assert res.status_code == 400 and "请重新选择" in res.json()["detail"]
     auth_store.set_active("yi", False)

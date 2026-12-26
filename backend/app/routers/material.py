@@ -6,9 +6,10 @@
 # 只能取本会话的材料，响应禁止任何缓存。
 # URL 只含会话编号和会话内的不透明材料引用（案件结果 material_locations 里给出）：不含文件名
 # （nginx / uvicorn 访问日志记下完整请求行，文件名常含公司名），也不接受客户端传入的暂存编号。
-# 支持 HTTP Range（几十 MB 的扫描件只读正在看的页）：交给 Starlette 的 FileResponse 按磁盘文件分段读，
-# 不把整份文件读进内存。只认单段 Range（bytes=a-b、bytes=a-、bytes=-n），其他写法忽略、按没有 Range 返回整份——
-# PDF.js 只发单段，而 Starlette 合并多段的解析开销随段数平方增长（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
+# 支持 HTTP Range（几十 MB 的扫描件只读正在看的页）：从磁盘文件按段流式读取，不把整份文件读进内存。
+# 只认单段 Range（bytes=a-b、bytes=a-、bytes=-n），其他写法（含多段）一律忽略、按没有 Range 返回整份——
+# PDF.js 只发单段；多段若按 Starlette 的合并逻辑解析，开销随段数平方增长（Range DoS），本类自管解析、
+# 不走那条路（见 _SingleRangeFileResponse）。PDF.js 一份材料会发很多次分段请求，这里不记运行日志；
 # 律师选中字段的「查看字段材料」事件由前端每次选中报一次（material_view），运行日志只记字段 key。
 # 取 Word 文字与材料下载同一口径：只有发起分析的账号能取本会话的 Word，别人的、过期的会话一律 404（同一句提示），
 # 响应禁止缓存；URL 只含会话编号和 Word 的不透明引用，不含文件名；不记运行日志（文字是合同原文）。
@@ -21,7 +22,6 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
-from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 from starlette.types import Receive, Scope, Send
 
 from app.agent import checkpoint
@@ -40,6 +40,14 @@ _SINGLE_RANGE_RE = re.compile(r"bytes=(\d+-\d*|-\d+)")
 _BACKWARDS_RANGE = "Range 请求头无效：起点不能大于终点"
 
 
+class _RangeBeyondSize(Exception):
+    """单段 Range 起点越过文件末尾：回 416。"""
+
+
+class _RangeBackwards(Exception):
+    """单段 Range 起点大于终点：回 400。"""
+
+
 class _SingleRangeFileResponse(FileResponse):
     """
     发送前先打开文件、之后只从这个句柄读的 FileResponse，另外只认单段 Range。
@@ -49,13 +57,15 @@ class _SingleRangeFileResponse(FileResponse):
     路由相同的 404；打开之后文件再被删，已打开的句柄仍能读完整份（POSIX 删除只摘目录项）。
 
     分派不走父类 __call__，由这里自己选 200 整份 / 206 单段 / 400 / 416，打开的句柄显式传给发送函数，
-    所有响应都带禁止缓存的头（父类自己回的 400、416 不带）。仍借用 Starlette 0.40–0.41 的私有方法
-    _parse_range_header（解析单段与越界判断）和 _should_use_range（If-Range）；升级后签名或行为变化会让
-    材料下载的测试变红，届时照新版本重写。
+    所有响应都带禁止缓存的头（父类自己回的 400、416 不带）。单段 Range 的解析与 If-Range 判断由本类自己
+    实现（_requested_range），不再借用 Starlette 的私有方法（其签名/行为随版本变化）：解析按磁盘文件长度
+    算出单段 [start, end)，起点越界回 416、起点大于终点回 400，If-Range 与 set_stat_headers 写进响应头的
+    Last-Modified / ETag 比对。
 
     Range 头必须完整匹配 bytes=a-b、bytes=a-、bytes=-n 之一，否则按没有 Range 返回 200 整份：PDF.js 只发
-    单段；多段（逗号、空格、分号分隔等写法）若交给 Starlette，合并解析的开销随段数平方增长，且父类的多段
-    分支按路径打开文件，绕开上面的清理竞态修复。父类的多段分支另外覆写成直接拒绝，作兜底。
+    单段；多段（逗号、空格、分号分隔等写法）直接落到「不匹配」分支、按整份返回，绝不进入 Starlette 的多段
+    合并（其开销随段数平方增长，即 Range DoS），也绕不开上面的清理竞态修复。父类的多段分支另外覆写成直接
+    拒绝（_handle_multiple_ranges），作兜底。
 
     只服务 GET（路由只注册 GET，HEAD 回 405；PDF.js 也不发 HEAD），不处理只发响应头的请求。
     """
@@ -75,18 +85,18 @@ class _SingleRangeFileResponse(FileResponse):
             self.set_stat_headers(stat_result)
             size = stat_result.st_size
             try:
-                requested = self._requested_range(Headers(scope=scope), stat_result)
-            except MalformedRangeHeader:
-                # 单段写法已由 _SINGLE_RANGE_RE 把关，解析还报错的只有起点大于终点；不回 Starlette 的英文原文
+                requested = self._requested_range(Headers(scope=scope), size)
+            except _RangeBackwards:
+                # 单段写法已由 _SINGLE_RANGE_RE 把关，解析还报错的只有起点大于终点
                 bad = PlainTextResponse(
                     _BACKWARDS_RANGE, status_code=400, headers=_NO_STORE
                 )
                 await bad(scope, receive, send)
                 return
-            except RangeNotSatisfiable as exc:
+            except _RangeBeyondSize:
                 beyond = PlainTextResponse(
                     status_code=416,
-                    headers={"Content-Range": f"*/{exc.max_size}", **_NO_STORE},
+                    headers={"Content-Range": f"*/{size}", **_NO_STORE},
                 )
                 await beyond(scope, receive, send)
                 return
@@ -113,17 +123,36 @@ class _SingleRangeFileResponse(FileResponse):
             await self._send_bytes(send, file, start, end)
 
     def _requested_range(
-        self, headers: Headers, stat_result: os.stat_result
+        self, headers: Headers, size: int
     ) -> tuple[int, int] | None:
-        """要发送的单段 [start, end)；没有 Range、不是单段写法、If-Range 不匹配时为 None（发整份）。"""
+        """要发送的单段 [start, end)；没有 Range、不是单段写法、If-Range 不匹配时为 None（发整份）。
+
+        单段三种写法按文件长度 size 算出半开区间 [start, end)，口径与 HTTP Range 一致：
+        bytes=a-b → [a, b+1)（b 到或超过末尾按末尾截断）；bytes=a- → [a, size)；bytes=-n → [size-n, size)。
+        起点不在 [0, size) 抛 _RangeBeyondSize（416，先判），起点大于终点抛 _RangeBackwards（400）。
+        """
         http_range = headers.get("range")
         if http_range is None or not _SINGLE_RANGE_RE.fullmatch(http_range):
             return None
         if_range = headers.get("if-range")
-        if if_range is not None and not self._should_use_range(if_range, stat_result):
+        if if_range is not None and not self._if_range_matches(if_range):
             return None
-        (requested,) = self._parse_range_header(http_range, stat_result.st_size)
-        return requested
+        first, last = http_range.removeprefix("bytes=").split("-", 1)
+        if first:
+            start = int(first)
+            end = int(last) + 1 if last and int(last) < size else size
+        else:  # bytes=-n：取末尾 n 字节
+            start = size - int(last)
+            end = size
+        if not (0 <= start < size):
+            raise _RangeBeyondSize
+        if start > end:
+            raise _RangeBackwards
+        return start, end
+
+    def _if_range_matches(self, if_range: str) -> bool:
+        """If-Range 命中：与 set_stat_headers 写进响应头的 Last-Modified 或 ETag 相等才用 Range。"""
+        return if_range in (self.headers.get("last-modified"), self.headers.get("etag"))
 
     async def _handle_multiple_ranges(
         self,
@@ -132,9 +161,10 @@ class _SingleRangeFileResponse(FileResponse):
         file_size: int,
         send_header_only: bool,
     ) -> None:
-        """兜底：多段 Range 不应走到这里（见类注释）。父类实现按路径打开文件，这里直接拒绝。
+        """兜底：多段 Range 已被 _SINGLE_RANGE_RE 拦下、本类 __call__ 也不调父类分派，正常不会走到这里。
 
-        参数照父类签名保留（覆写需要），不使用。
+        覆写父类同名方法并直接拒绝：万一将来改动让多段落到父类分支，父类实现会按路径重新打开文件
+        （绕开清理竞态修复）并做随段数平方增长的合并（Range DoS），这里一律挡住。参数照父类签名保留、不使用。
         """
         raise RuntimeError("材料下载只支持单段 Range")
 
