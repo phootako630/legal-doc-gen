@@ -1,4 +1,4 @@
-// 登录前页面的版式：电脑上左边标题和表单、右边井道画面，手机上画面收成顶部横幅。登录页与邀请 / 重设链接页共用
+// 登录前页面的版式：电脑上左边标题和表单、右边井道画面，手机上画面收成顶部横幅。登录页、邀请 / 重设链接页、连不上服务器页共用
 import type { ReactNode } from 'react';
 import { AppLogo } from '@/components/layout/AppLogo';
 import { PRODUCT_NAME, PRODUCT_NAME_LINES, PRODUCT_SUBTITLE } from '@/lib/product';

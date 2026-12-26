@@ -53,10 +53,10 @@ export function ShaftScene({
 
   return (
     <div aria-hidden className={cn('overflow-hidden bg-accent', className)}>
-      <img
-        src={poster}
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover object-[50%_65%]"
+      {/* 用背景图而不用 img：连不上服务器时图片也可能下载不到，img 会露出破图图标，背景图只剩纯色底 */}
+      <div
+        className="absolute inset-0 bg-cover bg-[position:50%_65%]"
+        style={{ backgroundImage: `url("${poster}")` }}
       />
       <div
         ref={stage}
