@@ -1,4 +1,4 @@
-# 我的案件（#359）：列出本人的案件、保存律师的修改、记下生成过起诉状。
+# 我的案件（#359）：列出本人的案件、到期后待补传定稿的案件，保存律师的修改、记下生成过起诉状。
 #
 # 案件就是一次分析会话，登记与修改存在 checkpoint 库的 run_meta（见 checkpoint.py），状态由 runner.read_case 推出。
 # 提交时都带所见版本，不是最新的抛 CaseChanged，由路由返回冲突和最新内容；内容含当事人名称，一律不进运行日志。
@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import asyncio
 
-from app.agent import checkpoint, runner
+from app.agent import checkpoint, register_sync, runner
 from app.agent.state import CaseSummary
-from app.services import final_draft, run_log
+from app.services import final_draft, register_store, run_log
+from app.services.register_store import ExpiredCase
 
 
 async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
@@ -45,6 +46,34 @@ async def list_cases(user: str | None) -> list[CaseSummary]:
 def _add_final_drafts(cases: list[CaseSummary], user: str | None) -> None:
     for case in cases:
         case.final_draft = final_draft.state(case.run_id, user)
+
+
+async def pending_final_drafts(user: str | None) -> tuple[list[ExpiredCase], bool]:
+    """
+    该账号已到期、还能补传定稿的案件（#453），按第一次生成的时间排，晚的在前。显示的几项只取自登记库；快照只用来判断是谁的、
+    生成过没有、交过没有、还在不在，不拿里面的内容给律师看（律所同意的用途只限评测与统计）。
+    第二项是有没有列全：本人有案件还没抄进登记库、或快照一时读不出，这次列不出来时为 False。
+    """
+    # 刚到期、还没等到每小时一次清理的案件，登记库里可能没有，或还是生成之前抄的：先抄一遍
+    synced = await register_sync.sync()
+    # 没抄成的可能是别人的案件，或本人之前已抄过的：只看本人有没有真列不出来的，免得没有要补传的律师也看到提示
+    expired = [] if synced else await checkpoint.expired_run_ids()
+
+    def load() -> tuple[list[ExpiredCase], bool]:
+        rows, unread = [], False
+        for case in register_store.expired_cases(user):
+            pending = final_draft.is_pending(case.run_id, user)
+            if pending:
+                rows.append(case)
+            elif pending is None and case.generated_at is not None:
+                # 登记库里没有生成时间的不算：多半没生成过，本来就不列；也可能生成过、还没抄到，这里分不出来
+                unread = True
+        # 没抄进登记库、快照又读不出的，不知道是谁的，不提示
+        missing = set(expired) - {c.run_id for c in rows}
+        uncopied = any(final_draft.is_pending(run_id, user) for run_id in missing)
+        return rows, not (unread or uncopied)
+
+    return await asyncio.to_thread(load)
 
 
 async def _reject(run_id: str, user: str | None) -> None:
