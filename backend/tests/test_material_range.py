@@ -163,3 +163,43 @@ def test_if_range_mismatch_serves_full_200(served):
     res = client.get("/f", headers={"Range": "bytes=0-9", "If-Range": '"stale-etag"'})
     assert res.status_code == 200
     assert res.content == _BODY
+
+
+@pytest.fixture
+def served_empty(tmp_path):
+    """挂一个返回 0 字节文件的最小应用，返回 client，固化 size=0 边界。"""
+    path = tmp_path / "empty.bin"
+    path.write_bytes(b"")
+    app = FastAPI()
+
+    @app.get("/f")
+    async def _f():  # noqa: ANN202 - 测试内联路由
+        return _SingleRangeFileResponse(
+            str(path), media_type="application/pdf", headers=_NO_STORE
+        )
+
+    return TestClient(app)
+
+
+def test_empty_file_full_download_is_200_zero_length(served_empty):
+    """固化 size=0 边界（#450）：无 Range 时整份下载回 200、Content-Length 0、空内容、无 Content-Range。"""
+    res = served_empty.get("/f")
+    assert res.status_code == 200
+    assert res.content == b""
+    assert res.headers["content-length"] == "0"
+    assert "content-range" not in res.headers
+    _no_store(res)
+
+
+def test_empty_file_any_range_is_416(served_empty):
+    """固化 size=0 边界（#450）：空文件起点必落在 [0,0) 之外，任何单段 Range 都回 416、Content-Range */0。
+
+    实测 bytes=0-0 / bytes=0- / bytes=-1 在 0 字节文件上均走 _RangeBeyondSize 分支（416），
+    因为 _requested_range 的 `0 <= start < size` 在 size=0 时恒不成立。
+    """
+    for header in ("bytes=0-0", "bytes=0-", "bytes=-1"):
+        res = served_empty.get("/f", headers={"Range": header})
+        assert res.status_code == 416, header
+        assert res.headers["content-range"] == "*/0", header
+        assert res.content == b"", header
+        _no_store(res)
