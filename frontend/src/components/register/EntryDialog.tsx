@@ -13,9 +13,10 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { fillFromAttachment, type AttachmentName } from '@/lib/attachment-name';
-import type { EntryValues, Lawyer } from '@/lib/register';
+import type { EntryValues, Lawyer, RegisterEntry } from '@/lib/register';
 import { isDuplicate } from '@/lib/register-api';
 import { messageOf } from '@/lib/request';
+import { fillingHint } from '@/lib/same-defendant';
 import { AssigneeSelect } from './AssigneeSelect';
 import { DatePicker } from './DatePicker';
 
@@ -27,6 +28,8 @@ interface EntryDialogProps {
   lawyers: Lawyer[];
   /** 新增时显示「粘贴附件文件名」 */
   canPaste?: boolean;
+  /** 这个被告已有的、没完成的登记；编辑时不含正在改的这条 */
+  unfinishedOf: (defendant: string) => RegisterEntry[];
   today: string;
   /** 失败时抛出中文错误；allowDuplicate 为管理员确认过合同编号重复 */
   onSave: (values: EntryValues, allowDuplicate: boolean) => Promise<void>;
@@ -45,7 +48,8 @@ function pasteHint(name: string, filled: AttachmentName): string | null {
 }
 
 export function EntryDialog(props: EntryDialogProps) {
-  const { title, description, initial, lawyers, canPaste, today, onSave, onClose } = props;
+  const { title, description, initial, lawyers, canPaste, unfinishedOf, today, onSave, onClose } =
+    props;
   const [values, setValues] = useState(initial);
   const [pasted, setPasted] = useState('');
   const [filled, setFilled] = useState(NOTHING);
@@ -80,6 +84,7 @@ export function EntryDialog(props: EntryDialogProps) {
   };
 
   const hint = pasteHint(pasted, filled);
+  const sameDefendantHint = fillingHint(unfinishedOf(values.defendant));
   const ready = values.defendant.trim() && values.contract_no.trim() && values.received_on;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -109,6 +114,13 @@ export function EntryDialog(props: EntryDialogProps) {
               className="h-9"
             />
           </label>
+          {/* 一直在页面上，内容变了读屏才会念 */}
+          <p
+            role="status"
+            className={sameDefendantHint ? 'text-xs text-status-review' : 'sr-only'}
+          >
+            {sameDefendantHint}
+          </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1.5">
               <span className="text-sm font-medium">合同编号</span>

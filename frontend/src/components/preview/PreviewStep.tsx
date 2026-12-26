@@ -1,20 +1,26 @@
-// 第四步：预览与下载——左侧 A4 预览起诉状全文（高亮标记着色），右侧吸顶面板：提醒计数、图例、下载 Word 与返回
+// 第四步：预览与下载——左侧 A4 预览起诉状全文（高亮标记着色），右侧吸顶面板：提醒计数、图例、下载 Word、返回与定稿入口
 import { Button } from '@/components/ui/button';
 import { Download, ArrowLeft, FilePlus2 } from 'lucide-react';
 import { ComplaintPreview } from './ComplaintPreview';
+import { FinalDraftEntry } from './FinalDraftEntry';
 import { PreviewMarksPanel } from './PreviewMarksPanel';
 import { downloadComplaint } from '@/lib/complaint-docx';
 import { countComplaintMarks, missingNotes } from '@/lib/complaint-marks';
-import type { GeneratedComplaint } from '@/lib/types';
+import type { CaseSummary, GeneratedComplaint } from '@/lib/types';
 
 interface PreviewStepProps {
   complaint: GeneratedComplaint;
   onBack: () => void;
   /** 开始新案件：当前案件仍在「我的案件」里 */
   onNewCase: () => void;
+  /** 这个案件在「我的案件」列表里的一项，据此显示定稿入口；列表还没取到时为空 */
+  caseSummary: CaseSummary | undefined;
+  /** 定稿交上、撤回后，重新读取列表 */
+  onDraftChanged: () => void;
 }
 
-export function PreviewStep({ complaint, onBack, onNewCase }: PreviewStepProps) {
+export function PreviewStep(props: PreviewStepProps) {
+  const { complaint, onBack, onNewCase, caseSummary, onDraftChanged } = props;
   const marks = countComplaintMarks(complaint.text);
 
   return (
@@ -47,6 +53,9 @@ export function PreviewStep({ complaint, onBack, onNewCase }: PreviewStepProps) 
               开始新案件
             </Button>
           </div>
+          {caseSummary?.final_draft && (
+            <FinalDraftEntry caseSummary={caseSummary} onChanged={onDraftChanged} />
+          )}
         </div>
 
         <PreviewMarksPanel marks={marks} missing={missingNotes(complaint.missingFields)} />

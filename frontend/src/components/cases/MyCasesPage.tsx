@@ -98,6 +98,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
               busy={busy}
               onOpen={(id) => void run({ runId: id, action: 'open' })}
               onReanalyze={(id) => void run({ runId: id, action: 'reanalyze' })}
+              onDraftChanged={() => void reload()}
             />
           )}
         </CardContent>

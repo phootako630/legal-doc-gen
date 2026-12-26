@@ -1,6 +1,6 @@
 // 「我的案件」页最上方：管理员分给本人的起诉要求（#413），除了点「已收到」（#438）只能看。没完成的在前，
 // 做完的收起来；没有分给本人的就不显示
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { DataRow, DataTable } from '@/components/layout/DataTable';
 import { Progress, Received, StatusBadge } from '@/components/register/EntryCells';
 import { Button } from '@/components/ui/button';
@@ -10,19 +10,30 @@ import type { MyEntriesState } from '@/hooks/useMyEntries';
 import { myStatusLabel, splitEntries, type MyEntry } from '@/lib/my-entries';
 import { acknowledgeEntry } from '@/lib/my-entries-api';
 import { messageOf } from '@/lib/request';
+import { defendantIndex, ownHint, type DefendantIndex } from '@/lib/same-defendant';
 import { cn } from '@/lib/utils';
 
 interface EntryRowsProps {
   entries: MyEntry[];
+  /** 只比分给本人的 */
+  defendants: DefendantIndex<MyEntry>;
   today: string;
   busy: boolean;
   onReceive: (entry: MyEntry) => void;
 }
 
-function EntryRows({ entries, today, busy, onReceive }: EntryRowsProps) {
+function SameDefendantHint({ others }: { others: MyEntry[] }) {
+  if (!others.length) return null;
+  return <span className="block text-xs font-normal text-status-review">{ownHint(others)}</span>;
+}
+
+function EntryRows({ entries, defendants, today, busy, onReceive }: EntryRowsProps) {
   return entries.map((e) => (
     <DataRow key={e.id} overdue={e.overdue}>
-      <TableCell className="whitespace-normal break-words font-medium">{e.defendant}</TableCell>
+      <TableCell className="whitespace-normal break-words font-medium">
+        {e.defendant}
+        <SameDefendantHint others={defendants.unfinishedOthers(e)} />
+      </TableCell>
       <TableCell className="whitespace-normal break-words tabular-nums">{e.contract_no}</TableCell>
       <TableCell className="tabular-nums">
         <Received day={e.received_on} today={today} overdue={e.overdue} />
@@ -57,6 +68,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
   const resultLine = useRef<HTMLParagraphElement>(null);
   const { unfinished, finished } = splitEntries(data?.entries ?? []);
+  const defendants = useMemo(() => defendantIndex(data?.entries ?? []), [data]);
   const total = unfinished.length + finished.length;
   // 一次都没取到时不知道有没有，要说明，免得律师以为没有
   if (total === 0 && (data || !error) && !result?.failed) return null;
@@ -73,7 +85,12 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
     setBusy(false);
     resultLine.current?.focus(); // 点过的按钮不在了，焦点要有去处
   };
-  const row = { today: data?.today ?? '', busy, onReceive: (e: MyEntry) => void receive(e) };
+  const row = {
+    defendants,
+    today: data?.today ?? '',
+    busy,
+    onReceive: (e: MyEntry) => void receive(e),
+  };
   return (
     <Card>
       <CardHeader>

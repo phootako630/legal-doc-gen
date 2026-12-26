@@ -1422,7 +1422,7 @@ def case_mixed_interest_penalty_cap() -> None:
     支付逾期付款利息，逾期超过90日的，另应按合同总价的5%支付违约金，逾期付款利息累计最高不超过合同总价的10%」，
     **LLM 缓存是人为改过的**——利率字段改成未识别（同虚构未识别费率案V）→ 诉请写逾期付款利息（费率所在分句叫「利息」），
     利率先按一年期 LPR 写、标待核实，括号末尾照写「累计最高不超过合同总价的10%」，
-    不取第 3.1 条乙方逾期竣工的上限（「最高不超过合同总价的5%」）。"""
+    不取第 3.1 条乙方逾期竣工的上限（「最高不超过合同总价的5%」），也不按 3.1 条的「违约金」定叫法（费率数字与甲方的相同，#443）。"""
     case = "虚构利息违约金连写案X"
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     _approval(case, "AH9000024常州虚构置业有限公司诉讼审批表.pdf", {
@@ -1449,7 +1449,7 @@ def case_mixed_interest_penalty_cap() -> None:
 2.2 电梯进场后10日内，甲方支付合同价款的50%；电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
 
 三、违约责任
-3.1 乙方未按约定期限竣工的，应向甲方支付违约金，最高不超过合同总价的5%。
+3.1 乙方未按约定期限竣工的，每逾期一日按合同总价的万分之三向甲方支付违约金，最高不超过合同总价的5%。
 3.2 甲方未按本合同约定付款的，每逾期一日按应付未付款项的万分之三向乙方支付逾期付款利息，逾期超过90日的，甲方另应按合同总价的5%向乙方支付违约金，逾期付款利息累计最高不超过合同总价的10%。
 
 四、争议解决
@@ -3018,6 +3018,17 @@ def case_year_and_month_warranty() -> None:
     )
 
 
+def case_hundred_months_warranty() -> None:
+    """质保期写成「一百二十个月」（#456）→ 120 个月，as_of 时未届满，诉请金额 = 未付 − 质保金。
+    只读「二十个月」时已届满，诉请金额写成未付款全额，出处也不提醒。"""
+    _warranty_period_case(
+        "虚构百月质保期案BJ", "镇江虚构京口置业有限公司",
+        no="61", city="镇江市", district="京口区", project="虚构沂", contact="虚构亥", code="3110321120230000061",
+        sign=("2023-03-06", "2023年3月8日"), accept=("2023-08-01", "2023年7月28日", "2023年8月1日"),
+        warranty="一百二十个月",
+    )
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3078,4 +3089,5 @@ if __name__ == "__main__":
     case_page_barely_recognized()
     case_split_warranty_months()
     case_year_and_month_warranty()
+    case_hundred_months_warranty()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

@@ -1,4 +1,4 @@
-// 带标签的密码输入框：修改密码弹窗与邀请 / 重设链接页共用
+// 带标签的密码输入框：修改密码弹窗使用
 import { Input } from '@/components/ui/input';
 
 export function PasswordField({

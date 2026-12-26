@@ -9,6 +9,7 @@
 - 律师看到：被告名称、合同编号、收到邮件日期、状态、开始与生成时间、是否收到超过 3 天还没开始。登记的内容只能看，不能改；能点「已收到」（见下一节）。
 - 不给看备注：管理员写的时候，备注只有管理员看得到。
 - 别人做了这件的，只告诉律师「不是本人发起的」，不说是谁；要核对的案件也不列出。这些都牵涉别人的案件。
+- 同一被告有几条没完成的登记时，管理员看得到全部；律师只在分给自己的几条里得到提示，看不出别人那里还有（2026-12-25 补充）。
 - 指派只决定谁看得到，不影响案件对到哪条登记：实际办理的可以是另一位律师。
 
 ## 律师确认收到（2026-12-24 补充）
@@ -32,4 +33,4 @@
 - 登记是手工录入的，丢了补不回来，所以随每日备份保存；案件内容仍不备份。两者因此不能放在同一个数据库文件里。
 - 不用系统写的起诉状，系统不知道，由管理员手动标记。
 
-实现见 [#392](https://github.com/phootako630/legal-doc-gen/issues/392)、[#413](https://github.com/phootako630/legal-doc-gen/issues/413)、[#438](https://github.com/phootako630/legal-doc-gen/issues/438)。
+实现见 [#392](https://github.com/phootako630/legal-doc-gen/issues/392)、[#413](https://github.com/phootako630/legal-doc-gen/issues/413)、[#438](https://github.com/phootako630/legal-doc-gen/issues/438)、[#439](https://github.com/phootako630/legal-doc-gen/issues/439)。

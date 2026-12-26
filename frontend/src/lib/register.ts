@@ -132,6 +132,9 @@ function receiptText(e: RegisterEntry, today: string): string {
   return e.awaiting_receipt ? '已指派，还没确认收到' : '已指派';
 }
 
+/** 这条归谁：有人办了的是经办律师，没有的是指派律师，都没有为空。几个账号同名时名字已带账号名 */
+export const personOf = (e: RegisterEntry) => e.lawyer ?? e.assignee?.name ?? null;
+
 /** 「律师」一列写谁：有人办了写经办律师，没有的写指派律师；warn 是指派给了已停用的账号 */
 export function personLines(
   e: RegisterEntry,
@@ -139,14 +142,13 @@ export function personLines(
 ): { name: string; detail: string; warn: boolean } | null {
   const { lawyer, assignee } = e;
   const warn = assignee?.active === false;
-  if (!lawyer) {
-    if (!assignee) return null;
-    return { name: assignee.name, detail: warn ? '已指派，账号已停用' : receiptText(e, today), warn };
-  }
+  const name = personOf(e);
+  if (name === null) return null;
+  if (!lawyer) return { name, detail: warn ? '已指派，账号已停用' : receiptText(e, today), warn };
   // 几个账号同名时，两处的名字都带账号名，名字相同就是同一个人
   if (!assignee || assignee.name === lawyer)
-    return { name: lawyer, detail: warn ? '经办，账号已停用' : '经办', warn };
-  return { name: lawyer, detail: `经办，指派给 ${assigneeName(assignee)}`, warn };
+    return { name, detail: warn ? '经办，账号已停用' : '经办', warn };
+  return { name, detail: `经办，指派给 ${assigneeName(assignee)}`, warn };
 }
 
 /** 指派记录里的一条怎么写 */

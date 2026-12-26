@@ -224,6 +224,13 @@ export interface FieldOption {
 /** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
 export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
 
+/** 定稿状态（#452）；outdated 是交上（或标记未修改）之后又重新生成过起诉状 */
+export interface FinalDraft {
+  status: 'none' | 'unmodified' | 'uploaded' | 'outdated';
+  /** 什么时候交上、标记的 */
+  at: number | null;
+}
+
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
 export interface CaseSummary {
   run_id: string;
@@ -238,6 +245,8 @@ export interface CaseSummary {
   changed_since_generated: boolean;
   /** 分析失败、可以从中断处重新分析；失败而为 false 的只能重新上传 */
   can_reanalyze: boolean;
+  /** 定稿状态；为空时不显示入口（功能没开，或这个案件不能交） */
+  final_draft?: FinalDraft | null;
 }
 
 /**

@@ -1,0 +1,140 @@
+// 定稿：各种状态显示什么入口和文字、上传前的文件检查、可能传错案件时先问律师（数据均为虚构）
+import { describe, expect, it, vi } from 'vitest';
+import {
+  FINAL_DRAFT_NOTICE,
+  finalDraftFileError,
+  finalDraftView,
+  uploadConfirmed,
+} from './final-draft';
+import { RequestError } from './request';
+import type { FinalDraft } from './types';
+
+const AT = Date.parse('2026-12-25T15:20:00+08:00') / 1000;
+const TODAY = '2026-12-25';
+const view = (status: FinalDraft['status']) =>
+  finalDraftView({ status, at: status === 'none' ? null : AT }, TODAY);
+
+describe('各种状态的入口和文字', () => {
+  it('功能没开、或这个案件不能交：不显示入口', () => {
+    expect(finalDraftView(null, TODAY)).toBeNull();
+    expect(finalDraftView(undefined, TODAY)).toBeNull(); // 升级途中旧后端没有这一项
+  });
+
+  it('还没交：可以上传，也可以标记未修改；列表里不催', () => {
+    expect(view('none')).toEqual({
+      status: '还没有交定稿',
+      tone: 'muted',
+      entry: '交定稿',
+      listHint: null,
+      upload: '上传定稿',
+      canMarkUnmodified: true,
+      withdraw: null,
+    });
+  });
+
+  it('已上传：写明收到的时间，可以重新上传、撤回', () => {
+    expect(view('uploaded')).toMatchObject({
+      status: '已收到定稿（12月25日 15:20）',
+      tone: 'done',
+      listHint: '已收到定稿',
+      upload: '重新上传',
+      canMarkUnmodified: false,
+      withdraw: '撤回定稿',
+    });
+  });
+
+  it('已标记未修改：后来又改了，仍能上传', () => {
+    expect(view('unmodified')).toMatchObject({
+      status: '已标记「未修改，直接使用」（12月25日 15:20）',
+      upload: '上传定稿',
+      canMarkUnmodified: false,
+      withdraw: '撤回标记',
+    });
+  });
+
+  it('交过之后又重新生成：提示重新上传，也可以改标未修改', () => {
+    const outdated = view('outdated');
+    expect(outdated).toMatchObject({
+      tone: 'warn',
+      upload: '重新上传',
+      canMarkUnmodified: true,
+      withdraw: '撤回',
+    });
+    expect(outdated?.status).toContain('重新生成');
+    expect(outdated?.listHint).toContain('重新');
+  });
+
+  it('写明系统全文什么时候存、撤回删不删它、什么时候起不能再撤回', () => {
+    const text = FINAL_DRAFT_NOTICE.join('');
+    for (const part of [
+      '不交定稿也会存',
+      '「我的案件」',
+      '不会删除系统生成的全文',
+      '不能再撤回',
+    ]) {
+      expect(text).toContain(part);
+    }
+    expect(text).not.toContain('联系管理员'); // 管理员删不了，不能让律师去找
+  });
+
+  it('上传前写明用途、保留多久、谁能看到、不交也行', () => {
+    const text = FINAL_DRAFT_NOTICE.join('');
+    for (const part of ['只用于', '180 天', '其他律师和管理员都看不到', '维护者', '不交也不影响']) {
+      expect(text).toContain(part);
+    }
+  });
+});
+
+describe('上传前的文件检查', () => {
+  const MB = 1024 * 1024;
+  it.each([
+    ['虚构定稿.docx', 50_000, null],
+    ['虚构定稿.DOCX', 20 * MB, null],
+    ['虚构定稿.doc', 50_000, '另存为'],
+    ['虚构定稿.pdf', 50_000, '只收 Word（.docx）'],
+    ['虚构定稿.wps', 50_000, '另存为'],
+    ['虚构定稿.docx', 0, '空文件'],
+    ['虚构定稿.docx', 20 * MB + 1, '20 MB'],
+  ])('%s（%i 字节）', (name, size, reason) => {
+    const error = finalDraftFileError({ name, size });
+    if (reason === null) expect(error).toBeNull();
+    else expect(error).toContain(reason);
+  });
+});
+
+describe('可能传成了别的案件', () => {
+  const saved: FinalDraft = { status: 'uploaded', at: AT };
+  const doubt = new RequestError('没有找到本案的合同编号', { reason: 'needs_confirmation' });
+
+  it('认得出是本案的，直接存上，不问', async () => {
+    const ask = vi.fn();
+    const send = vi.fn().mockResolvedValue(saved);
+    expect(await uploadConfirmed(send, ask)).toEqual(saved);
+    expect(send.mock.calls).toEqual([[false]]);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('认不出的先问律师，确认后带上确认再传', async () => {
+    const send = vi.fn().mockRejectedValueOnce(doubt).mockResolvedValueOnce(saved);
+    const ask = vi.fn().mockResolvedValue(true);
+    expect(await uploadConfirmed(send, ask)).toEqual(saved);
+    expect(ask).toHaveBeenCalledWith('没有找到本案的合同编号');
+    expect(send.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('律师说不是：不再传，返回 null', async () => {
+    const send = vi.fn().mockRejectedValue(doubt);
+    expect(await uploadConfirmed(send, async () => false)).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('其他错误照常抛出，不当成要确认', async () => {
+    const ask = vi.fn();
+    const broken = new RequestError('文件已损坏', { detail: '文件已损坏' });
+    await expect(uploadConfirmed(vi.fn().mockRejectedValue(broken), ask)).rejects.toBe(broken);
+    await expect(
+      uploadConfirmed(vi.fn().mockRejectedValue(new Error('网络连接失败')), ask),
+    ).rejects.toThrow('网络连接失败');
+    expect(ask).not.toHaveBeenCalled();
+  });
+});

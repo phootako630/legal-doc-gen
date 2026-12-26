@@ -1,9 +1,10 @@
 // 登录页：手机号（或老账号的原账号名）+ 密码；账号凭管理员的邀请链接开通，没有注册入口
 import { useState } from 'react';
-import { Loader2, TriangleAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { AuthCard } from './AuthCard';
+import { TriangleAlert } from 'lucide-react';
+import { countFilled } from '@/lib/shaft-motion';
+import { AuthButton } from './AuthButton';
+import { AuthField } from './AuthField';
+import { AuthLayout } from './AuthLayout';
 
 interface LoginPageProps {
   notice: string | null;
@@ -34,28 +35,25 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
   const message = error ?? notice;
 
   return (
-    <AuthCard>
-      <form onSubmit={submit} className="space-y-4">
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-foreground">手机号或账号</span>
-          <Input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            autoFocus
-            className="h-10"
-          />
-        </label>
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-foreground">密码</span>
-          <Input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            className="h-10"
-          />
-        </label>
+    <AuthLayout
+      help="没有账号或忘记密码，请联系管理员发送链接"
+      progress={{ filled: countFilled(username.trim(), password), submitting: loading }}
+    >
+      <form onSubmit={submit} className="space-y-5">
+        <AuthField
+          label="手机号或账号"
+          value={username}
+          onChange={setUsername}
+          autoComplete="username"
+          autoFocus
+        />
+        <AuthField
+          label="密码"
+          type="password"
+          value={password}
+          onChange={setPassword}
+          autoComplete="current-password"
+        />
 
         {message && (
           <p
@@ -69,19 +67,10 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
           </p>
         )}
 
-        <Button
-          type="submit"
-          disabled={loading || !username.trim() || !password}
-          className="h-10 w-full gap-2"
-        >
-          {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+        <AuthButton type="submit" loading={loading} disabled={!username.trim() || !password}>
           登录
-        </Button>
+        </AuthButton>
       </form>
-
-      <p className="mt-6 text-center text-xs text-muted-foreground">
-        没有账号或忘记密码，请联系管理员发送链接
-      </p>
-    </AuthCard>
+    </AuthLayout>
   );
 }

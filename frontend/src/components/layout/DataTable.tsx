@@ -7,6 +7,8 @@ interface DataRowProps {
   overdue?: boolean;
   /** 点整行就打开；没有内容可打开的行不传。键盘和读屏用行内的「打开」按钮 */
   onOpen?: () => void;
+  /** 要从别处跳过来的行，焦点落在这一行上 */
+  ref?: React.Ref<HTMLTableRowElement>;
   children: React.ReactNode;
 }
 
@@ -18,11 +20,15 @@ function isRowClick(e: React.MouseEvent<HTMLElement>): boolean {
 }
 
 /** 一行。底色不透明：横向滚动时，固定在右边的操作列要盖住下面的内容 */
-export function DataRow({ overdue, onOpen, children }: DataRowProps) {
+export function DataRow({ overdue, onOpen, ref, children }: DataRowProps) {
   return (
     <TableRow
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
       onClick={onOpen && ((e) => isRowClick(e) && onOpen())}
       className={cn(
+        // 焦点框画在各个格子上：画在行上会被固定的操作列盖住
+        'outline-none focus:*:inset-shadow-[0_2px_var(--color-ring),0_-2px_var(--color-ring)]',
         overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted',
         onOpen && 'cursor-pointer',
       )}

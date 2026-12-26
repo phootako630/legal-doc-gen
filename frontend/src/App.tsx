@@ -95,6 +95,13 @@ function Workspace({ auth }: { auth: AuthState }) {
     show(shownCase, caseState !== null && caseState.status !== 'analyzing');
   }, [show, shownCase, caseState]);
 
+  // 每次生成后重新读取列表：预览页的定稿入口看列表里这个案件的定稿状态
+  const { reload: reloadCases } = watch;
+  const { complaint } = flow;
+  useEffect(() => {
+    if (complaint) void reloadCases();
+  }, [complaint, reloadCases]);
+
   /** 案件有内容会丢时问律师，返回是否仍要离开；选留下就回到案件页，说明和保存状态都在那里 */
   const confirmDiscard = async (risk: LeaveRisk) => {
     const leave = await guard.ask(risk);
@@ -330,6 +337,8 @@ function Workspace({ auth }: { auth: AuthState }) {
             complaint={flow.complaint}
             onBack={flow.backToReview}
             onNewCase={() => void leaveCase()}
+            caseSummary={watch.cases?.find((c) => c.run_id === flow.runId)}
+            onDraftChanged={() => void reloadCases()}
           />
         )}
       </main>
