@@ -1,6 +1,6 @@
 ---
 name: run-app
-description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playwright 走完 上传 → 智能分析 → 审核 → 预览 四步并截图，保存分析结果与生成的诉状文本。用于给用户看 UI、验证改动在真实页面上的效果、用真实案卷做端到端测试。
+description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playwright 走完 上传 → 智能分析 → 审核 → 预览 四步并截图，保存分析结果与生成的诉状文本。用于给用户看 UI、给改了界面的 PR 截前后对比图、验证改动在真实页面上的效果、用真实案卷做端到端测试。
 ---
 
 # 启动并实测系统
@@ -48,6 +48,27 @@ description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playw
    $SKILL/scripts/stop.sh
    ```
 
+## 给 PR 贴前后截图
+
+何时必须贴、贴什么，见 `CODING_STANDARDS.md`「测试与验证」。
+
+1. **截图**：先提交改动，再在两个版本上各截一次。换版本后重跑 `start.sh`，两次用同一个数据目录：案件只分析一次，第二次从「我的案件」打开同一个案件，免得模型两次抽取不同，混进与改动无关的差别。
+   ```bash
+   git switch --detach "$(git merge-base origin/master HEAD)"   # 改动前；截完用 git switch - 回到分支
+   ```
+   `drive.cjs` 截的是固定几页；改动在别处时（弹窗、悬停、窄屏），另写一小段 Playwright 只截那一处。用 Read 逐张看过，确认变化看得清、内容全是虚构的。
+
+2. **贴图**：GitHub 的 REST 接口不能上传图片，改为借 PR 分支存图。提交一次图片，下一个 commit 删掉，两个 commit 一起推送；链接固定到存图的那个 commit，删掉后照样能显示，合并后 master 上也不留文件。
+   ```bash
+   mkdir -p docs/pr-media && cp "$SCRATCH"/pr-shots/*.png docs/pr-media/
+   git add docs/pr-media && git commit -m "PR 截图（下一个 commit 删除）" && SHOT=$(git rev-parse HEAD)
+   git rm -rq docs/pr-media && git commit -m "删除 PR 截图"
+   echo "https://raw.githubusercontent.com/phootako630/legal-doc-gen/$SHOT/docs/pr-media/<文件名>.png"
+   ```
+   PR 描述里写成 `![改动前：审核页](https://raw…)`、`![改动后：审核页](https://raw…)`。推送后用 `curl -sI` 确认每个链接返回 200。
+
+图片会永久留在公开仓库的历史里：只截虚构案卷，只截有变化的区域，单张尽量不超过 300 KB。
+
 ## 踩过的坑
 
 - **上传必须带 MIME 类型**：Playwright 只给文件路径时，中文文件名的 `File.type` 可能为空，前端会以「格式不支持」拒收，文件列表不出现。`drive.cjs` 已用 buffer + 显式 `mimeType` 处理。
@@ -61,4 +82,4 @@ description: 启动起诉状系统（FastAPI 后端 + Vite 前端），用 Playw
 
 ## 隐私
 
-真实案卷含个人和企业信息：只放 scratchpad，绝不提交到仓库。截图、`analyze.json`、`complaint.txt` 同样只留在 scratchpad。
+真实案卷含个人和企业信息：只放 scratchpad，绝不提交到仓库。截图、`analyze.json`、`complaint.txt` 同样只留在 scratchpad；只有虚构案卷的截图可以按「给 PR 贴前后截图」贴到 PR。

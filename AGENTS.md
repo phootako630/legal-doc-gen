@@ -45,7 +45,7 @@
 
 - 改派生字段、起诉状模板 / 渲染、原告信息表，或落实律师答复 → [complaint-rules.md](docs/agents/complaint-rules.md)：律师确认的填写规则与题号、改动清单、原告信息表
 - 跑或改案件 eval、补虚构案卷 → [backend/eval_fixtures/README.md](backend/eval_fixtures/README.md)：打分、录制回放、baseline、归因
-- 本地启动 → [README.md](README.md)「Local development」；看 UI、端到端走一遍 → `run-app` skill；律师发来新案卷 → `case-review` skill；要问律师 → `lawyer-questionnaire` skill
+- 本地启动 → [README.md](README.md)「Local development」；看 UI、端到端走一遍 → `run-app` skill；PR 改了界面 → 描述里必须贴前后截图，要求见 [CODING_STANDARDS.md](CODING_STANDARDS.md)「测试与验证」，做法见 `run-app` skill；律师发来新案卷 → `case-review` skill；要问律师 → `lawyer-questionnaire` skill
 
 ## 不在范围内（后续迭代）
 

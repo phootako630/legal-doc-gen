@@ -68,4 +68,5 @@
 - 文档、skill 与本地脚本里的后端命令写 `python -m pip` / `python -m ruff` / `python -m pytest`，不写裸命令。
 - 测试数据用虚构、合成或脱敏的，不从真实案卷抄主体名称、编号或条款原文。
 - 改解析、OCR、抽取、来源锚定、金额日期处理或文书渲染时，用与改动相关的中文样例测，覆盖中文标点、全角字符、换行、扫描识别错误及金额单位。
+- **界面改动附前后截图**：PR 改了页面上看得到的东西（布局、样式、文案、增删元素、交互状态）时，PR 描述的「Evidence」里直接贴出改动前和改动后的截图，每处变化一组，两张用同一页面、同一份虚构数据、同一窗口尺寸。全新页面没有「前」，注明「新页面」后只贴改动后。文字描述或只发在会话里的截图不能代替；实在截不了的，写明原因。截图和贴图的做法见 `run-app` skill「给 PR 贴前后截图」。
 - 新规则或改抽取：补单测（如 `backend/tests/test_derived_fields.py`），并往 `backend/eval_fixtures/` 补一个体现该规则的虚构案卷，跑虚构案卷集 eval 回归（与 CI 同：在 `backend/` 下 `python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/baseline.json`）。
