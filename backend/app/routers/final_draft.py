@@ -16,6 +16,7 @@ from typing import Literal, TypeVar
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from app.agent import cases
 from app.services import final_draft, run_log
@@ -30,7 +31,7 @@ NOT_FOUND = "这个案件现在不能交定稿：案件不存在或已清除，�
 _NEEDS_CONFIRMATION = (
     "这份文件里没有找到本案的合同编号，也没有找到被告名称，可能传成了别的案件。请核对，确认是本案的定稿再保存"
 )
-_SERVER_ERROR = "服务器处理时出错，这次没有存上，请稍后重试；仍不成功请联系管理员"
+_SERVER_ERROR = "服务器处理时出错，这次没有成功，请稍后重试；仍不成功请联系管理员"
 
 # 解压、解析、写盘都是同步的活：放本模块自己的线程池，不占事件循环，也不占上传材料、排 Word 的线程
 _DRAFT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="final-draft")
@@ -46,6 +47,26 @@ _CASE_PATH = "/case/{run_id}/final-draft"
 T = TypeVar("T")
 
 
+class PendingDraft(BaseModel):
+    """只有律所同意给律师看的几项（docs/adr/0003）。"""
+
+    run_id: str
+    defendant: str
+    project_site: str
+    generated_at: float | None
+
+
+class PendingDraftsResponse(BaseModel):
+    cases: list[PendingDraft]
+    synced: bool  # False：本人有到期案件暂时读不出来，没有列全
+
+
+def _pending_draft(c: ExpiredCase) -> PendingDraft:
+    return PendingDraft(
+        run_id=c.run_id, defendant=c.defendant, project_site=c.project_site, generated_at=c.generated_at
+    )
+
+
 async def _run(
     run_id: str,
     action: Literal["upload", "unmodified", "withdraw", "dismiss"],
@@ -58,7 +79,7 @@ async def _run(
         run_log.log_event("final_draft", run_id=run_id, action=action, size=size, result=result)
 
     try:
-        draft = await asyncio.get_running_loop().run_in_executor(_DRAFT_POOL, work)
+        outcome = await asyncio.get_running_loop().run_in_executor(_DRAFT_POOL, work)
     except final_draft.NotSubmittable:
         # 不记：编号是请求里随便写的，不一定是案件编号
         raise HTTPException(status_code=404, detail=NOT_FOUND) from None
@@ -74,7 +95,7 @@ async def _run(
         logger.warning("处理定稿失败：%s", type(exc).__name__)
         raise HTTPException(status_code=500, detail=_SERVER_ERROR) from None
     log("ok")
-    return draft
+    return outcome
 
 
 @router.post(_CASE_PATH, response_model=FinalDraft)
@@ -104,6 +125,7 @@ async def dismiss(run_id: str) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/final-drafts/pending", response_model=list[ExpiredCase])
-async def pending() -> list[ExpiredCase]:
-    return await cases.pending_final_drafts(run_log.current_user())
+@router.get("/final-drafts/pending", response_model=PendingDraftsResponse)
+async def pending() -> PendingDraftsResponse:
+    expired, synced = await cases.pending_final_drafts(run_log.current_user())
+    return PendingDraftsResponse(cases=[_pending_draft(c) for c in expired], synced=synced)

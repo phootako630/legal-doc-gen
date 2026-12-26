@@ -265,7 +265,7 @@ def list_entries() -> list[Entry]:
 
 
 def expired_cases(owner: str | None, now: float | None = None) -> list[ExpiredCase]:
-    """这个账号发起、已经到期的案件，最近生成的在前；到期的界线与「我的案件」（checkpoint.list_runs）相接，不重不漏。"""
+    """这个账号发起、已经到期的案件，按第一次生成的时间排，晚的在前；到期的界线与「我的案件」（checkpoint.list_runs）相接，不重不漏。"""
     with _read() as conn:
         rows = conn.execute(
             "SELECT run_id, defendant, project_site, generated_at FROM case_briefs "

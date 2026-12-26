@@ -1,7 +1,7 @@
 // 定稿（#452）：什么状态显示什么入口和文字、上传前的说明与文件检查、可能传错案件时先问律师；案件到期后补传（#453）
 import { RequestError } from './request';
 import { beijingToday, shortTime } from './short-time';
-import type { ExpiredCase, FinalDraft } from './types';
+import type { FinalDraft, PendingDraftList } from './types';
 
 const WHO_CAN_SEE = '其他律师和管理员都看不到；系统维护者核对系统是否写错时会看到。';
 
@@ -96,13 +96,28 @@ export function lateDraftView(draft: FinalDraft, today?: string): FinalDraftView
 }
 
 /** 读取待补传的案件。后端说没有这个接口（功能没开，或升级途中还是旧版）就当作没有；其他错误照常抛出 */
-export async function pendingOrNone(load: () => Promise<ExpiredCase[]>): Promise<ExpiredCase[]> {
+export async function pendingOrNone(
+  load: () => Promise<PendingDraftList>,
+): Promise<PendingDraftList> {
   try {
     return await load();
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) return [];
+    if (err instanceof RequestError && err.status === 404) return { cases: [], synced: true };
     throw err;
   }
+}
+
+/**
+ * 要不要显示「待补传定稿」一栏。没有要补传的不显示；没列全、或一次都没取到时要显示并说明，免得律师以为没有。
+ * offline：「我的案件」列表也没读到，多半是断网，那边已经说明，这里不重复
+ */
+export function showsPending(
+  data: PendingDraftList | null,
+  error: string | null,
+  offline: boolean,
+): boolean {
+  if (data) return data.cases.length > 0 || !data.synced;
+  return error !== null && !offline;
 }
 
 const MAX_MB = 20; // 与后端 services/docx_check.py 的 MAX_MB 一致

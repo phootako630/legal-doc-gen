@@ -48,16 +48,21 @@ def _add_final_drafts(cases: list[CaseSummary], user: str | None) -> None:
         case.final_draft = final_draft.state(case.run_id, user)
 
 
-async def pending_final_drafts(user: str | None) -> list[ExpiredCase]:
+async def pending_final_drafts(user: str | None) -> tuple[list[ExpiredCase], bool]:
     """
-    该账号已到期、还能补传定稿的案件（#453），最近生成的在前。显示的几项只取自登记库；快照只用来判断是谁的、
+    该账号已到期、还能补传定稿的案件（#453），按第一次生成的时间排，晚的在前。显示的几项只取自登记库；快照只用来判断是谁的、
     生成过没有、交过没有、还在不在，不拿里面的内容给律师看（律所同意的用途只限评测与统计）。
+    第二项是有没有列全：本人有案件还没抄进登记库、这次列不出来时为 False。
     """
     # 刚到期、还没等到每小时一次清理的案件，登记库里可能没有，或还是生成之前抄的：先抄一遍
-    await register_sync.sync()
+    synced = await register_sync.sync()
+    # 没抄成的可能是别人的案件，或本人之前已抄过的：只看本人有没有真列不出来的，免得没有要补传的律师也看到提示
+    expired = [] if synced else await checkpoint.expired_run_ids()
 
-    def load() -> list[ExpiredCase]:
-        return [c for c in register_store.expired_cases(user) if final_draft.is_pending(c.run_id, user)]
+    def load() -> tuple[list[ExpiredCase], bool]:
+        rows = [c for c in register_store.expired_cases(user) if final_draft.is_pending(c.run_id, user)]
+        missing = set(expired) - {c.run_id for c in rows}
+        return rows, not any(final_draft.is_pending(run_id, user) for run_id in missing)
 
     return await asyncio.to_thread(load)
 

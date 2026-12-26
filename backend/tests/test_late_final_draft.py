@@ -53,10 +53,18 @@ def _expire(run_id: str) -> None:
     asyncio.run(runner.purge_expired_cases())
 
 
-def _pending(c) -> list[dict]:
+def _read_pending(c) -> dict:
     res = c.get(PENDING)
     assert res.status_code == 200, res.text
+    assert set(res.json()) == {"cases", "synced"}
     return res.json()
+
+
+def _pending(c) -> list[dict]:
+    """列全了的。"""
+    body = _read_pending(c)
+    assert body["synced"] is True
+    return body["cases"]
 
 
 def _pending_ids(c) -> list[str]:
@@ -118,7 +126,7 @@ def test_lists_only_cases_that_can_still_be_handed_in():
     second, _ = _case(c)
     for run_id in (never_generated, submitted, unmodified, first, second):
         _expire(run_id)
-    assert _pending_ids(c) == [second, first]  # 最近生成的在前
+    assert _pending_ids(c) == [second, first]  # 按第一次生成的时间，晚的在前
 
 
 def test_generated_before_the_feature_was_switched_on(monkeypatch):
@@ -142,6 +150,54 @@ def test_switched_off(monkeypatch, off):
     assert c.get(PENDING).status_code == 404 == _dismiss(c, run_id).status_code
     monkeypatch.setattr(config, off, True)
     assert _pending_ids(c) == [run_id]
+
+
+# ── 案件信息抄不进登记库 ───────────────────────────────────────────────────────
+
+
+def _register_full(patch) -> None:
+    def full(_cases):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    patch.setattr(register_store, "save_cases", full)
+
+
+def test_says_so_when_own_case_could_not_be_copied(monkeypatch):
+    """悄悄漏掉的话，律师会以为没有要补传的。只告诉有案件没列出来的那位，别人的列表是全的。"""
+    c = _client()
+    run_id, _ = _case(c)
+    _age(run_id, 7.01)
+    with monkeypatch.context() as patch:
+        _register_full(patch)
+        assert _read_pending(c) == {"cases": [], "synced": False}
+        for user in ("yi", "boss"):
+            assert _read_pending(_client(user)) == {"cases": [], "synced": True}
+    assert _pending_ids(c) == [run_id]  # 恢复后自动补上
+
+
+def test_one_unreadable_case_does_not_hide_the_others():
+    c = _client()
+    fine, _ = _case(c)
+    broken, _ = _case(c)
+    for run_id in (fine, broken):
+        _age(run_id, 7.01)
+    with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
+        con.execute("UPDATE checkpoints SET checkpoint = X'C1' WHERE thread_id = ?", (broken,))
+    body = _read_pending(c)
+    assert ([x["run_id"] for x in body["cases"]], body["synced"]) == ([fine], False)
+
+
+def test_nothing_is_missing_when_only_the_update_failed(monkeypatch):
+    """之前抄过、只是这次没更新成的照样列得出；没生成过、已经交了的本来就不该列，都不用提醒。"""
+    c = _client()
+    listed, _ = _case(c)
+    _age(listed, 7.01)
+    assert _pending_ids(c) == [listed]
+    for run_id in (_analyzed(c)["run_id"], _case(c)[0]):
+        _age(run_id, 7.01)
+    c.post(f"{_url(run_id)}/unmodified")
+    _register_full(monkeypatch)
+    assert _pending_ids(c) == [listed]
 
 
 # ── 补传、去掉 ─────────────────────────────────────────────────────────────────

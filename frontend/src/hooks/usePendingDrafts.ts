@@ -2,25 +2,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchPendingDrafts } from '@/lib/final-draft-api';
 import { messageOf } from '@/lib/request';
-import type { ExpiredCase } from '@/lib/types';
+import type { PendingDraftList } from '@/lib/types';
 
 export interface PendingDraftsState {
   /** 还没取到过为 null；之后没取到时留着上一次的 */
-  cases: ExpiredCase[] | null;
+  data: PendingDraftList | null;
   /** 最近一次没取到的原因 */
   error: string | null;
   reload: () => Promise<void>;
 }
 
 export function usePendingDrafts(): PendingDraftsState {
-  const [state, setState] = useState<Omit<PendingDraftsState, 'reload'>>({ cases: null, error: null });
+  const [state, setState] = useState<Omit<PendingDraftsState, 'reload'>>({ data: null, error: null });
   // 先后发出的请求不一定按顺序返回：只用最后一次的结果
   const latest = useRef(0);
   const reload = useCallback(async () => {
     const seq = ++latest.current;
     try {
-      const cases = await fetchPendingDrafts();
-      if (seq === latest.current) setState({ cases, error: null });
+      const data = await fetchPendingDrafts();
+      if (seq === latest.current) setState({ data, error: null });
     } catch (err) {
       if (seq === latest.current) setState((s) => ({ ...s, error: messageOf(err) }));
     }

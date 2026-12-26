@@ -12,6 +12,7 @@ import { RowActions } from '@/components/layout/RowActions';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { PendingDraftsState } from '@/hooks/usePendingDrafts';
+import { showsPending } from '@/lib/final-draft';
 import { shortTime } from '@/lib/short-time';
 import type { ExpiredCase, FinalDraft } from '@/lib/types';
 import { DismissDraftDialog } from './DismissDraftDialog';
@@ -22,33 +23,38 @@ const NOT_SUBMITTED: FinalDraft = { status: 'none', at: null };
 const nameOf = (c: ExpiredCase) => c.defendant || '未识别被告';
 
 interface PendingDraftsProps extends PendingDraftsState {
-  /** 「我的案件」列表也没读到：多半是断网，那边已经说明，这里不重复 */
+  /** 「我的案件」列表也没读到 */
   offline: boolean;
 }
 
-export function PendingDrafts({ cases, error, reload, offline }: PendingDraftsProps) {
+export function PendingDrafts({ data, error, reload, offline }: PendingDraftsProps) {
   // 记下整个案件：交上后它就不在列表里了，窗口还要接着显示「已收到」
   const [opened, setOpened] = useState<{ kind: 'submit' | 'dismiss'; case: ExpiredCase } | null>(null);
   const close = () => setOpened(null);
-  const rows = cases ?? [];
-  // 一次都没取到时不知道有没有，要说明，免得律师以为没有
-  const shown = rows.length > 0 || (cases === null && error !== null && !offline);
+  const rows = data?.cases ?? [];
   return (
     <>
-      {shown && (
+      {showsPending(data, error, offline) && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base font-semibold">
               待补传定稿{rows.length > 0 && `（${rows.length} 件）`}
             </CardTitle>
-            <CardDescription>
-              这些案件已到期，不能再打开，但还可以补传定稿；不打算交的可以去掉。
-            </CardDescription>
+            {rows.length > 0 && (
+              <CardDescription>
+                这些案件已到期，不能再打开，但还可以补传定稿；不打算交的可以去掉。
+              </CardDescription>
+            )}
           </CardHeader>
           <CardContent className="space-y-3">
             {error && (
               <p role="alert" className="text-sm text-destructive">
-                {error}。{cases ? '下面可能不是最新的，' : ''}请稍后刷新。
+                {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
+              </p>
+            )}
+            {!error && data && !data.synced && (
+              <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
+                有到期案件暂时读不出来，没有列全，请稍后刷新。
               </p>
             )}
             {rows.length > 0 && (
@@ -57,7 +63,7 @@ export function PendingDrafts({ cases, error, reload, offline }: PendingDraftsPr
                   <TableRow>
                     <TableHead className="w-[34%]">被告</TableHead>
                     <TableHead>项目（工程地点）</TableHead>
-                    <TableHead className="w-44">起诉状生成时间</TableHead>
+                    <TableHead className="w-44">首次生成时间</TableHead>
                     <ActionHead className="w-40" />
                   </TableRow>
                 </TableHeader>

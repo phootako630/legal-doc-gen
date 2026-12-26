@@ -7,6 +7,7 @@ import {
   LATE_DRAFT_NOTICE,
   lateDraftView,
   pendingOrNone,
+  showsPending,
   uploadConfirmed,
 } from './final-draft';
 import { RequestError } from './request';
@@ -89,6 +90,8 @@ describe('各种状态的入口和文字', () => {
 });
 
 describe('案件到期后补传', () => {
+  const EXPIRED = { run_id: 'a', defendant: '虚构公司', project_site: '', generated_at: AT };
+  const NONE = { cases: [], synced: true };
   const late = (status: FinalDraft['status']) =>
     lateDraftView({ status, at: status === 'none' ? null : AT }, TODAY);
 
@@ -132,14 +135,27 @@ describe('案件到期后补传', () => {
   });
 
   it('功能没开、或后端还是旧版：当作没有待补传的；其他错误照常抛出', async () => {
-    const rows = [{ run_id: 'a', defendant: '虚构公司', project_site: '', generated_at: AT }];
-    expect(await pendingOrNone(async () => rows)).toEqual(rows);
+    const data = { cases: [EXPIRED], synced: false };
+    expect(await pendingOrNone(async () => data)).toEqual(data);
     const missing = new RequestError('不存在', null, 404);
-    expect(await pendingOrNone(vi.fn().mockRejectedValue(missing))).toEqual([]);
+    expect(await pendingOrNone(vi.fn().mockRejectedValue(missing))).toEqual(NONE);
     const broken = new RequestError('读取失败', null, 500);
     await expect(pendingOrNone(vi.fn().mockRejectedValue(broken))).rejects.toBe(broken);
     const offline = new Error('网络连接失败');
     await expect(pendingOrNone(vi.fn().mockRejectedValue(offline))).rejects.toBe(offline);
+  });
+
+  it('待补传一栏：有案件、或没有列全才显示；没有要补传的不显示', () => {
+    expect(showsPending({ cases: [EXPIRED], synced: true }, null, false)).toBe(true);
+    expect(showsPending({ cases: [], synced: false }, null, false)).toBe(true);
+    expect(showsPending(NONE, null, false)).toBe(false);
+    expect(showsPending(NONE, '读取失败', false)).toBe(false); // 上一次取到时没有
+  });
+
+  it('待补传一栏：一次都没取到时要说明；还在读、或断网已在上面说明的不显示', () => {
+    expect(showsPending(null, '读取失败', false)).toBe(true);
+    expect(showsPending(null, '网络连接失败', true)).toBe(false);
+    expect(showsPending(null, null, false)).toBe(false);
   });
 });
 
