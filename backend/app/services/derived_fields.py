@@ -1130,10 +1130,22 @@ def _rate_term(fields: dict) -> RateTerm:
     """
     叫法先看抽出的利率字段本身；再看费率所在分句，分句里没有叫法看所在句；几处费率叫法对不上、或同一处
     两种叫法分不出主次时判断不了：按整条（有违约金写违约金），叫法另标待核实（确认单（八）第 4 题；#183 评审）。
+    费率定位到几处的，去掉说乙方违约的句子里的那几处；都在这样的句子里就一处不去（#443）。
     """
     rate = _str_value(fields, "breach_interest_rate_text") or ""
     clause = _str_value(fields, "breach_clause_text") or ""
-    hits = tuple(_rate_parts(clause, rate))
+    # own：去掉说乙方违约的句子（按分号、句号切，写完违约金 / 利息的逗号处也切）后剩下的
+    pieces = re.findall(r"(?s).*?(?:(?:违约金|利息)[^，,；;。]*[，,]|[；;。]|$)", clause)
+    own = "".join(
+        p for p in pieces
+        if not (m := _PLAINTIFF_BREACH_RE.search(p))
+        or _RIGHT_HOLDER_RE.search(m.group())  # 乙方是权利人：「乙方有权按逾期天数……收取」；只看到「逾期」为止，后面的「甲方有权」不算
+        # 前面说的是甲方，或乙方是收款方：「甲方逾期付款导致乙方延误工期的」「应付乙方款项逾期的」
+        or re.search(rf"{_DEFENDANT_SIDE}|[{_PAYEE_MARKS}付欠]$", p[: m.start()])
+        or _LATE_PAYMENT_RE.search(p)  # 「逾期付款，经乙方催告后未按期付清的」
+    )
+    hits = _rate_parts(clause, rate)
+    hits = tuple([h for h in hits if h.part in own] or hits)
     for name in get_args(TermName):
         if name in rate:
             return RateTerm(False, name == "违约金", hits)
