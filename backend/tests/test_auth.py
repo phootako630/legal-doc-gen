@@ -1,4 +1,5 @@
 # 登录：账号 / 密码校验、会话 Cookie、未登录拦截、锁定、退出、修改密码、停用账号（账号均为虚构）
+import inspect
 import sqlite3
 import subprocess
 import sys
@@ -74,6 +75,24 @@ def test_malformed_host_header_leaves_public_paths_open(auth_on):
     # 公共接口（如登录状态查询）不受中间件判定改用 scope["path"] 的影响
     c = TestClient(app)
     assert c.get("/api/auth/me", headers={"Host": "x?"}).status_code == 200
+
+
+def test_auth_middleware_decides_path_from_scope_not_request_url():
+    # 防回归（#445 / CVE-2026-48710）：中间件判定受保护路径必须读 scope["path"]，不读
+    # request.url.path。starlette 用不可信的 Host 头重建 request.url，Host 含 ? / # 会污染
+    # request.url.path，使它不再以 /api/ 开头，中间件据此会误放行未登录请求，而路由仍按
+    # scope["path"] 命中接口——两者不一致即是绕过。上面的端到端用例靠畸形 Host 覆盖此路径；
+    # 这里再对源码做静态断言，挡住日后有人把判定改回 request.url.path。
+    from app.routers.auth import auth_middleware
+
+    # 去掉注释行再看代码：中间件的注释里本就会提到 request.url.path（解释为何不用它），
+    # 断言针对真正执行的代码，不被注释文字误伤。
+    code = "\n".join(
+        line for line in inspect.getsource(auth_middleware).splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    assert "request.url.path" not in code
+    assert 'request.scope["path"]' in code
 
 
 def test_login_sets_httponly_strict_cookie_and_unlocks_api(auth_on):

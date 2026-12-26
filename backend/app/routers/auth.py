@@ -45,7 +45,10 @@ def client_ip(request: Request) -> str:
 
 
 def _is_https(request: Request) -> bool:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    # X-Forwarded-Proto（nginx 告知的真实协议）优先；本地 / 直连时回退到 scope["scheme"]，
+    # 不读 request.url.scheme：request.url 由 starlette 用不可信的 Host 头重建，
+    # 本函数一律不碰（#445 同源收敛，与中间件改用 scope["path"] 同因）。
+    proto = request.headers.get("x-forwarded-proto") or request.scope["scheme"]
     return proto.lower() == "https"
 
 
