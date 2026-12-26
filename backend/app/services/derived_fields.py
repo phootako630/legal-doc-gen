@@ -1051,6 +1051,12 @@ def loan_rate_reference(fields: dict) -> str | None:
     return None if _clause_beside_unread(fields) else _loan_rate_hits(fields)[0]
 
 
+def _loan_adjust_unsure(fields: dict) -> bool:
+    """算作加成、但抽出的利率没有同时写着贷款利率和加成：条款里的比率也可能是甲方自己的费率或乙方违约的标准（#457）。"""
+    rate_only = {"breach_interest_rate_text": fields.get("breach_interest_rate_text")}
+    return loan_rate_reference(fields) == LOAN_RATE_ADJUSTED != loan_rate_reference(rate_only)
+
+
 def _loan_rate_src(fields: dict) -> str:
     """规则说明 + 实际采用的条款出处（出处可追溯）。"""
     srcs = _loan_rate_hits(fields)[1]
@@ -1231,11 +1237,6 @@ def _not_penalty_src(fields: dict, term: RateTerm, lead: str) -> str:
     return f"{lead}；{extra}" if extra else lead
 
 
-# 上浮 / 倍数 / 比率只写在条款里、不在抽出的利率里：可能是乙方违约那句的（#457）
-_LOAN_RATE_UNSURE_SRC = (
-    "合同违约条款提到贷款利率，又写有上浮 / 倍数 / 比率，系统判断不了是不是甲方逾期付款利率的加成（也可能说的是乙方违约），"
-    "请律师核对条款后填写，不直接套用 LPR"
-)
 _LOAN_RATE_SRC = "合同约定按同期贷款利率计付，按律师规则（确认单（七）第 1 题）写逾期付款利息、按一年期 LPR 计算"
 
 
@@ -1246,10 +1247,12 @@ def interest_term_field(fields: dict) -> dict:
     """
     term = _rate_term(fields)
     if _breach_is_penalty(fields, term):
-        ambiguous = _TERM_AMBIGUOUS_NOTE if term.ambiguous else ""
-        if interest_basis_field(fields).get("src") == _LOAN_RATE_UNSURE_SRC:
-            ambiguous += "；条款里的上浮 / 倍数 / 比率若不是甲方利率的加成，应写逾期付款利息，请律师核对，待核实"
-        return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{ambiguous}"}
+        notes = _TERM_AMBIGUOUS_NOTE if term.ambiguous else ""
+        if _loan_adjust_unsure(fields):
+            notes += (
+                "；若甲方是直接按贷款利率计付、条款里的上浮 / 倍数 / 比率不是它的加成，应写逾期付款利息，请律师核对，待核实"
+            )
+        return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{notes}"}
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return {"value": "逾期付款利息", "src": _loan_rate_src(fields)}
     if unread := _breach_unread(fields):
@@ -1765,9 +1768,13 @@ def interest_basis_field(fields: dict) -> dict:
         return {"value": LPR_INTEREST_BASIS, "src": _loan_rate_src(fields), "channel": "text"}
     if loan == LOAN_RATE_ADJUSTED:
         # 「同期贷款利率的1.5倍」「上浮30%」：律师规则只说直接按贷款利率的写 LPR，加成的写法交律师
-        sure = loan_rate_reference({"breach_interest_rate_text": fields.get("breach_interest_rate_text")}) == loan
         src = "合同约定按贷款利率加成（上浮 / 倍数 / 另加比率）计付，请律师按条款填写，不直接套用 LPR"
-        return {"value": None, "src": src if sure else _LOAN_RATE_UNSURE_SRC}
+        if _loan_adjust_unsure(fields):
+            src = (
+                "合同违约条款提到贷款利率，又写有上浮 / 倍数 / 比率，系统判断不了后者是贷款利率的加成、甲方自己的费率，"
+                "还是乙方违约的标准，请律师核对条款后填写，不直接套用 LPR"
+            )
+        return {"value": None, "src": src}
     if is_lump_sum_penalty(fields):
         return {
             "value": "不适用（违约金为固定金额或一次性比例，诉请直接写金额）",
