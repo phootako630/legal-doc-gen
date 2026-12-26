@@ -40,27 +40,21 @@ export function PendingDrafts({ data, error, remove, offline }: PendingDraftsPro
             <CardTitle className="text-base font-semibold">
               待补传定稿{rows.length > 0 && `（${rows.length} 件）`}
             </CardTitle>
-            {rows.length > 0 && (
-              <CardDescription>
-                这些案件已到期，不能再打开，但还可以补传定稿；不打算交的可以去掉。
-              </CardDescription>
-            )}
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {error && (
+            {/* 没取到、没列全时换掉这一行说明，不另占一行，表格不跳动 */}
+            {error ? (
               <p role="alert" className="text-sm text-destructive">
-                {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
+                {error}。{rows.length > 0 && '下面可能不是最新的，'}请稍后刷新。
               </p>
-            )}
-            {!error && data && !data.complete && (
-              <p
-                role="alert"
-                className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm"
-              >
+            ) : data && !data.complete ? (
+              <p role="alert" className="text-sm text-status-review">
                 有到期案件暂时读不出来，没有列全，请稍后刷新。
               </p>
+            ) : (
+              <CardDescription>案件已到期，不能再打开，但还可以补传定稿。</CardDescription>
             )}
-            {rows.length > 0 && (
+          </CardHeader>
+          {rows.length > 0 && (
+            <CardContent>
               <DataTable className="min-w-200 table-fixed">
                 <TableHeader>
                   <TableRow>
@@ -103,8 +97,8 @@ export function PendingDrafts({ data, error, remove, offline }: PendingDraftsPro
                   ))}
                 </TableBody>
               </DataTable>
-            )}
-          </CardContent>
+            </CardContent>
+          )}
         </Card>
       )}
       {opened?.kind === 'submit' && (
