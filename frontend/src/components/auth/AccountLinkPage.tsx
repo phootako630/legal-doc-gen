@@ -1,7 +1,7 @@
 // 邀请 / 重设链接打开的页面：核对姓名和登录名 → 设密码 → 直接进入系统。
 // 链接不能用时显示原因；浏览器里已登录着某个账号时，先问是否退出再继续。主要在手机微信里打开
 import { useCallback, useEffect, useState } from 'react';
-import { TriangleAlert } from 'lucide-react';
+import { Loader2, TriangleAlert } from 'lucide-react';
 import {
   LinkUnusableError,
   openAccountLink,
@@ -63,7 +63,15 @@ export function AccountLinkPage(props: AccountLinkPageProps) {
     );
   }
 
-  if (!info) return <AuthLayout title="正在打开链接…" />;
+  if (!info) {
+    const opening = (
+      <span className="flex items-center gap-3">
+        <Loader2 className="h-6 w-6 shrink-0 animate-spin" />
+        正在打开链接…
+      </span>
+    );
+    return <AuthLayout title={opening} />;
+  }
 
   if (signedInAs) {
     return (

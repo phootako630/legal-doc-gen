@@ -17,6 +17,8 @@ interface AuthLayoutProps {
 }
 
 export function AuthLayout({ title, help, progress = EMPTY_FORM, children }: AuthLayoutProps) {
+  // 手机横屏、平板上没有左右分栏，内容限宽居中，不横贯整屏
+  const column = cn('mx-auto w-full lg:mx-0', title ? 'max-w-md' : 'max-w-96');
   return (
     <div
       className={cn(
@@ -38,12 +40,7 @@ export function AuthLayout({ title, help, progress = EMPTY_FORM, children }: Aut
           )}
         </div>
 
-        <div
-          className={cn(
-            'w-full space-y-6 lg:my-auto lg:space-y-8',
-            title ? 'lg:max-w-md' : 'lg:max-w-96',
-          )}
-        >
+        <div className={cn(column, 'space-y-6 lg:my-auto lg:space-y-8')}>
           {title ? (
             <h1 className="text-2xl leading-tight font-extrabold break-words text-primary lg:text-4xl">
               {title}
@@ -60,7 +57,7 @@ export function AuthLayout({ title, help, progress = EMPTY_FORM, children }: Aut
           {children}
         </div>
 
-        {help && <p className="text-xs text-muted-foreground">{help}</p>}
+        {help && <p className={cn(column, 'text-xs text-muted-foreground')}>{help}</p>}
       </main>
 
       {/* 电脑上固定不动：左边内容超出一屏时只滚表单 */}

@@ -47,6 +47,9 @@ const BAYS = [-2, -1, 0, 1, 2, 3];
 const VIEW_HEIGHT = 18.5;
 /** 横向最多看到的宽度：窗口再宽就拉近镜头，不露出建筑边缘（左侧先到头，已留出视角转动的余量） */
 const MAX_VIEW_WIDTH = 26;
+/** 主轿厢升到最高层时的顶、停在最低层时的底，离画面中线多远：镜头拉近后按它上移取景 */
+const CAB_TOP = 7.8;
+const CAB_BOTTOM = 4.4;
 const LOOK_AT = new Vector3(4.4, 16.2, 0);
 const CAMERA_DISTANCE = 40;
 /** 这么久没有鼠标键盘操作就停下画面：登录过期后页面常整晚开着，不白耗显卡 */
@@ -72,7 +75,7 @@ type Materials = ReturnType<typeof createMaterials>;
 
 type Triple = [number, number, number];
 
-/** 收集一批长方体和人形，最后按材质合成实例网格：整栋楼上千个构件，逐个画会卡 */
+/** 收集一批长方体和人形，最后按材质合成实例网格：整栋楼几百个构件，逐个画会卡 */
 class Model {
   private readonly boxes = new Map<Material, Matrix4[]>();
   private readonly people = new Map<Material, Vector3[]>();
@@ -297,7 +300,9 @@ export function createShaftScene(container: HTMLElement, onLost: () => void): Sh
     renderer.setSize(width, height);
     const viewHeight = Math.min(VIEW_HEIGHT, (MAX_VIEW_WIDTH * height) / width);
     const half = { x: (viewHeight * width) / height / 2, y: viewHeight / 2 };
-    Object.assign(camera, { left: -half.x, right: half.x, top: half.y, bottom: -half.y });
+    // 上移到能看全升满的轿厢为止；窗口扁到装不下整段行程时，先保证一开始看得到它
+    const up = Math.max(0, Math.min(CAB_TOP - half.y, half.y - CAB_BOTTOM));
+    Object.assign(camera, { left: -half.x, right: half.x, top: half.y + up, bottom: up - half.y });
     camera.updateProjectionMatrix();
     draw(0);
   };
