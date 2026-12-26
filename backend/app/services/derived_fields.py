@@ -1138,8 +1138,10 @@ def _rate_term(fields: dict) -> RateTerm:
     own = "".join(
         p for p in pieces
         if not (m := _PLAINTIFF_BREACH_RE.search(p))
-        or re.search(_DEFENDANT_SIDE, p[: m.start()])  # 「甲方逾期付款导致乙方延误工期的」
-        or _LATE_PAYMENT_RE.search(p)  # 「拖欠乙方货款超过30日的」
+        or _RIGHT_HOLDER_RE.search(m.group())  # 乙方是权利人：「乙方有权按逾期天数……收取」；只看到「逾期」为止，后面的「甲方有权」不算
+        # 前面说的是甲方，或乙方是收款方：「甲方逾期付款导致乙方延误工期的」「应付乙方款项逾期的」
+        or re.search(rf"{_DEFENDANT_SIDE}|[{_PAYEE_MARKS}付欠]$", p[: m.start()])
+        or _LATE_PAYMENT_RE.search(p)  # 「逾期付款，经乙方催告后未按期付清的」
     )
     if _TERM_NAME_RE.search(own):
         clause = own
