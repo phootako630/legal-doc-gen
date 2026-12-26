@@ -54,11 +54,11 @@ function HeadCell({ table, id, label, className }: HeadCellProps) {
 interface DefendantCellProps {
   entry: RegisterEntry;
   /** 同一被告另有几条没完成的 */
-  others: number;
-  onOthers: () => void;
+  otherCount: number;
+  onOpen: () => void;
 }
 
-function DefendantCell({ entry, others, onOthers }: DefendantCellProps) {
+function DefendantCell({ entry, otherCount, onOpen }: DefendantCellProps) {
   return (
     <>
       {entry.defendant}
@@ -67,15 +67,15 @@ function DefendantCell({ entry, others, onOthers }: DefendantCellProps) {
           项目：{entry.project_site}
         </span>
       )}
-      {others > 0 && (
+      {otherCount > 0 && (
         <Button
           size="xs"
           variant="outline"
-          onClick={onOthers}
-          aria-label={`同一被告另有 ${others} 件：${entry.defendant}`}
+          onClick={onOpen}
+          aria-label={`同一被告另有 ${otherCount} 件：${entry.defendant}`}
           className="mt-1 flex"
         >
-          同一被告另有 {others} 件
+          同一被告另有 {otherCount} 件
         </Button>
       )}
     </>
@@ -153,8 +153,8 @@ export function RegisterTable(props: RegisterTableProps) {
             <TableCell className="max-w-72 whitespace-normal break-words font-medium">
               <DefendantCell
                 entry={e}
-                others={defendants.hint(e)?.unfinished.length ?? 0}
-                onOthers={() => onSameDefendant(e)}
+                otherCount={defendants.unfinishedOthers(e).length}
+                onOpen={() => onSameDefendant(e)}
               />
             </TableCell>
             <TableCell className="tabular-nums">{e.contract_no}</TableCell>

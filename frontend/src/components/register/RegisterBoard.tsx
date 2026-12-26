@@ -137,7 +137,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           today={today}
           busy={busy}
           defendants={defendants}
-          onSameDefendant={(entry) => setOpened({ kind: 'same', entry })}
+          onSameDefendant={({ id }) => setOpened({ kind: 'same', id })}
           targetId={target?.id ?? null}
           targetRef={targetRow}
           empty={

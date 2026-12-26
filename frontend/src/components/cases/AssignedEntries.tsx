@@ -23,8 +23,8 @@ interface EntryRowsProps {
   onReceive: (entry: MyEntry) => void;
 }
 
-function SameDefendantHint({ others }: { others: MyEntry[] | undefined }) {
-  if (!others) return null;
+function SameDefendantHint({ others }: { others: MyEntry[] }) {
+  if (!others.length) return null;
   return <span className="block text-xs font-normal text-status-review">{ownHint(others)}</span>;
 }
 
@@ -33,7 +33,7 @@ function EntryRows({ entries, defendants, today, busy, onReceive }: EntryRowsPro
     <DataRow key={e.id} overdue={e.overdue}>
       <TableCell className="whitespace-normal break-words font-medium">
         {e.defendant}
-        <SameDefendantHint others={defendants.hint(e)?.unfinished} />
+        <SameDefendantHint others={defendants.unfinishedOthers(e)} />
       </TableCell>
       <TableCell className="whitespace-normal break-words tabular-nums">{e.contract_no}</TableCell>
       <TableCell className="tabular-nums">

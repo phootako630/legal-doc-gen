@@ -1,4 +1,5 @@
 // 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、同一被告的登记、把案件对到已有登记，以及它们保存时的处理
+import { useEffect } from 'react';
 import {
   assigneeChoices,
   entryValues,
@@ -17,7 +18,8 @@ import { SameDefendantDialog } from './SameDefendantDialog';
 
 export type Opened =
   | { kind: 'add'; from?: RegisterCase }
-  | { kind: 'edit' | 'check' | 'history' | 'same'; entry: RegisterEntry }
+  | { kind: 'edit' | 'check' | 'history'; entry: RegisterEntry }
+  | { kind: 'same'; id: string }
   | { kind: 'link'; target: RegisterCase };
 
 interface RegisterDialogsProps {
@@ -37,6 +39,13 @@ interface RegisterDialogsProps {
 export function RegisterDialogs(props: RegisterDialogsProps) {
   const { opened, data, busy, run, defendants, onShow, isShown, onClose } = props;
   const { entries, lawyers, today } = data;
+
+  // 开着时表格可能刷新：每次从最新的数据里取，不用再提示的就关掉
+  const group = opened.kind === 'same' ? defendants.groupOf(opened.id) : null;
+  const outdated = opened.kind === 'same' && !group;
+  useEffect(() => {
+    if (outdated) onClose();
+  }, [outdated, onClose]);
 
   const save = async (values: EntryValues, allowDuplicate: boolean) => {
     // 失败要留在弹窗里说明，所以先保存、成功后再刷新
@@ -73,7 +82,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           }}
           lawyers={lawyers}
           canPaste={!opened.from}
-          unfinishedOf={(defendant) => defendants.find(defendant).unfinished}
+          unfinishedOf={(defendant) => defendants.unfinishedOf(defendant)}
           today={today}
           onSave={save}
           onClose={onClose}
@@ -85,7 +94,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           description="改了合同编号后，会按新编号重新找对应的案件。"
           initial={entryValues(opened.entry)}
           lawyers={assigneeChoices(lawyers, opened.entry.assignee)}
-          unfinishedOf={(defendant) => defendants.find(defendant, opened.entry.id).unfinished}
+          unfinishedOf={(defendant) => defendants.unfinishedOf(defendant, opened.entry.id)}
           today={today}
           onSave={save}
           onClose={onClose}
@@ -103,14 +112,8 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
       {opened.kind === 'history' && (
         <AssignmentDialog entry={opened.entry} today={today} onClose={onClose} />
       )}
-      {opened.kind === 'same' && (
-        <SameDefendantDialog
-          entry={opened.entry}
-          others={defendants.find(opened.entry.defendant, opened.entry.id)}
-          today={today}
-          onShow={onShow}
-          onClose={onClose}
-        />
+      {group && (
+        <SameDefendantDialog group={group} today={today} onShow={onShow} onClose={onClose} />
       )}
       {opened.kind === 'link' && (
         <LinkDialog

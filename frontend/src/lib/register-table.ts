@@ -6,7 +6,7 @@ import {
   tableFeatures,
   type Row,
 } from '@tanstack/react-table';
-import { STATUS_ORDER, type RegisterEntry } from './register';
+import { personOf, STATUS_ORDER, type RegisterEntry } from './register';
 
 export const registerFeatures = tableFeatures({
   rowSortingFeature,
@@ -35,8 +35,8 @@ export const registerColumns = helper.columns([
     sortFn: plain,
     sortDescFirst: false,
   }),
-  // 与单元格里写在前面的名字一致：有人办了按经办律师，没有的按指派律师
-  helper.accessor((e) => e.lawyer ?? e.assignee?.name, {
+  // 与单元格里写在前面的名字一致
+  helper.accessor((e) => personOf(e) ?? undefined, {
     id: 'person',
     sortFn: chinese,
     sortUndefined: 'last',

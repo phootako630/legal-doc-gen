@@ -84,7 +84,7 @@ export function EntryDialog(props: EntryDialogProps) {
   };
 
   const hint = pasteHint(pasted, filled);
-  const others = fillingHint(unfinishedOf(values.defendant));
+  const sameDefendantHint = fillingHint(unfinishedOf(values.defendant));
   const ready = values.defendant.trim() && values.contract_no.trim() && values.received_on;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -115,8 +115,11 @@ export function EntryDialog(props: EntryDialogProps) {
             />
           </label>
           {/* 一直在页面上，内容变了读屏才会念 */}
-          <p role="status" className={others ? 'text-xs text-status-review' : 'sr-only'}>
-            {others}
+          <p
+            role="status"
+            className={sameDefendantHint ? 'text-xs text-status-review' : 'sr-only'}
+          >
+            {sameDefendantHint}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1.5">

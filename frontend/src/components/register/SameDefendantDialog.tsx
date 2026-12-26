@@ -9,13 +9,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { personLines, STATUS_LABEL, type RegisterEntry } from '@/lib/register';
-import { differentLawyers, type SameDefendant } from '@/lib/same-defendant';
+import { differentLawyers, groupHint, type DefendantGroup } from '@/lib/same-defendant';
 import { shortDay } from '@/lib/short-time';
 import { StatusBadge } from './EntryCells';
 
 interface SameDefendantDialogProps {
-  entry: RegisterEntry;
-  others: SameDefendant<RegisterEntry>;
+  group: DefendantGroup<RegisterEntry>;
   today: string;
   /** 在表格里定位到这一条，并关掉弹窗 */
   onShow: (entry: RegisterEntry) => void;
@@ -71,8 +70,8 @@ function EntryList({ title, entries, current, today, onShow }: EntryListProps) {
 }
 
 export function SameDefendantDialog(props: SameDefendantDialogProps) {
-  const { entry, others, today, onShow, onClose } = props;
-  const unfinished = [entry, ...others.unfinished];
+  const { group, today, onShow, onClose } = props;
+  const { entry, unfinished, finished } = group;
   const lawyers = differentLawyers(unfinished);
   // 跳到别的行时，焦点由那一行接，不回到点开弹窗的按钮
   const leaving = useRef(false);
@@ -92,19 +91,15 @@ export function SameDefendantDialog(props: SameDefendantDialogProps) {
       >
         <DialogHeader>
           <DialogTitle>同一被告的登记</DialogTitle>
-          <DialogDescription>
-            {entry.defendant}有 {unfinished.length} 条没完成的登记，可能需要合并起诉，请律师确认。
-          </DialogDescription>
+          <DialogDescription>{groupHint(group)}</DialogDescription>
         </DialogHeader>
         {lawyers.length > 0 && (
-          <p className="rounded-lg border border-status-review-border bg-status-review-bg px-3 py-2">
+          <p className="rounded-lg border border-status-review-border bg-status-review-bg p-3">
             没完成的几条归不同的律师：{lawyers.join('、')}。
           </p>
         )}
         <EntryList title="没完成的" entries={unfinished} {...list} />
-        {others.finished.length > 0 && (
-          <EntryList title="已完成的" entries={others.finished} {...list} />
-        )}
+        {finished.length > 0 && <EntryList title="已完成的" entries={finished} {...list} />}
       </DialogContent>
     </Dialog>
   );
