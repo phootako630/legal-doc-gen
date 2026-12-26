@@ -2,7 +2,7 @@
 
 写、改或评审代码时读本文件。这里只列测试和 lint 查不出、要靠人判断的规则，一条一个判断；律师确认的填写规则等领域事实不在这里，见 [AGENTS.md](AGENTS.md)「按需阅读」与 [docs/agents/complaint-rules.md](docs/agents/complaint-rules.md)。
 
-能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`（彩色左边条只拦常见写法，仍要对照）、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
+能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`（彩色左边条除外，见「界面与文案」）、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
 
 ## 分层与文件
 
@@ -32,7 +32,7 @@
 - **加载不抖动**：异步内容出现前先占好最终尺寸的位置，加载完、出错时周围内容不移位。
 - **骨架屏只有一种**：内容区加载统一用 shadcn 的 `Skeleton`（`components/ui/` 里没有就用 shadcn CLI 添加，不手写），形状照最终内容；按钮和进度提示里的「正在处理」用 `Loader2` 转圈。
 - **参考真实产品**：新页面或大改版定布局和流程前，先看 Stripe、Linear、Notion 同类界面怎么做，不拿 AI 生成的示例当参考；组件沿用本项目已有的（`DataTable`、`RowActions`、`Notice`）。
-- **做完再删一轮**：交付前逐个看本次新增的文字和元素，去掉后律师照样能看懂、能操作的就删掉。
+- **做完先挑错，再删一轮**：交付前先对照本节逐条检查本次改动，有问题就改；再逐个看新增的文字和元素，去掉后律师照样能看懂、能操作的就删掉。
 
 ## 依赖与框架
 
