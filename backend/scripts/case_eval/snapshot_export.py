@@ -13,6 +13,7 @@
 # 目录名只用日期与 run_id 前 8 位，不含当事人名称。
 from __future__ import annotations
 
+import glob
 import json
 import os
 import shutil
@@ -22,10 +23,16 @@ from typing import Any
 from app import config
 from app.services import call_keys, call_recorder, case_snapshot
 from app.services.ocr_engine import _render_page_b64
+from app.services.snapshot_store import replace_bytes
 from scripts.case_eval import draft_export
+from scripts.case_eval.draft_export import SkipCase
 from scripts.case_eval.scoring import _blank, _contacts_text, _norm_text
 
 _CST = timezone(timedelta(hours=8))  # 律所在中国大陆 / 香港，无夏令时
+
+# 补定稿写到一半时 snapshot.json 里的 submitted_at：与哪一份的都不同（没有定稿的是空），再补一次才会重写
+_UNFINISHED = "没写完，请再补一次"
+_REVIEWED_ANOTHER = "之前按另一份定稿标过「已核对」，律师后来重新交了或撤回了：标准答案要重新核对"
 
 
 def completed_runs(snapshot_dir: str) -> list[str]:
@@ -70,7 +77,7 @@ def _load_finished(snapshot_dir: str, run_id: str) -> dict[str, Any]:
     config.SNAPSHOT_DIR = snapshot_dir
     case = case_snapshot.load(run_id)
     if not case or not case.get("final"):
-        raise ValueError(f"{run_id}：没有快照，或律师还没导出起诉状")
+        raise SkipCase(f"{run_id}：没有快照，或律师还没导出起诉状")
     return case
 
 
@@ -81,7 +88,7 @@ def export_case(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, Any]
     name = f"{started:%Y%m%d}-{run_id[:8]}"
     case_dir = os.path.join(out_root, name)
     if os.path.exists(case_dir):
-        raise ValueError(f"{case_dir} 已存在，不覆盖")
+        raise SkipCase(f"{case_dir} 已存在，不覆盖")
     fields, edited = _expected_fields(case["final"], case.get("delivered"))
     draft_files, draft = draft_export.collect(case, run_id, fields)  # 建目录之前算好：出错时不留下半个案件目录
     warnings: list[str] = []
@@ -175,7 +182,7 @@ def add_final_draft(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, 
     case = _load_finished(snapshot_dir, run_id)
     case_dir = _exported_dir(out_root, run_id)
     if case_dir is None:
-        raise ValueError(f"{run_id}：{out_root} 里没有这个案件的案卷（按各目录 snapshot.json 里的 run_id 找）")
+        raise SkipCase(f"{run_id}：{out_root} 里没有这个案件的案卷（按各目录 snapshot.json 里的 run_id 找）")
     meta_path = os.path.join(case_dir, "snapshot.json")
     with open(meta_path, encoding="utf-8") as fh:
         meta = json.load(fh)
@@ -183,19 +190,30 @@ def add_final_draft(snapshot_dir: str, run_id: str, out_root: str) -> dict[str, 
     try:
         with open(os.path.join(case_dir, "expected.json"), encoding="utf-8") as fh:
             fields = json.load(fh)["fields"]
+    except FileNotFoundError:
+        raise SkipCase(f"{name}：缺 expected.json，要和 snapshot.json 一起放上来") from None
     except (OSError, ValueError, KeyError) as exc:
-        raise ValueError(f"{name}：expected.json 读不了（{type(exc).__name__}），先改好再补定稿") from exc
+        raise SkipCase(f"{name}：expected.json 读不了（{type(exc).__name__}），先改好再补定稿") from exc
     files, draft = draft_export.collect(case, run_id, fields)
     old = meta.get("final_draft")
     if isinstance(old, dict) and old.get("submitted_at") == draft.get("submitted_at"):
         return {"case": name, "changed": False, "final_draft": old}
 
-    if draft_export.review_status(case_dir) == draft_export.REVIEWED and draft["status"] != draft_export.UNMODIFIED:
-        draft.setdefault("warnings", []).append(
-            "之前按另一份定稿标过「已核对」，律师后来重新交了或撤回了：标准答案要重新核对"
-        )
+    unfinished = isinstance(old, dict) and old.get("submitted_at") == _UNFINISHED
+    reviewed = _REVIEWED_ANOTHER in (old.get("warnings") or []) if unfinished else (
+        draft_export.review_status(case_dir) == draft_export.REVIEWED
+    )
+    if reviewed and draft["status"] != draft_export.UNMODIFIED:
+        draft.setdefault("warnings", []).append(_REVIEWED_ANOTHER)
+    # 定稿文件一动，原来的核对状态就不作数了：先记成待核对，写到一半中断的，也不会还标着「已核对」
+    pending = {
+        "status": draft_export.TO_REVIEW,
+        "submitted_at": _UNFINISHED,
+        "warnings": [_REVIEWED_ANOTHER] if reviewed else [],
+    }
+    _write_json(meta_path, {**meta, "final_draft": pending})
     _write_draft(case_dir, files)
-    _write_json(meta_path, {**meta, "final_draft": draft})  # 最后写：中途出错的，再补一次会重新写全
+    _write_json(meta_path, {**meta, "final_draft": draft})
     return {"case": name, "changed": True, "final_draft": draft}
 
 
@@ -212,14 +230,13 @@ def _exported_dir(out_root: str, run_id: str) -> str | None:
 
 
 def _write_draft(case_dir: str, files: dict[str, bytes]) -> None:
-    """写定稿文件，上一份留下、这一份没有的删掉。"""
-    for name in draft_export.FILES:
-        path = os.path.join(case_dir, name)
-        if name in files:
-            with open(path, "wb") as fh:
-                fh.write(files[name])
-            os.chmod(path, 0o600)
-        elif os.path.exists(path):
+    """写定稿文件，上一份留下、这一份没有的删掉。维护者自己放的 final_draft_备注.md 之类不动。"""
+    for name, content in files.items():
+        replace_bytes(os.path.join(case_dir, name), content)
+    stale = [os.path.join(case_dir, name) for name in draft_export.FILES if name not in files]
+    halves = glob.glob(os.path.join(glob.escape(case_dir), "final_draft*.tmp"))  # 上次写到一半被终止留下的
+    for path in stale + halves:
+        if os.path.exists(path):
             os.remove(path)
 
 
@@ -234,7 +251,4 @@ def _lock_down(root: str) -> None:
 
 
 def _write_json(path: str, data: Any) -> None:
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    os.chmod(path, 0o600)
+    replace_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

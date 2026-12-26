@@ -12,9 +12,10 @@ _KINDS = {"replace": "不同", "delete": "系统缺", "insert": "系统多"}
 def strip_marks(text: str) -> str:
     """去掉系统贴的标注，只留下载到的 Word 里有的文字：填空标记 ⟦⟧、⚠️ 待核实：、【高亮冲突：X】→ X。【待补充】保留。"""
     # 有填空标记的，冲突标注占满整个填空值：值里自带的「】」不是标注的结尾
-    text = re.sub(r"⟦【高亮冲突：([^⟧]*)】⟧", r"\1", text)
+    # 两条都不越过下一个标注的开头：没有闭合的标注很多时，耗时才不会按长度的平方增长
+    text = re.sub(r"⟦【高亮冲突：([^⟦⟧]*)】⟧", r"\1", text)
     text = re.sub(r"[⟦⟧]|⚠️\s*待核实：", "", text)
-    return re.sub(r"【高亮冲突：(.*?)】", r"\1", text)
+    return re.sub(r"【高亮冲突：([^【\n]*?)】", r"\1", text)
 
 
 def sentences(text: str) -> list[str]:

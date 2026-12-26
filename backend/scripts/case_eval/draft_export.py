@@ -37,6 +37,10 @@ REVIEWED = "已核对"  # 只由维护者改完标准答案后手工标
 _CST = timezone(timedelta(hours=8))
 
 
+class SkipCase(ValueError):
+    """这个案件不导出。说明会原样打印，只写案件编号、目录和怎么办，不带材料文件名和取值。"""
+
+
 def review_status(case_dir: str) -> str | None:
     """
     案卷的核对状态；不是线上导出的、或导出时还没有这一项的为 None。这一项由人手工改：认不出的写法、
@@ -70,7 +74,7 @@ def collect(case: dict[str, Any], run_id: str, fields: dict[str, Any]) -> tuple[
     try:
         draft = final_draft.load_draft(run_id)
     except FileNotFoundError:  # 读到记录之后、读文件之前，律师重新交了或撤回了
-        raise ValueError(f"{run_id}：律师正在重新提交或撤回定稿，请稍后再导出") from None
+        raise SkipCase(f"{run_id}：律师正在重新提交或撤回定稿，请稍后再导出") from None
     if draft is None:
         return {}, {"status": NONE}
     record, content = draft
@@ -86,13 +90,15 @@ def collect(case: dict[str, Any], run_id: str, fields: dict[str, Any]) -> tuple[
         "maybe_filled": [],
         "warnings": warnings,
     }
-    with _as_generated(case, record):
+    with _as_generated(case, record) as own_table:
         system_text = record.get("system_text")
         if system_text is None:
             system_text = render_complaint(final, mark_fills=True)
             warnings.append(
                 "没有系统当时的全文（定稿功能打开之前生成的），已按现在的模板重新生成：差异里可能混有模板后来的改动"
             )
+            if not own_table:
+                warnings.append("当时的原告信息表已不在，重新生成时用的是现在那份：差异里可能混有原告信息表后来的改动")
         files = {SYSTEM: system_text.encode("utf-8")}
         if content is None:
             return files, info
@@ -104,17 +110,21 @@ def collect(case: dict[str, Any], run_id: str, fields: dict[str, Any]) -> tuple[
 
 
 @contextmanager
-def _as_generated(case: dict[str, Any], record: dict[str, Any]) -> Iterator[None]:
-    """重推派生字段时，日期与原告信息表按生成那次的；表没存下、或已过保留期的，用现在那份。"""
+def _as_generated(case: dict[str, Any], record: dict[str, Any]) -> Iterator[bool]:
+    """
+    重推派生字段时，日期按定稿所对应的那次生成；原告信息表按这个案件最近一次生成的（快照只记这一份，
+    交定稿之后又生成过的，可能不是当时那份）。表没存下、或已过保留期的，用现在那份，返回 False。
+    """
     day = datetime.fromtimestamp(record["generated_at"], _CST).date()
     table = os.path.join(config.SNAPSHOT_DIR, "branch", f"{case.get('branch_table')}.json")
-    if not os.path.exists(table):
+    stored = os.path.exists(table)
+    if not stored:
         table = branch_registry.BRANCH_INFO_PATH
     with (
         mock.patch.object(derived_fields, "_today", lambda: day),
         mock.patch.object(branch_registry, "BRANCH_INFO_PATH", table),
     ):
-        yield
+        yield stored
 
 
 def _hints(info: dict[str, Any], final: dict[str, Any]) -> str:

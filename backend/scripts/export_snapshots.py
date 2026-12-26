@@ -19,7 +19,10 @@ snapshot.json 的 final_draft.status 是核对状态：没有定稿 / 未修改 
     docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend \\
         python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
 可以反复跑：同一份定稿不重写，「已核对」保留；律师换了一份的，文件替换、状态回到「待核对」；撤回了的，删掉之前导出的定稿文件。
-差异文件会被替换，备注不要只写在里面。案卷在自己电脑上的：把它的 snapshot.json 按原目录名放到服务器上，补完再拷回来。
+差异文件会被替换，备注不要只写在里面。写到一半中断的，状态是「待核对」，再跑一次就会写全。
+案卷在自己电脑上的：把 materials/、cache/、_runs/ 以外的文件整个打包放到服务器上，补完再整个拿回来，
+命令见 deploy/README.md 6.1 节（docker 命令没有在真实服务器上试过）。只放 snapshot.json 不够：
+要对照 expected.json 才知道标准答案与交上定稿时的字段是否一致。
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from scripts.case_eval.draft_export import SkipCase  # noqa: E402
 from scripts.case_eval.snapshot_export import add_final_draft, completed_runs, export_case  # noqa: E402
 
 
@@ -79,8 +83,14 @@ def main() -> None:
     for run_id in runs:
         try:
             line, warnings = handle(args, run_id)
-        except ValueError as exc:
+        except SkipCase as exc:
             print(f"[跳过] {exc}")
+            skipped += 1
+            continue
+        except Exception as exc:  # noqa: BLE001 — 一个案件出错不影响其余案件；异常原文可能带材料文件名、取值，不打印
+            # 只补定稿的不能叫人删目录：标准答案可能已人工改过，再跑一次就会写全
+            advice = "再补一次即可重试" if args.drafts_only else "如这次新建出了目录，请删掉再导"
+            print(f"[跳过] {run_id}：出错（{type(exc).__name__}）。{advice}")
             skipped += 1
             continue
         done += 1

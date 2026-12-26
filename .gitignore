@@ -68,3 +68,4 @@ backend/eval_fixtures/_runs/
 final_draft*.docx
 final_draft*.txt
 final_draft*.md
+final_draft*.tmp

@@ -1,43 +1,59 @@
 # 定稿的字段提示（#454）：哪些字段的取值「可能在 Word 里改过」，哪些【待补充】「可能已补填」。
-# 代码按文字判断，只供人工核对，不改标准答案。判断不了的不提示，差异文件里照样看得到，例如：
+# 代码按文字判断，只供人工核对，不改标准答案。分不清是哪个字段的就不提示，不能指错；没提示的，差异文件里照样看得到。
+#
+# 「可能改过」会漏的：
 #   - 几处写着同一个值、只改了其中一处，或原来的值在定稿别处还出现；
 #   - 在原来的值后面加了字（「某某公司」→「某某公司南京分公司」）；
 #   - 审核页不展示的中间字段（三个来源的台数等），律师没有确认过，不看。
+# 「可能改过」会多提示的：全半角、千分位、万元、日期补零这类写法之外，只换了写法的也算改过，
+#   例如金额、日期写成中文数字，数字中间插了空格，条款号「第2条」写成「第二条」。
+# 「可能已补填」会漏的：
+#   - 几个字段的【待补充】前面写法相同（两方的「住址：【待补充】」），只少了其中几处；
+#   - 有一处还空着、但前面几个字改过（「联系人：【待补充】」→「联系电话：【待补充】」），这时一处都不提示。
+# 会认错的：改过的标签恰好与另一处的写法相同，那另一处又同时补上了（被告的「法定代表人：【待补充】」改成
+#   「负责人：【待补充】」，原告的「负责人」同时补上）：两份全文里的个数看不出区别。
 from __future__ import annotations
 
-import difflib
 import re
 import unicodedata
+from collections import Counter
 from decimal import Decimal
 from typing import Any
 
-from app.services.anchoring import _is_amount_value, anchor_value, field_value_kind
-from app.services.complaint_renderer import placeholder_texts, render_complaint
+from app.services.anchoring import anchor_value, field_value_kind
+from app.services.complaint_renderer import _base_display, placeholder_texts, render_complaint
+from app.services.validators import DATE_PATTERN, date_from_match
 from scripts.case_eval.complaint_diff import strip_marks
 from scripts.case_eval.scoring import _TO_FILL, REVIEW_FIELD_KEYS, _blank
 
 # 合同类型是系统归的类，文书里不写它；「安装合同」几个字只是碰巧出现在合同名称里
 _KEYS = tuple(key for key in REVIEW_FIELD_KEYS if key != "contract_type")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-_NUMBER_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(万)?")
-_GAP = "\ue000"  # 对齐时把【待补充】当成一个字
+_MONEY_RE = re.compile(r"(?<![\d.])(\d{1,15}(?:\.\d{1,6})?)(?:(万)元?|元)")
+_DATE_RE = re.compile(DATE_PATTERN)
+_GAP_RE = re.compile(rf"[^\n】]{{0,4}}{_TO_FILL}")  # 连同一行前面最多 4 个字，用来认是哪一处
 
 
 def _plain(text: str) -> str:
-    """全角转半角，去掉千分位：去掉后「300」不会在「1,300」里命中。"""
-    return _THOUSANDS_RE.sub("", unicodedata.normalize("NFKC", text))
+    """取值与全文比之前都过这一遍，只差写法的变成一样：全角转半角，去千分位，金额写成「…元」，日期写成不补零的年月日。"""
+    text = _THOUSANDS_RE.sub("", unicodedata.normalize("NFKC", text))
+    text = _MONEY_RE.sub(lambda m: f"{(Decimal(m[1]) * (10000 if m[2] else 1)).normalize():f}元", text)
+    text = _DATE_RE.sub(_plain_date, text)
+    return re.sub(r"(?<!\d)0(?=\d[月日])", "", text)  # 没写年份的「05月06日」
 
 
-def _amounts(text: str) -> set[Decimal]:
-    return {Decimal(number) * (10000 if wan else 1) for number, wan in _NUMBER_RE.findall(text)}
+def _plain_date(m: re.Match[str]) -> str:
+    day = date_from_match(m)
+    return "{}年{}月{}日".format(*day) if day else m[0]
 
 
 def _contains(text: str, key: str, value: Any) -> bool:
-    """文字里有没有这个值。金额、日期、台数、条款号按等价写法比，与回原文核对用的是同一套（anchoring）。"""
-    if anchor_value(value, text, field_value_kind(key)).hit:
-        return True
-    raw = str(value)
-    return _is_amount_value(raw) and not _amounts(_plain(raw)).isdisjoint(_amounts(text))
+    """
+    全文（已过 _plain）里有没有这个值：先取它写进文书的样子（条款去掉了条目编号等），再过同一个 _plain。
+    台数要挨着「台」等字才算；条款位置按字面找，按条号认的话，「第2条」会在「2、判令」里命中。
+    """
+    kind = "qty" if field_value_kind(key) == "qty" else "text"
+    return anchor_value(_plain(_base_display(key, value)), text, kind).hit
 
 
 def _values(node: Any) -> list[Any]:
@@ -70,26 +86,29 @@ def maybe_edited(final: dict[str, Any], system_text: str, draft_text: str) -> li
 def maybe_filled(final: dict[str, Any], system_text: str, draft_text: str) -> list[str]:
     """
     「可能已补填」的字段：系统全文里它的【待补充】在定稿里没有了（整句删掉的也算）；写了几处的，有一处没有了就算。
+    每一处用它前面几个字来认，只比两份全文里各有几个，不看位置：删掉一行、调换两行，都不会错认成别的字段。
     是哪个字段要用 final 重推一遍才知道：调用时原告信息表与日期须是生成那天的。重推出来的那几行与全文不同
     （模板后来改过），认不出是哪个字段，不提示。
     """
     if _gap_lines(render_complaint(final, mark_fills=True)) != _gap_lines(system_text):
         return []
     keys = [key for key, text in placeholder_texts(final) for _ in range(text.count(_TO_FILL))]
-    kept = _kept_gaps(strip_marks(system_text), draft_text)
-    return list(dict.fromkeys(key for key, still in zip(keys, kept) if not still))
+    before, left = _gaps(strip_marks(system_text)), Counter(_gaps(draft_text))
+    if left - Counter(before):  # 定稿里另有认不出的：别处少掉的一处，可能就是改了前面的字、挪到了这里
+        return []
+    owners: dict[str, list[str]] = {}
+    for gap, key in zip(before, keys):
+        owners.setdefault(gap, []).append(key)
+    filled: set[str] = set()
+    for gap, fields in owners.items():
+        if not left[gap] or (left[gap] < len(fields) and len(set(fields)) == 1):
+            filled.update(fields)
+    return [key for key in dict.fromkeys(keys) if key in filled]
+
+
+def _gaps(text: str) -> list[str]:
+    return _GAP_RE.findall(re.sub(r"[ \t]+", "", unicodedata.normalize("NFKC", text)))
 
 
 def _gap_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if _TO_FILL in line]
-
-
-def _kept_gaps(system_text: str, draft_text: str) -> list[bool]:
-    """系统全文里每一处【待补充】在定稿里还在不在：两份逐字对齐，看它有没有对上。"""
-    system, draft = (re.sub(r"[ \t\u3000]+", "", t).replace(_TO_FILL, _GAP) for t in (system_text, draft_text))
-    if _GAP not in draft:  # 一处都不剩；传成别的长文书的多半在这里就结束，不用逐字对齐
-        return [False] * system.count(_GAP)
-    kept: set[int] = set()
-    for start, _, size in difflib.SequenceMatcher(a=system, b=draft, autojunk=False).get_matching_blocks():
-        kept.update(range(start, start + size))
-    return [i in kept for i, char in enumerate(system) if char == _GAP]

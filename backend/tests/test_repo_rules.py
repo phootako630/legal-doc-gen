@@ -334,7 +334,7 @@ def test_exported_final_drafts_are_gitignored():
     """导出的定稿、系统全文、差异（.txt、.md 不在上面的扩展名里）含当事人信息，放在仓库哪里都不能提交。"""
     from scripts.case_eval.draft_export import FILES
 
-    paths = [f"{folder}{name}" for folder in ("", "backend/", "20991231-0a1b2c3d/") for name in FILES]
+    paths = [f"{folder}{name}" for folder in ("", "backend/", "20991231-0a1b2c3d/") for name in (*FILES, f"{FILES[0]}.1.2.tmp")]
     assert set(_git("check-ignore", "--no-index", "--stdin", stdin=paths)) == set(paths)
 
 

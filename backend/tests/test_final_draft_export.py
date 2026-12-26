@@ -4,8 +4,10 @@ import asyncio
 import io
 import json
 import re
+import resource
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -15,7 +17,7 @@ from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls
 
 from app import config
-from app.services import case_snapshot, llm_client, ocr_engine
+from app.services import case_snapshot, final_draft, llm_client, ocr_engine
 from scripts import export_snapshots
 from scripts.case_eval.report import write_report
 from scripts.case_eval.runner import run_case
@@ -34,6 +36,7 @@ from tests.test_final_draft import (  # noqa: F401 — drafts_on、online 是夹
 
 pytestmark = pytest.mark.usefixtures("accounts")
 SKILL_SCRIPTS = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "case-review" / "scripts"
+CLAUSE = "设备款100,000元于2024年5月6日前付清；安装款80,000元于7月8日前付清"
 DRAFT_FILES = {"final_draft.docx", "final_draft.txt", "final_draft_system.txt", "final_draft_diff.md"}
 
 
@@ -93,6 +96,17 @@ def _edit(word: bytes, *changes: tuple[str, str]) -> bytes:
     return _saved(document)
 
 
+def _edit_lines(word: bytes, change) -> bytes:
+    """律师整行地改：change 收到各段文字的列表，原地增删、调换。"""
+    document = docx.Document(io.BytesIO(word))
+    lines = [p.text for p in document.paragraphs]
+    change(lines)
+    rewritten = docx.Document()
+    for line in lines:
+        rewritten.add_paragraph(line)
+    return _saved(rewritten)
+
+
 def _exported_draft(tmp_path: Path, *changes: tuple[str, str], **fields: str) -> Path:
     c = _client()
     run_id, word = _case(c, **fields)
@@ -137,6 +151,36 @@ def test_filled_placeholders_are_pointed_out(tmp_path):
     assert "【待补充】" in _read(case_dir, "final_draft.txt")  # 别的还空着，不提示
 
 
+def _swap(lines: list[str], a: str, b: str) -> None:
+    i, j = lines.index(a), lines.index(b)
+    lines[i], lines[j] = lines[j], lines[i]
+
+
+@pytest.mark.parametrize(
+    ("change", "filled"),
+    [
+        pytest.param(lambda x: x.remove("联系人：【待补充】"), ["contacts"], id="删掉空行"),
+        pytest.param(
+            lambda x: (x.remove("法定代表人：【待补充】"), x.__setitem__(x.index("联系人：【待补充】"), "联系人：虚构人乙")),
+            ["defendant_legal_rep", "contacts"],
+            id="删一行、补一行",
+        ),
+        # 下面几种，空着的还是空着，或分不清是哪一处：不提示，不能指到别的字段
+        pytest.param(
+            lambda x: x.__setitem__(x.index("联系人：【待补充】"), "联系电话：【待补充】"), [], id="改行首标签"
+        ),
+        pytest.param(lambda x: _swap(x, "法定代表人：【待补充】", "联系人：【待补充】"), [], id="调换两行"),
+        pytest.param(lambda x: x.remove("住址：【待补充】"), [], id="两方写法相同只少一处"),
+    ],
+)
+def test_empty_lines_are_never_blamed_on_another_field(tmp_path, change, filled):
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, _edit_lines(word, change))
+    case_dir = _export(tmp_path, run_id)
+    assert _meta(case_dir)["maybe_filled"] == filled and _meta(case_dir)["maybe_edited"] == []
+
+
 @pytest.mark.parametrize(
     ("changes", "fields"),
     [
@@ -146,6 +190,10 @@ def test_filled_placeholders_are_pointed_out(tmp_path):
         pytest.param(
             [("2024年3月5日", "2024-03-05")], {"contract_sign_date": "2024年3月5日"}, id="日期",
         ),
+        pytest.param([("100,000元", "100000.00元")], {"payment_cite_text": CLAUSE}, id="条款里的金额补小数"),
+        pytest.param([("100,000元", "10万元")], {"payment_cite_text": CLAUSE}, id="条款里的金额写成万元"),
+        pytest.param([("2024年5月6日", "2024年05月06日"), ("7月8日", "07月08日")], {"payment_cite_text": CLAUSE},
+                     id="条款里的日期补零"),
     ],
 )
 def test_wording_and_number_format_get_no_hint(tmp_path, changes, fields):
@@ -162,10 +210,18 @@ def test_wording_and_number_format_get_no_hint(tmp_path, changes, fields):
         ("contract_no", "XG-2099-1", "XG-2099-2"),
         ("defendant_name", "虚构丁戊置业有限公司", "虚构丁己置业有限公司"),
         ("claim_amount", "300", "1,300"),  # 原来的数字成了新数字的一段
+        ("payment_cite_location", "第2条", "第9条"),  # 「2、判令」不是第 2 条
     ],
 )
 def test_other_kinds_of_value_changed_in_word(tmp_path, field, value, changed):
     assert field in _meta(_exported_draft(tmp_path, (value, changed), **{field: value}))["maybe_edited"]
+
+
+@pytest.mark.parametrize("clause", [CLAUSE, "1. " + CLAUSE.replace("；", "；2. ") + "。"], ids=["原样", "带条目编号"])
+def test_amount_changed_inside_a_clause(tmp_path, clause):
+    """条款写进文书时会去掉条目编号，金额带不带千分位都要认得。"""
+    case_dir = _exported_draft(tmp_path, ("100,000元", "200,000元"), payment_cite_text=clause)
+    assert "payment_cite_text" in _meta(case_dir)["maybe_edited"]
 
 
 def test_labels_added_for_review_are_not_differences(tmp_path):
@@ -278,7 +334,14 @@ def test_case_from_before_the_feature_is_rendered_again(tmp_path, monkeypatch, n
     assert _read(case_dir, "final_draft_system.txt") == generated["complaint_text"]
     meta = _meta(case_dir)
     assert any("重新生成" in w and "模板" in w for w in meta["warnings"])
+    assert not any("原告信息表" in w for w in meta["warnings"])
     assert set(meta["maybe_edited"]) == {"claim_amount", "unpaid_amount"}
+
+    for stored in (Path(config.SNAPSHOT_DIR) / "branch").iterdir():
+        stored.unlink()  # 当时的表过了保留期：只能用现在那份，差异里会混进表的改动
+    case_dir = _export(tmp_path, case["run_id"], "without-table")
+    assert "虚构路 99 号" in _read(case_dir, "final_draft_system.txt")
+    assert any("原告信息表" in w for w in _meta(case_dir)["warnings"])
 
 
 # ── 给已导出的案卷补定稿 ───────────────────────────────────────────────────────
@@ -369,6 +432,90 @@ def test_withdrawn_draft_is_removed_from_the_exported_case(tmp_path):
     assert (case_dir / "expected.json").read_bytes() == answers
 
 
+def _files(case_dir: Path) -> dict[str, bytes]:
+    return {p.relative_to(case_dir).as_posix(): p.read_bytes() for p in case_dir.rglob("*") if p.is_file()}
+
+
+def test_failed_write_keeps_the_provenance(tmp_path):
+    """写 snapshot.json 写到一半磁盘满：run_id、代码版本等原内容还在，之后能再补。"""
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, word)
+    case_dir = _export(tmp_path, run_id)
+    before = (case_dir / "snapshot.json").read_bytes()
+    c.delete(_url(run_id))
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (100, limits[1]))  # 单个文件最多写 100 字节，与磁盘满一样写到一半出错
+    try:
+        with pytest.raises(OSError):
+            _add(tmp_path, run_id)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert (case_dir / "snapshot.json").read_bytes() == before
+    _add(tmp_path, run_id)
+    assert _meta(case_dir) == {"status": "没有定稿"}
+
+
+@pytest.mark.parametrize("again", ["换新稿", "撤回"])
+def test_interrupted_update_is_unreviewed_and_can_be_redone(tmp_path, again):
+    """定稿文件换过、核对状态还没写完就中断：不能还标着「已核对」，再补一次要写全。"""
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, _edit(word, ("300", "310")))
+    case_dir, done = _export(tmp_path, run_id), _export(tmp_path, run_id, "done")
+    for exported in (case_dir, done):
+        _mark(exported, "已核对")
+    (case_dir / "final_draft_备注.md").write_text("维护者自己的备注", encoding="utf-8")
+    if again == "撤回":
+        c.delete(_url(run_id))
+    else:
+        _submit(c, run_id, _edit(word, ("300", "320")))
+    blocked = case_dir / "final_draft_diff.md"  # 最后一个文件换成目录：写它、删它都出错，前面几个已经换过
+    blocked.unlink()
+    blocked.mkdir()
+    with pytest.raises(OSError):
+        _add(tmp_path, run_id)
+    assert _meta(case_dir)["status"] == "待核对"
+    assert not (case_dir / "final_draft.txt").exists() if again == "撤回" else "320" in _read(case_dir, "final_draft.txt")
+    blocked.rmdir()
+
+    (case_dir / "final_draft.docx.1.2.tmp").write_bytes(b"half")  # 写定稿文件时被终止留下的
+    assert _add(tmp_path, run_id)["changed"]
+    _add(tmp_path, run_id, "done")
+    left = _files(case_dir)
+    assert left.pop("final_draft_备注.md") and left == _files(done)  # 与一次写完的相同，备注没动
+
+
+def test_only_the_case_directory_is_locked_down(tmp_path):
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, word)
+    out = tmp_path / "exported"
+    out.mkdir(mode=0o755)
+    out.chmod(0o755)
+    case_dir = _export(tmp_path, run_id)
+    _submit(c, run_id, _edit(word, ("300", "310")))
+    for _ in range(2):  # 首次导出就带定稿的，和后来补的
+        assert DRAFT_FILES <= {p.name for p in case_dir.iterdir()}
+        for path in [case_dir, *case_dir.rglob("*")]:
+            assert path.stat().st_mode & 0o777 == (0o700 if path.is_dir() else 0o600), path
+        assert out.stat().st_mode & 0o777 == 0o755
+        _add(tmp_path, run_id)
+
+
+def test_missing_answers_are_told_apart_from_broken_ones(tmp_path):
+    c = _client()
+    run_id, word = _case(c)
+    case_dir = _export(tmp_path, run_id)
+    _submit(c, run_id, word)
+    (case_dir / "expected.json").write_text("{改坏了", encoding="utf-8")
+    with pytest.raises(ValueError, match="读不了"):
+        _add(tmp_path, run_id)
+    (case_dir / "expected.json").unlink()
+    with pytest.raises(ValueError, match="和 snapshot.json 一起放上来"):
+        _add(tmp_path, run_id)
+
+
 def test_expired_snapshot_leaves_the_exported_case_alone(tmp_path):
     c = _client()
     run_id, word = _case(c)
@@ -403,6 +550,48 @@ def test_command_line(tmp_path, monkeypatch, capsys):
     assert "没有变化" in run("--drafts-only") and _meta(renamed)["status"] == "待核对"
     for secret in ("虚构丁戊", "XG-2099", "310", "虚构人甲"):
         assert secret not in added
+
+
+@pytest.mark.parametrize("options", [(), ("--drafts-only",)], ids=["导出", "只补定稿"])
+@pytest.mark.parametrize("error", [PermissionError(13, "denied", "虚构材料.pdf"), ValueError("虚构材料.pdf")])
+def test_one_broken_case_does_not_stop_the_others(tmp_path, monkeypatch, capsys, error, options):
+    c = _client()
+    first, word = _case(c)
+    second, _ = _case(c)
+    out_dir = tmp_path / "cli"
+    argv = ["export_snapshots.py", config.SNAPSHOT_DIR, str(out_dir)]
+    monkeypatch.setattr(sys, "argv", argv)
+    if options:
+        export_snapshots.main()
+    for run_id in (first, second):
+        _submit(c, run_id, word)
+    load = final_draft.load_draft
+
+    def broken(run_id: str):
+        if run_id == first:
+            raise error
+        return load(run_id)
+
+    monkeypatch.setattr(final_draft, "load_draft", broken)
+    monkeypatch.setattr(sys, "argv", [*argv, *options])
+    capsys.readouterr()
+    export_snapshots.main()
+    out = capsys.readouterr().out
+    assert first in out and type(error).__name__ in out and "虚构材料" not in out and "denied" not in out
+    assert "1 个案件，跳过 1 个" in out
+    assert _meta(next(out_dir.glob(f"*{second[:8]}")))["status"] == "待核对"
+    # 只补定稿时案卷里有人工改过的标准答案，不能叫人删目录
+    assert ("请删掉" in out) is not bool(options)
+
+
+@pytest.mark.parametrize("mark", ["【高亮冲突：", "⟦【高亮冲突："])
+def test_unclosed_labels_do_not_stall_the_export(tmp_path, mark):
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, _edit_lines(word, lambda lines: lines.append(mark * 20000)))
+    started = time.monotonic()
+    _export(tmp_path, run_id)
+    assert time.monotonic() - started < 5
 
 
 # ── 回放与报告 ─────────────────────────────────────────────────────────────────
