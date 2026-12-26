@@ -58,7 +58,7 @@ class PendingDraft(BaseModel):
 
 class PendingDraftsResponse(BaseModel):
     cases: list[PendingDraft]
-    synced: bool  # False：本人有到期案件暂时读不出来，没有列全
+    complete: bool  # False：本人有到期案件暂时读不出来，没有列全
 
 
 def _pending_draft(c: ExpiredCase) -> PendingDraft:
@@ -127,5 +127,5 @@ async def dismiss(run_id: str) -> Response:
 
 @router.get("/final-drafts/pending", response_model=PendingDraftsResponse)
 async def pending() -> PendingDraftsResponse:
-    expired, synced = await cases.pending_final_drafts(run_log.current_user())
-    return PendingDraftsResponse(cases=[_pending_draft(c) for c in expired], synced=synced)
+    expired, complete = await cases.pending_final_drafts(run_log.current_user())
+    return PendingDraftsResponse(cases=[_pending_draft(c) for c in expired], complete=complete)

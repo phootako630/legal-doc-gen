@@ -16,8 +16,8 @@ import { messageOf } from '@/lib/request';
 interface DismissDraftDialogProps {
   runId: string;
   name: string;
-  /** 去掉后，重新读取列表 */
-  onDismissed: () => Promise<void>;
+  /** 去掉后，从列表里移除 */
+  onDismissed: () => void;
   onClose: () => void;
 }
 
@@ -30,7 +30,7 @@ export function DismissDraftDialog({ runId, name, onDismissed, onClose }: Dismis
     setError(null);
     try {
       await dismissPendingDraft(runId);
-      await onDismissed();
+      onDismissed();
       onClose();
     } catch (err) {
       setError(messageOf(err));

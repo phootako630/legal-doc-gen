@@ -9,6 +9,7 @@ import {
   pendingOrNone,
   showsPending,
   uploadConfirmed,
+  withoutCase,
 } from './final-draft';
 import { RequestError } from './request';
 import type { FinalDraft } from './types';
@@ -91,7 +92,7 @@ describe('各种状态的入口和文字', () => {
 
 describe('案件到期后补传', () => {
   const EXPIRED = { run_id: 'a', defendant: '虚构公司', project_site: '', generated_at: AT };
-  const NONE = { cases: [], synced: true };
+  const NONE = { cases: [], complete: true };
   const late = (status: FinalDraft['status']) =>
     lateDraftView({ status, at: status === 'none' ? null : AT }, TODAY);
 
@@ -135,7 +136,7 @@ describe('案件到期后补传', () => {
   });
 
   it('功能没开、或后端还是旧版：当作没有待补传的；其他错误照常抛出', async () => {
-    const data = { cases: [EXPIRED], synced: false };
+    const data = { cases: [EXPIRED], complete: false };
     expect(await pendingOrNone(async () => data)).toEqual(data);
     const missing = new RequestError('不存在', null, 404);
     expect(await pendingOrNone(vi.fn().mockRejectedValue(missing))).toEqual(NONE);
@@ -146,8 +147,8 @@ describe('案件到期后补传', () => {
   });
 
   it('待补传一栏：有案件、或没有列全才显示；没有要补传的不显示', () => {
-    expect(showsPending({ cases: [EXPIRED], synced: true }, null, false)).toBe(true);
-    expect(showsPending({ cases: [], synced: false }, null, false)).toBe(true);
+    expect(showsPending({ cases: [EXPIRED], complete: true }, null, false)).toBe(true);
+    expect(showsPending({ cases: [], complete: false }, null, false)).toBe(true);
     expect(showsPending(NONE, null, false)).toBe(false);
     expect(showsPending(NONE, '读取失败', false)).toBe(false); // 上一次取到时没有
   });
@@ -156,6 +157,32 @@ describe('案件到期后补传', () => {
     expect(showsPending(null, '读取失败', false)).toBe(true);
     expect(showsPending(null, '网络连接失败', true)).toBe(false);
     expect(showsPending(null, null, false)).toBe(false);
+  });
+});
+
+describe('交上、去掉以后先从待补传里移除', () => {
+  const row = (run_id: string) => ({
+    run_id,
+    defendant: '虚构公司',
+    project_site: '',
+    generated_at: AT,
+  });
+
+  it.each([true, false])('只移除这一件，其余案件和是否列全（%s）不变', (complete) => {
+    const data = { cases: [row('a'), row('b'), row('c')], complete };
+    expect(withoutCase(data, 'b')).toEqual({ cases: [row('a'), row('c')], complete });
+    expect(data.cases).toHaveLength(3); // 不改原来的
+    expect(withoutCase(data, '没有这件')).toEqual(data);
+  });
+
+  it('还没取到过的仍是没取到过', () => {
+    expect(withoutCase(null, 'a')).toBeNull();
+  });
+
+  it('移除最后一件后不显示这一栏，随后没读到也一样', () => {
+    const left = withoutCase({ cases: [row('a')], complete: true }, 'a');
+    expect(showsPending(left, null, false)).toBe(false);
+    expect(showsPending(left, '读取失败', false)).toBe(false);
   });
 });
 

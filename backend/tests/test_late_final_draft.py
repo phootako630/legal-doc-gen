@@ -2,6 +2,7 @@
 # 与 test_final_draft 同一接缝，经 HTTP 接口走真实流程；到期清除走每小时的那一套。全部虚构数据。
 import asyncio
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -56,14 +57,14 @@ def _expire(run_id: str) -> None:
 def _read_pending(c) -> dict:
     res = c.get(PENDING)
     assert res.status_code == 200, res.text
-    assert set(res.json()) == {"cases", "synced"}
+    assert set(res.json()) == {"cases", "complete"}
     return res.json()
 
 
 def _pending(c) -> list[dict]:
     """列全了的。"""
     body = _read_pending(c)
-    assert body["synced"] is True
+    assert body["complete"] is True
     return body["cases"]
 
 
@@ -169,9 +170,9 @@ def test_says_so_when_own_case_could_not_be_copied(monkeypatch):
     _age(run_id, 7.01)
     with monkeypatch.context() as patch:
         _register_full(patch)
-        assert _read_pending(c) == {"cases": [], "synced": False}
+        assert _read_pending(c) == {"cases": [], "complete": False}
         for user in ("yi", "boss"):
-            assert _read_pending(_client(user)) == {"cases": [], "synced": True}
+            assert _read_pending(_client(user)) == {"cases": [], "complete": True}
     assert _pending_ids(c) == [run_id]  # 恢复后自动补上
 
 
@@ -184,7 +185,7 @@ def test_one_unreadable_case_does_not_hide_the_others():
     with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
         con.execute("UPDATE checkpoints SET checkpoint = X'C1' WHERE thread_id = ?", (broken,))
     body = _read_pending(c)
-    assert ([x["run_id"] for x in body["cases"]], body["synced"]) == ([fine], False)
+    assert ([x["run_id"] for x in body["cases"]], body["complete"]) == ([fine], False)
 
 
 def test_nothing_is_missing_when_only_the_update_failed(monkeypatch):
@@ -198,6 +199,77 @@ def test_nothing_is_missing_when_only_the_update_failed(monkeypatch):
     c.post(f"{_url(run_id)}/unmodified")
     _register_full(monkeypatch)
     assert _pending_ids(c) == [listed]
+
+
+# ── 快照读不出 ─────────────────────────────────────────────────────────────────
+
+
+def _snapshot(run_id: str) -> Path:
+    return Path(case_snapshot.case_dir(run_id)) / "case.json"
+
+
+def _unreadable(run_id: str, how: str) -> None:
+    """换成打不开的东西，原来的放在一边；root 也打不开，不能靠改权限。"""
+    path = _snapshot(run_id)
+    os.replace(path, path.with_name("aside"))
+    if how == "打开失败":
+        path.mkdir()
+    else:
+        path.symlink_to(path)  # 指向自己：连在不在都查不出，os.path.exists 说不在
+
+
+def _readable_again(run_id: str) -> None:
+    path = _snapshot(run_id)
+    path.unlink() if path.is_symlink() else path.rmdir()
+    os.replace(path.with_name("aside"), path)
+
+
+@pytest.mark.parametrize("how", ["打开失败", "状态读不出"])
+def test_says_so_when_a_snapshot_cannot_be_read_for_now(how, caplog):
+    c = _client()
+    fine, _ = _expired_case(c)
+    broken, _ = _expired_case(c)
+    _unreadable(broken, how)
+    body = _read_pending(c)
+    assert ([x["run_id"] for x in body["cases"]], body["complete"]) == ([fine], False)
+    _dismiss(c, fine)
+    assert _read_pending(c) == {"cases": [], "complete": False}
+    assert _read_pending(_client("yi")) == {"cases": [], "complete": True}
+    assert broken not in caplog.text and DEFENDANT not in caplog.text
+    _readable_again(broken)
+    assert _pending_ids(c) == [broken]
+
+
+@pytest.mark.parametrize("left", [0, 200])
+def test_damaged_snapshot_is_treated_as_gone(left):
+    """刷新也好不了，本来就交不了：提示会一直留到快照清除，不如不提。"""
+    c = _client()
+    run_id, _ = _expired_case(c)
+    path = _snapshot(run_id)
+    path.write_bytes(path.read_bytes()[:left])
+    assert _read_pending(c) == {"cases": [], "complete": True}
+
+
+def test_unreadable_case_that_would_not_be_listed_anyway_is_not_mentioned():
+    c = _client()
+    never_generated = _analyzed(c)["run_id"]
+    submitted, _ = _case(c)
+    dismissed, _ = _case(c)
+    c.post(f"{_url(submitted)}/unmodified")
+    _dismiss(c, dismissed)
+    for run_id in (never_generated, submitted, dismissed):
+        _age(run_id, 7.01)
+        assert _pending(c) == []  # 抄进登记库
+        _unreadable(run_id, "打开失败")
+    assert _read_pending(c) == {"cases": [], "complete": True}
+
+
+def test_submitted_case_with_a_damaged_draft_record_is_not_listed_again():
+    c = _client()
+    run_id, word = _expired_case(c)
+    _submit(c, run_id, _revised(word))
+    (_snapshot(run_id).parent / "final_draft.json").write_text("{坏了", encoding="utf-8")
+    assert _read_pending(c) == {"cases": [], "complete": True}
 
 
 # ── 补传、去掉 ─────────────────────────────────────────────────────────────────

@@ -86,11 +86,24 @@ def state(run_id: str, user: str | None) -> FinalDraft | None:
         return None
 
 
-def is_pending(run_id: str, user: str | None) -> bool:
-    """能交、还没交过、也没有从待补传里去掉。交过之后又重新生成的算交过。案件到没到期由调用方判断。"""
-    draft = state(run_id, user)
-    dismissed = os.path.join(case_snapshot.case_dir(run_id), _DISMISSED)
-    return draft is not None and draft.status == "none" and not os.path.exists(dismissed)
+def is_pending(run_id: str, user: str | None) -> bool | None:
+    """
+    能交、还没交过、也没有从待补传里去掉。交过之后又重新生成的算交过。案件到没到期由调用方判断。
+    None：快照一时读不出，不知道能不能交，要让律师知道没列全。内容损坏的不算：刷新也好不了，本来就交不了，
+    等于已清除；说没列全的话，提示会一直留到快照清除。
+    """
+    # 交过、去掉了的不用再读快照，读不出也不用提醒；记录只看在不在，损坏了也是交过
+    folder = case_snapshot.case_dir(run_id)
+    if any(os.path.exists(os.path.join(folder, name)) for name in (_RECORD, _DISMISSED)):
+        return False
+    try:
+        _load_case(run_id, user)
+    except NotSubmittable:
+        return False
+    except (OSError, ValueError) as exc:
+        logger.warning("读取待补传案件的快照失败：%s", type(exc).__name__)
+        return None if isinstance(exc, OSError) else False
+    return True
 
 
 def dismiss(run_id: str, user: str | None) -> None:

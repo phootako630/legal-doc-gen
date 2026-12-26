@@ -131,11 +131,15 @@ def _touch_materials(files: list[dict]) -> None:
 
 
 def load(run_id: str) -> dict[str, Any] | None:
+    """没有这个案件的快照时为 None。读不出、内容损坏照常抛出：先问在不在的话，磁盘出错时也会答不在。"""
     path = _case_path(run_id)
-    if not path or not os.path.exists(path):
+    if not path:
         return None
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return None
 
 
 def _save(run_id: str, case: dict[str, Any]) -> None:

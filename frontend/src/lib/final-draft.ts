@@ -102,9 +102,17 @@ export async function pendingOrNone(
   try {
     return await load();
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) return { cases: [], synced: true };
+    if (err instanceof RequestError && err.status === 404) return { cases: [], complete: true };
     throw err;
   }
+}
+
+/**
+ * 刚交上、去掉的案件先从列表里移除，不等重新读取：读取慢或失败时，留着的那一行再打开会写「还没有交定稿」，
+ * 律师再点「未修改」就会删掉刚交的文件
+ */
+export function withoutCase(data: PendingDraftList | null, runId: string): PendingDraftList | null {
+  return data && { ...data, cases: data.cases.filter((c) => c.run_id !== runId) };
 }
 
 /**
@@ -116,7 +124,7 @@ export function showsPending(
   error: string | null,
   offline: boolean,
 ): boolean {
-  if (data) return data.cases.length > 0 || !data.synced;
+  if (data) return data.cases.length > 0 || !data.complete;
   return error !== null && !offline;
 }
 

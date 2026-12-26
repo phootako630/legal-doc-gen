@@ -245,7 +245,7 @@ export interface ExpiredCase {
 export interface PendingDraftList {
   cases: ExpiredCase[];
   /** false：本人有到期案件暂时读不出来，没有列全 */
-  synced: boolean;
+  complete: boolean;
 }
 
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */

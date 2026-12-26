@@ -1,5 +1,5 @@
 // 「我的案件」页的「待补传定稿」（#453）：已到期、还没交定稿的案件。案件内容已清除，只显示被告、项目和生成时间，
-// 不能打开；可以补传、标记未修改，或从这里去掉。没有时不显示
+// 不能打开；可以补传、标记未修改，或从这里去掉。没有要补传的不显示；没列全、没取到时显示并说明
 import { useState } from 'react';
 import {
   ActionCell,
@@ -27,7 +27,7 @@ interface PendingDraftsProps extends PendingDraftsState {
   offline: boolean;
 }
 
-export function PendingDrafts({ data, error, reload, offline }: PendingDraftsProps) {
+export function PendingDrafts({ data, error, remove, offline }: PendingDraftsProps) {
   // 记下整个案件：交上后它就不在列表里了，窗口还要接着显示「已收到」
   const [opened, setOpened] = useState<{ kind: 'submit' | 'dismiss'; case: ExpiredCase } | null>(null);
   const close = () => setOpened(null);
@@ -52,8 +52,11 @@ export function PendingDrafts({ data, error, reload, offline }: PendingDraftsPro
                 {error}。{data ? '下面可能不是最新的，' : ''}请稍后刷新。
               </p>
             )}
-            {!error && data && !data.synced && (
-              <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
+            {!error && data && !data.complete && (
+              <p
+                role="alert"
+                className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm"
+              >
                 有到期案件暂时读不出来，没有列全，请稍后刷新。
               </p>
             )}
@@ -110,7 +113,7 @@ export function PendingDrafts({ data, error, reload, offline }: PendingDraftsPro
           runId={opened.case.run_id}
           name={nameOf(opened.case)}
           current={NOT_SUBMITTED}
-          onChanged={() => void reload()}
+          onChanged={() => remove(opened.case.run_id)}
           onClose={close}
         />
       )}
@@ -118,7 +121,7 @@ export function PendingDrafts({ data, error, reload, offline }: PendingDraftsPro
         <DismissDraftDialog
           runId={opened.case.run_id}
           name={nameOf(opened.case)}
-          onDismissed={reload}
+          onDismissed={() => remove(opened.case.run_id)}
           onClose={close}
         />
       )}
