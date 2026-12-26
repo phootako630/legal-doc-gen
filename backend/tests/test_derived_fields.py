@@ -1184,14 +1184,30 @@ def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
         ("同期贷款利率", "甲方逾期付款的，按同期贷款利率的1.5倍向乙方支付违约金。"),
         # 逗号隔开的仍是同一个计算标准（#169 复审）
         (None, "甲方逾期付款的，按同期贷款利率，上浮30%计算违约金。"),
+        # 比率是乙方违约那句的：系统分不清，照旧交律师（#457）
+        ("同期贷款利率", "甲方逾期付款的，按同期贷款利率支付违约金，乙方逾期交货的，每日按合同总价的万分之三支付违约金。"),
+        # 比率是甲方自己的费率：提示不能让律师以为该改写利息（PR #470 评审）
+        ("每日万分之五", "甲方逾期付款的，每日按欠款的万分之五支付违约金，且不低于同期贷款利率。"),
     ],
 )
 def test_adjusted_loan_rate_left_to_lawyer(rate, clause):
     fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause))
     assert fields["interest_term"]["value"] == "违约金"  # 加成的仍按条款原称谓
     assert fields["interest_rate_basis"]["value"] is None  # 不直接套用 LPR
-    assert "不直接套用 LPR" in fields["interest_rate_basis"]["src"]
+    # 分不清是不是加成：不断言合同约定了加成，叫法标待核实（#457）
+    basis_src, term_src = fields["interest_rate_basis"]["src"], fields["interest_term"]["src"]
+    assert "是贷款利率的加成、甲方自己的费率，还是乙方违约的标准" in basis_src and "不直接套用 LPR" in basis_src
+    assert "；若甲方是直接按贷款利率计付、" in term_src and "应写逾期付款利息，请律师核对，待核实" in term_src
     assert not is_lump_sum_penalty(fields)
+
+
+def test_adjusted_loan_rate_in_extracted_rate_is_certain():
+    # 抽出的利率原文自己写着加成：照说合同约定了加成，叫法不标待核实（#457）
+    rate = "同期贷款利率的1.5倍"
+    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=f"甲方逾期付款的，按{rate}支付违约金。"))
+    assert fields["interest_term"]["value"] == "违约金" and "待核实" not in fields["interest_term"]["src"]
+    assert fields["interest_rate_basis"]["value"] is None
+    assert "合同约定按贷款利率加成" in fields["interest_rate_basis"]["src"]
 
 
 def test_non_loan_penalty_rate_unchanged():
