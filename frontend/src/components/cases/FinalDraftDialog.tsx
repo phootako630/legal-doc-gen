@@ -1,4 +1,4 @@
-// 交定稿的窗口（#452），预览页、「我的案件」与到期后补传（#453）共用：先说明用途、保留多久、谁能看到，再上传、标记未修改或撤回；
+// 交定稿的窗口（#452），预览页、「我的案件」与到期后补传（#453）共用：上传、标记未修改或撤回，还没交时写一句上传的好处；
 // 文件里找不到本案的合同编号和被告名称时，先请律师确认是不是本案的
 import { useRef } from 'react';
 import { Loader2, Upload } from 'lucide-react';
@@ -13,9 +13,8 @@ import {
 } from '@/components/ui/dialog';
 import { useFinalDraft } from '@/hooks/useFinalDraft';
 import {
-  FINAL_DRAFT_NOTICE,
+  FINAL_DRAFT_BENEFIT,
   finalDraftView,
-  LATE_DRAFT_NOTICE,
   lateDraftView,
   submittedElsewhereView,
 } from '@/lib/final-draft';
@@ -68,11 +67,7 @@ export function FinalDraftDialog(props: FinalDraftDialogProps) {
             {view.status}
           </DialogDescription>
         </DialogHeader>
-        <ul className="flex list-disc flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted-foreground">
-          {(late ? LATE_DRAFT_NOTICE : FINAL_DRAFT_NOTICE).map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        {view.canMarkUnmodified && <p className="text-sm">{FINAL_DRAFT_BENEFIT}</p>}
         {error && (
           <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">
             {error}
