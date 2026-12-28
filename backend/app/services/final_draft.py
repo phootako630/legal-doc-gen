@@ -4,6 +4,8 @@
 # 放在该案件的快照目录里（布局见 case_snapshot.py）：
 #   final_draft.json        交的是文件还是「未修改」、时间，以及交上时所对应的系统全文、最终字段和生成时间
 #   final_draft-<编号>.docx  定稿原文件；不存原来的文件名，它常含当事人名称
+#   final_draft_dismissed   空文件：律师把这个到期案件从「待补传定稿」里去掉了（#453）。放在这里而不放登记库：
+#                           只跟定稿有关，不该影响登记状态、进每日备份；随快照一起删，不用另外清理
 # 与 case.json 分开：重新生成会整份改写 case.json；清理按 case.json 的修改时间算保留期，这里从不碰它，所以不延长。
 #
 # 归属只看快照里记的发起账号：案件 7 天到期后会话登记已清除，只有快照还知道是谁的。
@@ -28,6 +30,7 @@ from app.services.snapshot_store import write_bytes, write_text
 logger = logging.getLogger(__name__)
 _RECORD = "final_draft.json"
 _DOCX_PREFIX = "final_draft-"
+_DISMISSED = "final_draft_dismissed"
 
 DraftStatus = Literal["none", "unmodified", "uploaded", "outdated"]
 
@@ -45,6 +48,10 @@ class NotSubmittable(Exception):
 
 class NeedsConfirmation(Exception):
     """文件里既没有本案合同编号，也没有被告名称，可能传成了别的案件。"""
+
+
+class AlreadySubmitted(Exception):
+    """补传时已经交过了：案件到期后不能再更换，已交的原样不动。"""
 
 
 def enabled() -> bool:
@@ -83,18 +90,50 @@ def state(run_id: str, user: str | None) -> FinalDraft | None:
         return None
 
 
-def submit(run_id: str, user: str | None, filename: str, content: bytes, confirmed: bool) -> FinalDraft:
-    """存下定稿，换掉之前交的。文件不能用抛 UnsupportedFileError；认不出是本案的、律师又没确认过，抛 NeedsConfirmation。"""
+def is_pending(run_id: str, user: str | None) -> bool | None:
+    """
+    能交、还没交过、也没有从待补传里去掉。交过之后又重新生成的算交过。案件到没到期由调用方判断。
+    None：快照一时读不出，不知道能不能交，要让律师知道没列全。内容损坏的不算：刷新也好不了，本来就交不了，
+    等于已清除；说没列全的话，提示会一直留到快照清除。
+    """
+    # 交过、去掉了的不用再读快照，读不出也不用提醒；记录只看在不在，损坏了也是交过
+    folder = case_snapshot.case_dir(run_id)
+    if any(os.path.exists(os.path.join(folder, name)) for name in (_RECORD, _DISMISSED)):
+        return False
+    try:
+        _load_case(run_id, user)
+    except NotSubmittable:
+        return False
+    except (OSError, ValueError) as exc:
+        logger.warning("读取待补传案件的快照失败：%s", type(exc).__name__)
+        return None if isinstance(exc, OSError) else False
+    return True
+
+
+def dismiss(run_id: str, user: str | None) -> None:
+    """从待补传里去掉，不影响交定稿本身。"""
+    with case_snapshot.CASES_LOCK:
+        _load_case(run_id, user)
+        write_text(os.path.join(case_snapshot.case_dir(run_id), _DISMISSED), "")
+
+
+def submit(
+    run_id: str, user: str | None, filename: str, content: bytes, confirmed: bool, late: bool
+) -> FinalDraft:
+    """
+    存下定稿，换掉之前交的。文件不能用抛 UnsupportedFileError；认不出是本案的、律师又没确认过，抛 NeedsConfirmation。
+    late：从「待补传定稿」里交的，已经交过就不换，抛 AlreadySubmitted。
+    """
     case = _load_case(run_id, user)
     text = docx_text(filename, content)
     if not confirmed and not mentions_case(text, case["final"]):
         raise NeedsConfirmation
-    return _store(run_id, user, "uploaded", content)
+    return _store(run_id, user, "uploaded", content, late)
 
 
-def mark_unmodified(run_id: str, user: str | None) -> FinalDraft:
-    """律师没改，直接用了系统生成的那一份；之前交过文件的一并删掉。"""
-    return _store(run_id, user, "unmodified", None)
+def mark_unmodified(run_id: str, user: str | None, late: bool) -> FinalDraft:
+    """律师没改，直接用了系统生成的那一份；之前交过文件的一并删掉。late 同 submit。"""
+    return _store(run_id, user, "unmodified", None, late)
 
 
 def withdraw(run_id: str, user: str | None) -> FinalDraft:
@@ -111,12 +150,16 @@ def withdraw(run_id: str, user: str | None) -> FinalDraft:
 
 
 def _store(
-    run_id: str, user: str | None, kind: Literal["unmodified", "uploaded"], content: bytes | None
+    run_id: str, user: str | None, kind: Literal["unmodified", "uploaded"], content: bytes | None, late: bool
 ) -> FinalDraft:
     # 同一案件一次只存一份，也不与到期清理同时进行：否则清理刚删掉的目录会被重新建出来，多留 180 天
     with case_snapshot.CASES_LOCK:
         case = _load_case(run_id, user)  # 检查文件期间可能到期清除、重新生成过，以现在的为准
         folder = case_snapshot.case_dir(run_id)
+        # 待补传列表可能是旧的：另一个标签页交过了，或上次已经存上、只是没收到答复。拿着锁看，两份同时到也只存一份；
+        # 只看记录在不在，损坏了也是交过
+        if late and os.path.exists(os.path.join(folder, _RECORD)):
+            raise AlreadySubmitted
         previous = (_load_record(run_id) or {}).get("file")
         name = f"{_DOCX_PREFIX}{uuid.uuid4().hex}.docx" if content is not None else None
         record = {

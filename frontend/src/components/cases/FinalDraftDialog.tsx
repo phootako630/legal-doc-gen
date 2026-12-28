@@ -1,4 +1,4 @@
-// 交定稿的窗口（#452），预览页与「我的案件」共用：先说明用途、保留多久、谁能看到，再上传、标记未修改或撤回；
+// 交定稿的窗口（#452），预览页、「我的案件」与到期后补传（#453）共用：先说明用途、保留多久、谁能看到，再上传、标记未修改或撤回；
 // 文件里找不到本案的合同编号和被告名称时，先请律师确认是不是本案的
 import { useRef } from 'react';
 import { Loader2, Upload } from 'lucide-react';
@@ -12,23 +12,38 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useFinalDraft } from '@/hooks/useFinalDraft';
-import { caseName } from '@/lib/case-list';
-import { FINAL_DRAFT_NOTICE, finalDraftView } from '@/lib/final-draft';
-import type { CaseSummary } from '@/lib/types';
+import {
+  FINAL_DRAFT_NOTICE,
+  finalDraftView,
+  LATE_DRAFT_NOTICE,
+  lateDraftView,
+  submittedElsewhereView,
+} from '@/lib/final-draft';
+import type { FinalDraft } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Notice } from './Notice';
 
 interface FinalDraftDialogProps {
-  caseSummary: CaseSummary;
-  /** 交上、撤回后，重新读取案件列表 */
+  runId: string;
+  /** 被告名称，认得出是哪个案件 */
+  name: string;
+  /** 现在的定稿状态 */
+  current: FinalDraft | null | undefined;
+  /** 案件已到期，这是补传：交上后不能再更换、撤回 */
+  late?: boolean;
+  /** 交上、标记未修改或撤回成功，或补传时发现已经交过后调用；列表怎么更新由打开窗口的一方决定 */
   onChanged: () => void;
   onClose: () => void;
 }
 
-export function FinalDraftDialog({ caseSummary, onChanged, onClose }: FinalDraftDialogProps) {
+export function FinalDraftDialog(props: FinalDraftDialogProps) {
+  const { runId, name, current, late = false, onChanged, onClose } = props;
   const input = useRef<HTMLInputElement>(null);
-  const draft = useFinalDraft(caseSummary.run_id, onChanged);
-  const view = finalDraftView(draft.saved ?? caseSummary.final_draft);
+  const draft = useFinalDraft(runId, late, onChanged);
+  const latest = draft.saved ?? current;
+  const view = draft.taken
+    ? submittedElsewhereView(draft.taken)
+    : latest && (late ? lateDraftView(latest) : finalDraftView(latest));
   if (!view) return null;
   const { busy, error, doubt } = draft;
   // 还在传时不关：关掉就看不到有没有传上；正在问是不是本案的，关掉就是「不是」
@@ -42,7 +57,7 @@ export function FinalDraftDialog({ caseSummary, onChanged, onClose }: FinalDraft
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>定稿：{caseName(caseSummary).name}</DialogTitle>
+          <DialogTitle>定稿：{name}</DialogTitle>
           <DialogDescription
             role="status"
             className={cn(
@@ -54,7 +69,7 @@ export function FinalDraftDialog({ caseSummary, onChanged, onClose }: FinalDraft
           </DialogDescription>
         </DialogHeader>
         <ul className="flex list-disc flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted-foreground">
-          {FINAL_DRAFT_NOTICE.map((line) => (
+          {(late ? LATE_DRAFT_NOTICE : FINAL_DRAFT_NOTICE).map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
@@ -106,10 +121,14 @@ export function FinalDraftDialog({ caseSummary, onChanged, onClose }: FinalDraft
                 未修改，直接使用
               </Button>
             )}
-            <Button disabled={busy !== null} onClick={() => input.current?.click()}>
-              {busy === 'upload' ? spinner : <Upload />}
-              {view.upload}
-            </Button>
+            {view.upload ? (
+              <Button disabled={busy !== null} onClick={() => input.current?.click()}>
+                {busy === 'upload' ? spinner : <Upload />}
+                {view.upload}
+              </Button>
+            ) : (
+              <Button onClick={onClose}>关闭</Button>
+            )}
           </DialogFooter>
         )}
       </DialogContent>

@@ -231,6 +231,23 @@ export interface FinalDraft {
   at: number | null;
 }
 
+/** 已到期、还没交定稿的案件（#453）；案件内容已清除，只有这几项。名称没识别出来的为空串 */
+export interface ExpiredCase {
+  run_id: string;
+  defendant: string;
+  /** 工程地点 */
+  project_site: string;
+  /** 第一次生成起诉状的时间；没记上的为 null */
+  generated_at: number | null;
+}
+
+/** GET /api/final-drafts/pending */
+export interface PendingDraftList {
+  cases: ExpiredCase[];
+  /** false：本人有到期案件暂时读不出来，没有列全 */
+  complete: boolean;
+}
+
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
 export interface CaseSummary {
   run_id: string;
