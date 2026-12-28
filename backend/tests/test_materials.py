@@ -13,7 +13,7 @@ def test_missing_acceptance_can_proceed_with_reminder():
     assert s.can_proceed and s.missing == ["验收报告"]
     # 写进抽取提示词的文字逐字固定，改了要重录 eval 缓存；给律师看的不以第三人称称呼律师（#349）
     assert material_prompt_note(s) == "未上传验收报告，相关字段可能缺失，请律师补充。"
-    assert material_lawyer_note(s) == "未上传验收报告，相关字段可能缺失，请补充。"
+    assert material_lawyer_note(s) == "未上传验收报告，相关内容可能缺失，请补充。"
 
 
 def test_missing_required_cannot_proceed():
@@ -25,7 +25,7 @@ def test_missing_required_cannot_proceed():
         assert not s.can_proceed and s.missing == missing
         names = "、".join(missing)
         assert material_prompt_note(s) == f"未上传{names}，律师已选择按现有材料继续分析，相关字段留待补充。"
-        assert material_lawyer_note(s) == f"未上传{names}，已按现有材料继续分析，相关字段留待补充。"
+        assert material_lawyer_note(s) == f"未上传{names}，已按现有材料继续分析，相关内容留待补充。"
 
 
 def test_lawyer_changed_unknown_to_contract():

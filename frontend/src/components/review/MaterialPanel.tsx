@@ -170,7 +170,7 @@ function PageCanvas({
         onZoomIn={zoom < ZOOMS.length - 1 ? () => setZoom(zoom + 1) : undefined}
       />
       {page !== startPage && (
-        <p className="text-xs text-muted-foreground">字段定位在材料第 {startPage} 页</p>
+        <p className="text-xs text-muted-foreground">这一项在材料第 {startPage} 页</p>
       )}
       <div ref={boxRef} className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-2">
         {failed && (
