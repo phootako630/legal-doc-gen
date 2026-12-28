@@ -1,6 +1,6 @@
 # 仓库规则测试：把编码规范与 AGENTS.md 里能机器检查的约定写成测试（原先只是文字，代码已悄悄违背过）
-# 以静态检查为主（AST / 文件扫描 / git 查询），不联网、不跑业务流程；前后端字段契约两条导入
-# scripts.case_eval.scoring 与 complaint_renderer 只读其中的常量。失败信息说明规则与理由，改代码而不是改白名单。
+# 以静态检查为主（AST / 文件扫描 / git 查询），不联网、不跑业务流程；前后端字段契约几条导入
+# scripts.case_eval.scoring、complaint_renderer 与 feedback_records，只读其中的常量。失败信息说明规则与理由，改代码而不是改白名单。
 from __future__ import annotations
 
 import ast
@@ -351,6 +351,22 @@ def _ts_interface_keys(source: str, name: str) -> set[str]:
     return set(re.findall(r"^\s+(\w+)\??:", m.group(1), re.M))
 
 
+def _ts_label_pairs(source: str, name: str, key: str) -> dict[str, str]:
+    """
+    对象数组常量 [{ <key>: '…', label: '…' }, …] → {分类值: 显示文字}。只认单引号、<key> 在前的写法：
+    取走认得的条目后还剩别的内容（双引号、调换属性顺序、展开别的数组等）就报错，不悄悄漏掉条目。
+    """
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)  # 注释掉的条目不算
+    m = re.search(rf"\bconst {name}\b[^=]*=\s*\[(.*?)\];", source, re.S)
+    assert m, f"找不到 {name}（改名、移走或改了写法时，一并改这里的解析）"
+    entry = rf"\{{\s*{key}:\s*'([^'\\]*)',\s*label:\s*'([^'\\]*)',?\s*\}}"
+    pairs = re.findall(entry, m.group(1))
+    rest = re.sub(entry, "", m.group(1)).replace(",", "").strip()
+    assert pairs and not rest, f"{name} 有解析不了的内容，请改回原写法或改这里的解析：{rest or '（空数组）'}"
+    assert len(dict(pairs)) == len(pairs), f"{name} 有重复的 {key}：{[k for k, _ in pairs]}"
+    return dict(pairs)
+
+
 def _field_contract() -> tuple[list[str], set[str], set[str]]:
     field_map = (FRONTEND_SRC / "lib" / "field-map.ts").read_text(encoding="utf-8")
     types = (FRONTEND_SRC / "lib" / "types.ts").read_text(encoding="utf-8")
@@ -397,6 +413,52 @@ def test_every_template_placeholder_is_reviewable_or_wording():
     assert not placeholders - labels, "模板占位符缺中文名（field-map.ts fieldNameMap），预览页列【待补充】时要用"
     unknown = placeholders - set(review) - r._WORDING_KEYS - set(r._OPTIONAL_KEYS)
     assert not unknown, f"模板占位符既不在审核页也不是措辞 / 可选句：{sorted(unknown)}"
+
+
+@pytest.mark.parametrize(
+    ("ts_file", "ts_name", "ts_key", "py_name", "backend_only"),
+    [
+        ("components/review/FeedbackDialog.tsx", "CATEGORIES", "value", "FIELD_CATEGORY_LABELS", set()),
+        ("lib/general-feedback.ts", "GENERAL_FEEDBACK_CATEGORIES", "value", "GENERAL_CATEGORY_LABELS", set()),
+        # other：不在流程页（如原告信息表页）时提交的反馈，步骤条里没有这一步
+        ("components/layout/Stepper.tsx", "STEPS", "key", "STEP_LABELS", {"other"}),
+    ],
+    ids=["字段反馈分类", "意见反馈分类", "步骤名"],
+)
+def test_feedback_labels_match_between_backend_and_frontend(
+    ts_file: str, ts_name: str, ts_key: str, py_name: str, backend_only: set[str]
+):
+    """律师看到的分类 / 步骤名（前端）与每日反馈汇总、list_feedback.py 用的（后端）逐项相同（#347）。"""
+    from app.services import feedback_records
+
+    frontend = _ts_label_pairs((FRONTEND_SRC / ts_file).read_text(encoding="utf-8"), ts_name, ts_key)
+    backend = {k: v for k, v in getattr(feedback_records, py_name).items() if k not in backend_only}
+    diff = [
+        f"{k}：前端「{frontend.get(k, '没有这一项')}」，后端「{backend.get(k, '没有这一项')}」"
+        for k in sorted(frontend.keys() | backend.keys())
+        if frontend.get(k) != backend.get(k)
+    ]
+    assert not diff, (
+        f"显示文字前后端不一致，请两处一起改：frontend/src/{ts_file} 的 {ts_name} 与 "
+        f"backend/app/services/feedback_records.py 的 {py_name}\n" + "\n".join(diff)
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        """{ value: 'a', label: '甲' }, { value: "b", label: "乙" }""",
+        "{ value: 'a', label: '甲' }, { label: '乙', value: 'b' }",
+        "{ value: 'a', label: '甲' }, ...MORE",
+        "{ value: 'a', label: '甲' }, { value: 'a', label: '乙' }",
+        "",
+    ],
+    ids=["双引号", "调换属性顺序", "展开别的数组", "重复的值", "空数组"],
+)
+def test_label_parser_reports_what_it_cannot_read(body: str):
+    """解析不了的写法要报错：漏读一项，上面的对照就可能查不出不一致。"""
+    with pytest.raises(AssertionError, match="ITEMS 有"):
+        _ts_label_pairs(f"const ITEMS: Item[] = [{body}];", "ITEMS", "value")
 
 
 # ── 文档里的引用不能失效 ───────────────────────────────────────────────────────
