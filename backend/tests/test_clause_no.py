@@ -2,7 +2,12 @@
 # 回原文核对见 test_anchoring，去掉引文开头条号见 test_derived_fields，违约句的取法见 test_round5_rules。
 import pytest
 
-from app.services.clause_no import clause_parts, finest_clause_no, finest_segments, single_article_no
+from app.services.clause_no import (
+    clause_parts,
+    finest_clause_no,
+    finest_segments,
+    single_article_no,
+)
 
 
 @pytest.mark.parametrize(

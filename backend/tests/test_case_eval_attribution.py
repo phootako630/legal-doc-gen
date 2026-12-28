@@ -105,7 +105,11 @@ def test_branch_table_fields_are_not_ocr():
 def test_every_derived_field_is_classified():
     # 新增派生字段时必须归入「照抄原文 / 原告信息表 / 规则措辞」之一，否则归因会错分
     from app.services.derived_fields import _DERIVERS
-    from scripts.case_eval.attribution import BRANCH_TABLE_DERIVED, LITERAL_DERIVED, RULE_DERIVED
+    from scripts.case_eval.attribution import (
+        BRANCH_TABLE_DERIVED,
+        LITERAL_DERIVED,
+        RULE_DERIVED,
+    )
 
     groups = [LITERAL_DERIVED, BRANCH_TABLE_DERIVED, RULE_DERIVED]
     assert set().union(*groups) == {k for k, _, _ in _DERIVERS}

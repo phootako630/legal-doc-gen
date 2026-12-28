@@ -746,14 +746,14 @@ def mark_strategic_supplement(fields: dict, files: list[dict]) -> None:
 
 # 从主合同原文补抽转引句用（#126）：OCR 输出常是 HTML，列表编号丢在 <li> 里
 _TAG_RE = re.compile(r"<[^>]+>")
-_LI_RE = re.compile(r'<li\b[^>]*?data-bbox="(\d+)[^"]*"[^>]*>(.*?)</li>', re.S)
+_LI_RE = re.compile(r'<li\b[^>]*?data-bbox="(\d+)[^"]*"[^>]*>(.*?)</li>', re.DOTALL)
 _ITEM_NO_RE = re.compile(r"^\s*(?:第\s*([一二三四五六七八九十\d]{1,3})\s*条|[（(]?(\d{1,2})[)）]?\s*[.、．](?!\d))")
 # 合同用「1 ……」「2 本合同……」这样只写数字、后接空格或换行的条款编号（律师新案件核对）：合并换行前认行首或句首的
 # 「2」+ 空白 + 汉字，既认转引句自己的编号，也认全文各行的行首标题；
 # 须有条款结构佐证（`_bare_article_heading`），「2 份文件」这类数量短语不算（#178 评审）
 _BARE_HEADING_LINE_RE = re.compile(r"(?m)^[ \t]*(\d{1,2})\s+(?=[一-鿿])")
 # OCR HTML 的列表项 / 段落边界：去标签前换成分隔符，免得相邻两项粘成一句（#133 评审）
-_BLOCK_END_RE = re.compile(r"</(?:li|p|td|th|div|h\d)>|<br\s*/?>", re.I)
+_BLOCK_END_RE = re.compile(r"</(?:li|p|td|th|div|h\d)>|<br\s*/?>", re.IGNORECASE)
 _BLOCK = "\x00"
 _SENTENCE_START = "。；;" + _BLOCK  # 文字版 PDF 会折行，换行不算句子边界
 _SENTENCE_END = "。；;：:" + _BLOCK  # 「……按战略合同内相关条款执行，其中：」到冒号为止
@@ -1041,7 +1041,7 @@ def mark_label_only_dispute_location(fields: dict, files: list[dict]) -> None:
 
 # 条款位置的取值里不该带文件名：模型有时写成「《某合同.pdf》第五条5.2」，拼进起诉状就成了
 # 「依据合同《某合同.pdf》第五条约定」（新案卷核对）。文件名只留在出处（src）里
-_FILE_IN_LOCATION_RE = re.compile(r"《[^》]*?\.(?:pdf|docx?|jpe?g|png)》\s*", re.I)
+_FILE_IN_LOCATION_RE = re.compile(r"《[^》]*?\.(?:pdf|docx?|jpe?g|png)》\s*", re.IGNORECASE)
 
 
 def strip_filename_from_locations(fields: dict) -> None:

@@ -136,7 +136,7 @@ def test_ocr_recorded_and_empty_skipped(snap, monkeypatch, tmp_path):
     call_recorder.materialize("run-o", str(tmp_path / "cache"))
     replay = ReplayCache(str(tmp_path / "cache"), mode="replay", strict=True)
     assert replay.wrap_ocr(lambda b64: pytest.fail("不该调用 OCR"))("QUJD") == "虚构识别文字"
-    monkeypatch.setattr(ocr_engine, "_post_with_fallback", lambda payload: SimpleNamespace(json=lambda: {}))
+    monkeypatch.setattr(ocr_engine, "_post_with_fallback", lambda payload: SimpleNamespace(json=dict))
     with pytest.raises(RuntimeError, match="返回结构异常"):
         ocr_engine._ocr_image_b64("REVG")
     assert os.listdir(snap / "calls" / "ocr") == [call_keys.ocr_key("QUJD")]

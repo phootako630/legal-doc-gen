@@ -40,7 +40,7 @@ def test_fabricated_evidence_flagged_for_human(tmp_path):
         {"n": 3, "category": "随便写的类别", "reason": "x", "evidence": ""},
     ]}
     text = _run(tmp_path, answer)
-    rows = [line for line in text.splitlines() if line.startswith("| 1 |") or line.startswith("| 3 |")]
+    rows = [line for line in text.splitlines() if line.startswith(("| 1 |", "| 3 |"))]
     assert "依据未找到，需人工判断" in rows[0]
     assert "无法判断" in rows[1]  # 类别不在四类里按无法判断
 
@@ -109,5 +109,5 @@ def test_unread_scans_downgrade_outside_facts(tmp_path):
 
 def test_partially_scanned_needs_ocr_file(tmp_path):
     summary = "## 1. 虚构安装合同.pdf\n- PDF，5 页，部分扫描\n"
-    lawyer, text = _skill_layout(tmp_path, summary)
+    _lawyer, text = _skill_layout(tmp_path, summary)
     assert _module().unread_scans(text) == ["虚构安装合同.pdf"]  # 只有文本层的 .txt 不够

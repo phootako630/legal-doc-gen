@@ -31,8 +31,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.case_eval.draft_export import SkipCase  # noqa: E402
-from scripts.case_eval.snapshot_export import add_final_draft, completed_runs, export_case  # noqa: E402
+from scripts.case_eval.draft_export import SkipCase
+from scripts.case_eval.snapshot_export import (
+    add_final_draft,
+    completed_runs,
+    export_case,
+)
 
 
 def _draft_line(draft: dict) -> str:

@@ -44,7 +44,7 @@ def _wrapped(inner, outer):
             raise inner
         except BaseException as e:
             raise outer from e
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 测试辅助：故意兜住任意异常（含 BaseException）以核对归类
         return exc
 
 

@@ -4,7 +4,8 @@ import json
 import os
 import stat
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import requests
@@ -115,7 +116,7 @@ def test_run_for_writes_private_file_without_case_content(caplog):
     assert path.endswith("2026-10-24.md")
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) == 0o700
-    text = open(path, encoding="utf-8").read()
+    text = Path(path).read_text(encoding="utf-8")
     assert "## ⚠️ 需要关注" in text and "分析中断 4 次" in text
     assert "分析 1 次" in text
     assert "虚构律师" not in text and "defendant_name" not in text  # 不带账号、字段等信息
@@ -142,7 +143,7 @@ def test_due_days_waits_for_hour_and_skips_existing(monkeypatch):
     # 刚上线、一份没写过：只写昨天，且要过 8 点
     assert ds.due_days(datetime(2026, 10, 25, 7, 59, tzinfo=bj)) == []
     assert ds.due_days(datetime(2026, 10, 25, 8, 0, tzinfo=bj)) == [DAY]
-    assert ds.due_days(datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc)) == [DAY]  # UTC 00:30 = 北京 08:30
+    assert ds.due_days(datetime(2026, 10, 25, 0, 30, tzinfo=UTC)) == [DAY]  # UTC 00:30 = 北京 08:30
     _touch(DAY)
     assert ds.due_days(datetime(2026, 10, 25, 9, 0, tzinfo=bj)) == []  # 已写过不重复
 
@@ -242,7 +243,7 @@ def test_cli_defaults_to_yesterday(monkeypatch, capsys):
         got.update(day=day, check=with_key_check, mailer=mailer)
         path = ds.summary_path(day)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w", encoding="utf-8").write("小结")
+        Path(path).write_text("小结", encoding="utf-8")
         return path
 
     monkeypatch.setattr(cli, "run_for", fake_run_for)

@@ -8,10 +8,9 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agent import checkpoint
+from app.agent import checkpoint, runner
 from app.agent import nodes as nodes_mod
 from app.agent.graph import reset_graph
-from app.agent import runner
 from app.agent.runner import IdempotencyConflict, run_analyze_once
 
 _FILES = [{"filename": "审批表.pdf", "text": "虚构审批表"}]

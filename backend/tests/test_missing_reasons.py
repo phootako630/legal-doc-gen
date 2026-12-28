@@ -160,7 +160,7 @@ def test_other_cleared_value_only_says_basis_changed():
 
 def test_required_basis_uses_review_page_labels():
     field_map = (FRONTEND_SRC / "lib" / "field-map.ts").read_text(encoding="utf-8")
-    labels = dict(re.findall(r"^\s+(\w+): '([^']+)',", field_map, re.M))
+    labels = dict(re.findall(r"^\s+(\w+): '([^']+)',", field_map, re.MULTILINE))
     for basis in derived_fields._REQUIRED_BASIS.values():
         for key, label, _ in basis:
             assert labels[key].startswith(label), key

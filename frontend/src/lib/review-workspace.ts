@@ -27,15 +27,15 @@ export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
 
 /**
  * 审核页当前显示的案件（#422）：分析结果里换进系统按律师的修改重新推出的字段与它们的材料定位，字段表和材料面板都按它
- * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。律师改过的字段不换：重算还没回来时，上一次的结果里可能还有
- * 刚改的这一项。只用来显示——自动保存、重算、生成起诉状仍用分析结果加律师修改，重新推出的值不会当成律师的修改提交
+ * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。重新推出后律师又改了的字段照样换，来源留在律师改时看着的
+ * 那一处（#480）；它的值仍显示律师改的，由各处按 edits 取。只用来显示——自动保存、重算、生成起诉状仍用分析结果加
+ * 律师修改，重新推出的值不会当成律师的修改提交
  */
 export function refreshedCase(
   caseState: CaseState,
-  edits: Record<string, string>,
   refreshed: RefreshedFields | undefined,
 ): CaseState {
-  const fields = Object.entries(refreshed?.refreshed_fields ?? {}).filter(([k]) => !(k in edits));
+  const fields = Object.entries(refreshed?.refreshed_fields ?? {});
   if (fields.length === 0) return caseState;
   const locations = { ...caseState.material_locations };
   for (const [key] of fields) {
@@ -53,7 +53,7 @@ export function refreshedCase(
 
 export interface WorkspaceInput {
   caseState: WorkspaceCase;
-  /** 律师修改（字段 key → 值）：材料面板仍显示系统原来抽取的位置，顶部标注「已修改为 ××」（#256） */
+  /** 律师修改（字段 key → 值）：材料面板仍显示系统给的位置，顶部标注「已修改为 ××」（#256） */
   edits: Record<string, string>;
   selectedKey: string | null;
 }
@@ -415,7 +415,7 @@ export function materialPanelView(input: WorkspaceInput): MaterialPanelView {
   const view = baseView(input);
   const edited = selectedKey === null ? undefined : edits[selectedKey];
   if (edited === undefined) return view;
-  // 律师修改后仍显示系统原来抽取的位置（有框照画），顶部标注改成了什么（#256）
+  // 律师修改后仍显示系统给的位置（有框照画），顶部标注改成了什么（#256）
   return { ...view, notes: [editedNote(edited), ...(view.notes ?? [])] };
 }
 

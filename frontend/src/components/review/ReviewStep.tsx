@@ -147,7 +147,7 @@ export function ReviewStep({
 
   // ── 无待决：常规字段审核 + 生成 ────────────────────────────────────────────
   const allMissing = isAllFieldsMissing(current.extracted_fields);
-  const shown = refreshedCase(current, edits, live.refreshed);
+  const shown = refreshedCase(current, live.refreshed);
   const fieldTable = (
     <FieldTable
       extractedFields={current.extracted_fields}

@@ -21,7 +21,11 @@ from decimal import Decimal
 from typing import Any
 
 from app.services.anchoring import anchor_value, field_value_kind
-from app.services.complaint_renderer import _base_display, placeholder_texts, render_complaint
+from app.services.complaint_renderer import (
+    _base_display,
+    placeholder_texts,
+    render_complaint,
+)
 from app.services.validators import DATE_PATTERN, date_from_match
 from scripts.case_eval.complaint_diff import strip_marks
 from scripts.case_eval.scoring import _TO_FILL, REVIEW_FIELD_KEYS, _blank

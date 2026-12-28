@@ -19,7 +19,7 @@ export function AssignedEntriesNotice({ entries, onOpen }: AssignedEntriesNotice
         有 {count} 件分给您的起诉要求还没开始
         {overdue > 0 && `，其中 ${overdue} 件收到超过 ${OVERDUE_DAYS} 天`}
       </p>
-      <Button size="sm" onClick={onOpen}>
+      <Button size="sm" variant="outline" onClick={onOpen}>
         查看起诉要求
       </Button>
     </div>

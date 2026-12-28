@@ -1,5 +1,5 @@
 // 起诉登记表的前端口径测试：文字比对、以前月份没完成的、指派、导入时的选择。名称、编号均为虚构
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assignmentText,
   assigneeChoices,
@@ -147,6 +147,10 @@ describe('指派律师', () => {
 });
 
 describe('导入时的选择', () => {
+  // 日期写法看今年是哪年，固定住
+  beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 24) }));
+  afterEach(() => void vi.useRealTimers());
+
   const values: EntryValues = {
     defendant: '虚构甲',
     contract_no: 'AH1',
@@ -178,10 +182,10 @@ describe('导入时的选择', () => {
   it('同一天登记过几条的，下拉框里按原来的备注分清', () => {
     const changes = [{ label: '备注', old: '到期款', new: '到期款，已催' }];
     const noted = { ...target, changes, values: { ...values, note: '到期款，已催' } };
-    expect(targetLabel(noted, [noted, target])).toBe('更新 2026-11-01 收到的那条（备注：到期款）');
+    expect(targetLabel(noted, [noted, target])).toBe('更新 11月1日收到的那条（备注：到期款）');
     const kept = { ...target, values: { ...values, note: '质保金' } }; // 表格里备注留空，保留原来的
-    expect(targetLabel(kept, [kept, noted])).toBe('更新 2026-11-01 收到的那条（备注：质保金）');
-    expect(targetLabel(target, [target, noted])).toBe('更新 2026-11-01 收到的那条（没有备注）');
+    expect(targetLabel(kept, [kept, noted])).toBe('更新 11月1日收到的那条（备注：质保金）');
+    expect(targetLabel(target, [target, noted])).toBe('更新 11月1日收到的那条（没有备注）');
   });
 
   it('同一天的几条备注也一样时，再带上原来的被告名称', () => {
@@ -189,9 +193,9 @@ describe('导入时的选择', () => {
     const otherDay = { ...target, received_on: '2026-11-02' };
     const all = [target, renamed, otherDay];
     expect(all.map((t) => targetLabel(t, all))).toEqual([
-      '更新 2026-11-01 收到的那条（没有备注，被告：虚构甲）',
-      '更新 2026-11-01 收到的那条（没有备注，被告：虚构乙）',
-      '更新 2026-11-02 收到的那条（没有备注）',
+      '更新 11月1日收到的那条（没有备注，被告：虚构甲）',
+      '更新 11月1日收到的那条（没有备注，被告：虚构乙）',
+      '更新 11月2日收到的那条（没有备注）',
     ]);
   });
 

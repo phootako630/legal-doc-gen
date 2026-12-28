@@ -8,7 +8,14 @@ from datetime import date, datetime
 import pytest
 
 from app.services import register_store
-from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, cn_date, unregistered
+from app.services.register_match import (
+    CN_TZ,
+    CaseBrief,
+    Entry,
+    build_view,
+    cn_date,
+    unregistered,
+)
 from tests.test_my_cases import _age, _client, _generate, _save
 from tests.test_register import (  # noqa: F401
     NO,
@@ -171,7 +178,7 @@ def test_ignoring_the_row_asks_whether_its_case_belongs_to_the_other(model):
     assert _status() == {_day(2): "check", _day(1): "ignored"}
     _finish(case)
     reg = _register()
-    [c] = reg["unregistered"]
+    [_c] = reg["unregistered"]
     assert _status() == {_day(2): "check", _day(1): "ignored"}
     _act(_rows()[_day(1)], "mark", mark=None)  # 撤销标记：回到原处
     assert _status() == {_day(2): "not_started", _day(1): "generated"}

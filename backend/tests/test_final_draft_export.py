@@ -22,7 +22,11 @@ from app.services import case_snapshot, final_draft, llm_client, ocr_engine
 from scripts import export_snapshots
 from scripts.case_eval.report import write_report
 from scripts.case_eval.runner import run_case
-from scripts.case_eval.snapshot_export import add_final_draft, completed_runs, export_case
+from scripts.case_eval.snapshot_export import (
+    add_final_draft,
+    completed_runs,
+    export_case,
+)
 from tests.test_final_draft import (  # noqa: F401 — drafts_on、online 是夹具
     _analyzed,
     _case,
@@ -78,7 +82,7 @@ def _read(case_dir: Path, name: str) -> str:
 
 def _differences(case_dir: Path) -> list[str]:
     """差异文件里逐句差异的各行。"""
-    return re.findall(r"^\| \d+ \| .*$", _read(case_dir, "final_draft_diff.md"), re.M)
+    return re.findall(r"^\| \d+ \| .*$", _read(case_dir, "final_draft_diff.md"), re.MULTILINE)
 
 
 def _edit(word: bytes, *changes: tuple[str, str]) -> bytes:
@@ -680,5 +684,5 @@ def test_skill_script_gives_the_same_differences_on_exported_files(tmp_path):
     out = tmp_path / "diff.md"
     args = [str(case_dir / "final_draft.txt"), str(case_dir / "final_draft_system.txt"), str(out)]
     subprocess.run([sys.executable, "-I", str(SKILL_SCRIPTS / "compare.py"), *args], check=True, cwd=tmp_path)
-    rows = re.findall(r"^\| \d+ \| .*$", out.read_text(encoding="utf-8"), re.M)
+    rows = re.findall(r"^\| \d+ \| .*$", out.read_text(encoding="utf-8"), re.MULTILINE)
     assert rows == _differences(case_dir)

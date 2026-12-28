@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.doc_search import CLAUSE_BODY_PATTERNS, is_toc_page  # noqa: E402
+from app.services.doc_search import CLAUSE_BODY_PATTERNS, is_toc_page
 
 # 「支付 / 支付至 / 付至 / 付到 / 按 + 名词 + （的）+ 比例」：名词只取 2–8 个汉字，比例允许全角「％」。
 _PAY_RATIO_RE = re.compile(

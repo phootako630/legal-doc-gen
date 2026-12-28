@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import fitz
 import pytest
@@ -12,7 +13,14 @@ from scripts.case_eval import cache as cache_mod
 from scripts.case_eval.cache import CacheMiss, ReplayCache, patched
 from scripts.case_eval.report import diff_runs, find_previous, write_report
 from scripts.case_eval.runner import run_case
-from scripts.case_eval.scoring import CORRECT, MISSING, PENDING, WRONG, parse_spec, score_field
+from scripts.case_eval.scoring import (
+    CORRECT,
+    MISSING,
+    PENDING,
+    WRONG,
+    parse_spec,
+    score_field,
+)
 
 
 # ── 打分 ──────────────────────────────────────────────────────────────────────
@@ -219,7 +227,7 @@ def test_run_case_live_then_strict_replay(tmp_path, monkeypatch):
     ]
     report = write_report(os.path.join(runs, "20260102-000000"),
                           dict(meta, run="20260102-000000"), [worse], prev)
-    text = open(report, encoding="utf-8").read()
+    text = Path(report).read_text(encoding="utf-8")
     assert "contract_no" in text and "上次" in text
     assert oct(os.stat(report).st_mode & 0o777) == "0o600"
 
@@ -279,7 +287,7 @@ def test_misconfigured_judge_warning_shown_in_report(tmp_path):
             "stats": {}, "pauses": []}
     meta = {"run": "20260101-000000", "mode": "replay", "llm_model": "m", "ocr_model": "o"}
     path = write_report(str(tmp_path), meta, [case], None)
-    body = open(path, encoding="utf-8").read()
+    body = Path(path).read_text(encoding="utf-8")
     assert "## 配置警告" in body and "plaintiff_phone" in body and "严格比对" in body
 
 

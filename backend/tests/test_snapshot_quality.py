@@ -5,7 +5,8 @@ import asyncio
 import json
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -310,7 +311,7 @@ T0 = 1_800_000_000
 
 
 def _event(run_id: str, event: str, at: float, **data) -> str:
-    ts = datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="milliseconds")
+    ts = datetime.fromtimestamp(at, UTC).isoformat(timespec="milliseconds")
     return json.dumps({"ts": ts, "run_id": run_id, "event": event, **data}, ensure_ascii=False)
 
 
@@ -490,7 +491,7 @@ def test_review_log_from_live_flow(snap, monkeypatch):
         return state.run_id
 
     run_id = asyncio.run(go())
-    raw = [json.loads(line) for line in open(run_log.RUN_LOG_PATH, encoding="utf-8")]
+    raw = [json.loads(line) for line in Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8").splitlines()]
     states = [datetime.fromisoformat(r["ts"]).timestamp() for r in raw
               if r["event"] == "run_state" and r["run_id"] == run_id]
     # 交付、刷新、续审各一条；选中字段时 material-view 只核对会话归属、不取案件状态，不记 run_state（#331）
@@ -528,7 +529,7 @@ def _write_days(path: str, days: dict) -> None:
 
 
 def _at(day, hour: int) -> float:
-    return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc).timestamp()
+    return datetime(day.year, day.month, day.day, hour, tzinfo=UTC).timestamp()
 
 
 def test_purged_delivery_day_is_no_log(snap, tmp_path):
@@ -536,7 +537,7 @@ def test_purged_delivery_day_is_no_log(snap, tmp_path):
     run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
     path = str(tmp_path / "logs" / "run_log.jsonl")
     os.makedirs(os.path.dirname(path))
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     d0, d1, d2 = (today - timedelta(days=n) for n in (91, 90, 89))
     _write_days(path, {
         d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),
@@ -559,7 +560,7 @@ def test_purged_first_generate_is_no_log(snap, tmp_path):
     run_id = _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
     path = str(tmp_path / "logs" / "run_log.jsonl")
     os.makedirs(os.path.dirname(path))
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     d0, d1 = today - timedelta(days=91), today - timedelta(days=90)
     _write_days(path, {
         d0: [_event(run_id, "run_start", _at(d0, 1)), _event(run_id, "run_state", _at(d0, 2)),

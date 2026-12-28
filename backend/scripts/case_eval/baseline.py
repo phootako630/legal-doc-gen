@@ -14,7 +14,14 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from scripts.case_eval.scoring import CORRECT, MISSING, PAGE_WRONG, PENDING, REVIEW_EXTRA, WRONG
+from scripts.case_eval.scoring import (
+    CORRECT,
+    MISSING,
+    PAGE_WRONG,
+    PENDING,
+    REVIEW_EXTRA,
+    WRONG,
+)
 
 JUDGE_MISS = "裁判"  # ReplayCache 记录的裁判缓存未命中（见 cache.wrap_judge）
 

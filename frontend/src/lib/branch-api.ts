@@ -1,6 +1,7 @@
 // 原告信息表 API 客户端：查看 / 下载（所有人）与预览、保存、回退（须管理员角色，后端校验）
 import type { BranchEntry, BranchHistoryItem, BranchPreview, BranchTable } from './types';
 import { request } from './request';
+import { shortDay } from './short-time';
 
 const BASE = '/api/branches';
 
@@ -55,8 +56,8 @@ export function restoreBranchVersion(versionId: string): Promise<BranchTable> {
   );
 }
 
-/** 「2026-09-29T10:00:00+08:00」→「2026年9月29日」 */
+/** 「2026-09-29T10:00:00+08:00」→「9月29日」，不是今年的带上年份 */
 export function formatBranchDate(iso: string | null): string {
-  const m = iso?.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : '未知';
+  const day = iso?.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+  return day ? shortDay(day) : '未知';
 }

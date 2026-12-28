@@ -15,7 +15,11 @@ from dataclasses import dataclass, field
 from app.services.doc_search import refers_to_strategic
 from app.services.lawyer_source import is_lawyer_src
 from app.services.ocr_source import is_ocr_src
-from app.services.payment_nodes import case_payment_section, match_cumulative, parse_payment_stages
+from app.services.payment_nodes import (
+    case_payment_section,
+    match_cumulative,
+    parse_payment_stages,
+)
 
 # ── 结果模型 ──────────────────────────────────────────────────────────────────
 
@@ -71,7 +75,7 @@ def parse_qty(raw: object) -> int | None:
         return None
     if abs(num - round(num)) > 1e-9:
         return None
-    return int(round(num))
+    return round(num)
 
 
 # 日期写法：从材料文字里读日期都用这一份，匹配结果交 date_from_match 转成数值。

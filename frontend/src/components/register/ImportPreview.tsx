@@ -19,6 +19,7 @@ import {
   type ImportRow,
   type Lawyer,
 } from '@/lib/register';
+import { shortDay } from '@/lib/short-time';
 import { AssigneeSelect } from './AssigneeSelect';
 
 interface ImportPreviewProps {
@@ -115,7 +116,7 @@ function RowDetail({ row, choice, lawyers, children }: {
         <span className="mr-2 font-normal text-muted-foreground">第 {row.row} 行</span>
         {row.values ? `${row.values.defendant}（${row.values.contract_no}）` : row.message}
       </p>
-      {row.values && <p className="text-xs text-muted-foreground">{row.values.received_on} 收到</p>}
+      {row.values && <p className="text-xs text-muted-foreground">{shortDay(row.values.received_on)}收到</p>}
       {assignee && (
         <p className="mt-1 break-words text-muted-foreground">
           指派律师：<span className="font-medium text-foreground">{assignee}</span>

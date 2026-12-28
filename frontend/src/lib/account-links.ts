@@ -85,18 +85,3 @@ export function newPasswordProblem(password: string, confirm: string): string | 
   if (password !== confirm) return '两次输入的密码不一致';
   return null;
 }
-
-/** 秒级时间戳 → 「2026年12月22日 15:30」（北京时间） */
-export function formatTime(seconds: number): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(seconds * 1000));
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
-  return `${get('year')}年${Number(get('month'))}月${Number(get('day'))}日 ${get('hour')}:${get('minute')}`;
-}

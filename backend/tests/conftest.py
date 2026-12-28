@@ -5,13 +5,34 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.routing import APIRoute
 
 from app import config
 from app.agent import checkpoint, nodes, runner
 from app.agent.graph import reset_graph
-from app.services import auth_store, file_store, run_log
 from app.routers import auth, client_errors, general_feedback
+from app.services import auth_store, file_store, run_log
 from app.services.login_guard import guard
+
+
+def _flatten_api_routes(router, prefix: str = "") -> list[tuple[APIRoute, str]]:
+    """把 app 的路由摊平成 (APIRoute, 对外完整路径) 列表。
+    FastAPI 把 include_router 进来的子路由包成 _IncludedRouter（不再直接摊进 app.routes），
+    这里按 include 时的前缀递归取回每个 APIRoute 及其完整路径，供按路由做访问控制断言的用例用。"""
+    routes: list[tuple[APIRoute, str]] = []
+    for route in getattr(router, "routes", []):
+        if isinstance(route, APIRoute):
+            routes.append((route, prefix + route.path))
+        elif type(route).__name__ == "_IncludedRouter":
+            routes += _flatten_api_routes(route.original_router, prefix + route.include_context.prefix)
+    return routes
+
+
+@pytest.fixture
+def api_routes() -> list[tuple[APIRoute, str]]:
+    from app.main import app
+
+    return _flatten_api_routes(app)
 
 
 @pytest.fixture(autouse=True)

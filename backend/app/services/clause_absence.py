@@ -11,8 +11,17 @@ from app.services.derived_fields import (
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
 )
-from app.services.extraction import RETENTION_CLAUSE_DROPPED_NOTE, SELLER_RATE_DROPPED_NOTE, is_missing
-from app.services.page_reads import format_page_ranges, fully_read, known_pages, page_failures
+from app.services.extraction import (
+    RETENTION_CLAUSE_DROPPED_NOTE,
+    SELLER_RATE_DROPPED_NOTE,
+    is_missing,
+)
+from app.services.page_reads import (
+    format_page_ranges,
+    fully_read,
+    known_pages,
+    page_failures,
+)
 
 # 违约条款的三个字段：合同全文读完或因找到目标条款提前停、仍都为空时一并改写出处（`mark_breach_absent`）
 BREACH_KEYS = ("breach_clause_text", "breach_interest_rate_text", "breach_interest_clause_location")

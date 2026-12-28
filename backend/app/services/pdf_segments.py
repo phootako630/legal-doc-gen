@@ -45,7 +45,7 @@ _INNER_PAGE_RE = re.compile(r"^(?:附件|附表|附录|第[一二三四五六七
 _PAGE_NO_RE = re.compile(r"^(\d{1,3})/(\d{1,3})$")  # 审批系统导出的页首第一行是「3/5」这样的页码
 _TITLE_LINES = 3  # 标题在页首；前面最多有公司名、编号这样的短行
 _MAX_TITLE_CHARS = 40
-_FILE_EXT_RE = re.compile(r"\.(?:pdf|docx?|jpe?g|png)$", re.I)
+_FILE_EXT_RE = re.compile(r"\.(?:pdf|docx?|jpe?g|png)$", re.IGNORECASE)
 
 
 def title_type(line: str) -> DocType | None:

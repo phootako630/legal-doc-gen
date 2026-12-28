@@ -5,7 +5,11 @@ import pytest
 
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import PAYABLE_FROM_STAGES, apply_derived_fields
-from app.services.payment_nodes import match_cumulative, owed_stages, parse_payment_stages
+from app.services.payment_nodes import (
+    match_cumulative,
+    owed_stages,
+    parse_payment_stages,
+)
 from app.services.validators import check_payment_progress
 
 # 定金 5% → 排产 25% → 提货 55% → 验收移交付至 95% → 余款 5%（质保期满后支付）

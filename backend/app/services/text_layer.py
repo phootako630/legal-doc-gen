@@ -9,6 +9,7 @@
 #   整页背景图上的电子版文字页只有约 5% 被图（公章）盖住，离 50% 两头都远；乱码阈值没有真实样本，按单测定。
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -87,7 +88,7 @@ def _union_area(rects: list[Any]) -> float:
     """矩形并集的面积：按横条扫描，每条里把横向区间合并后再量长度（重叠处只算一次）。"""
     ys = sorted({y for r in rects for y in (r.y0, r.y1)})
     area = 0.0
-    for top, bottom in zip(ys, ys[1:]):
+    for top, bottom in itertools.pairwise(ys):
         spans = sorted((r.x0, r.x1) for r in rects if r.y0 <= top and r.y1 >= bottom)
         width = 0.0
         left = right = None

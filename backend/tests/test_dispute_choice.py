@@ -200,7 +200,7 @@ def test_note_wording():
 def test_selected_option_kept_others_dropped(clause, kept, dropped):
     out = selected_dispute_option(clause)
     assert kept in out and dropped not in out
-    assert out.endswith("。") or out.endswith("其他。")
+    assert out.endswith(("。", "其他。"))
 
 
 @pytest.mark.parametrize(

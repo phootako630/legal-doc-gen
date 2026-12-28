@@ -19,8 +19,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from scripts.case_eval.judge import BY_CODE, NOT_JUDGED, VERDICTS, Ask, judge_one
-from scripts.case_eval.judge_rubrics import JUDGE_CRITERIA, judge_allowed, judge_criteria
-from scripts.case_eval.scoring import _blank  # 与裁判同一套空值约定：含【待补充】也算没有这句
+from scripts.case_eval.judge_rubrics import (
+    JUDGE_CRITERIA,
+    judge_allowed,
+    judge_criteria,
+)
+from scripts.case_eval.scoring import (
+    _blank,  # 与裁判同一套空值约定：含【待补充】也算没有这句
+)
 
 SHEET_HEADERS = ("题号", "字段", "判断标准", "律师句", "系统句", "你的结论", "备注")
 LABEL_COL = SHEET_HEADERS.index("你的结论")

@@ -1,4 +1,4 @@
-// 表格里的日期和时间怎么写：「12月23日 15:20」，不是今年的带上年份。一律北京时间
+// 界面上的日期和时间怎么写：「12月23日 15:20」，不是今年的带上年份。一律北京时间
 const beijing = (ms: number) => new Date(ms + 8 * 3600 * 1000).toISOString();
 
 /** 秒级时间戳 → 「2026-12-23 15:20」 */
@@ -10,7 +10,7 @@ export function formatDateTime(seconds: number): string {
 export const beijingToday = () => beijing(Date.now()).slice(0, 10);
 
 /** 2026-12-23 → 「12月23日」，不是今年的「2025年12月23日」 */
-export function shortDay(day: string, today: string): string {
+export function shortDay(day: string, today: string = beijingToday()): string {
   const [y, m, d] = day.split('-').map(Number);
   return `${day.slice(0, 4) === today.slice(0, 4) ? '' : `${y}年`}${m}月${d}日`;
 }

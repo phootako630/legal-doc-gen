@@ -262,7 +262,7 @@ def literal_hits(value: str, source_text: str) -> tuple[str, list[int]]:
 
 
 def anchor_value(
-    value: str | int | float | None,
+    value: str | float | None,
     source_text: str,
     kind: ValueKind = "text",
     document_text: str | None = None,

@@ -9,6 +9,7 @@ import smtplib
 import stat
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -48,7 +49,7 @@ class FakeMailer:
 @pytest.fixture(autouse=True)
 def quiet_run(monkeypatch):
     """不检查 Key（会发外部请求）；运行日志里放一行，小结有内容可读。"""
-    monkeypatch.setattr(ds, "check_keys", lambda: [])
+    monkeypatch.setattr(ds, "check_keys", list)
     with open(run_log.RUN_LOG_PATH, "w", encoding="utf-8") as f:
         f.write(json.dumps({"ts": "2026-10-24T02:00:00+00:00", "event": "run_start", "run_id": "r1"}) + "\n")
 
@@ -239,10 +240,10 @@ def test_backfilled_days_each_sent(monkeypatch):
 class FakeSMTP:
     """顶替 smtplib.SMTP / SMTP_SSL：记录调用，不连网络。"""
 
-    instances: list["FakeSMTP"] = []
+    instances: ClassVar[list["FakeSMTP"]] = []
     fail_login = False
     # send_message 的返回值：至少一个收件人被接受时，smtplib 不抛异常、只返回被拒的收件人
-    refused: dict = {}
+    refused: ClassVar[dict] = {}
 
     def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port, self.ssl = host, port, context is not None

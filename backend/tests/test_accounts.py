@@ -8,7 +8,6 @@ import time
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app import config
@@ -642,22 +641,22 @@ def test_profile_rejections(name, phone, detail):
 # ── 角色 ───────────────────────────────────────────────────────────────────────
 
 
-def _admin_routes() -> list[tuple[str, str]]:
+def _admin_routes(api_routes) -> list[tuple[str, str]]:
     def needs_admin(dependant) -> bool:
         return any(
             d.call is auth_router.require_admin or needs_admin(d) for d in dependant.dependencies
         )
 
     return [
-        (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute) and needs_admin(route.dependant)
+        (method, path)
+        for route, path in api_routes
+        if needs_admin(route.dependant)
         for method in route.methods
     ]
 
 
-def test_every_admin_route_rejects_lawyers_and_strangers():
-    routes = _admin_routes()
+def test_every_admin_route_rejects_lawyers_and_strangers(api_routes):
+    routes = _admin_routes(api_routes)
     # 起诉登记表的接口逐个列在 test_register.py 里检查
     routes = [(m, p) for m, p in routes if not p.startswith("/api/register")]
     assert {path for _, path in routes} == {

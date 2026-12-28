@@ -65,7 +65,7 @@ def _numbers(text: str, label: str) -> list[int]:
 
 
 def _rows(text: str) -> dict[str, int]:
-    return {key: int(n) for key, n in re.findall(r"^\| `(\w+)` \| (\d+) \|$", _section(text, EDITED), re.M)}
+    return {key: int(n) for key, n in re.findall(r"^\| `(\w+)` \| (\d+) \|$", _section(text, EDITED), re.MULTILINE)}
 
 
 def _folder(run_id: str) -> Path:

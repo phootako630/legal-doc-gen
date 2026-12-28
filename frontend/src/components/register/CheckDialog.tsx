@@ -13,7 +13,7 @@ import {
   type RegisterCase,
   type RegisterEntry,
 } from '@/lib/register';
-import { formatDateTime } from '@/lib/short-time';
+import { shortDay, shortTime } from '@/lib/short-time';
 
 interface CheckDialogProps {
   entry: RegisterEntry;
@@ -58,7 +58,7 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
             items={[
               ['被告名称', entry.defendant],
               ['合同编号', entry.contract_no],
-              ['收到邮件', entry.received_on],
+              ['收到邮件', shortDay(entry.received_on)],
               ['备注', entry.note],
             ]}
           />
@@ -71,8 +71,8 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
                 ['被告名称', c.defendant],
                 ['合同编号', c.contract_no],
                 ['项目', c.project_site],
-                ['开始时间', formatDateTime(c.started_at)],
-                ['生成时间', c.generated_at ? formatDateTime(c.generated_at) : '还没生成起诉状'],
+                ['开始时间', shortTime(c.started_at)],
+                ['生成时间', c.generated_at ? shortTime(c.generated_at) : '还没生成起诉状'],
               ]}
             />
             {c.counted_on && (
