@@ -1,4 +1,4 @@
-// 校验报告：顶部为确定性代码校验结论（权威，律师改字段后重算，#216），下方为 LLM 生成的自然语言说明（分析时写的，不重写）
+// 核对结果：顶部为确定性代码校验结论（权威，律师改字段后重算，#216），下方为 LLM 生成的自然语言说明（分析时写的，不重写）
 import { RECHECK_FAILED_NOTE, REPORT_OUTDATED_NOTE } from '@/lib/live-validations';
 import type { ValidationCheck } from '@/lib/types';
 
@@ -13,11 +13,13 @@ interface ValidationReportProps {
 
 /** 确定性校验结论小面板：绿=通过，琥珀=通过但需留意，橙=冲突，灰=信息不足未校验 */
 function DeterministicChecks({ checks, stale }: { checks: ValidationCheck[]; stale: boolean }) {
-  if (checks.length === 0) return null;
+  // 本案没有的情况（如没有转引战略合同）不列；该核对却没读到的照样列出，后端 ValidationCheck.relevant 同一口径
+  const shown = checks.filter((c) => c.applicable || !c.passed);
+  if (shown.length === 0) return null;
 
   return (
     <section className="mb-4">
-      <p className="mb-2 text-xs font-semibold text-muted-foreground">系统自动校验</p>
+      <p className="mb-2 text-xs font-semibold text-muted-foreground">系统核对</p>
       {stale && (
         <p
           role="status"
@@ -27,7 +29,7 @@ function DeterministicChecks({ checks, stale }: { checks: ValidationCheck[]; sta
         </p>
       )}
       <ul className="flex flex-col gap-1.5">
-        {checks.map((c) => {
+        {shown.map((c) => {
           const color = !c.applicable
             ? 'bg-gray-300'
             : !c.passed
@@ -61,7 +63,7 @@ export function ValidationReport({
   const hasReport = report.trim().length > 0;
 
   if (!hasReport && validations.length === 0) {
-    return <p className="text-sm text-muted-foreground">无校验报告</p>;
+    return <p className="text-sm text-muted-foreground">没有核对结果</p>;
   }
 
   return (

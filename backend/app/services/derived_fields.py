@@ -3571,13 +3571,22 @@ def retention_stages(fields: dict) -> list[float]:
     return [total] if total else []
 
 
-def payable_ratio_options(fields: dict) -> list[str]:
-    """律师可选的「支付至 X%」：全部质保金到期 100%，逐期扣除未到期部分（如 100% / 97% / 95%）。"""
+def payable_ratio_options(fields: dict) -> dict[str, str]:
+    """
+    律师可选的「支付至 X%」→ 这样选是什么意思，比例大的在前：全部质保金到期 100%，逐期扣除未到期部分
+    （如 100% 含全部质保金 / 97% 含第 1 期质保金 / 95% 不含质保金）。
+    """
     stages = retention_stages(fields)
-    options = []
-    for k in range(len(stages) + 1):
-        options.append(f"{100 - sum(stages[k:]):g}%")
-    return sorted(set(options), key=lambda x: -float(x.rstrip("%")))
+    options: dict[str, str] = {}
+    for k in range(len(stages), -1, -1):
+        if k == len(stages):
+            note = "含全部质保金"
+        elif k == 0:
+            note = "不含质保金"
+        else:
+            note = "只含第 1 期质保金" if k == 1 else f"只含前 {k} 期质保金"
+        options.setdefault(f"{100 - sum(stages[k:]):g}%", note)
+    return options
 
 
 # 「质保金」条款实为乙方另开银行质保保函（不从合同款里扣留）：如「同时乙方向甲方开具安装结算

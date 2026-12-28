@@ -40,9 +40,12 @@ from app.services.case_contract import (
     unclear_reason,
     unread_head_pages,
 )
-from app.services.complaint_readiness import readiness
-from app.services.conflict_options import conflict_options, qty_confirm_options
-from app.services.contract_toc import toc_priority_pages
+from app.services.clause_absence import (
+    BREACH_KEYS,
+    mark_breach_absent,
+    mark_dispute_absent,
+)
+from app.services.clause_location import refine_clause_locations
 from app.services.clause_source import (
     barred_from_strategic,
     drop_quoted_clauses,
@@ -51,56 +54,71 @@ from app.services.clause_source import (
     mark_unknown_materials,
     reread_keys,
 )
+from app.services.complaint_readiness import readiness
+from app.services.conflict_options import conflict_options, qty_confirm_options
+from app.services.contract_toc import toc_priority_pages
+from app.services.derived_fields import (
+    OCR_BUDGET_HINT,
+    PAYABLE_FROM_STAGES,
+    TOC_CLAUSES_READ_NOTE,
+    apply_derived_fields,
+    needs_warranty_period,
+    parse_percent,
+    payable_ratio_field,
+    payable_ratio_options,
+    retention_is_guarantee,
+)
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
-from app.services.lawyer_source import is_lawyer_confirmed
-from app.services.clause_absence import BREACH_KEYS, mark_breach_absent, mark_dispute_absent
-from app.services.clause_location import refine_clause_locations
+from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.extraction import (
-    apply_acceptance_count,
-    apply_acceptance_date,
-    count_acceptance_units,
     CODE_COUNT_MARK,
     STRATEGIC_CLAUSE_KEYS,
     STRATEGIC_LABEL,
+    apply_acceptance_count,
+    apply_acceptance_date,
     apply_dual_contract_amounts,
     apply_integrated_contract_amounts,
     apply_registry_source_guard,
     apply_rule_guards,
     apply_strategic_dispute_ref,
     apply_strategic_guards,
-    is_missing as _is_missing,
+    build_combined_text,
+    count_acceptance_units,
+    enrich_provenance,
+    fields_json_for_llm,
+    format_checks_for_llm,
+    incomplete_tail,
     is_strategic_supplement,
+    mark_ocr_fields,
     mark_strategic_supplement,
+    mark_supplement_agreements,
+    pop_uncounted_hint,
     prefer_strategic_original,
     src_with_piece_types,
-    build_combined_text,
-    enrich_provenance,
-    format_checks_for_llm,
-    mark_ocr_fields,
-    mark_supplement_agreements,
-    incomplete_tail,
-    pop_uncounted_hint,
     uncoded_report_note,
     unread_scan_note,
 )
-from app.services.derived_fields import (
-    OCR_BUDGET_HINT,
-    TOC_CLAUSES_READ_NOTE,
-    apply_derived_fields,
-    needs_warranty_period,
-    parse_percent,
-    PAYABLE_FROM_STAGES,
-    payable_ratio_field,
-    payable_ratio_options,
-    retention_is_guarantee,
+from app.services.extraction import (
+    is_missing as _is_missing,
 )
-from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.llm_client import chat
 from app.services.materials import material_prompt_note, material_status
-from app.services.ocr_engine import ocr_page, ocr_signature_page, page_under_read, pdf_page_count
+from app.services.ocr_engine import (
+    ocr_page,
+    ocr_signature_page,
+    page_under_read,
+    pdf_page_count,
+)
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import fully_read, is_fully_read, is_read, known_pages, page_failure_note
+from app.services.page_reads import (
+    fully_read,
+    is_fully_read,
+    is_read,
+    known_pages,
+    page_failure_note,
+)
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -170,7 +188,7 @@ def _build_conflict_pending(conflicts: list[ValidationCheck], fields: dict) -> d
     deduped = [k for k in field_keys if not (k in seen or seen.add(k))]
     return {
         "kind": "conflict",
-        "question": "检测到数据冲突，请核实并确定取值：\n" + "；".join(msgs),
+        "question": "以下内容对不上，请核实后确定：\n" + "；".join(msgs),
         "options": [],
         "field_keys": deduped,
         # 各字段的候选值（{key: [{value, source}]}），前端逐字段显示成可点选的按钮
@@ -199,7 +217,7 @@ async def _validate_prose(
     prompt = load_prompt(
         "prompt-a-validate.md",
         {
-            "extracted_json": json.dumps(fields, ensure_ascii=False),
+            "extracted_json": fields_json_for_llm(fields),
             "deterministic_checks": format_checks_for_llm(checks),
         },
     )
@@ -1486,7 +1504,7 @@ async def qty_check_node(state: GraphState) -> dict:
     lines = [
         f"合同约定 {contract} 台，验收报告 {acceptance} 台，两者不一致。请核对：",
         "1、验收报告是否齐全（有无漏传）？",
-        "2、是否存在补充协议更改了电梯台数？如有，请补充上传后重新分析。",
+        "2、是否存在补充协议更改了电梯台数？如有，请新建案件，连同补充协议重新上传全部材料。",
         "3、是否双方口头默认取消了部分电梯？",
     ]
     if isinstance(vge_node, dict):
@@ -1592,18 +1610,20 @@ async def retention_node(state: GraphState) -> dict:
         return {}
     clause = _str_value(fields, "retention_clause_text")
     unpaid = _str_value(fields, "retention_unpaid_amount")
-    lines = [f"合同约定了质保金（{ratio:g}%）" + (f"：{clause}" if clause else "。")]
+    lines = ["本次起诉的欠款包含质保金吗？"]
+    lines.append(f"合同约定了质保金（{ratio:g}%）" + (f"：{clause}" if clause else "。"))
     lines.append(f"审批表「未付款项构成」中质保金为：{unpaid or '未识别'}。")
     lines.append(
-        "审批表「未付款金额」即本次起诉的欠款金额。请按本次起诉是否包含质保金"
-        "（或只含已到期的部分），选择起诉状写「支付至多少合同款」。"
+        "审批表「未付款金额」即本次起诉的欠款金额。起诉状按您选的比例写「被告应按合同约定支付至…合同款」。"
     )
+    options = payable_ratio_options(fields)
     decisions = interrupt(
         {
             "pending": {
                 "kind": "confirm",
                 "question": "\n".join(lines),
-                "options": payable_ratio_options(fields),
+                "options": list(options),
+                "option_notes": options,
                 "field_keys": ["payable_ratio"],
             }
         }
@@ -1615,7 +1635,7 @@ async def retention_node(state: GraphState) -> dict:
     answer = decisions["payable_ratio"]
     fields = copy.deepcopy(fields)
     if answer is None or not str(answer).strip():
-        # 律师留空（输入框写明「留空表示该字段缺失」）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
+        # 律师留空（输入框写明暂不确定可留空）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
         # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围（宁缺勿造，用户决定 2026-12-09）
         fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
     else:

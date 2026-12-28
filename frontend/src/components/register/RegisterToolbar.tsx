@@ -1,4 +1,4 @@
-// 起诉登记表最上方一行：左边选收到月份，右边是登记规则、刷新、导入、导出、新增
+// 起诉登记表最上方一行：左边选收到月份，右边是登记表使用说明、刷新、导入、导出、新增
 import { useRef } from 'react';
 import { Download, Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';

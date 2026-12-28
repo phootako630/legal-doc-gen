@@ -43,7 +43,7 @@ def test_code_validation_drives_conflict_and_llm_only_phrases(monkeypatch):
     # 1) 确定性校验结论进入响应，金额勾稽判冲突
     amount = next(v for v in resp.validations if v["key"] == "amount_reconcile")
     assert amount["is_conflict"] is True
-    assert "勾稽" in amount["message"]
+    assert "金额对不上" in amount["message"]
 
     # 2) 信息不足的检查为"不适用"，不算冲突
     credit = next(v for v in resp.validations if v["key"] == "credit_code")
@@ -92,7 +92,7 @@ def test_missing_materials_continue_with_reminder(monkeypatch):
     resp = asyncio.run(extract(req))
     check = next(v for v in resp.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
-    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关字段留待补充。"
+    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关信息留待补充。"
     # 转述给律师的说明据同一份结论写；抽取提示词里的清点结果仍是原文字，整段固定（#349）
     assert check["message"] in seen["prompt-a-validate.md"]["deterministic_checks"]
     assert seen["prompt-a-extract.md"]["material_checklist"] == """{

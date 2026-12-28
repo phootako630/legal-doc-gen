@@ -87,7 +87,7 @@ def test_lawyer_fixes_amount_conflict_disappears():
     validations = _validate(fixed).json()["validations"]
     amount = _check(validations, "amount_reconcile")
     assert amount["is_conflict"] is False and amount["passed"] is True
-    assert amount["message"] == "金额勾稽通过：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
+    assert amount["message"] == "金额对得上：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
     assert not _conflict_keys(validations)
 
 
@@ -149,12 +149,12 @@ def test_case_reminders_recomputed_with_run_materials(monkeypatch):
 @pytest.mark.parametrize(
     "can_proceed, missing, saved, shown",
     [
-        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关字段可能缺失，请补充。"),
+        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关信息可能缺失，请补充。"),
         (
             False,
             ["合同"],
             "未上传合同，律师已选择按现有材料继续分析，相关字段留待补充。",
-            "未上传合同，已按现有材料继续分析，相关字段留待补充。",
+            "未上传合同，已按现有材料继续分析，相关信息留待补充。",
         ),
     ],
 )

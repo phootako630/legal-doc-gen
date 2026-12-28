@@ -24,13 +24,13 @@ export function EntryMenu(props: EntryMenuProps) {
   const marks: RowAction[] = marked
     ? [
         {
-          label: `撤销「${entry.status === 'external' ? '系统外完成' : '不用处理'}」`,
+          label: `撤销「${entry.status === 'external' ? '未用系统，已完成' : '不用处理'}」`,
           onSelect: () => onMark(entry, null),
         },
       ]
     : [
-        { label: '标为系统外完成', onSelect: () => onMark(entry, 'external') },
-        { label: '标为不用处理', onSelect: () => onMark(entry, 'ignored') },
+        { label: '标为「未用系统，已完成」', onSelect: () => onMark(entry, 'external') },
+        { label: '标为「不用处理」', onSelect: () => onMark(entry, 'ignored') },
       ];
   const unlink = { label: '取消关联', onSelect: () => onUnlink(entry) };
   const history = { label: '指派记录', onSelect: () => onHistory(entry) };

@@ -5,7 +5,7 @@ import type { CaseSummary } from './types';
 export const CASE_STATUS_LABEL: Record<CaseSummary['status'], string> = {
   analyzing: '分析中',
   pending: '等您选择',
-  review: '待审核',
+  review: '待核对',
   generated: '已生成起诉状',
   failed: '分析失败',
   unreadable: '暂时读不出',
