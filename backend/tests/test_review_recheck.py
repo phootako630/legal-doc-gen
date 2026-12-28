@@ -146,6 +146,25 @@ def test_case_reminders_recomputed_with_run_materials(monkeypatch):
     assert _check(after, "unpaid_total_match")["applicable"] is False
 
 
+@pytest.mark.parametrize(
+    "can_proceed, missing, saved, shown",
+    [
+        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关字段可能缺失，请补充。"),
+        (
+            False,
+            ["合同"],
+            "未上传合同，律师已选择按现有材料继续分析，相关字段留待补充。",
+            "未上传合同，已按现有材料继续分析，相关字段留待补充。",
+        ),
+    ],
+)
+def test_saved_checklist_notes_are_not_shown_to_lawyer(can_proceed, missing, saved, shown):
+    # 会话里存的 notes 是写进抽取提示词的文字（#349）：重算时按清点结论现写，之前保存的案件也显示新措辞
+    checks, _, _ = recheck(_CONFLICTED, [], {"can_proceed": can_proceed, "missing": missing, "notes": saved})
+    check = next(c for c in checks if c.key == "materials")
+    assert check.message == shown and check.needs_review
+
+
 def test_other_accounts_run_only_gets_field_checks(monkeypatch):
     # 别人的会话：不读它的材料，只算字段级校验（不泄露材料提醒）
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(return_value=dict(_CONFLICTED)))

@@ -30,11 +30,24 @@ def material_status(doc_types: Iterable[str]) -> MaterialStatus:
     )
 
 
-def material_note(status: MaterialStatus) -> str:
-    """给律师看的一句话说明；齐全时为空串。"""
+def material_prompt_note(status: MaterialStatus) -> str:
+    """
+    写进抽取提示词的一句话说明（清点结果 checklist 的 notes）；齐全时为空串。给律师看的用 material_lawyer_note。
+    checklist 整个写进提示词，这里改一个字，缺材料案件的 eval 缓存就对不上：要按 eval_fixtures/README.md 重录（#349）。
+    """
     if not status.missing:
         return ""
     names = "、".join(status.missing)
     if status.can_proceed:
         return f"未上传{names}，相关字段可能缺失，请律师补充。"
     return f"未上传{names}，律师已选择按现有材料继续分析，相关字段留待补充。"
+
+
+def material_lawyer_note(status: MaterialStatus) -> str:
+    """校验结论里给律师看的一句话说明；齐全时为空串。不进抽取提示词，改措辞不影响 eval 缓存（#349）。"""
+    if not status.missing:
+        return ""
+    names = "、".join(status.missing)
+    if status.can_proceed:
+        return f"未上传{names}，相关字段可能缺失，请补充。"
+    return f"未上传{names}，已按现有材料继续分析，相关字段留待补充。"
