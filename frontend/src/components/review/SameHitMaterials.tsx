@@ -41,7 +41,7 @@ export default function SameHitMaterials({ view, renderPage }: SameHitMaterialsP
             </button>
           ))}
         </div>
-        <div role="tabpanel" className="min-h-0 flex-1">
+        <div role="tabpanel" className="flex-1">
           {tab.page ? (
             renderPage(tab.page)
           ) : (

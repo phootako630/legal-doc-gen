@@ -35,7 +35,7 @@ export default function MissingField({
         <ArrowLeft />
         返回已读取 / 未读取的页
       </Button>
-      <div className="min-h-0 flex-1">
+      <div className="flex-1">
         {renderPage(missingFieldPageView(view, picked.url, picked.page, picked.word))}
       </div>
     </div>
@@ -49,8 +49,9 @@ function MissingFieldMaterials({
   view: MaterialMissingView;
   onPick: (materialUrl: string, page: number, word: boolean) => void;
 }) {
+  // 列表撑满剩余高度、在自己框里滚动；h-50 只是放不下时的最小高度（见 FieldHeading）
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto text-sm">
+    <div className="flex h-50 min-h-full flex-col gap-3 overflow-auto text-sm">
       <div className="flex items-center gap-2 rounded-md border border-status-missing-border bg-status-missing-bg px-3 py-2 text-status-missing">
         <SearchX className="h-4 w-4 shrink-0" />
         <span className="font-medium">{view.message}</span>
