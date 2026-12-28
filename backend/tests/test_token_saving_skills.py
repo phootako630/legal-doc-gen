@@ -94,3 +94,35 @@ def test_turns_are_classified_by_wake_source_and_cache_state():
     assert audit.is_cold(turn(gap=240, write=250_000))
     assert not audit.is_cold(turn(gap=240, write=5000))  # 隔得久但上下文小
     assert not audit.is_cold(turn(gap=None, write=250_000))  # 会话第一轮
+
+
+@pytest.mark.parametrize("script", [pr_status, review_packet], ids=["pr_status", "review_packet"])
+def test_comments_are_read_past_the_first_page(script: ModuleType, monkeypatch):
+    """超过 100 条评论时，后面的也要读到：漏了新评论会误报「无变化」。"""
+    data = [{"id": n} for n in range(230)]
+
+    def fake(path: str) -> list[dict]:
+        page = int(path.rsplit("page=", 1)[1])
+        return data[(page - 1) * 100:page * 100]
+
+    monkeypatch.setattr(script, "gh", fake)
+    assert script.pages("repos/o/r/issues/1/comments") == data
+
+
+def test_audit_keeps_the_latest_usage_snapshot(tmp_path, monkeypatch):
+    """同一会话在几份记录里各查过一次：按时间取最新的，和文件遍历顺序无关。"""
+    def transcript(name: str, at: str, cost: int) -> Path:
+        result = {"ccr": {"id": "s1", "created_at": "2026-12-01T00:00:00Z",
+                          "external_metadata": {"usage": {"cost_usd": cost}}}}
+        call = {"type": "tool_use", "id": name, "name": "mcp__claude-code-remote__get_session", "input": {}}
+        back = {"type": "tool_result", "tool_use_id": name, "content": json.dumps(result)}
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text("\n".join(json.dumps({"timestamp": at, "message": {"content": [b]}}) for b in (call, back)),
+                        encoding="utf-8")
+        return path
+
+    new = transcript("new", "2026-12-20T00:00:00.000Z", 20)
+    old = transcript("old", "2026-12-10T00:00:00.000Z", 5)
+    for order in ([new, old], [old, new]):
+        monkeypatch.setattr(audit, "ROOT", type("Root", (), {"glob": lambda self, _, order=order: order})())
+        assert audit.Data().cost("s1") == 20

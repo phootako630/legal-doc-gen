@@ -22,13 +22,14 @@ COLD_GAP_MIN = 58  # 缓存 1 小时过期
 COLD_WRITE = 80_000
 
 
-def tool_results() -> Iterator[tuple[str, dict, dict]]:
-    """逐个给出（工具名，调用参数，解析后的结果）。"""
+def tool_results() -> Iterator[tuple[str, str, dict, dict]]:
+    """逐个给出（时间，工具名，调用参数，解析后的结果）；文件遍历没有固定顺序，要按时间用的自己排。"""
     for path in ROOT.glob("**/*.jsonl"):
         calls: dict[str, dict] = {}
         for raw in path.open(encoding="utf-8", errors="replace"):
             try:
-                content = (json.loads(raw).get("message") or {}).get("content")
+                rec = json.loads(raw)
+                content = (rec.get("message") or {}).get("content")
             except (ValueError, AttributeError):
                 continue
             for b in content if isinstance(content, list) else []:
@@ -50,7 +51,7 @@ def tool_results() -> Iterator[tuple[str, dict, dict]]:
                         data = json.JSONDecoder().raw_decode(text[start:])[0]
                     except ValueError:
                         continue
-                    yield call["name"].rsplit("__", 1)[-1], call["input"], data.get("ccr", data)
+                    yield rec.get("timestamp") or "", call["name"].rsplit("__", 1)[-1], call["input"], data.get("ccr", data)
 
 
 def ts(s: str) -> float:
@@ -63,7 +64,8 @@ class Data:
         self.usage: dict[str, dict] = {}
         self.triggers: dict[str, dict] = {}
         turns: dict[str, dict] = {}
-        for tool, args, d in tool_results():
+        # 同一会话会被查多次，累计用量以最新一次为准
+        for _, tool, args, d in sorted(tool_results(), key=lambda r: r[0]):
             if tool == "list_sessions":
                 self.sessions |= {x["id"]: x for x in d.get("data") or []}
             elif tool == "list_triggers":

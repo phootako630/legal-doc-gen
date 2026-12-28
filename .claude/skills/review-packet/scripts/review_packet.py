@@ -35,6 +35,16 @@ def gh(path: str) -> dict | list:
     return json.loads(run("gh", "api", path))
 
 
+def pages(path: str) -> list[dict]:
+    """列表接口翻到底；一页最多 100 条。"""
+    out: list[dict] = []
+    while True:
+        got = gh(f"{path}?per_page=100&page={len(out) // 100 + 1}")
+        out += got
+        if len(got) < 100:
+            return out
+
+
 def trusted(c: dict) -> bool:
     return c["author_association"] in _TRUSTED or c["user"]["login"] in _REVIEW_BOTS
 
@@ -89,7 +99,7 @@ def main() -> None:
             (out / name).write_text(text, encoding="utf-8")
             files[name] = f"{len(text) // 1000 + 1}k 字符 · {note}"
 
-    comments = [] if a.no_comments else gh(f"repos/{a.repo}/issues/{a.pr}/comments?per_page=100")
+    comments = [] if a.no_comments else pages(f"repos/{a.repo}/issues/{a.pr}/comments")
     known = [c for c in comments if trusted(c)]
     rounds, reviewed = last_review(known)
 
@@ -97,7 +107,7 @@ def main() -> None:
     for n in a.issue or linked_issues(pr):
         issue = gh(f"repos/{a.repo}/issues/{n}")
         spec.append(f"\n\n# issue #{n} {issue['title']}\n\n{issue['body'] or ''}")
-        for c in gh(f"repos/{a.repo}/issues/{n}/comments?per_page=100"):
+        for c in pages(f"repos/{a.repo}/issues/{n}/comments"):
             if trusted(c):
                 spec.append(f"\n\n## issue #{n} 评论 · {c['user']['login']} · {c['created_at'][:10]}\n\n{c['body']}")
     write("spec.txt", "".join(spec), "PR 描述、关联 issue 与维护者评论")

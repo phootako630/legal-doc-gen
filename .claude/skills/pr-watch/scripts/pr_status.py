@@ -29,6 +29,16 @@ def gh(path: str) -> dict | list:
     return json.loads(p.stdout)
 
 
+def pages(path: str) -> list[dict]:
+    """列表接口翻到底；一页最多 100 条。"""
+    out: list[dict] = []
+    while True:
+        got = gh(f"{path}?per_page=100&page={len(out) // 100 + 1}")
+        out += got
+        if len(got) < 100:
+            return out
+
+
 def repo_from_git() -> str:
     url = subprocess.run(["git", "config", "--get", "remote.origin.url"], capture_output=True, text=True).stdout
     m = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?/?\s*$", url)
@@ -92,8 +102,8 @@ def snapshot(repo: str, number: int) -> dict:
         snap["threads"] = sum(not t["resolved"] for t in threads)
     except RuntimeError:
         snap["threads"] = None
-    comments = gh(f"repos/{repo}/issues/{number}/comments?per_page=100")
-    comments += gh(f"repos/{repo}/pulls/{number}/comments?per_page=100")
+    comments = pages(f"repos/{repo}/issues/{number}/comments")
+    comments += pages(f"repos/{repo}/pulls/{number}/comments")
     snap["comments"] = {str(c["id"]): [c["user"]["login"], c["html_url"]] for c in comments}
     return snap
 
