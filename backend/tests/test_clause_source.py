@@ -479,7 +479,7 @@ def test_sibling_taken_from_the_contract_keeps_its_own_source():
     }, files)
     node = fields["arbitration_institution"]
     assert node["value"] is None and is_quoted(node)
-    assert f"原出处：《{CONTRACT}》" in node["src"] and "引述：「虚构仲裁委员会」" not in node["src"]
+    assert f"清空前的来源：《{CONTRACT}》" in node["src"] and "引述：「虚构仲裁委员会」" not in node["src"]
 
 
 @pytest.mark.parametrize("quoted, hinted", [

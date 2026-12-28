@@ -43,7 +43,7 @@ const STAGE_SUMMARIES: Record<StageKey, string> = {
 /** 各阶段的预计耗时提示（基于 DeepSeek 实际观测，帮律师建立等待预期） */
 const STAGE_HINTS: Record<StageKey, string> = {
   checklist: '扫描版审批表要先识别文字，稍慢一些',
-  extract: '逐项读取并注明出处，这一步最慢，通常需要 1–2 分钟',
+  extract: '逐项读取并注明来源，这一步最慢，通常需要 1–2 分钟',
   validate: '比对各份材料的金额、台数、日期，通常需要 30–60 秒',
 };
 

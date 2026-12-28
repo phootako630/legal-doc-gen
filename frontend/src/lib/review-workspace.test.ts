@@ -206,7 +206,7 @@ describe('materialPanelView', () => {
     expect(view('no_page')).toEqual({
       kind: 'empty',
       fieldKey: 'contract_title',
-      message: '系统注明的出处没有可查看的页，请在材料中自行核对',
+      message: '系统注明的来源没有可查看的页，请在材料中自行核对',
     });
     expect(view('cannot_open')).toEqual({
       kind: 'empty',
@@ -354,7 +354,7 @@ describe('materialPanelView：冲突字段（#255）', () => {
       tabs: [{ ...contractTab, page: { ...contractTab.page, fieldKey: 'elevator_qty_by_contract' } }],
       active: 0,
     });
-    expect(SINGLE_SOURCE).toBe('这个值与其他来源不一致，下方是它自己的出处');
+    expect(SINGLE_SOURCE).toBe('这个值与其他来源不一致，下方是它自己的来源');
   });
 
   it('来源都没有值（定位里没有来源）→ 提示暂无可查看的材料页', () => {
@@ -366,13 +366,13 @@ describe('materialPanelView：冲突字段（#255）', () => {
     expect(view).toEqual({ kind: 'empty', fieldKey: 'total_amount', message: NO_MATERIAL_PAGE });
   });
 
-  it('定不到页、案件状态里也没有这个字段 → 出处写「出处未注明」，不报错', () => {
+  it('定不到页、案件状态里也没有这个字段 → 来源写「来源未注明」，不报错', () => {
     const view = materialPanelView({
       caseState: caseWith({ elevator_qty: QTY_CONFLICT }),
       edits: {},
       selectedKey: 'elevator_qty',
     });
-    expect(view.kind === 'conflict' && view.tabs[0].text).toBe(`${SOURCE_WITHOUT_PAGE}出处未注明`);
+    expect(view.kind === 'conflict' && view.tabs[0].text).toBe(`${SOURCE_WITHOUT_PAGE}来源未注明`);
   });
 });
 
@@ -801,9 +801,9 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(DERIVED_PAGE_NOTICES).toEqual({
       rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的材料页，写法可能不同，请对照核对',
       plaintiff_table:
-        '这一项取自原告信息表，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+        '这一项取自原告信息表，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
       lawyer_fixed:
-        '这一项是律师给定的固定号码，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+        '这一项是律师给定的固定号码，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
     });
   });
 
@@ -849,11 +849,11 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     // 仍说「不是原样摘录」，免得律师在这一页找这个值（如计算标准「一年期LPR…」不在条款页上）
     expect(DERIVED_ANCHORED_PAGE_NOTICES).toEqual({
       rule:
-        '这一项按律师确认的规则推出，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项按律师确认的规则推出，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       plaintiff_table:
-        '这一项取自原告信息表，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项取自原告信息表，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       lawyer_fixed:
-        '这一项是律师给定的固定号码，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项是律师给定的固定号码，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
     });
     for (const notice of Object.values(DERIVED_ANCHORED_PAGE_NOTICES)) {
       expect(notice).toContain('不是原样摘录');
@@ -1108,8 +1108,8 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
     expect(CITED_AT_EXTRACTION_TAG).toBe('（最初所写）');
     expect(view.kind === 'same_hit' && view.message).toBe(sameHitMessage(1, 'extraction'));
     expect(sameHitMessage(1, 'extraction')).not.toContain('系统所选');
-    expect(sameHitMessage(1, 'extraction')).toContain('左侧出处写的是系统另挑的一份');
-    expect(sameHitMessage(1, 'extraction')).toContain('标「最初所写」的是出处最初写的那份');
+    expect(sameHitMessage(1, 'extraction')).toContain('左侧「来源」一栏写的是系统另挑的一份');
+    expect(sameHitMessage(1, 'extraction')).toContain('标「最初所写」的是来源最初写的那份');
   });
 });
 

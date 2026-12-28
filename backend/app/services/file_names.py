@@ -29,4 +29,4 @@ def unique_filenames(names: list[str]) -> list[str]:
 
 def renamed_notes(renamed: list[tuple[str, str]]) -> list[str]:
     """上传页给律师看的说明。"""
-    return [f"「{old}」有多份，这一份改称「{new}」，出处和查看材料按新名称区分" for old, new in renamed]
+    return [f"「{old}」有多份，这一份改称「{new}」，来源和查看材料按新名称区分" for old, new in renamed]

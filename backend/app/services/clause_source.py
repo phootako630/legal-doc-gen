@@ -156,7 +156,7 @@ def drop_quoted_clauses(fields: dict, files: list[dict]) -> None:
                 continue
             if has_contract:
                 value, src = fields[key]["value"], fields[key].get("src") or "未注明"
-                kept = f"{own}引述：「{value}」" if own else f"同组的条款原文取自{quoted}引述，一并清空：「{value}」，原出处：{src}"
+                kept = f"{own}引述：「{value}」" if own else f"同组的条款原文取自{quoted}引述，一并清空：「{value}」，清空前的来源：{src}"
                 fields[key] = {"value": None, "src": f"{kept}。{CLAUSE_QUOTED_HINT}，{ask}", "quoted": True}
             else:
                 _mark_replaceable(fields[key])
