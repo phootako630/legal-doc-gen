@@ -1,12 +1,12 @@
 // 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
-// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
+// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
 // 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { TriangleAlert, ArrowLeft } from 'lucide-react';
+import { FilePlus2, TriangleAlert } from 'lucide-react';
 import { FieldTable } from './FieldTable';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingStep } from './PendingStep';
@@ -109,7 +109,7 @@ export function ReviewStep({
     }
   };
 
-  // ── 断点：材料缺失（终止态，无法 resume，引导律师返回上传补齐）──────────────
+  // ── 断点：材料缺失（终止态，无法 resume，引导律师新建案件重新上传）──────────────
   if (pending && pending.kind === 'missing') {
     return (
       <div className="flex flex-col gap-4">
@@ -117,11 +117,12 @@ export function ReviewStep({
           <TriangleAlert className="h-4 w-4 text-red-600" />
           <AlertDescription className="whitespace-pre-wrap">{pending.question}</AlertDescription>
         </Alert>
-        <div className="flex justify-start rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
+        <div className="flex items-center gap-4 rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
           <Button variant="outline" onClick={onBack} className="gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            返回上传补齐材料
+            <FilePlus2 className="h-4 w-4" />
+            新建案件
           </Button>
+          <p className="text-sm text-muted-foreground">补材料需新建案件，重新上传全部材料。</p>
         </div>
       </div>
     );
@@ -187,8 +188,7 @@ export function ReviewStep({
         <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
           <TriangleAlert className="h-4 w-4 text-red-600" />
           <AlertDescription>
-            无法从上传的文件中识别有效信息——所有字段均为缺失状态。
-            请检查文件内容是否完整，或返回重新上传。
+            没有从材料里读到任何有效信息。请检查文件内容是否完整，再新建案件，重新上传全部材料。
           </AlertDescription>
         </Alert>
       )}

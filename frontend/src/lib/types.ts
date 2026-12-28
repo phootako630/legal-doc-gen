@@ -205,6 +205,8 @@ export interface PendingDecision {
   kind: 'missing' | 'conflict' | 'confirm';
   question: string; // 中文，问律师
   options: string[]; // 冲突时的候选值（可空，律师可自由编辑）
+  /** options 里的值选了是什么意思，如 90% → 不含质保金（旧会话可能没有） */
+  option_notes?: Record<string, string>;
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;

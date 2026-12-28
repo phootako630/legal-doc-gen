@@ -4,7 +4,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, TriangleAlert, ArrowLeft, Check } from 'lucide-react';
+import { Check, FilePlus2, Loader2, TriangleAlert } from 'lucide-react';
 import { fieldNameMap } from '@/lib/field-map';
 import { plainOptions } from '@/lib/review-workspace';
 import type { FieldOption, PendingDecision } from '@/lib/types';
@@ -121,7 +121,7 @@ export function PendingResolver({
                       onClick={() => setValues((s) => ({ ...s, [key]: opt }))}
                       className="rounded border border-border bg-white px-2 py-0.5 text-xs text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-50"
                     >
-                      {opt}
+                      {pending.option_notes?.[opt] ? `${opt}（${pending.option_notes[opt]}）` : opt}
                     </button>
                   ))}
                 </div>
@@ -139,8 +139,8 @@ export function PendingResolver({
 
         <div className="flex items-center justify-between pt-1">
           <Button variant="outline" onClick={onBack} disabled={loading} className="gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            返回上传
+            <FilePlus2 className="h-4 w-4" />
+            新建案件
           </Button>
           <Button onClick={handleSubmit} disabled={loading} className="min-w-40 gap-2 shadow-sm">
             {loading ? (

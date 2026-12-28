@@ -1591,18 +1591,20 @@ async def retention_node(state: GraphState) -> dict:
         return {}
     clause = _str_value(fields, "retention_clause_text")
     unpaid = _str_value(fields, "retention_unpaid_amount")
-    lines = [f"合同约定了质保金（{ratio:g}%）" + (f"：{clause}" if clause else "。")]
+    lines = ["本次起诉的欠款包含质保金吗？"]
+    lines.append(f"合同约定了质保金（{ratio:g}%）" + (f"：{clause}" if clause else "。"))
     lines.append(f"审批表「未付款项构成」中质保金为：{unpaid or '未识别'}。")
     lines.append(
-        "审批表「未付款金额」即本次起诉的欠款金额。请按本次起诉是否包含质保金"
-        "（或只含已到期的部分），选择起诉状写「支付至多少合同款」。"
+        "审批表「未付款金额」即本次起诉的欠款金额。起诉状按您选的比例写「被告应按合同约定支付至…合同款」。"
     )
+    options = payable_ratio_options(fields)
     decisions = interrupt(
         {
             "pending": {
                 "kind": "confirm",
                 "question": "\n".join(lines),
-                "options": payable_ratio_options(fields),
+                "options": list(options),
+                "option_notes": options,
                 "field_keys": ["payable_ratio"],
             }
         }
@@ -1614,7 +1616,7 @@ async def retention_node(state: GraphState) -> dict:
     answer = decisions["payable_ratio"]
     fields = copy.deepcopy(fields)
     if answer is None or not str(answer).strip():
-        # 律师留空（输入框写明「留空表示该字段缺失」）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
+        # 律师留空（输入框写明暂不确定可留空）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
         # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围（宁缺勿造，用户决定 2026-12-09）
         fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
     else:

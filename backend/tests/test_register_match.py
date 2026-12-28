@@ -71,7 +71,7 @@ def test_linked_case_is_not_replaced_by_a_later_one_with_the_same_number(model):
 
 
 def test_linked_case_expired_then_redone(model):
-    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「到期未完成」。"""
+    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「案件已过期，需重做」。"""
     case = _linked_entry(model, days_ago=9)
     _age(case["run_id"], 8)
     assert _status() == {_day(9): "expired"}

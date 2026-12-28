@@ -1,4 +1,4 @@
-// 还没开始分析的一组材料：选的文件、上传结果、拆分、材料类型、联网开关，以及提交和没受理的原因。
+// 还没开始分析的一组材料：选的文件、上传结果、拆分、材料类型，以及提交和没受理的原因。
 // 放在工作台一级，不随上传页卸载：切换页面、登录过期换成登录页，回来都还在。受理了，或律师确认不要了，才清空；
 // 换人登录时工作台整个重新挂载，不会带过去。
 import { useEffect, useRef, useState } from 'react';
@@ -23,11 +23,10 @@ interface Refusal {
 /** onStart 受理后返回，没受理抛中文原因 */
 export function useUploadDraft(
   signedIn: boolean,
-  onStart: (files: ParsedFile[], internetAllowed: boolean) => Promise<void>,
+  onStart: (files: ParsedFile[]) => Promise<void>,
 ) {
   const upload = useMaterialUpload();
   const split = useMaterialSplit(upload.session, upload.updateMaterials);
-  const [internetAllowed, setInternetAllowed] = useState(true);
   const [starting, setStarting] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   // 每次提交、清空加一：清空之后才有结果的那次提交，不能动后来选的材料
@@ -40,7 +39,6 @@ export function useUploadDraft(
     awaitingLogin.current = null;
     upload.clear();
     split.clear();
-    setInternetAllowed(true);
     setStarting(false);
     setRefusal(null);
   };
@@ -54,7 +52,7 @@ export function useUploadDraft(
     setStarting(true);
     setRefusal(null);
     try {
-      await onStart(files, internetAllowed);
+      await onStart(files);
       if (mine === seq.current) clear();
     } catch (err) {
       if (mine !== seq.current) return;
@@ -79,8 +77,6 @@ export function useUploadDraft(
   return {
     upload,
     split,
-    internetAllowed,
-    setInternetAllowed,
     starting,
     refusal: current ? refusal : null,
     start,

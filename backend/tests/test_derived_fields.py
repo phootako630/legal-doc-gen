@@ -403,19 +403,18 @@ def test_payable_ratio_default(ratio, expected, uncertain):
 @pytest.mark.parametrize(
     ("ratio", "clause", "options"),
     [
-        ("5%", "质保金为合同总价的5%", ["100%", "95%"]),
-        ("5%", "质保期满一年支付2%，满二年支付3%", ["100%", "97%", "95%"]),
-        ("5%", None, ["100%", "95%"]),
-        ("5%", "质保期满一年支付2%", ["100%", "95%"]),  # 分期对不上总比例 → 按一期
+        ("5%", "质保金为合同总价的5%", {"100%": "含全部质保金", "95%": "不含质保金"}),
+        ("5%", "质保期满一年支付2%，满二年支付3%",
+         {"100%": "含全部质保金", "97%": "只含第 1 期质保金", "95%": "不含质保金"}),
+        ("5%", None, {"100%": "含全部质保金", "95%": "不含质保金"}),
+        ("5%", "质保期满一年支付2%", {"100%": "含全部质保金", "95%": "不含质保金"}),  # 分期对不上总比例 → 按一期
     ],
 )
 def test_payable_ratio_options(ratio, clause, options):
     from app.services.derived_fields import payable_ratio_options
 
-    assert (
-        payable_ratio_options(_f(retention_ratio=ratio, retention_clause_text=clause))
-        == options
-    )
+    got = payable_ratio_options(_f(retention_ratio=ratio, retention_clause_text=clause))
+    assert list(got.items()) == list(options.items())  # 比例大的在前
 
 
 def test_lpr_wording_one_year():

@@ -39,7 +39,7 @@ STATUS_LABELS: dict[Status, str] = {  # 前端 lib/register.ts 的 STATUS_LABEL 
     "not_started": "未开始",
     "in_progress": "进行中",
     "generated": "已生成起诉状",
-    "expired": "到期未完成",
+    "expired": "案件已过期，需重做",
     "check": "请核对",
     "external": "系统外完成",
     "ignored": "不用处理",
