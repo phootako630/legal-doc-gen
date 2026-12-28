@@ -104,7 +104,7 @@ from app.services.extraction import (
 )
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.llm_client import chat
-from app.services.materials import material_note, material_status
+from app.services.materials import material_prompt_note, material_status
 from app.services.ocr_engine import (
     ocr_page,
     ocr_signature_page,
@@ -325,14 +325,15 @@ async def checklist_node(state: GraphState) -> dict:
     files = state.get("files", [])
     status = material_status(f.get("identified_type", "未知") for f in files)
     present = {f.get("identified_type") for f in files}
-    # 结构与旧版 LLM 清点结果一致：抽取提示词的「材料清点结果」不用改
+    # 结构与旧版 LLM 清点结果一致：抽取提示词的「材料清点结果」不用改。整个 dict 会写进抽取提示词，
+    # 键、顺序、文字都不能随意改，否则 eval 缓存对不上（#349）；给律师看的说明在 review_checks 里另写
     checklist = {
         "has_approval": "审批表" in present,
         "has_contract": "合同" in present,
         "has_acceptance": "验收报告" in present,
         "can_proceed": status.can_proceed,
         "missing": status.missing,
-        "notes": material_note(status),
+        "notes": material_prompt_note(status),
     }
     return {"checklist": checklist}
 

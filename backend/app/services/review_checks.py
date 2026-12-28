@@ -10,6 +10,7 @@ from __future__ import annotations
 from app.services.complaint_renderer import prepare_fields
 from app.services.extraction import approval_sign_date, approval_unpaid_total
 from app.services.lawyer_source import is_lawyer_confirmed
+from app.services.materials import MaterialStatus, material_lawyer_note
 from app.services.validators import (
     ValidationCheck,
     check_materials,
@@ -42,7 +43,9 @@ def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list
         )
     )
     if checklist:  # 没跑过清点（如单测直接调校验节点）时不报「材料齐全」
-        checks.append(check_materials(checklist.get("missing") or [], checklist.get("notes") or ""))
+        # 说明按清点结论现写，不用 checklist 的 notes：那是写进抽取提示词的文字，不给律师看（#349）
+        status = MaterialStatus(checklist.get("missing") or [], bool(checklist.get("can_proceed")))
+        checks.append(check_materials(status.missing, material_lawyer_note(status)))
     return checks
 
 

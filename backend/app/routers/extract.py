@@ -14,7 +14,7 @@ from app.services.extraction import (
     mark_ocr_fields,
 )
 from app.services.llm_client import chat
-from app.services.materials import material_note, material_status
+from app.services.materials import material_lawyer_note, material_prompt_note, material_status
 from app.services.prompt_loader import load_prompt
 from app.services.validators import check_materials, check_to_dict, run_all_checks
 
@@ -90,10 +90,10 @@ async def _extract_impl(req: ExtractRequest) -> ExtractResponse:
     checklist = {
         "can_proceed": status.can_proceed,
         "missing": status.missing,
-        "notes": material_note(status),
+        "notes": material_prompt_note(status),
     }
 
-    # 序列化清单，注入后续两个 Prompt
+    # 序列化清单，注入抽取提示词：键、顺序、文字都不能随意改，否则 eval 缓存对不上（#349）
     checklist_summary = json.dumps(checklist, ensure_ascii=False, indent=2)
 
     # ── Step 2：字段抽取（json_mode=True）──────────────────────────────────
@@ -122,7 +122,7 @@ async def _extract_impl(req: ExtractRequest) -> ExtractResponse:
     # 金额勾稽/台数三源/信用代码/日期一律由 validators.py 判定，是冲突结论的权威来源。
     checks = run_all_checks(extracted_fields)
     # 缺材料只提醒、不算冲突（与 agent 校验节点一致）
-    checks.append(check_materials(status.missing, material_note(status)))
+    checks.append(check_materials(status.missing, material_lawyer_note(status)))
     validations = [check_to_dict(c) for c in checks]
 
     # ── Step 3b：LLM 仅据确定性结论生成给律师看的说明文本（不做一致性判断）──

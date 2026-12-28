@@ -85,11 +85,21 @@ def test_all_consistent_yields_no_conflict(monkeypatch):
 
 def test_missing_materials_continue_with_reminder(monkeypatch):
     # 缺材料不再 422（#70）：照常返回，校验列表带琥珀色的缺材料提醒（#96 评审）
-    _patch(monkeypatch, [{}, "说明\n---HIGHLIGHT---\n"])
+    seen = _patch(monkeypatch, [{}, "说明\n---HIGHLIGHT---\n"])
     req = ExtractRequest(
         files=[FileInput(filename="虚构安装合同.pdf", text="任意文本", identified_type="合同")]
     )
     resp = asyncio.run(extract(req))
     check = next(v for v in resp.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
-    assert "审批表、验收报告" in check["message"]
+    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关字段留待补充。"
+    # 转述给律师的说明据同一份结论写；抽取提示词里的清点结果仍是原文字，整段固定（#349）
+    assert check["message"] in seen["prompt-a-validate.md"]["deterministic_checks"]
+    assert seen["prompt-a-extract.md"]["material_checklist"] == """{
+  "can_proceed": false,
+  "missing": [
+    "审批表",
+    "验收报告"
+  ],
+  "notes": "未上传审批表、验收报告，律师已选择按现有材料继续分析，相关字段留待补充。"
+}"""
