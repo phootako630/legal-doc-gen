@@ -1,5 +1,5 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
-// 左侧导航「我的案件」「原告信息表」以及管理员的「起诉登记表」「账号管理」切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
+// 左侧导航「我的案件」「原告信息表」「使用说明」以及管理员的「起诉登记表」「账号管理」切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
@@ -33,6 +33,7 @@ import { ConflictNotices } from '@/components/cases/ConflictNotices';
 import { FailedCase } from '@/components/cases/FailedCase';
 import { MyCasesPage } from '@/components/cases/MyCasesPage';
 import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
+import { GuidePage } from '@/components/guide/GuidePage';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { CaseSkeleton } from '@/components/review/CaseSkeleton';
@@ -177,6 +178,7 @@ function Workspace({ auth }: { auth: AuthState }) {
     branches: '原告信息表',
     register: '起诉登记表',
     accounts: '账号管理',
+    guide: '使用说明',
   }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
@@ -259,6 +261,10 @@ function Workspace({ auth }: { auth: AuthState }) {
       ) : view === 'accounts' ? (
         <main className="w-full max-w-6xl px-6 py-6">
           <AccountsPage selfUsername={auth.username} onSelfChanged={auth.refresh} />
+        </main>
+      ) : view === 'guide' ? (
+        <main className="w-full max-w-6xl px-6 py-6">
+          <GuidePage isAdmin={auth.isAdmin} />
         </main>
       ) : (
       <main className={`w-full ${contentWidth} px-3 py-6 sm:px-6`}>

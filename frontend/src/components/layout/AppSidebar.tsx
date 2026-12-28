@@ -1,13 +1,13 @@
-// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有起诉登记表、账号管理）、账号区与使用声明。
+// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有起诉登记表、账号管理；最后是使用说明）、账号区与使用声明。
 // 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
-import { Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
+import { BookOpen, Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
 import { OVERDUE_DAYS } from '@/lib/register';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
 
-export type AppView = 'flow' | 'cases' | 'branches' | 'register' | 'accounts';
+export type AppView = 'flow' | 'cases' | 'branches' | 'register' | 'accounts' | 'guide';
 
 const NAV: { key: AppView; label: string; icon: typeof FileText; adminOnly?: boolean }[] = [
   { key: 'flow', label: '起诉状生成', icon: FileText },
@@ -15,6 +15,7 @@ const NAV: { key: AppView; label: string; icon: typeof FileText; adminOnly?: boo
   { key: 'branches', label: '原告信息表', icon: Building2 },
   { key: 'register', label: '起诉登记表', icon: ClipboardList, adminOnly: true },
   { key: 'accounts', label: '账号管理', icon: Users, adminOnly: true },
+  { key: 'guide', label: '使用说明', icon: BookOpen },
 ];
 
 interface AppSidebarProps {
