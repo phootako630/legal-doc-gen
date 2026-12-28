@@ -91,9 +91,8 @@ def collect(case: dict[str, Any], run_id: str, fields: dict[str, Any]) -> tuple[
         "warnings": warnings,
     }
     with _as_generated(case, record) as own_table:
-        system_text = record.get("system_text")
-        if system_text is None:
-            system_text = render_complaint(final, mark_fills=True)
+        system_text = _system_text(record)
+        if record.get("system_text") is None:
             warnings.append(
                 "没有系统当时的全文（定稿功能打开之前生成的），已按现在的模板重新生成：差异里可能混有模板后来的改动"
             )
@@ -107,6 +106,21 @@ def collect(case: dict[str, Any], run_id: str, fields: dict[str, Any]) -> tuple[
         info["maybe_filled"] = maybe_filled(final, system_text, text)
     diff = _hints(info, final) + render(text, system_text)
     return files | {DOCX: content, TEXT: text.encode("utf-8"), DIFF: diff.encode("utf-8")}, info
+
+
+def edited_in_word(case: dict[str, Any], record: dict[str, Any], content: bytes) -> list[str]:
+    """
+    只要「可能在 Word 里改过」的字段（抽取质量报告用，#455），与 collect() 的是同一个判断。
+    不算逐句差异：句子很多的文件要算很久，统计用不到。
+    """
+    with _as_generated(case, record):
+        return maybe_edited(record["final"], _system_text(record), docx_text(DOCX, content))
+
+
+def _system_text(record: dict[str, Any]) -> str:
+    """定稿所对应的那一次生成的系统全文；没存的按现在的模板重新生成，要在 _as_generated 里调用。"""
+    text = record.get("system_text")
+    return render_complaint(record["final"], mark_fills=True) if text is None else text
 
 
 @contextmanager
