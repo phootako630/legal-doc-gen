@@ -16,7 +16,7 @@ export const WORD_VALUE_NOT_FOUND = '系统在这份材料里没有找到这个�
  * 说「文中」不说「本页」；与 PDF 的说明一样经材料面板的提示层（MaterialNotice 的 notes）显示
  */
 export const WORD_UNMARKED_NOTES: Record<'equivalent' | 'no_coords', string> = {
-  equivalent: '原文写法与字段值不同，未标出位置，请在文中核对',
+  equivalent: '原文写法与左侧内容不同，未标出位置，请在文中核对',
   no_coords: '未能在文中标出位置，请在文中核对',
 };
 

@@ -149,12 +149,12 @@ def test_case_reminders_recomputed_with_run_materials(monkeypatch):
 @pytest.mark.parametrize(
     "can_proceed, missing, saved, shown",
     [
-        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关信息可能缺失，请补充。"),
+        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关内容可能缺失，请补充。"),
         (
             False,
             ["合同"],
             "未上传合同，律师已选择按现有材料继续分析，相关字段留待补充。",
-            "未上传合同，已按现有材料继续分析，相关信息留待补充。",
+            "未上传合同，已按现有材料继续分析，相关内容留待补充。",
         ),
     ],
 )
