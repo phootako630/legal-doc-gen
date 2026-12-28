@@ -1513,7 +1513,7 @@ async def qty_check_node(state: GraphState) -> dict:
             if vge
             else "另：合同中出现 VGE 型号（家用电梯，无需验收报告），台数请核对。"
         )
-    lines.append("确认后，请选择起诉状「N 台电梯均于……验收合格」写几台。")
+    lines.append("确认后，请选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定可留空，该处写【待补充】。")
     return _ask_qty(
         fields,
         _with_qty_candidates(
@@ -1539,13 +1539,17 @@ def _with_qty_candidates(fields: dict, pending: dict, source_keys: list[str]) ->
 
 
 def _ask_qty(fields: dict, pending: dict) -> dict:
-    """暂停请律师定起诉状台数；律师没作答则不写（保持原值 / 【待补充】）。"""
+    """
+    暂停请律师定起诉状台数。律师留空：记为律师已答、值为空，起诉状写【待补充】、不再追问，也不按验收报告台数写
+    （没人确认过的台数不进起诉状；维护者决定 2026-12-28，#545）。
+    """
     decisions = interrupt({"pending": pending})
     answer = (decisions or {}).get("elevator_qty")
-    if answer in (None, ""):
-        return {}
     fields = copy.deepcopy(fields)
-    fields["elevator_qty"] = {"value": answer, "src": "律师确认"}
+    if answer is None or not str(answer).strip():
+        fields["elevator_qty"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
+    else:
+        fields["elevator_qty"] = {"value": answer, "src": "律师确认"}
     return {"extracted_fields": fields}
 
 

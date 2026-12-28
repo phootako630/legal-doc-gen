@@ -58,7 +58,7 @@ describe('【待补充】是哪一栏、为什么留空', () => {
     const html = panel([{ key: 'jurisdiction_text', src }]);
     expect(html).toContain('管辖段落');
     expect(html).toContain(src);
-    expect(html.indexOf(src)).toBeLessThan(html.indexOf('多份材料不一致'));
+    expect(html.indexOf(src)).toBeLessThan(html.indexOf('材料不一致，'));
     expect(panel()).toContain('3 处');
     expect(panel()).not.toContain('共涉及');
   });

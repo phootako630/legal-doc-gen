@@ -40,7 +40,7 @@ export function PendingResolver({
   const title = isConfirm ? '请您确认' : '有内容对不上，请您确定';
   const desc = isConfirm
     ? '确认后系统继续分析'
-    : '请核对各处来源，确定以哪个为准';
+    : '请对照上传材料，确定正确的内容';
 
   const handleSubmit = () => {
     // 提交律师确认的取值；trim 后为空的字段按 null 提交（表示仍缺失）

@@ -214,6 +214,7 @@ def check_elevator_qty(
     也不标高亮；律师清空了台数按未确认处理。
     vge_qty 为合同设备清单里 VGE 家用电梯台数（nodes.contract_scan_node 数出）。
 
+    律师留空或清空了台数（出处是律师、没有值）：起诉状写【待补充】，说明照此写，不写「按验收报告」（#545）。
     律师没确认时，说明与起诉状台数的取法一致（derived_fields.elevator_qty_field、nodes.qty_check_node）：
     合同与报告不一致——差额正好是 VGE 时按报告写并提醒家用电梯，否则由台数确认断点请律师选定
     （补充确认单第 2 题），不写「以验收报告为准」；合同与报告一致、只有审批表不同时以验收报告为准
@@ -259,6 +260,8 @@ def check_elevator_qty(
         )
     if confirmed:
         note = confirmed
+    elif is_lawyer_src(final_src):
+        note = "律师未选定台数，起诉状写【待补充】；请核对验收报告是否齐全、有无补充协议或口头取消部分电梯"
     elif contract is not None and contract != acceptance:
         vge = parse_qty(vge_qty) or 0
         if vge and acceptance == contract - vge:
@@ -267,7 +270,8 @@ def check_elevator_qty(
                 f"按验收报告 {acceptance} 台写、标待核实"
             )
         else:
-            # validate 排在 qty_check 之后：走到这里说明台数确认断点已问过、律师没选（#212 评审）
+            # validate 排在 qty_check 之后：断点已问过（#212 评审）。律师在审核页改了合同台数才不一致的，
+            # 或 #545 之前在断点留空的案件，会走到这里
             note = (
                 f"合同与验收报告相差 {abs(contract - acceptance)} 台，律师未选定台数，"
                 f"起诉状暂按验收报告 {acceptance} 台写、标待核实；"

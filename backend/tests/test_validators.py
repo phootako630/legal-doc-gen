@@ -142,7 +142,12 @@ def test_qty_lawyer_confirmed_other_cases():
     derived = check_elevator_qty(15, 15, 12, final_qty=12, final_src="按验收报告台数；与合同 15 台不一致，待核实")
     assert "律师已确认" not in derived.message and "律师未选定台数" in derived.message
     cleared = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改")
+    # 律师留空 / 清空：起诉状写【待补充】，说明不能再写「按验收报告」（#545）；差额正好是 VGE 的也一样
     assert "律师已确认" not in cleared.message
+    vge = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改", vge_qty=3)
+    for c in (cleared, vge):
+        assert "起诉状写【待补充】" in c.message and "按验收报告" not in c.message
+        assert c.is_conflict is False and c.needs_review is True
 
 
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
