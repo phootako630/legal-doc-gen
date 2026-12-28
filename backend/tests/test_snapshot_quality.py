@@ -1,5 +1,6 @@
 # 线上快照 → 抽取质量信号（#74）：改动分类、审核页状态还原、静默错误、断点候选选择、就绪度、报告不含取值；
-# 审核时长与点开材料后是否修改（#244，读运行日志）。全部虚构数据。
+# 审核时长与点开材料后是否修改（#244，读运行日志）；两边都空的字段、读不出的快照（#455；定稿的统计见
+# test_snapshot_quality_drafts.py）。全部虚构数据。
 import asyncio
 import json
 import os
@@ -153,6 +154,77 @@ def test_cli_since_and_out(snap, tmp_path, monkeypatch, capsys):
     cli.main()
     assert "案件：1 个" in capsys.readouterr().out
     assert "案件：1 个" in out.read_text(encoding="utf-8")
+
+
+def _report(snap, monkeypatch, capsys, *options: str) -> str:
+    monkeypatch.setattr("sys.argv", ["x", str(snap), *options])
+    cli.main()
+    return capsys.readouterr().out
+
+
+def _section(report: str, title: str) -> str:
+    return report.split(f"\n## {title}")[1].split("\n## ")[0]
+
+
+def test_fields_left_blank_by_both(snap, monkeypatch, capsys):
+    """两边都空的才算；系统空、律师补了的，和系统有、律师清空了的，仍在「律师改得最多的字段」里，不混进来。"""
+    delivered = {
+        **DELIVERED,
+        "court_district": _node(None),
+        "project_site": _node("虚构甲乙项目"),
+        "install_address": _node(None),
+        "elevator_qty_by_contract": _node(None),  # 审核页不显示：不列
+    }
+    final = {**delivered, "defendant_legal_rep": _node("张某某"), "project_site": _node(""), "court_district": _node(" ")}
+    _save({"delivered": delivered, "final": final})
+    final = {**final, "install_address": _node("虚构路 1 号"), "contacts": []}
+    _save({"delivered": {**delivered, "contacts": [{"name": {"value": None}, "phone": None}]}, "final": final})
+    report = _report(snap, monkeypatch, capsys)
+
+    blank = _section(report, "系统和律师都留空的字段")
+    assert "| `court_district` | 2 | 100% | 0 |" in blank
+    assert "| `install_address` | 1 | 50% | 0 |" in blank
+    assert "| `contacts` | 1 | 50% | 0 |" in blank
+    assert "| `penalty_cap` | 2 | 100% | 2 |" in blank  # 模型没返回这一项，也没人填
+    for key in ("defendant_legal_rep", "project_site", "defendant_name", "elevator_qty_by_contract"):
+        assert f"`{key}`" not in blank
+    edited = _section(report, "律师改得最多的字段")
+    assert "| `defendant_legal_rep` | 2 | 2 | 0 | 0 | 100% |" in edited
+    assert "| `project_site` | 2 | 0 | 2 | 0 | 100% |" in edited
+    for value in (*SECRET_VALUES, "虚构路", "虚构甲乙项目", "虚构联系人"):
+        assert value not in report
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param("{张某某", id="不是 JSON"),
+        pytest.param("[1]", id="不是一个案件"),
+        pytest.param({"started_at": "张某某"}, id="时间不对"),
+        pytest.param({"final": ["张某某"]}, id="最终字段不对"),
+        pytest.param({"delivered_review": ["张某某"]}, id="校验结论不对"),
+        pytest.param({"decisions": ["张某某"]}, id="断点记录不对"),
+    ],
+)
+@pytest.mark.parametrize("options", [(), ("--since", "2027-01-01")], ids=["全部", "按日期"])
+def test_damaged_snapshot_is_skipped_and_counted(snap, monkeypatch, capsys, damage, options):
+    whole = {"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW, "decisions": DECISIONS}
+    _save(whole)
+    expected = _report(snap, monkeypatch, capsys, *options)
+    assert "读不出" not in expected.split("## ")[0]
+    run_id = _save({**whole, **damage} if isinstance(damage, dict) else whole)
+    if isinstance(damage, str):
+        (snap / "cases" / run_id / "case.json").write_text(damage, encoding="utf-8")
+    report = _report(snap, monkeypatch, capsys, *options)
+    title, line, *rest = [x for x in report.splitlines() if x]
+    assert "1 件" in line and "读不出" in line
+    assert [title, *rest] == [x for x in expected.splitlines() if x]  # 其余案件的统计一个数都没变
+
+
+def test_only_damaged_snapshots(snap, monkeypatch, capsys):
+    run_id = _save({"delivered": DELIVERED, "final": FINAL})
+    (snap / "cases" / run_id / "case.json").write_text("{", encoding="utf-8")
+    assert "1 件" in _report(snap, monkeypatch, capsys)
 
 
 def test_end_to_end_from_live_flow(snap, monkeypatch):
