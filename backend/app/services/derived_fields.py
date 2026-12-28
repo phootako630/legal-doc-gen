@@ -212,8 +212,10 @@ _LITIGATION_RE = re.compile(r"法院|诉讼|起诉|诉诸|(?<!公)司法|地管�
 # 「按……约定」这一支有意从宽，可能把别的约定也留给律师
 _ELSEWHERE_RE = re.compile(
     r"(?:主合同|(?:业主|总承?包)[^商]*(?:合同|方式|约定)|附录|附件|[专通]用条|招标文件|[按照].*(?<!本合同)约定)"
-    r"(?![^决理]*(?:产生|引起|发生|有关的|组成))"
+    r"(?![^决理]*(?:产生|引起|发生|有关的)|[^决理管（(]*组成)"
 )
+# 写明按 / 见附录、主合同（document_kind_field 用）；「因本合同及其附件引起的争议」「附件与本合同具有同等效力」不算
+_REFERS_RE = re.compile(r"(?:[按照依据见]|适用|执行)[^及，,；;。！!？?]*(?:附录|附件|主合同)")
 _DISPUTE_CONTEXT_RE = re.compile(r"(?:争议|纠纷|争端|协商)(?!期间)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
 _DELIVERY_RE = re.compile(r"交货地")
@@ -3208,12 +3210,12 @@ def _dispute_elsewhere(dispute: str) -> str | None:
     """
     争议条款把解决方式转到别处时返回转到哪里（写进出处），否则 None。从第一个讲争议、协商的分句看起：前面的「付款按附件一
     约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认附录 / 附件，写在诉讼之后的还要提到
-    「解决」或「机构」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
+    「解决」「机构」或「管辖」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
     """
     before, *after = _LITIGATION_RE.split(dispute, maxsplit=1)
     parts = _CLAUSE_SPLIT_RE.split(before)
     start = next((i for i, part in enumerate(parts) if _DISPUTE_CONTEXT_RE.search(part)), 0)
-    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if re.search("解决|机构", part)]
+    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if re.search("解决|机构|管辖", part)]
     moved = "，".join(part for part in parts if _ELSEWHERE_RE.search(part))
     if not moved or "法院" in dispute:
         return None
@@ -3388,7 +3390,7 @@ def document_kind_field(fields: dict) -> dict:
     """
     文书类型：争议条款约定仲裁 → 仲裁申请书，否则民事起诉状（补充确认单第 6 题）。
     条款按附录、主合同等别处约定而没读到（appendix）、或没写诉讼还是仲裁时暂按民事起诉状，出处提示待核实，
-    不写「争议条款约定诉讼」（#311）。
+    不写「争议条款约定诉讼」；写了诉讼、又提到附录或主合同的，也标待核实（#311）。
     """
     mode, _, note = _jurisdiction(fields)
     note_text = dispute_choice_note(fields)
@@ -3414,10 +3416,17 @@ def document_kind_field(fields: dict) -> dict:
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
         return {"value": "民事起诉状", "src": f"{note_text}，待核实"}
-    if not _LITIGATION_RE.search(_dispute_selection(fields)[0]):
-        unsaid = "争议条款没写诉讼还是仲裁，可能写在别的合同或附录里"
-        return {"value": "民事起诉状", "src": f"{unsaid}，暂按民事起诉状，请律师查看合同材料确定，待核实"}
-    return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
+    dispute = _dispute_selection(fields)[0]
+    if not _LITIGATION_RE.search(dispute):
+        doubt = "争议条款没写诉讼还是仲裁，可能写在别的合同或附录里"
+    elif "法院" not in dispute and any(
+        _DISPUTE_CONTEXT_RE.search(part) and _REFERS_RE.search(part) for part in dispute.split("。")
+    ):
+        # 同一句里讲争议、又写明按附录等办，_dispute_elsewhere 却没认出来：写法列不全，从宽提示
+        doubt = "争议条款写了诉讼，又提到附录 / 附件或主合同"
+    else:
+        return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
+    return {"value": "民事起诉状", "src": f"{doubt}，暂按民事起诉状，请律师查看合同材料确定，待核实"}
 
 
 def _inferred_court_note(fields: dict, place: str | None) -> str:
