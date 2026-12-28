@@ -1,5 +1,5 @@
 # 线上快照 → 抽取质量信号（#74）：改动分类、审核页状态还原、静默错误、断点候选选择、就绪度、报告不含取值；
-# 审核时长与点开材料后是否修改（#244，读运行日志）；两边都空的字段、读不出的快照（#455；定稿的统计见
+# 审核时长与点开材料后是否修改（#244，读运行日志）；两边都没填上的字段、读不出的快照（#455；定稿的统计见
 # test_snapshot_quality_drafts.py）。全部虚构数据。
 import asyncio
 import json
@@ -80,6 +80,12 @@ DECISIONS = [
 ]
 
 
+def _cases(snap) -> list[dict]:
+    cases, unreadable = sq.load_cases(str(snap))
+    assert unreadable == 0
+    return cases
+
+
 def test_edit_kind():
     assert sq.edit_kind(None, "") is None
     assert sq.edit_kind(None, "甲") == "补填"
@@ -106,7 +112,7 @@ def test_summary_and_report(snap):
     _save({"delivered": DELIVERED, "final": FINAL, "decisions": [{"answers": {"total_amount": 1000.0}}]})
     _save({"delivered": DELIVERED, "final": None})  # 律师还没导出起诉状：不统计
 
-    s = sq.summarize(sq.load_cases(str(snap)))
+    s = sq.summarize(_cases(snap))
     assert s["cases"] == 2 and s["with_review"] == 1
     assert s["edits_per_case"] == [4, 4]
     assert dict(s["per_key"]["defendant_name"]) == {"cases": 2, "修改": 2}
@@ -137,13 +143,13 @@ def test_same_choice_hint(snap):
     rnd = {"answers": {"total_amount": 900}, "pending": {"kind": "conflict", "options": ["900", "1000"]}}
     for _ in range(3):
         _save({"delivered": DELIVERED, "final": DELIVERED, "delivered_review": REVIEW, "decisions": [rnd]})
-    report = sq.render(sq.summarize(sq.load_cases(str(snap))))
+    report = sq.render(sq.summarize(_cases(snap)))
     assert "| conflict | `total_amount` | 3 | 候选 1 3 | 几乎总选同一个，可考虑改成规则 |" in report
     assert "（律师没改过任何字段）" in report
 
 
 def test_empty(snap):
-    assert "还没有律师导出过起诉状的案件" in sq.render(sq.summarize(sq.load_cases(str(snap))))
+    assert "还没有生成过起诉状的案件" in sq.render(sq.summarize(_cases(snap)))
 
 
 def test_cli_since_and_out(snap, tmp_path, monkeypatch, capsys):
@@ -166,6 +172,9 @@ def _section(report: str, title: str) -> str:
     return report.split(f"\n## {title}")[1].split("\n## ")[0]
 
 
+UNFILLED = "系统和律师都没填上的字段"
+
+
 def test_fields_left_blank_by_both(snap, monkeypatch, capsys):
     """两边都空的才算；系统空、律师补了的，和系统有、律师清空了的，仍在「律师改得最多的字段」里，不混进来。"""
     delivered = {
@@ -181,7 +190,7 @@ def test_fields_left_blank_by_both(snap, monkeypatch, capsys):
     _save({"delivered": {**delivered, "contacts": [{"name": {"value": None}, "phone": None}]}, "final": final})
     report = _report(snap, monkeypatch, capsys)
 
-    blank = _section(report, "系统和律师都留空的字段")
+    blank = _section(report, UNFILLED)
     assert "| `court_district` | 2 | 100% | 0 |" in blank
     assert "| `install_address` | 1 | 50% | 0 |" in blank
     assert "| `contacts` | 1 | 50% | 0 |" in blank
@@ -193,6 +202,32 @@ def test_fields_left_blank_by_both(snap, monkeypatch, capsys):
     assert "| `project_site` | 2 | 0 | 2 | 0 | 100% |" in edited
     for value in (*SECRET_VALUES, "虚构路", "虚构甲乙项目", "虚构联系人"):
         assert value not in report
+
+
+def test_fields_still_to_be_filled_on_both_sides(snap, monkeypatch, capsys):
+    """值里还带着【待补充】的单独一列，不并进两边都空；一边空、一边带着的也在这一列，两列合起来不漏。"""
+    sentence, filled = "故原告向【待补充】人民法院提起诉讼。", "故原告向虚构区人民法院提起诉讼。"
+    pairs = {
+        "jurisdiction_text": (sentence, sentence),
+        "addressee": ("【待补充】人民法院", None),  # 律师清空了
+        "warranty_expiry_sentence": (None, "质保期【待补充】"),  # 律师写了，仍没填上
+        "supplement_sentence": (sentence, filled),  # 律师补上了
+        "breach_clause_text": (filled, sentence),  # 系统给了，不是两边都没填上
+        "court_district": (None, None),
+    }
+    delivered = {**DELIVERED, **{key: _node(before) for key, (before, _) in pairs.items()}}
+    final = {**delivered, **{key: _node(after) for key, (_, after) in pairs.items()}}
+    _save({"delivered": delivered, "final": final})
+    _save({"delivered": {**delivered, "addressee": _node(None)}, "final": final})
+    report = _report(snap, monkeypatch, capsys)
+    unfilled = _section(report, UNFILLED)
+    assert "| `court_district` | 2 | 100% | 0 | 0 |" in unfilled
+    assert "| `penalty_cap` | 2 | 100% | 2 | 0 |" in unfilled
+    assert "| `jurisdiction_text` | 0 | 0% | 0 | 2 |" in unfilled
+    assert "| `warranty_expiry_sentence` | 0 | 0% | 0 | 2 |" in unfilled
+    assert "| `addressee` | 1 | 50% | 0 | 1 |" in unfilled
+    assert "supplement_sentence" not in unfilled and "breach_clause_text" not in unfilled
+    assert "虚构区" not in report and "故原告" not in report
 
 
 @pytest.mark.parametrize(
@@ -247,7 +282,7 @@ def test_end_to_end_from_live_flow(snap, monkeypatch):
         await generate(GenerateRequest(validated_json=final, run_id=state.run_id))
 
     asyncio.run(go())
-    s = sq.summarize(sq.load_cases(str(snap)))
+    s = sq.summarize(_cases(snap))
     assert s["cases"] == 1 and s["with_review"] == 1
     assert s["per_key"]["defendant_name"]["修改"] == 1
     picked = s["choices"][("conflict", "total_amount")]
@@ -311,7 +346,7 @@ def test_review_duration_counts_from_first_delivery(snap, tmp_path):
     logs = sq.load_review_logs({run_id}, str(log))
     assert set(logs) == {run_id}
     assert sq.review_seconds(logs[run_id]) == 600
-    s = sq.summarize(sq.load_cases(str(snap)), logs)
+    s = sq.summarize(_cases(snap), logs)
     assert s["durations"] == [600] and s["no_log"] == 0
 
 
@@ -348,7 +383,7 @@ def test_opened_fields_and_silent_errors(snap):
         _event(not_exported, "run_state", T0),
         _event(not_exported, "lawyer_edits", T0 + 30),
     ]
-    cases = sq.load_cases(str(snap))
+    cases = _cases(snap)
     s = sq.summarize(cases, sq.review_logs(lines, {c["run_id"] for c in cases}))
     assert s["cases"] == 4 and s["no_log"] == 2
     assert sorted(s["durations"]) == [600, 1200]  # 没导出的案件不计入
@@ -392,7 +427,7 @@ def test_opened_fields_read_workspace_views_and_legacy_source_page_views(snap):
         _event(run_id, "lawyer_edits", T0 + 600),
         _material_view(run_id, T0 + 6000, "elevator_qty"),  # 最后一次导出之后：不算
     ]
-    s = sq.summarize(sq.load_cases(str(snap)), sq.review_logs(lines, {run_id}))
+    s = sq.summarize(_cases(snap), sq.review_logs(lines, {run_id}))
     assert dict(s["opened"]) == {
         "defendant_name": {"cases": 1, "views": 2, "edited": 1},
         "total_amount": {"cases": 1, "views": 1, "edited": 0},
@@ -403,7 +438,7 @@ def test_opened_fields_read_workspace_views_and_legacy_source_page_views(snap):
 
 def test_without_run_log_every_case_is_unknown(snap):
     _save({"delivered": DELIVERED, "final": FINAL, "delivered_review": REVIEW})
-    s = sq.summarize(sq.load_cases(str(snap)))
+    s = sq.summarize(_cases(snap))
     assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
     report = sq.render(s)
     assert "审核时长：无数据" in report and "律师没有点开过任何字段的材料页" in report
@@ -461,7 +496,7 @@ def test_review_log_from_live_flow(snap, monkeypatch):
     # 交付、刷新、续审各一条；选中字段时 material-view 只核对会话归属、不取案件状态，不记 run_state（#331）
     assert len(states) == 3
     assert sum(1 for r in raw if r["event"] == "run_start" and r["run_id"] == run_id) == 1  # 日志完整的锚点
-    cases = sq.load_cases(str(snap))
+    cases = _cases(snap)
     logs = sq.load_review_logs({run_id})
     assert logs[run_id].delivered_at == min(states)
     s = sq.summarize(cases, logs)
@@ -481,7 +516,7 @@ def test_refresh_without_run_start_is_no_log(snap):
         _view(run_id, T0 + 86400 + 60, "contract_no"),
         _event(run_id, "lawyer_edits", T0 + 2 * 86400),  # 第 2 天生成
     ]
-    s = sq.summarize(sq.load_cases(str(snap)), sq.review_logs(lines, {run_id}))
+    s = sq.summarize(_cases(snap), sq.review_logs(lines, {run_id}))
     assert s["no_log"] == 1 and s["durations"] == [] and not s["opened"]
 
 
@@ -509,7 +544,7 @@ def test_purged_delivery_day_is_no_log(snap, tmp_path):
         d1: [_event(run_id, "run_state", _at(d1, 2))],  # 刷新
         d2: [_event(run_id, "lawyer_edits", _at(d2, 2))],
     })
-    cases = sq.load_cases(str(snap))
+    cases = _cases(snap)
     s = sq.summarize(cases, sq.load_review_logs({run_id}, path))
     assert s["durations"] == [48 * 3600] and s["no_log"] == 0
     assert dict(s["opened"]) == {"contract_no": {"cases": 1, "views": 1, "edited": 1}}
@@ -532,7 +567,7 @@ def test_purged_first_generate_is_no_log(snap, tmp_path):
         d1: [_event(run_id, "run_state", _at(d1, 2)), _event(run_id, "lawyer_edits", _at(d1, 3))],
     })
     run_log.purge_old(90, path)
-    s = sq.summarize(sq.load_cases(str(snap)), sq.load_review_logs({run_id}, path))
+    s = sq.summarize(_cases(snap), sq.load_review_logs({run_id}, path))
     assert s["no_log"] == 1 and s["durations"] == []
 
 
@@ -549,7 +584,7 @@ def test_invalid_duration_is_no_log(snap):
         _event(good, "run_state", T0 + 60),
         _event(good, "lawyer_edits", T0 + 660),
     ]
-    cases = sq.load_cases(str(snap))
+    cases = _cases(snap)
     s = sq.summarize(cases, sq.review_logs(lines, {bad, good}))
     assert s["durations"] == [600] and s["no_log"] == 1 and not s["opened"]
     assert len(s["durations"]) + s["no_log"] == len(cases)

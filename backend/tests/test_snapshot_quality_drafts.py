@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from app import config
-from app.services import case_snapshot
+from app.services import case_snapshot, final_draft
 from scripts import snapshot_quality as cli
 from scripts.case_eval.snapshot_export import export_case
 from tests.test_final_draft import (  # noqa: F401 — drafts_on、online 是夹具
@@ -37,7 +37,7 @@ COLLECTED, EDITED = "定稿收集情况", "可能在 Word 里改过的字段"
 def report(monkeypatch, capsys):
     """跑一遍报告脚本，返回打印的全部内容；屏幕上（含错误输出）都不能有取值，也不能动快照。"""
 
-    def run(*options: str) -> str:
+    def run(*options: str, untouched: bool = True) -> str:
         def stored() -> dict:
             return {p: (p.stat().st_mtime_ns, p.is_file() and p.read_bytes()) for p in Path(config.SNAPSHOT_DIR).rglob("*")}
 
@@ -48,7 +48,7 @@ def report(monkeypatch, capsys):
         printed = capsys.readouterr()
         for secret in (DEFENDANT, CONTRACT_NO, FILENAME, "虚构", "310", "final_draft", "Error"):
             assert secret not in printed.out + printed.err, secret
-        assert stored() == before
+        assert stored() == before or not untouched
         return printed.out
 
     return run
@@ -145,7 +145,8 @@ def test_snapshots_from_before_the_feature(report, monkeypatch):
     _submit(c, old, _edit(word, ("300", "310")))
     text = report()
     assert _rows(text) == {"claim_amount": 1, "unpaid_amount": 1}
-    assert "按现在的模板重新生成" in _section(text, EDITED)
+    note = _section(text, EDITED)
+    assert "按现在的模板重新生成" in note and "原告信息表" in note
 
 
 def test_case_without_delivered_fields_still_counts_as_generated(report):
@@ -157,15 +158,18 @@ def test_case_without_delivered_fields_still_counts_as_generated(report):
     case = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**case, "delivered": None, "delivered_review": None}), encoding="utf-8")
     text = report()
-    assert "还没有律师导出过起诉状" not in text
+    assert "还没有生成过起诉状" not in text
     assert _numbers(text, "已生成") == [1, 1] and _numbers(text, "已交定稿") == [1, 1, 0]
     assert _rows(text) == {"claim_amount": 1, "unpaid_amount": 1}
     _case(c)
-    assert _numbers(report(), "已生成") == [2, 1]
+    text = report()
+    assert _numbers(text, "已生成") == [2, 1]
+    [first] = [x for x in text.splitlines() if x.startswith("- 案件：1 个")]  # 与「已生成」差的那一件，开头就写明不含
+    assert "生成过起诉状" in first and "记到了系统交付的字段" in first
 
 
 def test_broken_drafts_do_not_stop_the_report(report):
-    """记录损坏、文件不见的不知道交的是什么，不算进已交；文件坏了、文字比不了的仍算已交，只是不进字段统计。"""
+    """记录损坏的不知道交的是什么，不算进已交；文件不见了、坏了、文字比不了的仍算已交，只是不进字段统计。"""
     c = _client()
 
     def submitted(**fields: str) -> tuple[str, Path]:
@@ -188,10 +192,43 @@ def test_broken_drafts_do_not_stop_the_report(report):
     started = time.monotonic()
     text = report()
     assert time.monotonic() - started < 10
-    assert _numbers(text, "已生成") == [5] and _numbers(text, "已交定稿") == [3, 3, 0]
-    assert _numbers(text, "另有") == [2]
+    assert _numbers(text, "已生成") == [5] and _numbers(text, "已交定稿") == [4, 4, 0]
+    assert _numbers(text, "另有") == [1]
     assert _rows(text) == {"claim_amount": 1, "unpaid_amount": 1}
-    assert "另有 2 件" in _section(text, EDITED)  # 文件坏了的，和上百万位数字的
+    assert "另有 3 件" in _section(text, EDITED)  # 文件不见了的、坏了的，和上百万位数字的
+
+
+def test_draft_replaced_while_the_report_runs(report, monkeypatch):
+    """读到记录之后、读文件之前，律师恰好重新上传，旧文件已删：再读一次，按新的那一份统计。"""
+    c = _client()
+    run_id, word = _case(c)
+    _submit(c, run_id, word)
+    load, replaced = final_draft._load_record, []
+
+    def slow(wanted: str):
+        record = load(wanted)
+        if not replaced:
+            replaced.append(True)
+            assert _submit(c, run_id, _edit(word, ("300", "310"))).status_code == 200
+        return record
+
+    monkeypatch.setattr(final_draft, "_load_record", slow)
+    text = report(untouched=False)
+    assert replaced and _numbers(text, "已交定稿") == [1, 1, 0]
+    assert _rows(text) == {"claim_amount": 1, "unpaid_amount": 1} and "出错" not in _section(text, EDITED)
+
+
+def test_missing_file_after_regenerating(report):
+    """文件不见了的，记录里的状态照样统计：交过之后又重新生成的那一行也算上。"""
+    c = _client()
+    case = _analyzed(c)
+    _submit(c, case["run_id"], base64.b64decode(_generate(c, case)["docx_base64"]))
+    _generate(c, case)
+    [stored] = _folder(case["run_id"]).glob("*.docx")
+    stored.unlink()
+    text = report()
+    assert _numbers(text, "已交定稿") == [1, 1, 0] and _numbers(text, "交过之后又重新生成") == [1]
+    assert "另有 1 件" in _section(text, EDITED)
 
 
 def test_since_applies_to_drafts_too(report):

@@ -134,7 +134,7 @@ python scripts/eval_cases.py eval_fixtures --strict --baseline eval_fixtures/bas
   - `snapshot.json` 里 `final_draft` 一项的 `status` 是核对状态：没有定稿 / 未修改 / 待核对 / 已核对。对着差异改好 `expected.json` 后，手工把「待核对」改成「已核对」；没改之前，eval 报告把案件列在「定稿待核对」一节，分数照算但可能不准
   - 案卷导出之后才交定稿的，加 `--drafts-only` 只补定稿，`expected.json` 逐字不变。可以反复跑：同一份定稿什么都不写；律师换了一份的，替换文件、状态回到「待核对」（已标「已核对」的也是）；撤回了的，删掉导出的定稿文件
   - 没有系统全文的旧案件（定稿功能打开之前生成的）按最终字段和最近一次生成时的原告信息表（表已不在的，用现在那份）用现在的模板重新生成，并给出警告；导出全程不调用模型
-- 抽取质量信号（#74）：`scripts/snapshot_quality.py` 不导出、不回放，直接从快照库统计律师改得最多的字段、静默错误、断点选择、就绪度、系统和律师都留空的字段，以及定稿的收集情况和「可能在 Word 里改过」的字段（#455，与导出时的字段提示同一个判断），并按 run_id 读运行日志统计审核时长与点开材料后是否修改（#244）；报告只有字段 key 与计数，不含取值
+- 抽取质量信号（#74）：`scripts/snapshot_quality.py` 不导出、不回放，直接从快照库统计律师改得最多的字段、静默错误、断点选择、就绪度、系统和律师都没填上的字段（空着，或还带着【待补充】），以及定稿的收集情况和「可能在 Word 里改过」的字段（#455，与导出时的字段提示同一个判断），并按 run_id 读运行日志统计审核时长与点开材料后是否修改（#244）；报告只有字段 key 与计数，不含取值
 - 裁判校准（#90 第 3 步）：`scripts/judge_calibrate.py` 用人工标注的「律师句 / 系统句」配对算裁判的一致率、Cohen's kappa 与混淆矩阵
 - 链路追踪（`eval_cases.py --langfuse`，`scripts/case_eval/tracing.py`）：每个案件一条 Langfuse trace；trace 含案卷内容，只许发自托管实例（部署见 `deploy/langfuse/README.md`）
 - LLM 输入长度：每次 eval 自动按长度分档列准确率（`scripts/case_eval/context_length.py`）；线上真实输入 token 分布用 `scripts/prompt_length_report.py`

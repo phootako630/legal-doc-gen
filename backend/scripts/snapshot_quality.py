@@ -1,5 +1,5 @@
 """线上案件快照 → 抽取质量信号报告（#74）：律师改得最多的字段、静默错误、状态 / 通道 / confidence 与改动率、断点选择、就绪度；
-系统和律师都留空的字段；定稿收到多少件、各字段「可能在 Word 里改过」的次数（#455）；
+系统和律师都没填上的字段（空着，或还带着【待补充】）；定稿收到多少件、各字段「可能在 Word 里改过」的次数（#455）；
 审核时长与「点开材料后是否修改」另按 run_id 读运行日志（#244）。
 
 报告只有字段 key、类别与计数，不含任何取值，可以把汇总数字贴到 issue。各项口径写在报告里。
@@ -33,13 +33,12 @@ def main() -> None:
     parser.add_argument("--run-log", help="运行日志路径（默认取 RUN_LOG_PATH）；按天切分出的旧日志一并读取")
     args = parser.parse_args()
 
-    unreadable: list[str] = []
-    cases = load_cases(args.snapshots, unreadable)
+    cases, unreadable = load_cases(args.snapshots)
     if args.since:
         start = datetime.strptime(args.since, "%Y-%m-%d").replace(tzinfo=_CST).timestamp()
         cases = [c for c in cases if (c.get("started_at") or 0) >= start]
     logs = load_review_logs({c["run_id"] for c in cases if c.get("run_id")}, args.run_log)
-    report = render(summarize(cases, logs, len(unreadable)))
+    report = render(summarize(cases, logs, unreadable))
     print(report)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
