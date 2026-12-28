@@ -2,11 +2,12 @@
 import { noteServerError } from './error-report';
 import { apiFetch, noteLoginRequired } from './page-account';
 
-/** 后端拒绝的请求；body 是响应内容，供调用方分辨具体原因 */
+/** 后端拒绝的请求；body 是响应内容、status 是状态码，供调用方分辨具体原因 */
 export class RequestError extends Error {
   constructor(
     message: string,
     readonly body: unknown,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -28,6 +29,7 @@ export async function send(url: string, opts: RequestInit, fallback: string): Pr
     throw new RequestError(
       typeof detail === 'string' ? detail : `${fallback}（HTTP ${res.status}）`,
       body,
+      res.status,
     );
   }
   return res;

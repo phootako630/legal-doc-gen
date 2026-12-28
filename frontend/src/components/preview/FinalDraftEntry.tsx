@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { FinalDraftDialog } from '@/components/cases/FinalDraftDialog';
 import { Button } from '@/components/ui/button';
+import { caseName } from '@/lib/case-list';
 import { finalDraftView } from '@/lib/final-draft';
 import type { CaseSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -27,7 +28,9 @@ export function FinalDraftEntry({ caseSummary, onChanged }: FinalDraftEntryProps
       </Button>
       {open && (
         <FinalDraftDialog
-          caseSummary={caseSummary}
+          runId={caseSummary.run_id}
+          name={caseName(caseSummary).name}
+          current={caseSummary.final_draft}
           onChanged={onChanged}
           onClose={() => setOpen(false)}
         />
