@@ -19,10 +19,14 @@ from docx.oxml.ns import nsdecls
 
 from app import config
 from app.services import case_snapshot, final_draft, llm_client, ocr_engine
+from app.services.complaint_renderer import render_complaint
 from scripts import export_snapshots
+from scripts.case_eval.complaint_diff import strip_marks
+from scripts.case_eval.draft_hints import maybe_filled
 from scripts.case_eval.report import write_report
 from scripts.case_eval.runner import run_case
 from scripts.case_eval.snapshot_export import add_final_draft, completed_runs, export_case
+from tests.test_complaint_docx import _fields
 from tests.test_final_draft import (  # noqa: F401 — drafts_on、online 是夹具
     _analyzed,
     _case,
@@ -278,6 +282,16 @@ def test_tracked_changes_are_compared_as_accepted_and_comments_ignored(tmp_path)
     assert "¥310元" in _read(case_dir, "final_draft.txt")
     assert "虚构批注" not in _read(case_dir, "final_draft.txt") + _read(case_dir, "final_draft_diff.md")
     assert set(_meta(case_dir)["maybe_edited"]) == {"claim_amount", "unpaid_amount"}
+
+
+def test_blank_wording_without_fill_marks_is_still_recognized():
+    # 以前存下的系统全文里，措辞类留空没有填空标记（#409 之后才有）：文字没变，补填提示照样给
+    final = _fields(interest_term={"value": "", "src": "律师人工确认修改"})
+    now = render_complaint(final, mark_fills=True)
+    before = now.replace("支付⟦【待补充】⟧（以", "支付【待补充】（以")
+    assert before != now
+    draft = strip_marks(before).replace("支付【待补充】（以", "支付违约金（以")
+    assert maybe_filled(final, before, draft) == maybe_filled(final, now, draft) == ["interest_term"]
 
 
 # ── 交的是哪一份、对应哪一次生成 ───────────────────────────────────────────────

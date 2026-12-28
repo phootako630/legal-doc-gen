@@ -122,4 +122,5 @@ def _gaps(text: str) -> list[str]:
 
 
 def _gap_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if _TO_FILL in line]
+    """带【待补充】的各行。不看填空标记 ⟦⟧：哪些地方标黄改过（#409），以前存下的全文文字没变，照样认得出。"""
+    return [line for line in re.sub("[⟦⟧]", "", text).splitlines() if _TO_FILL in line]

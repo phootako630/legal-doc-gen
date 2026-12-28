@@ -34,7 +34,7 @@ def conflict_keys(checks: Iterable[Check]) -> set[str]:
 def readiness(fields: dict, checks: Iterable[Check]) -> int:
     """起诉状就绪度 0–100：模板里的填空中，有值且不冲突的占比。
 
-    按模板实际填空统计（措辞类占位符不计），与预览页「N 处待补充」口径一致；
+    按模板实际填空统计（措辞类占位符只在留成【待补充】时计），与预览页「N 处待补充」口径一致；
     原先只看 10 个固定字段，原告信用代码 / 负责人 / 住址、被告法定代表人 / 住址等缺失时仍显示 100%。
     """
     keys, missing = fill_status(fields)
