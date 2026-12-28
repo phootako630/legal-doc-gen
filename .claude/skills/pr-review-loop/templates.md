@@ -40,6 +40,7 @@
 请用 code-review skill 评审 PR #<PR号>（phootako630/legal-doc-gen，分支 <分支>）。这是第 <N> 轮。
 - fixed point：origin/master 与 HEAD 的 merge-base（先 git fetch origin master）。从第 2 轮起，上一轮之后新加的 commit 要重点看。
 - spec：issue #<编号> 的正文和评论，以及 PR 描述。前几轮的评审和处理结果在 PR 评论里。
+- 取材：先按 review-packet skill 一次取齐，两个子 agent 共用这些文件；CI 已通过的检查不在本地重跑。
 
 <从第 2 轮起：以下几点前几轮已经处理或驳回，理由见 PR 评论，不要重复提；如果认为某条驳回理由不对，必须给出新证据（复现结果或代码位置）：
 1. <意见>：<一句理由>>
