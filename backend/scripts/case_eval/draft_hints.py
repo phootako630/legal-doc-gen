@@ -21,7 +21,11 @@ from decimal import Decimal
 from typing import Any
 
 from app.services.anchoring import anchor_value, field_value_kind
-from app.services.complaint_renderer import _base_display, placeholder_texts, render_complaint
+from app.services.complaint_renderer import (
+    _base_display,
+    placeholder_texts,
+    render_complaint,
+)
 from app.services.validators import DATE_PATTERN, date_from_match
 from scripts.case_eval.complaint_diff import strip_marks
 from scripts.case_eval.scoring import _TO_FILL, REVIEW_FIELD_KEYS, _blank
@@ -101,7 +105,7 @@ def maybe_filled(final: dict[str, Any], system_text: str, draft_text: str) -> li
     是哪个字段要用 final 重推一遍才知道：调用时原告信息表与日期须是生成那天的。重推出来的那几行与全文不同
     （模板后来改过），认不出是哪个字段，不提示。
     """
-    if _gap_lines(render_complaint(final, mark_fills=True)) != _gap_lines(system_text):
+    if _gap_lines(render_complaint(final)) != _gap_lines(system_text):
         return []
     keys = [key for key, text in placeholder_texts(final) for _ in range(text.count(_TO_FILL))]
     before, left = _gaps(strip_marks(system_text)), Counter(_gaps(draft_text))

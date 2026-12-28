@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 
@@ -250,7 +251,7 @@ def test_log_never_holds_what_was_confirmed():
     _add(assignee="jia")
     _receive(_only()["id"])
     _purge()
-    log = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    log = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     for text in (NO, DEFENDANT, JIA):
         assert text not in log
 

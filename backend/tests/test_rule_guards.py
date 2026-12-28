@@ -13,10 +13,10 @@ from app.services.derived_fields import _defendant_seat_court
 from app.services.extraction import (
     _CASE_DOC_TYPES,
     CODE_COUNT_MARK,
-    is_registry_file,
     apply_registry_source_guard,
     apply_rule_guards,
     enrich_provenance,
+    is_registry_file,
     registry_current_hit,
 )
 from app.services.file_parser import DocType

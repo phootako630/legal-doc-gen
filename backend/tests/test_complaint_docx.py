@@ -2,7 +2,7 @@
 import io
 import re
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import docx
 import pytest
@@ -14,7 +14,7 @@ from app.services.complaint_layout import split_paragraphs
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import CONTRACT_UNCLEAR_HINT, OCR_BUDGET_HINT
 
-_NOW = datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
 
 
 def _fields(**overrides) -> dict:
@@ -358,7 +358,7 @@ def test_docx_properties_do_not_leak_tool_name(fields, title):
     document, data = _build(fields)
     core = document.core_properties
     assert core.title == title and core.author == "" and core.comments == ""
-    assert core.created.replace(tzinfo=timezone.utc) == _NOW
+    assert core.created.replace(tzinfo=UTC) == _NOW
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         assert not any("thumbnail" in n for n in z.namelist())
         assert "docProps/app.xml" not in z.namelist()  # 库自带的软件名、模板名、字数

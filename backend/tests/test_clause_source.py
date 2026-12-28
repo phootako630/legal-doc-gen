@@ -9,11 +9,15 @@ import pytest
 
 from app.agent import nodes as nodes_mod
 from app.services import derived_fields, file_store
-from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.case_contract import case_files
+from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.clause_source import drop_quoted_clauses, is_quoted
 from app.services.complaint_renderer import render_complaint
-from app.services.derived_fields import CLAUSE_QUOTED_HINT, OCR_BUDGET_HINT, apply_derived_fields
+from app.services.derived_fields import (
+    CLAUSE_QUOTED_HINT,
+    OCR_BUDGET_HINT,
+    apply_derived_fields,
+)
 from app.services.extraction import apply_rule_guards, enrich_provenance
 
 UNCLEAR = "材料里有多份合同，分不清哪一份是本案合同"

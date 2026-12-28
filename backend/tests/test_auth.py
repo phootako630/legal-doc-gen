@@ -262,6 +262,7 @@ def test_manage_users_script(tmp_path):
         return subprocess.run(
             [sys.executable, str(script), *args],
             input=stdin,
+            check=False,
             capture_output=True,
             text=True,
             env=env,

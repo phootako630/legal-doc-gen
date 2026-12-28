@@ -84,6 +84,7 @@ def _run(
     }
     return subprocess.run(
         ["bash", str(_SCRIPT), *args],
+        check=False,
         capture_output=True,
         text=True,
         env=env,

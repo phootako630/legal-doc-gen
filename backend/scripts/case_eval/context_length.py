@@ -17,7 +17,12 @@ from app.agent.nodes import _ALL_CLAUSE_KEYS
 from app.services.llm_client import CJK_CHARS
 from app.services.prompt_loader import read_template
 from scripts.case_eval.scoring import CORRECT, MISSING, WRONG
-from scripts.prompt_length_report import EST_CJK_WEIGHT, EST_OTHER_WEIGHT, estimate_from_counts, percentile
+from scripts.prompt_length_report import (
+    EST_CJK_WEIGHT,
+    EST_OTHER_WEIGHT,
+    estimate_from_counts,
+    percentile,
+)
 
 EXTRACT_PROMPT = "prompt-a-extract.md"
 CLAUSES_PROMPT = "prompt-a-clauses.md"
@@ -40,7 +45,7 @@ TOKEN_RULE = (
 )
 _FILE_MARK = re.compile(r"【文件：")  # build_combined_text 给每份材料加的标记
 _PAGE_MARK = re.compile(r"【第\d+页】")  # 条款抽取给每页 OCR 文字加的标记
-_OUTPUT_KEY = re.compile(r'^\s*"([a-z_]+)"\s*:\s*[\[{]', re.M)
+_OUTPUT_KEY = re.compile(r'^\s*"([a-z_]+)"\s*:\s*[\[{]', re.MULTILINE)
 
 # 分档（估算 token 的上界，不含）：最后一档为 ≥ 最后一个上界
 BUCKETS = (4000, 8000, 16000, 32000, 64000)
@@ -50,7 +55,7 @@ def estimate_tokens(text: str) -> int:
     return estimate_from_counts(len(text), len(CJK_CHARS.findall(text)))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _template_marks(template: str) -> tuple[int, int]:
     """模板原文里自带的标记数（如抽取提示词说明里写着「【文件：...】」），数标记时要扣掉。"""
     try:
@@ -60,7 +65,7 @@ def _template_marks(template: str) -> tuple[int, int]:
     return len(_FILE_MARK.findall(text)), len(_PAGE_MARK.findall(text))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def extract_output_keys() -> frozenset[str]:
     """字段抽取提示词要求输出的顶层字段 key（按模板里的输出 JSON 读，提示词改了自动跟上）。"""
     return frozenset(_OUTPUT_KEY.findall(read_template(EXTRACT_PROMPT)))
@@ -185,9 +190,9 @@ def render_section(cases: list[dict[str, Any]]) -> list[str]:
     """report.md 的「LLM 输入长度与准确率」一节：只有长度、计数、字段 key 与打分。"""
     lines = ["## LLM 输入长度与准确率", ""]
     lines += [
-        f"口径：输入长度为每次调用的提示词全文（模板 + 拼入的材料）字符数；{TOKEN_RULE}。"
+        (f"口径：输入长度为每次调用的提示词全文（模板 + 拼入的材料）字符数；{TOKEN_RULE}。"
         "文件数 / 页数数的是拼进去的「【文件：」「【第N页】」标记（已扣掉模板自带的）。"
-        "严格回放只覆盖 agent 实际发出的调用（eval 不生成校验说明，prompt-a-validate 不在其中）。",
+        "严格回放只覆盖 agent 实际发出的调用（eval 不生成校验说明，prompt-a-validate 不在其中）。"),
         "",
         "### 各提示词的输入长度",
         "",
@@ -229,11 +234,11 @@ def render_section(cases: list[dict[str, Any]]) -> list[str]:
             )
     lines += [
         "",
-        "局限：字段与调用的对应是近似的——条款字段在有条款抽取的案件里也可能来自字段抽取（条款抽取只补缺），"
+        ("局限：字段与调用的对应是近似的——条款字段在有条款抽取的案件里也可能来自字段抽取（条款抽取只补缺），"
         "合同为准的字段（签约日期、合同名称、甲乙方等）可能被条款抽取覆盖却仍算在字段抽取组，"
         "主体信息还可能被原告信息表 / 工商信息改写；一组对应多次调用时取最长的那次；"
         "规则推导的字段（不在字段抽取提示词的输出里）不计入。估算 token 只用于分档比较，真实 token 看线上运行日志"
-        "（scripts/prompt_length_report.py）。案件少、长度集中时分档结论没有统计意义。",
+        "（scripts/prompt_length_report.py）。案件少、长度集中时分档结论没有统计意义。"),
         "",
     ]
     return lines

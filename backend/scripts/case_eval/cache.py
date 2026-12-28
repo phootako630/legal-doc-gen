@@ -13,14 +13,16 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from app import config
 from app.agent import nodes
 from app.services import llm_client, ocr_engine, run_log
+
 # 请求哈希键与线上调用录制共用（#157）：线上录下的返回可直接当这里的回放缓存
-from app.services.call_keys import digest, llm_key, ocr_key  # noqa: F401 — llm_key / ocr_key 供外部沿用
+from app.services.call_keys import digest, llm_key, ocr_key
 from scripts.case_eval.context_length import measure_call
 from scripts.case_eval.tracing import NoopTracer, image_digest
 

@@ -20,13 +20,13 @@ import argparse
 import asyncio
 import json
 import os
-import tempfile
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.case_eval.cache import ReplayCache  # noqa: E402
-from scripts.case_eval.calibration import (  # noqa: E402
+from scripts.case_eval.cache import ReplayCache
+from scripts.case_eval.calibration import (
     judge_pairs,
     load_pairs,
     pairs_from_results,
@@ -34,7 +34,7 @@ from scripts.case_eval.calibration import (  # noqa: E402
     render,
     write_sheet,
 )
-from scripts.case_eval.judge import JUDGE_MODEL, call_judge  # noqa: E402
+from scripts.case_eval.judge import JUDGE_MODEL, call_judge
 
 
 def _write_private(path: str, write) -> None:

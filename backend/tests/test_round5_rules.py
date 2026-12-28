@@ -230,7 +230,7 @@ def test_warranty_not_yet_expired_writes_nothing(monkeypatch):
 
 
 def test_no_retention_in_debt_writes_nothing():
-    fields = apply_derived_fields(_retention_fields(**{}) | _f(retention_unpaid_amount="0.00元"))
+    fields = apply_derived_fields(_retention_fields() | _f(retention_unpaid_amount="0.00元"))
     assert fields["warranty_expiry_sentence"]["value"] == ""
 
 

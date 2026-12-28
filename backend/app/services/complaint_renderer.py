@@ -79,10 +79,9 @@ def _int_to_chinese(num: int) -> str:
         sec = sections[idx]
         if sec == 0:
             continue
-        if last_printed_idx is not None:
-            # 高节与低节之间：跨过整零节，或低节千位为 0（sec<1000），都需补一个「零」
-            if last_printed_idx - idx > 1 or sec < 1000:
-                parts.append("零")
+        # 高节与低节之间：跨过整零节，或低节千位为 0（sec<1000），都需补一个「零」
+        if last_printed_idx is not None and (last_printed_idx - idx > 1 or sec < 1000):
+            parts.append("零")
         parts.append(_four_to_chinese(sec) + _SECTION_UNITS[idx])
         last_printed_idx = idx
     return "".join(parts)
@@ -100,7 +99,7 @@ def amount_to_chinese_rmb(amount: object) -> str | None:
         inner = amount_to_chinese_rmb(-num)
         return f"负{inner}" if inner else None
 
-    cents = int(round(num * 100))
+    cents = round(num * 100)
     yuan, jiao, fen = cents // 100, (cents // 10) % 10, cents % 10
 
     if cents == 0:

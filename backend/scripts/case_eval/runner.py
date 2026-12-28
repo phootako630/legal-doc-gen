@@ -16,16 +16,21 @@ from starlette.datastructures import UploadFile
 from app.agent.graph import get_graph
 from app.agent.runner import run_analyze, run_resume
 from app.services import branch_registry, derived_fields
+from app.services.complaint_readiness import conflict_keys
 from app.services.complaint_renderer import render_complaint, rendered_paragraph
 from app.services.file_parser import parse_file, parse_pdf_piece
-from app.services.complaint_readiness import conflict_keys
 from scripts.case_eval.cache import ReplayCache, patched
 from scripts.case_eval.context_length import case_groups
 from scripts.case_eval.draft_export import review_status
 from scripts.case_eval.judge import JUDGE_MODEL, call_judge, judge_results
 from scripts.case_eval.judge_rubrics import JUDGE_PARAGRAPH_KEYS
+from scripts.case_eval.scoring import (
+    score_case,
+    summarize,
+    summarize_causes,
+    summarize_quality,
+)
 from scripts.case_eval.tracing import NoopTracer, Tracing
-from scripts.case_eval.scoring import score_case, summarize, summarize_causes, summarize_quality
 
 MATERIAL_EXTS = (".pdf", ".docx", ".doc")
 MAX_RESUMES = 6  # 断点轮数上限：正常案件 0–2 次，超过说明在原地打转
@@ -56,7 +61,7 @@ def list_materials(case_dir: str, order: list[str] | None = None) -> list[str]:
 
 async def _parse(path: str, material_types: dict[str, Any]) -> dict[str, Any]:
     """律师定了类型的 PDF（material_types）不再认类型：拆出的扫描件线上没有识别过首页，认类型要 OCR 就会缓存未命中。"""
-    with open(path, "rb") as fh:
+    with open(path, "rb") as fh:  # noqa: ASYNC230 离线 eval 脚本顺序处理各案件，读取本地案卷文件的阻塞可接受
         data = fh.read()
     name = os.path.basename(path)
     if name in material_types and name.lower().endswith(".pdf"):

@@ -34,13 +34,28 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
-from app.services.clause_no import finest_clause_no, single_article_no, strip_repeated_clause_no
+from app.services.clause_no import (
+    finest_clause_no,
+    single_article_no,
+    strip_repeated_clause_no,
+)
 from app.services.cn_numerals import CN_UPPER
 from app.services.cn_numerals import cn_int as _cn_int
+
 # 争议条款选项识别在 dispute_choice（#184 拆出）
-from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
+from app.services.dispute_choice import (
+    DisputeChoice,
+    choice_note,
+    classify_choice,
+    compact,
+)
 from app.services.doc_search import refers_to_strategic
-from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
+from app.services.extraction import (
+    PARTY_UNCONFIRMED_NOTE,
+    RATE_MARK_RE,
+    SELLER_RATE_DROPPED_NOTE,
+    UNANCHORED_NOTE,
+)
 from app.services.lawyer_source import is_lawyer_confirmed, without_old_location
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.page_reads import page_failures
@@ -49,9 +64,9 @@ from app.services.payment_nodes import (
     case_payment_section,
     item_numbers,
     match_cumulative,
-    split_payment_sections,
     owed_stages,
     parse_payment_stages,
+    split_payment_sections,
 )
 from app.services.register_match import strip_invisible
 from app.services.validators import parse_amount, parse_date, parse_qty
@@ -2103,7 +2118,7 @@ _PERIOD_TEXT_RE = re.compile(
 _PERIOD_REMAINDER = rf"度?[零又加另]?{_PERIOD_NUM}(?:[天日周个]|$)"
 _COMBINED_PERIOD_RE = re.compile(
     rf"年.*月|月.*年|[\d年月].*[加再延+＋].*[年月]|[年月]度?半|半个?[年月]|\d[.．]\d+个?[年月]"
-    rf"|(?<![\d.．])\d+\s*[.．]\s*[5５]年|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.S
+    rf"|(?<![\d.．])\d+\s*[.．]\s*[5５]年|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.DOTALL
 )
 # 其中认得的写法：「一年六个月」「一年零六个月」「一年半」「1.5年」「半年」，以及重复写一遍用的「一年」「两个年度」「12个月」
 _PERIOD_FORM_RE = re.compile(
@@ -3313,8 +3328,8 @@ def _site_jurisdiction(fields: dict, delivery: bool) -> tuple[str, str | None, s
         return (
             mode,
             district,
-            f"{_place_desc(label, place)}，系统按验收报告安装地点「{install}」"
-            "推断，待核实管辖",
+            (f"{_place_desc(label, place)}，系统按验收报告安装地点「{install}」"
+            "推断，待核实管辖"),
         )
     return mode, None, f"{_place_desc(label, place)}，请律师确定管辖法院"
 
@@ -3339,7 +3354,7 @@ def dispute_not_agreed(fields: dict) -> bool:
 
 
 def court_district_field(fields: dict) -> dict:
-    mode, district, note = _jurisdiction(fields)
+    _mode, district, note = _jurisdiction(fields)
     if district is None:
         return {"value": None, "src": note}
     return {"value": district, "src": note, "channel": "text"}
@@ -3406,7 +3421,7 @@ def document_kind_field(fields: dict) -> dict:
         # 仲裁机构的出处也查：争议条款原文没抽到时，它的出处可能只抄了条款位置；机构也可能取自合同、随原文一并清空
         srcs = [str(_node(fields, key).get("src") or "") for key in ("dispute_clause_text", "arbitration_institution")]
         dropped = any(
-            CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.S) for src in srcs
+            CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.DOTALL) for src in srcs
         )
         hint = "；没有采用的争议条款或仲裁机构提到仲裁，可能应为仲裁申请书，请查看合同" if dropped else ""
         return {"value": "民事起诉状", "src": f"争议条款未识别，暂按民事起诉状{hint}，待核实"}
@@ -3783,7 +3798,7 @@ def payment_cite_location_field(fields: dict) -> dict | None:
     head = re.match(r"(.*)第[^第]+[项条]$", labels[0]) if labels else None
     prefix = head.group(1) if head else ""
     if prefix:
-        labels = [labels[0]] + [lb[len(prefix):] if lb.startswith(prefix) else lb for lb in labels[1:]]
+        labels = [labels[0]] + [lb.removeprefix(prefix) for lb in labels[1:]]
     if not labels:
         # 匹配不上，或付款条款本身没有分项编号：沿用抽取的付款条款位置（付款条款原文出处写得更细时用更细的）
         node = _refined_payment_location(fields)

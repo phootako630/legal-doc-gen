@@ -16,8 +16,8 @@ from app.agent.nodes import (
     ocr_augment_node,
     qty_check_node,
     report_ocr_node,
-    signature_ocr_node,
     retention_node,
+    signature_ocr_node,
     validate_node,
 )
 from app.agent.state import GraphState

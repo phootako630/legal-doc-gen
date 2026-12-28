@@ -227,7 +227,7 @@ def _export(tmp_path, cases, *extra):
     results.write_text(json.dumps({"cases": cases}, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / "pairs.json"
     proc = subprocess.run([sys.executable, "scripts/judge_calibrate.py", "export", str(results), str(out), *extra],
-                          capture_output=True, text=True)
+                          check=False, capture_output=True, text=True)
     return proc, out
 
 

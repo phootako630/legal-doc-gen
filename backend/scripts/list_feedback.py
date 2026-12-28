@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.services import feedback_records as fr  # noqa: E402
+from app.services import feedback_records as fr
 
 _CST = timezone(timedelta(hours=8))
 

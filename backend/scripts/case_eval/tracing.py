@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import urlparse
 
 CLOUD_SUFFIX = "langfuse.com"
@@ -91,10 +92,12 @@ class Tracing:
     def case(self, name: str, metadata: dict[str, Any] | None = None) -> Iterator[CaseTracer]:
         from langfuse import propagate_attributes
 
-        with propagate_attributes(session_id=self.run, tags=self.tags, trace_name=f"eval {name}"):
-            with self.client.start_as_current_observation(name=f"eval {name}", as_type="span",
-                                                          metadata=metadata or {}) as root:
-                yield CaseTracer(self.client, root)
+        with (
+            propagate_attributes(session_id=self.run, tags=self.tags, trace_name=f"eval {name}"),
+            self.client.start_as_current_observation(name=f"eval {name}", as_type="span",
+                                                     metadata=metadata or {}) as root,
+        ):
+            yield CaseTracer(self.client, root)
 
     def flush(self) -> None:
         self.client.flush()

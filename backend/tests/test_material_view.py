@@ -5,6 +5,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -454,7 +455,7 @@ def test_field_material_view_logged_once_per_report_with_key_only(monkeypatch):
     client.get(url, headers={"Range": "bytes=0-99"})
     client.get(url, headers={"Range": "bytes=100-199"})
     assert client.post(view, json={"field": "非法 key"}).status_code == 204
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert [(v["run_id"], v["field"]) for v in _views(raw)] == [
         (run_id, "contract_no"),
         (run_id, None),
@@ -469,7 +470,7 @@ def test_field_material_view_of_other_account_gets_404(monkeypatch):
         f"/api/case/{run_id}/material-view", json={"field": "contract_no"}
     )
     assert res.status_code == 404
-    assert _views(open(run_log.RUN_LOG_PATH, encoding="utf-8").read()) == []
+    assert _views(Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")) == []
 
 
 def _events(raw: str, name: str) -> int:
@@ -484,14 +485,14 @@ def test_field_material_view_does_not_recompute_case(monkeypatch):
     run_id = _start_case(monkeypatch)
     client = _client(monkeypatch, "lawyer01")
     client.get(f"/api/case/{run_id}")  # 审核页加载案件：照常定位、记 run_state
-    before = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    before = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert _events(before, "run_state") > 0
     collect = AsyncMock(side_effect=AssertionError("上报不应取完整案件状态"))
     monkeypatch.setattr(runner, "_collect", collect)
     res = client.post(f"/api/case/{run_id}/material-view", json={"field": "contract_no"})
     assert res.status_code == 204
     collect.assert_not_called()
-    after = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    after = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     for name, added in [
         ("field_material_view", 1),
         ("run_state", 0),
@@ -520,7 +521,7 @@ def test_field_material_view_of_gone_case_gets_404_with_same_message(monkeypatch
     for res in responses:
         assert res.status_code == 404
         assert res.json() == {"detail": _GONE}
-    assert _views(open(run_log.RUN_LOG_PATH, encoding="utf-8").read()) == []
+    assert _views(Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")) == []
 
 
 # ── 同名材料（#121）：原「材料第 N 页」接口的同名用例改由材料定位守住（#260）────────────────────────────
@@ -559,6 +560,6 @@ def test_same_name_scans_numbered_and_each_located(monkeypatch):
 def test_legacy_same_name_session_not_located(monkeypatch):
     # 升级前的会话里两份材料仍同名：分不清字段出自哪一份，不给可跳的材料页，免得律师核对错材料
     monkeypatch.setattr(runner, "unique_filenames", lambda names: names)
-    _client_, _run_id, body, _second = _same_name_case(monkeypatch, f"《{_SCAN}》第2页")
+    _client, _run_id, body, _second = _same_name_case(monkeypatch, f"《{_SCAN}》第2页")
     loc = body["material_locations"].get("contract_no")
     assert loc is None or not loc.get("material")

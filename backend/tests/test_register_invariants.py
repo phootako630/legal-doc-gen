@@ -3,6 +3,7 @@
 # 新增、补登、导入登记，不改变任何别的登记；管理员确认过「不是同一件」的，之后怎么重新对都不自动算上。
 # 不含编辑：改合同编号、收到日期就是要按编号重新对，别的登记跟着变是预期的（撤销、删除同理，见 REVERTS）。
 # 名称、编号均为虚构。
+import itertools
 import random
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -240,7 +241,7 @@ def test_table_stays_consistent():
     rnd = random.Random(2)
     for _, world, _, _, at in _histories(seed=2, count=2000):
         times = (at, at + DAY, at + 4 * DAY, at + 30 * DAY)
-        for now, later in zip(times, times[1:]):
+        for now, later in itertools.pairwise(times):
             view, note = world.view(now), _describe(world, now)
             for c in world.seen(now):
                 on_same_entry = next((cs for cs in view.assigned.values() if c in cs), [])

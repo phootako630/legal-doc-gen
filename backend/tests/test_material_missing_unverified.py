@@ -4,6 +4,7 @@
 #   原文未找到 —— 跳到模型在出处里写的那份材料、那一页，只给页码，不给高亮框。
 # 材料、账号均为虚构；扫描件用 PyMuPDF 现场生成的纯图片页模拟，扫描页的识别文字直接放进 pages。
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -126,7 +127,7 @@ def test_unverified_field_jumps_to_cited_page_without_boxes(monkeypatch):
         "hits": 0,
         "no_box": None,
     }
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert '"material_highlight' not in raw
 
 

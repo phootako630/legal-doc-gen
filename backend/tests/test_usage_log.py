@@ -124,6 +124,7 @@ def test_usage_report_groups_by_user_and_cst_date(tmp_path):
 def test_usage_report_missing_log(tmp_path):
     res = subprocess.run(
         [sys.executable, "-I", str(_SCRIPT), str(tmp_path / "none.jsonl")],
+        check=False,
         capture_output=True,
         text=True,
     )

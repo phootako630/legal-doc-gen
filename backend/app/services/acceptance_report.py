@@ -25,7 +25,7 @@ _REPORT_LABEL_RE = re.compile(r"设\s*备\s*(?:品\s*种|代\s*码)")
 
 def _plain(text: str) -> str:
     # 单元格内换行（<br>）直接拼接；其余标签当作单元格分隔符
-    text = re.sub(r"<br\s*/?>", "", text or "", flags=re.I)
+    text = re.sub(r"<br\s*/?>", "", text or "", flags=re.IGNORECASE)
     text = _TAG_RE.sub(" | ", text).replace("**", "")
     return re.sub(r"[ \t]+", " ", text)
 

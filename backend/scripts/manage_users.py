@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.services import auth_store  # noqa: E402
+from app.services import auth_store
 
 _CST = timezone(timedelta(hours=8))
 

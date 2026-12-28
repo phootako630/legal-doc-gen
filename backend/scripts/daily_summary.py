@@ -20,10 +20,10 @@ from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import config  # noqa: E402
-from app.services.daily_summary import BEIJING, due_days, run_for  # noqa: E402
-from app.services.feedback_digest import was_sent  # noqa: E402
-from app.services.mailer import configured_mailer  # noqa: E402
+from app import config
+from app.services.daily_summary import BEIJING, due_days, run_for
+from app.services.feedback_digest import was_sent
+from app.services.mailer import configured_mailer
 
 
 def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
