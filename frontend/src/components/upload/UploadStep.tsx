@@ -4,8 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/layout/Notice';
 import { FileDropzone } from './FileDropzone';
-import { FileList } from './FileList';
-import { MaterialReview } from './MaterialReview';
+import { MaterialTable } from './MaterialTable';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
 import type { UploadDraft } from '@/hooks/useUploadDraft';
@@ -37,7 +36,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">上传案件材料</CardTitle>
+        <CardTitle>上传案件材料</CardTitle>
         <CardDescription>
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及
@@ -51,11 +50,11 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
         <div className="flex flex-col gap-4 inert:opacity-60" inert={starting}>
           <FileDropzone onFiles={upload.addFiles} />
 
-          {files.length > 0 && <FileList files={files} onRemove={upload.removeFile} />}
-
-          {uploadResult && (
-            <MaterialReview
-              files={uploadResult.files}
+          {files.length > 0 && (
+            <MaterialTable
+              files={files}
+              session={session}
+              onRemove={upload.removeFile}
               onChangeType={changeType}
               onSplit={split.open}
               onUndoSplit={split.undo}

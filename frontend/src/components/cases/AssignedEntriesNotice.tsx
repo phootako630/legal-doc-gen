@@ -16,7 +16,7 @@ export function AssignedEntriesNotice({ entries, onOpen }: AssignedEntriesNotice
   return (
     <Notice
       role="note"
-      icon={<ClipboardList className="size-5" />}
+      icon={<ClipboardList className="size-4" />}
       action={
         <Button size="sm" variant="outline" onClick={onOpen}>
           查看起诉要求

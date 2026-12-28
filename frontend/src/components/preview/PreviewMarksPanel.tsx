@@ -2,7 +2,7 @@
 // （#422，只在这里显示，不进起诉状），并提示返回修改或下载后补充
 import { TriangleAlert } from 'lucide-react';
 import { Notice } from '@/components/layout/Notice';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { ComplaintMarks, MissingNote } from '@/lib/complaint-marks';
 
@@ -47,8 +47,10 @@ interface PreviewMarksPanelProps {
 export function PreviewMarksPanel({ marks, missing }: PreviewMarksPanelProps) {
   return (
     <Card>
+      <CardHeader>
+        <CardTitle>下载前请核对</CardTitle>
+      </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <p className="text-sm font-semibold">下载前请核对</p>
         <ul className="flex flex-col divide-y divide-border">
           {ROWS.map((r) => (
             <li key={r.key}>

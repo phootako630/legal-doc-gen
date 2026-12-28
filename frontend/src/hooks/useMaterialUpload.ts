@@ -57,8 +57,7 @@ export function useMaterialUpload() {
     [setFiles],
   );
 
-  const removeFile = (idx: number) => {
-    const file = files[idx];
+  const removeFile = (file: File) => {
     setFiles(filesRef.current.filter((f) => f !== file));
     setSession((s) => (s ? dropFile(s, file) : s));
   };

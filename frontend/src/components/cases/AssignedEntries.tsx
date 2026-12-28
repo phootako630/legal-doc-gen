@@ -96,7 +96,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">分给我的起诉要求</CardTitle>
+        <CardTitle>分给我的起诉要求</CardTitle>
         <CardDescription>
           分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
         </CardDescription>

@@ -140,7 +140,7 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
+        <CardTitle>正在分析案件材料</CardTitle>
         <CardDescription>通常需要几分钟</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-6 pt-2">

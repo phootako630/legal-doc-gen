@@ -20,10 +20,10 @@ interface StepProgressProps {
 }
 
 function StatusIcon({ status }: { status: SubStepStatus }) {
-  if (status === 'done')    return <CheckCircle2 className="h-5 w-5 text-status-ok" />;
-  if (status === 'error')   return <XCircle className="h-5 w-5 text-destructive" />;
-  if (status === 'active')  return <Loader2 className="h-5 w-5 animate-spin text-primary" />;
-  return <Circle className="h-5 w-5 text-border" />;
+  if (status === 'done')    return <CheckCircle2 className="h-4 w-4 text-status-ok" />;
+  if (status === 'error')   return <XCircle className="h-4 w-4 text-destructive" />;
+  if (status === 'active')  return <Loader2 className="h-4 w-4 animate-spin text-primary" />;
+  return <Circle className="h-4 w-4 text-border" />;
 }
 
 export function StepProgress({ steps, onRetry }: StepProgressProps) {

@@ -71,7 +71,7 @@ export function SplitSectionHeader({
           onClick={() => onMerge(index)}
           className="flex items-center gap-1 text-xs text-primary hover:underline disabled:opacity-50"
         >
-          <Undo2 className="h-3 w-3" />
+          <Undo2 className="h-3.5 w-3.5" />
           取消分开
         </button>
       )}

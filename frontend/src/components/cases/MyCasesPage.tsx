@@ -69,7 +69,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <CardTitle className="text-base font-semibold">我的案件</CardTitle>
+            <CardTitle>我的案件</CardTitle>
             {/* 列表没读到时换掉这一行说明，不另占一行，表格不跳动 */}
             {error ? (
               <p role="alert" className="text-sm text-destructive">

@@ -31,7 +31,7 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
   return (
     <Card>
       <CardContent className="flex flex-col items-center gap-4 py-8 text-center">
-        <TriangleAlert className="h-8 w-8 text-destructive" />
+        <TriangleAlert className="h-6 w-6 text-destructive" />
         <h2 className="text-base font-semibold">这个案件没有分析完</h2>
         <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
           {caseState.failure ? `原因：${caseState.failure}。` : '分析途中出错或被中断。'}

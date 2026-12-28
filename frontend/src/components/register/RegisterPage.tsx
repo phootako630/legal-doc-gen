@@ -38,7 +38,7 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
       {!data && error && <Notice tone="error">{error}</Notice>}
       {!data && !error && (
         <div className="space-y-4">
-          <Skeleton className="h-9 w-72" />
+          <Skeleton className="h-8 w-72" />
           <Skeleton className="h-8 w-full" />
           <TableSkeleton label="正在读取起诉登记表" columns={8} rows={8} tall />
         </div>

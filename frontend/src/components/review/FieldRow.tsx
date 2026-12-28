@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { changedDraft } from '@/lib/draft';
 import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
-import { MessageSquareWarning, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import type { FieldRowHandle } from '@/hooks/useFieldKeyboard';
 import { FieldStatusBadge } from './FieldStatusBadge';
 
@@ -152,7 +152,7 @@ export function FieldRow({
             >
               {displayValue ?? '【待补充】'}
             </span>
-            <Pencil className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/0 transition-all group-hover/val:text-primary/40" />
+            <Pencil className="mt-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition-all group-hover/val:text-primary/40" />
           </button>
         )}
       </td>
@@ -200,9 +200,8 @@ export function FieldRow({
             }}
             title={`「${field.label}」识别有误，提交反馈`}
             aria-label={`「${field.label}」识别有误，提交反馈`}
-            className="flex items-center gap-1 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
+            className="text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
           >
-            <MessageSquareWarning className="h-3 w-3" />
             识别有误
           </button>
         )}

@@ -68,7 +68,7 @@ function AnalysisNotice({ summary, onOpen, onDismiss }: AnalysisNoticeProps) {
   return (
     <div className="pointer-events-auto rounded-lg border border-border bg-card p-4 shadow-lg">
       <div className="flex items-start gap-3">
-        <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', className)} />
+        <Icon className={cn('mt-1 h-4 w-4 shrink-0', className)} />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-semibold">{title}</p>
           <p className="break-words text-sm">{name}</p>

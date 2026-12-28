@@ -25,7 +25,7 @@ export function UnfinishedCasesNotice({ cases, reload, onOpen }: UnfinishedCases
     <Notice
       tone="info"
       role="note"
-      icon={<FolderOpen className="size-5" />}
+      icon={<FolderOpen className="size-4" />}
       action={
         <Button size="sm" variant="outline" onClick={onOpen}>
           查看我的案件

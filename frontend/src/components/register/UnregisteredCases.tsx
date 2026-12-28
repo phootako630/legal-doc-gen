@@ -23,7 +23,7 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">
+        <CardTitle>
           未匹配到登记的案件（{cases.length} 件）
         </CardTitle>
         <CardDescription>

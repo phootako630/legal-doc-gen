@@ -42,7 +42,7 @@ export function FieldTableToolbar({
   return (
     <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="text-sm font-semibold">核对案件信息</span>
+        <h2 className="text-base font-semibold">核对案件信息</h2>
         <span className="text-muted-foreground">共 {total} 项</span>
         {STATUS_COUNTS.map(
           (s) =>

@@ -54,7 +54,7 @@ export function Stepper({ currentStep }: StepperProps) {
                     !isDone && !isActive && 'border border-border bg-card',
                   )}
                 >
-                  {isDone ? <Check className="h-3 w-3" strokeWidth={3} /> : idx + 1}
+                  {isDone ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : idx + 1}
                 </span>
                 <span className={cn(!isActive && '@max-[60rem]:sr-only')}>{step.label}</span>
               </span>

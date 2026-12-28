@@ -24,7 +24,7 @@ export function RegisterEmpty(props: RegisterEmptyProps) {
   const thisMonth = oneMonth(currentMonth);
   return (
     <div className="flex flex-col items-center gap-3 py-12 text-center">
-      <FileSearch className="size-8 text-muted-foreground/60" />
+      <FileSearch className="size-6 text-muted-foreground/60" />
       <p className="font-medium">{emptyTitle(filters)}</p>
       <div className="flex flex-wrap justify-center gap-2">
         {isNarrowed(filters) && (

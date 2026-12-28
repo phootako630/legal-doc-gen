@@ -13,6 +13,12 @@ export function formatMB(bytes: number): string {
   return `${(bytes / MB).toFixed(1)} MB`;
 }
 
+/** 单个文件的大小：小文件写 KB，免得都是 0.0 MB */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < MB ? `${(bytes / 1024).toFixed(1)} KB` : formatMB(bytes);
+}
+
 /** 所选文件总大小超过一次上传的上限时返回中文提示，否则返回 null */
 export function totalSizeError(files: File[]): string | null {
   const total = files.reduce((sum, f) => sum + f.size, 0);

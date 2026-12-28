@@ -60,16 +60,30 @@ const DESIGN_RULES = {
   },
   颜色: {
     re: new RegExp(`(?<![\\w-])(?:bg|text|border|ring|fill|stroke|accent)-(?:${HUES}|gray|slate|zinc|neutral|stone)-\\d`),
-    // 起诉状预览标记和原文高亮要区分多种含义；文件类型图标沿用原来的颜色
+    // 起诉状预览标记和原文高亮要区分多种含义
     allowed: [
       'components/preview/ComplaintPreview.tsx',
       'components/preview/PreviewMarksPanel.tsx',
       'components/review/MaterialPanel.tsx',
       'components/review/WordText.tsx',
-      'components/upload/FileList.tsx',
     ],
   },
 } satisfies Record<string, { re: RegExp; allowed: (string | RegExp)[] }>;
+
+/** 从 lucide-react 引入、又用类名写了尺寸的图标里，不是 14 / 16 / 24px 的 */
+function oddIconSizes(source: string): string[] {
+  const names = [...source.matchAll(/import \{([^}]*)\} from 'lucide-react'/g)]
+    .flatMap((m) => m[1].split(','))
+    .map((n) => n.trim())
+    .filter(Boolean);
+  return [...source.matchAll(/<([A-Z]\w*)\b([^>]*?)\/>/g)]
+    .filter(([, name]) => names.includes(name))
+    .flatMap(([, name, props]) =>
+      [...props.matchAll(/(?<![\w-])(?:h|size)-([\d.]+)/g)]
+        .filter(([, size]) => !['3.5', '4', '6'].includes(size))
+        .map(([cls]) => `${name} ${cls}`),
+    );
+}
 
 /** 去掉注释再查，注释里提到类名不算 */
 const withoutComments = (source: string) =>
@@ -123,6 +137,26 @@ describe('前端编码约定', () => {
         return hit ? [`${f}: ${hit[0]}`] : [];
       });
     expect(bad).toEqual([]);
+  });
+
+  it('图标只用 14 / 16 / 24px 三档，不手画 svg', () => {
+    // 系统标志和登录页的电梯是图形，不是图标
+    const drawings = /^components\/(?:layout\/AppLogo|auth\/)/;
+    const bad = files
+      .filter((f) => f.endsWith('.tsx'))
+      .flatMap((f) => {
+        const source = withoutComments(readFileSync(join(SRC, f), 'utf8'));
+        const svg = !drawings.test(f) && source.includes('<svg') ? ['svg'] : [];
+        return [...oddIconSizes(source), ...svg].map((hit) => `${f}: ${hit}`);
+      });
+    expect(bad).toEqual([]);
+  });
+
+  it('认得出图标尺寸不对', () => {
+    const source = (cls: string) =>
+      `import { Check, X } from 'lucide-react';\n<Check className="${cls}" /><p className="h-5" />`;
+    expect(oddIconSizes(source('h-5 w-5'))).toEqual(['Check h-5']);
+    expect(oddIconSizes(source('size-4 shrink-0'))).toEqual([]);
   });
 
   it.each([

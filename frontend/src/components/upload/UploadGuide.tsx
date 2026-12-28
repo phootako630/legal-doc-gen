@@ -8,7 +8,7 @@ export function UploadGuide() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm font-semibold">材料清单</CardTitle>
+        <CardTitle>材料清单</CardTitle>
       </CardHeader>
       <CardContent>
         <ul className="flex flex-col divide-y divide-border">
