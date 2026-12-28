@@ -203,7 +203,7 @@ def test_strategic_contract_has_own_ocr_budget(monkeypatch):
     clause = "第三条 争议：若协商不能达成一致意见的，应把争议事项提交某某仲裁委员会仲裁处理。"
 
     async def fake(_pdf, n):
-        return clause if fake.calls >= budget else "主合同其他条款页面"  # noqa: B023
+        return clause if fake.calls >= budget else "主合同其他条款页面"
 
     fake.calls = 0
 

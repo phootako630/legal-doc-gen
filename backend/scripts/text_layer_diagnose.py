@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.file_parser import PdfLayout, pdf_layout  # noqa: E402
-from app.services.text_layer import (  # noqa: E402
+from app.services.file_parser import PdfLayout, pdf_layout
+from app.services.text_layer import (
     FULL_PAGE_IMAGE_COVERAGE,
     GARBLED_SHARE,
     SCAN_LAYER_SHARE,
@@ -85,7 +85,7 @@ def diagnose(path: Path, root: Path) -> FileReport:
         with fitz.open(path) as doc:
             layers = [page_text_layer(page) for page in doc]
             report.layout = pdf_layout([page.get_text() for page in doc])
-    except Exception as exc:  # 诊断脚本：坏文件记一行继续，不让一份文件拦住整批
+    except Exception as exc:  # noqa: BLE001 诊断脚本：坏文件记一行继续，不让一份文件拦住整批
         report.error = f"{type(exc).__name__}: {exc}"
         return report
     report.pages = [(layer, classify_page(layer)) for layer in layers]
@@ -143,8 +143,10 @@ def render(reports: list[FileReport], root: Path, max_rows: int | None) -> str:
 
     out = [
         f"扫描文字层诊断（#202）：{root}，PDF 共 {len(reports)} 份",
-        f"判定阈值：图片覆盖 ≥ {FULL_PAGE_IMAGE_COVERAGE:.0%} 算整页图；"
-        f"整页图上隐形 + 被盖住的字 ≥ {SCAN_LAYER_SHARE:.0%} 算扫描文字层；乱码字符 ≥ {GARBLED_SHARE:.0%} 算乱码文字层",
+        (
+            f"判定阈值：图片覆盖 ≥ {FULL_PAGE_IMAGE_COVERAGE:.0%} 算整页图；"
+            f"整页图上隐形 + 被盖住的字 ≥ {SCAN_LAYER_SHARE:.0%} 算扫描文字层；乱码字符 ≥ {GARBLED_SHARE:.0%} 算乱码文字层"
+        ),
         "",
         f"== 会改判的文件：只看字数判成文字版材料，却有扫描文字层 / 乱码文字层页（{len(flipped)} 份）==",
         "   #202 之前这些页被当原文用（不标 OCR，审核页显示「正常」）；现在按扫描页重新识别",
@@ -178,8 +180,10 @@ def render(reports: list[FileReport], root: Path, max_rows: int | None) -> str:
         "== 汇总 ==",
         "只看字数的判定：" + "、".join(f"{k} {v} 份" for k, v in layouts.most_common()),
         "逐页归类：" + "、".join(f"{k} {v} 页" for k, v in kinds.most_common()),
-        f"会改判：{len(flipped)} 份；已按扫描处理但含扫描文字层 / 乱码页：{len(other)} 份；"
-        f"整页背景图文字页：{sum(r.background_pages for r in ok)} 页",
+        (
+            f"会改判：{len(flipped)} 份；已按扫描处理但含扫描文字层 / 乱码页：{len(other)} 份；"
+            f"整页背景图文字页：{sum(r.background_pages for r in ok)} 页"
+        ),
     ]
     return "\n".join(out)
 

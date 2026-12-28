@@ -109,7 +109,7 @@ def test_full_flow_snapshot(snap, monkeypatch):
 
 
 def test_other_user_cannot_overwrite_snapshot(snap, monkeypatch):
-    run_id, final = _flow(monkeypatch, [{"filename": "审批表.pdf", "text": "审批表 1000 600 300"}])
+    run_id, _final = _flow(monkeypatch, [{"filename": "审批表.pdf", "text": "审批表 1000 600 300"}])
     before = json.dumps(case_snapshot.load(run_id), ensure_ascii=False)
     case_snapshot.finish(run_id, None, {"defendant_name": {"value": "篡改"}}, "lawyer-b")
     case_snapshot.finish("../../etc", None, {}, "lawyer-a")  # 非法 run_id 直接忽略

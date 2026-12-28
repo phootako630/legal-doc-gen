@@ -88,15 +88,15 @@ os.environ["UPLOAD_DIR"] = os.path.join(_TMP, "uploads")
 os.environ["RUN_LOG_ENABLED"] = "0"
 os.environ["SNAPSHOT_ENABLED"] = "0"  # 重录（--mode live）的调用不写进线上案件快照库（#157）
 
-from app import config  # noqa: E402
-from app.agent.graph import reset_graph  # noqa: E402
-from app.services import branch_registry  # noqa: E402
-from scripts.case_eval import baseline  # noqa: E402
-from scripts.case_eval.cache import MODES  # noqa: E402
-from scripts.case_eval.judge import JUDGE_MODEL  # noqa: E402
-from scripts.case_eval.report import accuracy, find_previous, write_report  # noqa: E402
-from scripts.case_eval.runner import run_case  # noqa: E402
-from scripts.case_eval.tracing import Tracing, make_tracing  # noqa: E402
+from app import config
+from app.agent.graph import reset_graph
+from app.services import branch_registry
+from scripts.case_eval import baseline
+from scripts.case_eval.cache import MODES
+from scripts.case_eval.judge import JUDGE_MODEL
+from scripts.case_eval.report import accuracy, find_previous, write_report
+from scripts.case_eval.runner import run_case
+from scripts.case_eval.tracing import Tracing, make_tracing
 
 
 def _case_dirs(root: str, only: list[str]) -> list[str]:

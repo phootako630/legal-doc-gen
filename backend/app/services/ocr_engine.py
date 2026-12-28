@@ -149,7 +149,7 @@ def pdf_page_count(pdf_bytes: bytes) -> int:
 
     try:
         return fitz.open(stream=pdf_bytes, filetype="pdf").page_count
-    except Exception:
+    except Exception:  # noqa: BLE001 打不开 / 解析异常都按 0 页兜底（供按需 OCR 没拿到页数时用）
         return 0
 
 
@@ -233,7 +233,7 @@ async def ocr_page(pdf_bytes: bytes, page_num: int, prompt: str | None = None) -
             _OCR_POOL, contextvars.copy_context().run, _ocr_with_prompt, img_b64, prompt
         )
         return await asyncio.wait_for(asyncio.shield(running), timeout=OCR_PAGE_TIMEOUT)
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         raise TimeoutError(
             f"第 {page_num} 页 OCR 超时（超过 {OCR_PAGE_TIMEOUT} 秒）"
         ) from exc

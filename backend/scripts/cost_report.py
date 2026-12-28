@@ -14,13 +14,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.config import COST_PRICES, COST_PRICES_DATE  # noqa: E402
-from app.services.cost_summary import render, summarize  # noqa: E402
-from scripts.usage_report import log_files  # noqa: E402
+from app.config import COST_PRICES, COST_PRICES_DATE
+from app.services.cost_summary import render, summarize
+from scripts.usage_report import log_files
 
 
 def main() -> int:
@@ -33,7 +33,7 @@ def main() -> int:
     if not files:
         print(f"找不到运行日志：{args.log}")
         return 1
-    since = datetime.now(timezone.utc) - timedelta(days=args.days) if args.days > 0 else None
+    since = datetime.now(UTC) - timedelta(days=args.days) if args.days > 0 else None
     lines: list[str] = []
     for path in files:
         with open(path, encoding="utf-8") as f:

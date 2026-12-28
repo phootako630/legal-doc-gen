@@ -4,6 +4,7 @@
 # 第 3 页带扫描文字层的扫描页。
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -361,7 +362,7 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     )
     for e in events:
         assert set(e) <= _EVENT_KEYS | {"candidate", "material"}
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     lines = "\n".join(line for line in raw.splitlines() if '"material_highlight"' in line)
     for secret in (_CONTRACT_NO, "虚构甲方", "虚构乙方", ".pdf"):
         assert secret not in lines

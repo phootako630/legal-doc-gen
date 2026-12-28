@@ -12,7 +12,7 @@ import asyncio
 import base64
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -92,7 +92,7 @@ def _build_docx(complaint_text: str) -> tuple[list[Paragraph], str]:
     """全文分段并排成 docx（同步，在 _DOCX_POOL 里跑）。出错时整个生成按失败处理；日志只记错误类型，错误原文可能带文书内容。"""
     try:
         paragraphs = split_paragraphs(complaint_text)
-        data = build_complaint_docx(paragraphs, datetime.now(timezone.utc))
+        data = build_complaint_docx(paragraphs, datetime.now(UTC))
     except Exception as e:  # noqa: BLE001 — 哪种错都一样处理
         logger.error("起诉状 Word 文件生成失败（%s）", type(e).__name__)
         raise HTTPException(

@@ -5,7 +5,11 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.services.complaint_readiness import readiness
 from app.services.extraction import approval_unpaid_total
-from app.services.validators import check_contract_total, check_unpaid_total, run_all_checks
+from app.services.validators import (
+    check_contract_total,
+    check_unpaid_total,
+    run_all_checks,
+)
 
 
 def _f(**kw):

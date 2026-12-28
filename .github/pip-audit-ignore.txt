@@ -1,15 +1,9 @@
 # 后端依赖漏洞审计（pip-audit）忽略清单 —— 只在 CI 的 audit job 用。
 # 作用：列出“截至当前已知的存量告警”，审计只对清单之外的【新增】漏洞失败（纵深防御）。
 # 维护：每条注明 包==当前版本 → 修复版本 与原因；Dependabot 升级后对应条目应随之删除。
-# 复核来源：pip-audit -r backend/requirements.txt（当前全量结果，共 7 条）。
-
-# --- starlette 1.0.1（#450 已从 0.41.3 升上来；上游又有新告警，修复需再升，交 Dependabot）---
-PYSEC-2026-2280   # starlette==1.0.1 → 1.1.0
-PYSEC-2026-2281   # starlette==1.0.1 → 1.1.0
-PYSEC-2026-248    # starlette==1.0.1 → 1.3.0
-PYSEC-2026-249    # starlette==1.0.1 → 1.3.1
-
-# --- requests / python-dotenv / pytest（有补丁，低风险小版本升级，交 Dependabot）---
-PYSEC-2026-2275   # requests==2.32.4 → 2.33.0
-PYSEC-2026-2270   # python-dotenv==1.0.1 → 1.2.2
-PYSEC-2026-1845   # pytest==8.3.4 → 9.0.3（仅测试依赖）
+# 复核来源：pip-audit -r backend/requirements.txt（当前全量结果，共 0 条）。
+#
+# 当前为空：原有 7 条存量告警已随依赖升级全部清除——
+# starlette 1.11.2 清掉 PYSEC-2026-2280/2281/248/249，requests 2.34.2 清掉 PYSEC-2026-2275，
+# python-dotenv 1.2.4 清掉 PYSEC-2026-2270，pytest 9.2.0 清掉 PYSEC-2026-1845。
+# 新存量告警确无补丁时，再在下面按「包==版本 → 修复版本 + 原因」逐条加回。

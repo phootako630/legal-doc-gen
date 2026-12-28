@@ -25,7 +25,7 @@ def served(tmp_path):
     app = FastAPI()
 
     @app.get("/f")
-    async def _f():  # noqa: ANN202 - 测试内联路由
+    async def _f():
         return _SingleRangeFileResponse(
             str(path), media_type="application/pdf", headers=_NO_STORE
         )
@@ -131,7 +131,7 @@ def test_missing_file_is_404_no_store(tmp_path):
     gone = tmp_path / "不存在.bin"
 
     @app.get("/f")
-    async def _f():  # noqa: ANN202
+    async def _f():
         return _SingleRangeFileResponse(
             str(gone), media_type="application/pdf", headers=_NO_STORE
         )
@@ -173,7 +173,7 @@ def served_empty(tmp_path):
     app = FastAPI()
 
     @app.get("/f")
-    async def _f():  # noqa: ANN202 - 测试内联路由
+    async def _f():
         return _SingleRangeFileResponse(
             str(path), media_type="application/pdf", headers=_NO_STORE
         )

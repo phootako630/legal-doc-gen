@@ -14,7 +14,11 @@ from app.services.extraction import (
     mark_ocr_fields,
 )
 from app.services.llm_client import chat
-from app.services.materials import material_lawyer_note, material_prompt_note, material_status
+from app.services.materials import (
+    material_lawyer_note,
+    material_prompt_note,
+    material_status,
+)
 from app.services.prompt_loader import load_prompt
 from app.services.validators import check_materials, check_to_dict, run_all_checks
 

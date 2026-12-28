@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import partial
 
 from langgraph.types import Command, StateSnapshot
@@ -23,6 +23,14 @@ from app import config
 from app.agent import checkpoint, register_sync
 from app.agent.graph import get_graph
 from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
+from app.services import (
+    account_links,
+    call_recorder,
+    case_snapshot,
+    file_store,
+    llm_progress,
+    run_log,
+)
 from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
@@ -33,14 +41,6 @@ from app.services.material_location import (
     merged_materials,
 )
 from app.services.word_material import find_word
-from app.services import (
-    account_links,
-    call_recorder,
-    case_snapshot,
-    file_store,
-    llm_progress,
-    run_log,
-)
 
 
 def _config(run_id: str) -> dict:
@@ -89,7 +89,7 @@ def _waited_s(snapshot) -> float | None:
         paused = datetime.fromisoformat(snapshot.created_at)
     except (TypeError, ValueError):
         return None
-    return round((datetime.now(timezone.utc) - paused).total_seconds(), 1)
+    return round((datetime.now(UTC) - paused).total_seconds(), 1)
 
 
 async def _material_locations(

@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -179,7 +180,7 @@ _EVENT_KEYS = {"ts", "run_id", "event", "field", "page", "result", "hits", "user
 
 
 def _highlight_events() -> list[dict]:
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     return [
         json.loads(line) for line in raw.splitlines() if '"material_highlight"' in line
     ]
@@ -229,7 +230,7 @@ def test_equivalent_date_on_text_page_falls_back_to_page_and_logs(monkeypatch):
         "contract_sign_date": (2, "equivalent", 0),
     }
     assert set(events["contract_sign_date"]) <= _EVENT_KEYS
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     highlight_lines = "\n".join(
         line for line in raw.splitlines() if '"material_highlight"' in line
     )
@@ -273,7 +274,7 @@ def test_ocr_misread_on_text_page_falls_back_to_page_and_logs(monkeypatch):
     event = {e["field"]: e for e in _highlight_events()}["contract_no"]
     assert (event["page"], event["result"], event["hits"]) == (2, "not_found", 0)
     assert set(event) <= _EVENT_KEYS
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     highlight_lines = "\n".join(
         line for line in raw.splitlines() if '"material_highlight"' in line
     )
@@ -518,7 +519,7 @@ def test_text_layer_error_keeps_case_and_page_without_boxes(monkeypatch):
     body = _case(monkeypatch)
     loc = body["material_locations"]["contract_no"]
     assert loc["page"] == 2 and loc["boxes"] == []
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     failed = [
         json.loads(line)
         for line in raw.splitlines()

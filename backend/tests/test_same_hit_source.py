@@ -11,7 +11,11 @@ from pydantic import ValidationError
 from app.agent.state import SameHitLocation
 from app.services.complaint_renderer import _uncertain_src
 from app.services.derived_fields import CITE_FIELD, apply_derived_fields
-from app.services.extraction import SRC_FILE_CITED_BY_MODEL, SRC_SPOT_CITED_BY_MODEL, enrich_provenance
+from app.services.extraction import (
+    SRC_FILE_CITED_BY_MODEL,
+    SRC_SPOT_CITED_BY_MODEL,
+    enrich_provenance,
+)
 from app.services.material_location import locate_noted_fields
 
 _NAME = "虚构梧桐电梯工程有限公司"

@@ -15,7 +15,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.agent import cases
-from app.agent.runner import CaseChanged, CaseExpired, case_progress, get_case, reanalyze
+from app.agent.runner import (
+    CaseChanged,
+    CaseExpired,
+    case_progress,
+    get_case,
+    reanalyze,
+)
 from app.agent.state import CaseState, CaseSummary
 from app.routers.analyze import REFUSALS, LlmProgress, not_started
 from app.services import run_log

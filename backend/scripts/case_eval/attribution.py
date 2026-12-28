@@ -14,7 +14,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.anchoring import ValueKind, anchor_value, document_for, field_value_kind
+from app.services.anchoring import (
+    ValueKind,
+    anchor_value,
+    document_for,
+    field_value_kind,
+)
 from app.services.ocr_source import is_ocr_src
 
 EXTRACT = "抽取错误"

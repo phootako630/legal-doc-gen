@@ -20,7 +20,12 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.case_eval.snapshot_quality import load_cases, load_review_logs, render, summarize  # noqa: E402
+from scripts.case_eval.snapshot_quality import (
+    load_cases,
+    load_review_logs,
+    render,
+    summarize,
+)
 
 _CST = timezone(timedelta(hours=8))
 

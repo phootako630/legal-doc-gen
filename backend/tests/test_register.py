@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,6 @@ from openpyxl import Workbook, load_workbook
 
 from app import config
 from app.agent import checkpoint, runner
-from app.main import app
 from app.services import auth_store, register_excel, register_store, run_log
 from app.services.register_match import CN_TZ
 from tests.test_my_cases import (
@@ -253,13 +253,13 @@ def test_generated_but_unregistered_cases_are_listed_and_registered(model):
 # ── 权限与内容 ─────────────────────────────────────────────────────────────────
 
 
-def test_lawyers_are_refused_everywhere(model):
+def test_lawyers_are_refused_everywhere(model, api_routes):
     _add()
     [e] = _entries()
     paths = {
-        (method, route.path)
-        for route in app.routes
-        if getattr(route, "path", "").startswith("/api/register")
+        (method, path)
+        for route, path in api_routes
+        if path.startswith("/api/register")
         for method in route.methods
     }
     assert len(paths) == 12
@@ -304,7 +304,7 @@ def test_log_never_holds_register_content(model):
     _case(model, generate=True)
     _entries()
     _purge()
-    log = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    log = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert "purge_register" in log
     for text in (NO, DEFENDANT, SITE, note):
         assert text not in log

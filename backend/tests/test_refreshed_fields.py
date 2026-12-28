@@ -9,7 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.complaint_renderer import missing_fields, prepare_fields, render_complaint
+from app.services.complaint_renderer import (
+    missing_fields,
+    prepare_fields,
+    render_complaint,
+)
 from app.services.extraction import enrich_provenance
 from tests.test_document_kind_override import ARBITRATE, COMPLAINT, LAWYER, _case, _node
 

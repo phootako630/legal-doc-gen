@@ -24,7 +24,12 @@ from app.services.register_match import (
     strip_invisible,
 )
 from app.services.register_people import Lawyers
-from app.services.register_store import EntryInput, RegisterError, clean_input, list_entries
+from app.services.register_store import (
+    EntryInput,
+    RegisterError,
+    clean_input,
+    list_entries,
+)
 
 MAX_IMPORT_ROWS = 2000
 # 解析上传的表格是长活，不占登录校验等短请求用的线程；一次解析一份，几份同时传也不叠加内存

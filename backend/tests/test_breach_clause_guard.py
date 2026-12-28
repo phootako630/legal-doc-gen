@@ -1,6 +1,10 @@
 # 违约条款只留甲方逾期付款那一句（#124）：乙方延迟交货的「违约金」不能让系统把逾期付款利息认成违约金。
 # 虚构条款。
-from app.services.derived_fields import LPR_INTEREST_BASIS, interest_basis_field, interest_term_field
+from app.services.derived_fields import (
+    LPR_INTEREST_BASIS,
+    interest_basis_field,
+    interest_term_field,
+)
 from app.services.extraction import SELLER_RATE_DROPPED_NOTE, apply_rule_guards
 
 _SRC = "《虚构买卖合同.pdf》第三条（OCR识别，请核实）"

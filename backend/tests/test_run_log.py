@@ -3,7 +3,7 @@ import asyncio
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
@@ -115,7 +115,7 @@ def test_log_rotates_on_new_day(monkeypatch, tmp_path):
     path = _use_log(monkeypatch, tmp_path)
     run_log.log_event("old")
     _age(path, 1)
-    yesterday = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc).date()
+    yesterday = datetime.fromtimestamp(os.path.getmtime(path), UTC).date()
     run_log.log_event("new")
 
     rotated = tmp_path / f"run-{yesterday.isoformat()}.jsonl"
@@ -126,7 +126,7 @@ def test_log_rotates_on_new_day(monkeypatch, tmp_path):
 
 def test_purge_old_removes_expired_rotations(monkeypatch, tmp_path):
     path = _use_log(monkeypatch, tmp_path)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     old = tmp_path / f"run-{(today - timedelta(days=100)).isoformat()}.jsonl"
     recent = tmp_path / f"run-{(today - timedelta(days=3)).isoformat()}.jsonl"
     for f in (old, recent):
