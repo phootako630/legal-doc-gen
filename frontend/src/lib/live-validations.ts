@@ -73,18 +73,46 @@ export function liveValidationsView(
   };
 }
 
-/** 成功：新结论并入 base，换上重新推出的字段；失败：两样都保留上一次的（同一 base 下），标失败 */
+/**
+ * 后端不返回律师改过的字段：其中先前重新推出过的，留着上一次的那份（来源与材料定位），律师改值后材料面板和「来源」
+ * 不退回分析时的（#480）。律师撤销对它的修改后不再留，以后端返回的为准。
+ */
+function keepEdited(
+  previous: RefreshedFields | undefined,
+  fresh: RefreshedFields,
+  edits: Record<string, string>,
+): RefreshedFields {
+  const kept = Object.keys(previous?.refreshed_fields ?? {}).filter(
+    (k) => k in edits && !(k in (fresh.refreshed_fields ?? {})),
+  );
+  if (kept.length === 0) return fresh;
+  const pick = <T>(all: Record<string, T> = {}) =>
+    Object.fromEntries(Object.entries(all).filter(([k]) => kept.includes(k)));
+  return {
+    refreshed_fields: { ...fresh.refreshed_fields, ...pick(previous?.refreshed_fields) },
+    refreshed_locations: { ...fresh.refreshed_locations, ...pick(previous?.refreshed_locations) },
+  };
+}
+
+/**
+ * 成功：新结论并入 base，换上重新推出的字段（律师改过的见 keepEdited）；失败：两样都保留上一次的（同一 base 下），
+ * 标失败。edits 是这次重算提交的律师修改
+ */
 export function nextOutcome(
   previous: RecheckOutcome | null,
   base: ValidationCheck[],
   fresh: ValidateResponse | null,
+  edits: Record<string, string>,
 ): RecheckOutcome {
-  if (fresh) {
-    const { validations, ...refreshed } = fresh;
-    return { base, validations: mergeValidations(base, validations), refreshed, failed: false };
-  }
-  const kept = previous && previous.base === base ? previous : { base, validations: base };
-  return { ...kept, failed: true };
+  const last = previous?.base === base ? previous : null;
+  if (!fresh) return { ...(last ?? { base, validations: base }), failed: true };
+  const { validations, ...refreshed } = fresh;
+  return {
+    base,
+    validations: mergeValidations(base, validations),
+    refreshed: keepEdited(last?.refreshed, refreshed, edits),
+    failed: false,
+  };
 }
 
 export interface RecheckRequest {
