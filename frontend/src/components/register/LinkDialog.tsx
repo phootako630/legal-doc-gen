@@ -31,7 +31,7 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
           <DialogTitle>选择已有登记</DialogTitle>
           <DialogDescription>
             案件：{target.defendant || '未识别被告'}，合同编号 {target.contract_no || '（空）'}
-            。选中后，这条登记按这个案件显示状态。
+            。选中后，那条登记的状态按这个案件更新。
           </DialogDescription>
         </DialogHeader>
         <Input

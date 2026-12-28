@@ -27,7 +27,7 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
           已生成起诉状、没找到登记的案件（{cases.length} 件）
         </CardTitle>
         <CardDescription>
-          可能是漏登记，也可能是登记过、但合同编号对不上。漏登记的请补登；登记过的，在「⋯」里选择已有登记。不处理的，生成起诉状{' '}
+          漏登记的请补登；登记过、但合同编号对不上的，在「⋯」里选择已有登记。不处理的，生成起诉状{' '}
           {REGISTER_RETENTION_DAYS} 天后自动删除。
         </CardDescription>
       </CardHeader>
