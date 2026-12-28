@@ -1,4 +1,4 @@
-// 新增、编辑、补登一条登记的弹窗。新增时可以粘贴附件文件名，拆出合同编号和被告名称，管理员核对后保存
+// 新增、编辑、补登记的弹窗。新增时可以粘贴附件文件名，拆出合同编号和被告名称，管理员核对后保存
 import { useState } from 'react';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';

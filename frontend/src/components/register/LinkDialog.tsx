@@ -1,4 +1,4 @@
-// 给一个案件选择已有的登记：按被告或合同编号查找，选中一条
+// 把一个案件关联到已有的登记：按被告或合同编号查找，选中一条
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,10 +28,10 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>选择已有登记</DialogTitle>
+          <DialogTitle>关联已有登记</DialogTitle>
           <DialogDescription>
             案件：{target.defendant || '未识别被告'}，合同编号 {target.contract_no || '（空）'}
-            。选中后，那条登记的状态按这个案件更新。
+            。关联后，登记的状态更新为「{STATUS_LABEL.generated}」；标为系统外完成、不用处理的不变。
           </DialogDescription>
         </DialogHeader>
         <Input
@@ -54,7 +54,7 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
                 </p>
               </div>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => onChoose(e)}>
-                选这条
+                关联这条
               </Button>
             </li>
           ))}

@@ -1,4 +1,4 @@
-// 每条登记的操作：编辑，以及「⋯」里的手动标记、撤销标记、撤销手动选择的案件、指派记录、删除；菜单底部写最后是谁改的
+// 每条登记的操作：编辑，以及「⋯」里的手动标记、撤销标记、取消关联、指派记录、删除；菜单底部写最后是谁改的
 import { RowActions, type RowAction } from '@/components/layout/RowActions';
 import type { RegisterEntry } from '@/lib/register';
 import { shortTime } from '@/lib/short-time';
@@ -32,7 +32,7 @@ export function EntryMenu(props: EntryMenuProps) {
         { label: '标为系统外完成', onSelect: () => onMark(entry, 'external') },
         { label: '标为不用处理', onSelect: () => onMark(entry, 'ignored') },
       ];
-  const unlink = { label: '撤销手动选择的案件', onSelect: () => onUnlink(entry) };
+  const unlink = { label: '取消关联', onSelect: () => onUnlink(entry) };
   const history = { label: '指派记录', onSelect: () => onHistory(entry) };
   return (
     <RowActions

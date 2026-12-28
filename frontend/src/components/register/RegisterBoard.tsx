@@ -153,7 +153,12 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           onEdit={(entry) => setOpened({ kind: 'edit', entry })}
           onCheck={(entry) => setOpened({ kind: 'check', entry })}
           onMark={(e, mark) => void run(() => markEntry(e, mark))}
-          onUnlink={(e) => void run(() => unlinkCases(e))}
+          onUnlink={(e) =>
+            void run(async () => {
+              await unlinkCases(e);
+              return `已取消「${e.defendant}」的关联，改为按合同编号自动匹配案件。`;
+            })
+          }
           onHistory={(entry) => setOpened({ kind: 'history', entry })}
           onDelete={remove}
         />
