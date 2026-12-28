@@ -63,7 +63,7 @@ def test_missing_materials_continues_and_reminds(monkeypatch):
     assert chat.await_count == 2
     check = next(v for v in state.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
-    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关信息留待补充。"
+    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关内容留待补充。"
     # 抽取提示词里的清点结果整段逐字固定（#349）：改了 eval 缓存就对不上
     assert """
 {

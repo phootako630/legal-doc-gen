@@ -63,7 +63,7 @@ describe('materialPanelView：出处是 Word 的字段', () => {
       materialUrl: TEXT_URL,
       page: 1,
       word: { note: NOTE },
-      notes: ['原文写法与字段值不同，未标出位置，请在文中核对'],
+      notes: ['原文写法与左侧内容不同，未标出位置，请在文中核对'],
     });
   });
 

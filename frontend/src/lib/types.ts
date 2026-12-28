@@ -385,7 +385,7 @@ export interface WordTextLocation {
 }
 
 /**
- * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与字段值不同（金额、日期、台数、条款号按等价命中）；
+ * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与左侧内容不同（金额、日期、台数、条款号按等价命中）；
  * no_coords 文字页上没找到坐标；scanned 扫描页
  */
 export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
@@ -399,7 +399,7 @@ export interface SameHitMaterial {
    * PR #434 维护者决定），这时另带 cited_at_extraction。模型写的文件不在候选里、出处没写文件（#354）时都为 false
    */
   chosen: boolean;
-  /** chosen 的那份不是出处现在写的那份时为 true：标「抽取时所写」，不标「系统所选」；其余候选、旧后端不给 */
+  /** chosen 的那份不是出处现在写的那份时为 true：标「最初所写」，不标「系统所选」；其余候选、旧后端不给 */
   cited_at_extraction?: boolean;
   /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
   material: string | null;
@@ -413,7 +413,7 @@ export interface SameHitMaterial {
 
 /**
  * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：选哪份不是原文核实出来的。模型原本写的那份在候选里
- * 时排第一（chosen）：出处现在写的就是它时标「系统所选」，出处被改写成别的那份时标「抽取时所写」（cited_at_extraction）；
+ * 时排第一（chosen）：出处现在写的就是它时标「系统所选」，出处被改写成别的那份时标「最初所写」（cited_at_extraction）；
  * 其余按上传顺序。一份都没标 chosen 时全部按上传顺序（#354）
  */
 export interface SameHitLocation {

@@ -50,7 +50,7 @@ export function PanelSplitter({ width, min, max, onResize, onCommit }: PanelSpli
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="拖动调整字段表与材料面板的宽度"
+      aria-label="拖动调整核对表与材料面板的宽度"
       aria-valuenow={Math.round(width)}
       aria-valuemin={min}
       aria-valuemax={max}

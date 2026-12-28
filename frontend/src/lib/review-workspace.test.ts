@@ -166,7 +166,7 @@ describe('materialPanelView', () => {
     });
   });
 
-  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
+  it('选中缺失字段 → 「系统没有找到这一项」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
     const view = materialPanelView({
       caseState: caseWith({
         contract_title: {
@@ -183,7 +183,7 @@ describe('materialPanelView', () => {
     expect(view).toStrictEqual({
       kind: 'missing',
       fieldKey: 'contract_title',
-      message: '系统未找到此字段',
+      message: '系统没有找到这一项',
       materials: [
         { name: '虚构审批表.pdf', read: [1], unread: [], tag: '无法在线打开' },
         {
@@ -206,7 +206,7 @@ describe('materialPanelView', () => {
     expect(view('no_page')).toEqual({
       kind: 'empty',
       fieldKey: 'contract_title',
-      message: '这一项的来源没有可查看的页，请在材料中自行核对',
+      message: '系统注明的来源没有可查看的页，请在材料中自行核对',
     });
     expect(view('cannot_open')).toEqual({
       kind: 'empty',
@@ -1041,7 +1041,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(notesOf({ hits: 0, no_box: 'scanned' })).toEqual([NO_BOX_NOTES.scanned]);
     expect(notesOf({})).toBeUndefined();
     expect(NO_BOX_NOTES).toEqual({
-      equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
+      equivalent: '原文写法与左侧内容不同，未标出位置，请在本页核对',
       no_coords: '未能在本页标出位置，请在本页核对',
       scanned: '扫描页暂不标出位置，请在本页核对',
     });
@@ -1076,7 +1076,7 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
     );
   });
 
-  it('标 chosen 的那份不是出处现在写的那份（cited_at_extraction）→ 标「抽取时所写」，顶部说明讲清出处与它各指哪份', () => {
+  it('标 chosen 的那份不是出处现在写的那份（cited_at_extraction）→ 标「最初所写」，顶部说明讲清出处与它各指哪份', () => {
     // PR #434 维护者决定：补读后模型写的那份才命中、出处没改回，审核页出处写的是另一份，不能再叫它「系统所选」
     const cand = (name: string, page: number, extra: Partial<SameHitMaterial> = {}) => ({
       name,
@@ -1105,11 +1105,11 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
       `虚构买卖合同 第 3 页${CITED_AT_EXTRACTION_TAG}`,
       '虚构安装合同 第 1 页',
     ]);
-    expect(CITED_AT_EXTRACTION_TAG).toBe('（抽取时所写）');
+    expect(CITED_AT_EXTRACTION_TAG).toBe('（最初所写）');
     expect(view.kind === 'same_hit' && view.message).toBe(sameHitMessage(1, 'extraction'));
     expect(sameHitMessage(1, 'extraction')).not.toContain('系统所选');
     expect(sameHitMessage(1, 'extraction')).toContain('左侧「来源」一栏写的是系统另挑的一份');
-    expect(sameHitMessage(1, 'extraction')).toContain('标「抽取时所写」的是抽取时原本写的那份');
+    expect(sameHitMessage(1, 'extraction')).toContain('标「最初所写」的是来源最初写的那份');
   });
 });
 
