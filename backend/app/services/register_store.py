@@ -372,7 +372,7 @@ def _update_values(
 def add_entry(
     values: EntryInput, user: str | None, allow_duplicate: bool = False, case_ref: str | None = None
 ) -> str:
-    """新增一条登记，返回编号。case_ref：从「系统里有、表里没有」补登时，同时把那个案件对到这一条。"""
+    """新增一条登记，返回编号。case_ref：给没找到登记的案件补登时，同时把那个案件对到这一条。"""
     v = clean_input(values)
     _require_assignable(v.assignee, _active_accounts())
     with _write() as conn:
