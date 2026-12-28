@@ -480,6 +480,16 @@ def render_complaint(
     return _PLACEHOLDER_RE.sub(_repl, template).strip()
 
 
+def placeholder_texts(fields: dict) -> list[tuple[str, str]]:
+    """
+    模板里的占位符按先后各写成什么：（字段，带标注的文字），同一字段写几处就有几项，写成空的也在内。
+    全文里只看得到【待补充】几个字，靠它认出某一处是哪个字段。
+    """
+    fields, template = _prepare(fields, None)
+    conflict_keys = _conflict_field_keys(fields)
+    return [(key, _annotate(key, fields, conflict_keys)) for key in _PLACEHOLDER_RE.findall(template)]
+
+
 def rendered_paragraph(fields: dict, key: str) -> str | None:
     """
     起诉状里含 {{key}} 的那一段，渲染方式同 render_complaint；模板里没有这个占位符时 None。

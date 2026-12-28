@@ -8,6 +8,7 @@ from typing import Any
 
 from scripts.case_eval import context_length
 from scripts.case_eval.attribution import CAUSES
+from scripts.case_eval.draft_export import TO_REVIEW
 from scripts.case_eval.scoring import (
     CORRECT,
     MISSING,
@@ -155,6 +156,14 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
               f"待定 {total[PENDING]}，准确率 {_pct(accuracy(total))}（待定不计分）；"
               f"来源错误 {_source_cell(total_q)}（填了预期来源的字段中），静默错误 {total_q[SILENT]}"
               "（审核页显示「正常」，但值错 / 应标待核实 / 回原文未命中）。", ""]
+    # 律师交过定稿、标准答案还没对过的案件（#454）：只提醒，分数照算
+    unreviewed = [c for c in cases if c.get("final_draft") == TO_REVIEW]
+    if unreviewed:
+        lines += ["## 定稿待核对（分数可能不准）", "",
+                  "律师交了定稿，标准答案还没有按它核对过，下面这些案件判的「错误」「正确」都可能不对。"
+                  "核对完把案卷 `snapshot.json` 里的「待核对」改成「已核对」。", ""]
+        lines += [f"- {c.get('title') or c['case']}" for c in unreviewed]
+        lines.append("")
     # 错误 / 缺失按归因计数（#108）：决定该投入改 OCR 还是改抽取 / 规则
     causes: dict[str, int] = {}
     for c in cases:
