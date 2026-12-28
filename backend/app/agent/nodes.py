@@ -40,9 +40,12 @@ from app.services.case_contract import (
     unclear_reason,
     unread_head_pages,
 )
-from app.services.complaint_readiness import readiness
-from app.services.conflict_options import conflict_options, qty_confirm_options
-from app.services.contract_toc import toc_priority_pages
+from app.services.clause_absence import (
+    BREACH_KEYS,
+    mark_breach_absent,
+    mark_dispute_absent,
+)
+from app.services.clause_location import refine_clause_locations
 from app.services.clause_source import (
     barred_from_strategic,
     drop_quoted_clauses,
@@ -51,56 +54,71 @@ from app.services.clause_source import (
     mark_unknown_materials,
     reread_keys,
 )
+from app.services.complaint_readiness import readiness
+from app.services.conflict_options import conflict_options, qty_confirm_options
+from app.services.contract_toc import toc_priority_pages
+from app.services.derived_fields import (
+    OCR_BUDGET_HINT,
+    PAYABLE_FROM_STAGES,
+    TOC_CLAUSES_READ_NOTE,
+    apply_derived_fields,
+    needs_warranty_period,
+    parse_percent,
+    payable_ratio_field,
+    payable_ratio_options,
+    retention_is_guarantee,
+)
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
-from app.services.lawyer_source import is_lawyer_confirmed
-from app.services.clause_absence import BREACH_KEYS, mark_breach_absent, mark_dispute_absent
-from app.services.clause_location import refine_clause_locations
+from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.extraction import (
-    apply_acceptance_count,
-    apply_acceptance_date,
-    count_acceptance_units,
     CODE_COUNT_MARK,
     STRATEGIC_CLAUSE_KEYS,
     STRATEGIC_LABEL,
+    apply_acceptance_count,
+    apply_acceptance_date,
     apply_dual_contract_amounts,
     apply_integrated_contract_amounts,
     apply_registry_source_guard,
     apply_rule_guards,
     apply_strategic_dispute_ref,
     apply_strategic_guards,
-    is_missing as _is_missing,
+    build_combined_text,
+    count_acceptance_units,
+    enrich_provenance,
+    fields_json_for_llm,
+    format_checks_for_llm,
+    incomplete_tail,
     is_strategic_supplement,
+    mark_ocr_fields,
     mark_strategic_supplement,
+    mark_supplement_agreements,
+    pop_uncounted_hint,
     prefer_strategic_original,
     src_with_piece_types,
-    build_combined_text,
-    enrich_provenance,
-    format_checks_for_llm,
-    mark_ocr_fields,
-    mark_supplement_agreements,
-    incomplete_tail,
-    pop_uncounted_hint,
     uncoded_report_note,
     unread_scan_note,
 )
-from app.services.derived_fields import (
-    OCR_BUDGET_HINT,
-    TOC_CLAUSES_READ_NOTE,
-    apply_derived_fields,
-    needs_warranty_period,
-    parse_percent,
-    PAYABLE_FROM_STAGES,
-    payable_ratio_field,
-    payable_ratio_options,
-    retention_is_guarantee,
+from app.services.extraction import (
+    is_missing as _is_missing,
 )
-from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.llm_client import chat
 from app.services.materials import material_note, material_status
-from app.services.ocr_engine import ocr_page, ocr_signature_page, page_under_read, pdf_page_count
+from app.services.ocr_engine import (
+    ocr_page,
+    ocr_signature_page,
+    page_under_read,
+    pdf_page_count,
+)
 from app.services.ocr_source import has_ocr_mark
-from app.services.page_reads import fully_read, is_fully_read, is_read, known_pages, page_failure_note
+from app.services.page_reads import (
+    fully_read,
+    is_fully_read,
+    is_read,
+    known_pages,
+    page_failure_note,
+)
 from app.services.prompt_loader import load_prompt
 from app.services.review_checks import case_checks
 from app.services.validators import (
@@ -199,7 +217,7 @@ async def _validate_prose(
     prompt = load_prompt(
         "prompt-a-validate.md",
         {
-            "extracted_json": json.dumps(fields, ensure_ascii=False),
+            "extracted_json": fields_json_for_llm(fields),
             "deterministic_checks": format_checks_for_llm(checks),
         },
     )

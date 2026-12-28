@@ -340,3 +340,13 @@ def test_irrelevant_checks_are_not_told_to_the_model():
 
     listed = format_checks_for_llm(run_all_checks({}))
     assert "战略" not in listed and "未核对" in listed
+
+
+def test_lookup_status_is_not_told_to_the_model():
+    """联网查询没有接入：说明里不能写「未启用联网查询」，律师没有地方启用。原字段表不动。"""
+    from app.services.extraction import fields_json_for_llm
+
+    fields = {"defendant_name": {"value": "虚构公司"}, "internet_lookup_status": {"value": "未启用联网查询"}}
+    told = fields_json_for_llm(fields)
+    assert "虚构公司" in told and "联网" not in told
+    assert "internet_lookup_status" in fields
