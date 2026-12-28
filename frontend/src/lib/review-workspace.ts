@@ -304,7 +304,7 @@ function sameHitChoice(candidates: SameHitMaterial[]): SameHitChoice {
 }
 
 /** 还没有选中字段时的提示 */
-export const PICK_A_FIELD = '点击左侧字段，这里显示它所在的上传材料页';
+export const PICK_A_FIELD = '点击左侧任意一项，这里显示它所在的上传材料页';
 
 function materialUrl(runId: string, material: string): string {
   return `/api/case/${encodeURIComponent(runId)}/material/${encodeURIComponent(material)}`;

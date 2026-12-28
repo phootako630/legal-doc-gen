@@ -6,14 +6,13 @@ import type { ParsedFile } from './types';
 
 /** 返回发起分析的函数：受理后给出案件编号，没受理抛中文原因 */
 export function createAnalysisStarter(send = startAnalysis) {
-  let last: { files: ParsedFile[]; internetAllowed: boolean; key: string } | null = null;
-  return async (files: ParsedFile[], internetAllowed: boolean): Promise<string> => {
-    // 改了材料类型、拆分、补传后是新的材料列表，联网开关也算在请求内容里：换新编号
-    const same = last?.files === files && last.internetAllowed === internetAllowed;
-    const request = last && same ? last : { files, internetAllowed, key: newRequestKey() };
+  let last: { files: ParsedFile[]; key: string } | null = null;
+  return async (files: ParsedFile[]): Promise<string> => {
+    // 改了材料类型、拆分、补传后是新的材料列表：换新编号
+    const request = last?.files === files ? last : { files, key: newRequestKey() };
     last = request;
     try {
-      const runId = await send(files, internetAllowed, request.key);
+      const runId = await send(files, request.key);
       if (last === request) last = null;
       return runId;
     } catch (err) {

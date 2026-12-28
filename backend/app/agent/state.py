@@ -53,6 +53,7 @@ class PendingDecision(BaseModel):
     kind: PendingKind
     question: str                  # 中文，问律师
     options: list[str] = []        # 冲突时的候选值（可空，律师自由编辑）
+    option_notes: dict[str, str] = {}  # options 里的值选了是什么意思（如 90% → 不含质保金），没有说明的不在里面
     field_keys: list[str] = []     # 涉及的字段 key
     # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
     field_options: dict[str, list[ConflictOption]] = {}

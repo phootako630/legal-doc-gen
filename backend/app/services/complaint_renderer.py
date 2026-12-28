@@ -11,7 +11,7 @@
 #   逾期利息标准、管辖法院辖区为派生字段（derived_fields），缺则渲染时补推。
 #   冲突状态由本模块重跑 validators.run_all_checks 自行判定（律师改后即时反映），
 #   不依赖前端传入；字段预处理（prepare_fields）与审核页重算校验（services/review_checks.py）共用，
-#   保证与审核页「系统自动校验」一致（#216）。
+#   保证与审核页「系统核对」一致（#216）。
 from __future__ import annotations
 
 import re

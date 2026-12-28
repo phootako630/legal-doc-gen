@@ -36,7 +36,7 @@ function HeadingBar({ label, value, status }: HeadingProps) {
     >
       <div className="flex min-w-0 items-center gap-2">
         <p className="min-w-0 truncate text-xs text-muted-foreground" title={label}>
-          当前字段 · <span className="text-sm font-semibold text-foreground">{label}</span>
+          当前项 · <span className="text-sm font-semibold text-foreground">{label}</span>
         </p>
         {status && <FieldStatusBadge status={status} className="shrink-0" />}
       </div>

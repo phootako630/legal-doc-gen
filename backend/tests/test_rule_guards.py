@@ -572,6 +572,7 @@ def test_retention_pauses_then_sets_ratio(monkeypatch):
     assert state.pending.kind == "confirm"
     assert state.pending.field_keys == ["payable_ratio"]
     assert state.pending.options == ["100%", "97%", "95%"]
+    assert state.pending.option_notes["95%"] == "不含质保金"
     assert "0.00元" in state.pending.question
 
     resumed = asyncio.run(run_resume(state.run_id, {"payable_ratio": "97%"}))

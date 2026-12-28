@@ -205,6 +205,8 @@ export interface PendingDecision {
   kind: 'missing' | 'conflict' | 'confirm';
   question: string; // 中文，问律师
   options: string[]; // 冲突时的候选值（可空，律师可自由编辑）
+  /** options 里的值选了是什么意思，如 90% → 不含质保金（旧会话可能没有） */
+  option_notes?: Record<string, string>;
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;
@@ -221,7 +223,7 @@ export interface FieldOption {
   source_fields?: string[] | null;
 }
 
-/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
+/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待核对 / 已生成过起诉状 / 分析失败 */
 export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
 
 /** 定稿状态（#452）；outdated 是交上（或标记未修改）之后又重新生成过起诉状 */

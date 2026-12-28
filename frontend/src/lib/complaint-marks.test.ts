@@ -50,7 +50,7 @@ describe('【待补充】是哪一栏、为什么留空', () => {
       ['合同编号', NO_MISSING_REASON],
       ['被告名称', EDITED_BUT_MISSING],
       ['原告代表人称谓（法定代表人 / 负责人）', NO_MISSING_REASON],
-      ['其他字段', NO_MISSING_REASON],
+      ['其他内容', NO_MISSING_REASON],
     ]);
   });
 

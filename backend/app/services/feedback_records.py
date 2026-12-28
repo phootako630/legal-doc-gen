@@ -15,8 +15,8 @@ from app import config
 COMMENT_MAX_LENGTH = 1000
 # 字段反馈分类（routers/feedback.FeedbackCategory）→ 中文
 FIELD_CATEGORY_LABELS = {
-    "wrong_value": "取值错误",
-    "missing": "缺失或未抽取",
+    "wrong_value": "内容错误",
+    "missing": "没有读出来",
     "wrong_source": "来源或页码错误",
     "other": "其他",
 }
@@ -29,8 +29,8 @@ GENERAL_CATEGORY_LABELS = {
 # 所在步骤（routers/client_errors.ClientStep）→ 中文，与前端步骤条（components/layout/Stepper.tsx）一致
 STEP_LABELS = {
     "upload": "上传材料",
-    "processing": "智能分析",
-    "review": "审核确认",
+    "processing": "读取材料",
+    "review": "核对信息",
     "preview": "预览下载",
     "other": "其他",
 }

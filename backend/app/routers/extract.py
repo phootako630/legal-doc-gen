@@ -9,6 +9,7 @@ from app.services import llm_progress
 from app.services.extraction import (
     build_combined_text,
     enrich_provenance,
+    fields_json_for_llm,
     format_checks_for_llm,
     mark_ocr_fields,
 )
@@ -129,7 +130,7 @@ async def _extract_impl(req: ExtractRequest) -> ExtractResponse:
     validate_prompt = load_prompt(
         "prompt-a-validate.md",
         {
-            "extracted_json": json.dumps(extracted_fields, ensure_ascii=False),
+            "extracted_json": fields_json_for_llm(extracted_fields),
             "deterministic_checks": format_checks_for_llm(checks),
         },
     )

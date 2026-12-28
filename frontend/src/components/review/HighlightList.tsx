@@ -1,4 +1,4 @@
-// 高亮列表：解析后端 highlight_list 文本（分析时模型写的，不重写），按关键词分色显示；律师改过字段后上方加提示（#216）
+// 重点提示：解析后端 highlight_list 文本（分析时模型写的，不重写），按关键词分色显示；律师改过字段后上方加提示（#216）
 import { HIGHLIGHT_OUTDATED_NOTE } from '@/lib/live-validations';
 import { cn } from '@/lib/utils';
 
@@ -32,7 +32,7 @@ export function HighlightList({ highlightList, edited = false }: HighlightListPr
     .filter(Boolean);
 
   if (lines.length === 0) {
-    return <p className="text-sm text-muted-foreground">无高亮项</p>;
+    return <p className="text-sm text-muted-foreground">没有需要特别留意的</p>;
   }
 
   return (

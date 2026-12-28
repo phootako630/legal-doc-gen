@@ -29,7 +29,7 @@ interface FieldRowProps {
   field: ReviewField;
   onSave: (key: string, value: string) => void;
   isEven: boolean;
-  /** 律师觉得该字段有问题时点「反馈」；不传则不显示按钮 */
+  /** 律师觉得该字段有问题时点「识别有误」；不传则不显示按钮 */
   onFeedback?: (field: ReviewField) => void;
   /** 审核工作区（#246）：该行是否选中 */
   selected: boolean;
@@ -186,7 +186,7 @@ export function FieldRow({
 
       {/* 状态 */}
       <td className="py-2 pr-4 align-top">
-        {/* 状态与「反馈」上下排，状态列保持窄，把宽度留给值列 */}
+        {/* 状态与「识别有误」上下排，状态列保持窄，把宽度留给值列 */}
         <div className="flex flex-col items-start gap-1">
         <FieldStatusBadge status={field.status} />
         {/* 常驻但低调：律师不熟悉“悬停才出现”的按钮，所以始终可见，悬停时加深 */}
@@ -194,16 +194,16 @@ export function FieldRow({
           <button
             type="button"
             onClick={(e) => {
-              // 点「反馈」不算选中字段：不切到「材料」标签，也不报「查看字段材料」（#246）
+              // 点「识别有误」不算选中字段：不切到「材料」标签，也不报「查看字段材料」（#246）
               e.stopPropagation();
               onFeedback(field);
             }}
-            title={`反馈「${field.label}」的问题`}
-            aria-label={`反馈「${field.label}」的问题`}
+            title={`「${field.label}」识别有误，提交反馈`}
+            aria-label={`「${field.label}」识别有误，提交反馈`}
             className="flex items-center gap-0.5 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
           >
             <MessageSquareWarning className="h-3 w-3" />
-            反馈
+            识别有误
           </button>
         )}
         </div>

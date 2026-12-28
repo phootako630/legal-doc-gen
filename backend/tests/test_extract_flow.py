@@ -43,7 +43,7 @@ def test_code_validation_drives_conflict_and_llm_only_phrases(monkeypatch):
     # 1) 确定性校验结论进入响应，金额勾稽判冲突
     amount = next(v for v in resp.validations if v["key"] == "amount_reconcile")
     assert amount["is_conflict"] is True
-    assert "勾稽" in amount["message"]
+    assert "金额对不上" in amount["message"]
 
     # 2) 信息不足的检查为"不适用"，不算冲突
     credit = next(v for v in resp.validations if v["key"] == "credit_code")

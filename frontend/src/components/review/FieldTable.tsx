@@ -113,7 +113,7 @@ export function FieldTable({
       <div
         ref={scrollRef}
         tabIndex={0}
-        aria-label="字段列表：↑ / ↓ 切换字段，回车编辑"
+        aria-label="案件信息：↑ / ↓ 切换，回车编辑"
         onKeyDown={keyboard.onKeyDown}
         className={
           'min-h-0 flex-1 overflow-auto focus-visible:outline-none ' +
@@ -130,10 +130,10 @@ export function FieldTable({
           <thead ref={theadRef} className="sticky top-0 z-10">
             <tr className="h-9 border-b border-border bg-muted">
               <th className="py-2.5 pl-4 pr-3 text-left text-xs font-semibold tracking-wide text-muted-foreground">
-                字段
+                信息
               </th>
               <th className="px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-muted-foreground">
-                值&nbsp;<span className="font-normal">(点击编辑)</span>
+                内容&nbsp;<span className="font-normal">(点击编辑)</span>
               </th>
               <th className="px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                 来源
