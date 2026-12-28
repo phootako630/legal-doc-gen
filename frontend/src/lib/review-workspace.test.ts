@@ -27,6 +27,7 @@ import {
   missingFieldPageView,
   multipleHitsNote,
   panelFieldLabel,
+  panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   pendingInputs,
@@ -1285,6 +1286,44 @@ describe('panelFieldValue：材料面板标题条上的字段值与左侧字段�
     expect(valueOf('not_a_field')).toBeNull();
     expect(
       panelFieldValue({ caseState: caseWith({}), edits: {}, selectedKey: 'defendant_name' }),
+    ).toBeNull();
+  });
+});
+
+describe('panelFieldSource：标题条上的来源说明与左侧「来源」一栏同一份，写全文', () => {
+  const LONG =
+    '《虚构合同.pdf》第5页 第八条；合同另约定了违约金（「逾期每日按 0.5‰ 计」），系统未写入诉请，请律师决定是否主张，待核实';
+  const fields = {
+    contract_no: { value: 'HT-虚构-2024-001', src: '《虚构合同.pdf》第1页' },
+    interest_rate_basis: { value: '一年期LPR', src: LONG },
+    defendant_address: { value: null, src: '工商登记材料没有上传' },
+    project_site: { value: '虚构市梧桐路 1 号', src: '  ' },
+    contacts: [{ name: { value: '张三', src: '《虚构审批表.pdf》' }, phone: { value: null, src: '' } }],
+  } as unknown as ExtractedFields;
+  const caseState = { ...caseWith({}), extracted_fields: fields };
+  const sourceOf = (selectedKey: string | null, edits: Record<string, string> = {}) =>
+    panelFieldSource({ caseState, edits, selectedKey });
+
+  it('待核实、缺失、正常的字段都写全文，不截断', () => {
+    expect(sourceOf('interest_rate_basis')).toBe(LONG);
+    expect(sourceOf('defendant_address')).toBe('工商登记材料没有上传');
+    expect(sourceOf('contract_no')).toBe('《虚构合同.pdf》第1页');
+  });
+
+  it('律师改过的字段仍写原来的来源，与左侧这一行一致', () => {
+    expect(sourceOf('interest_rate_basis', { interest_rate_basis: '五年期LPR' })).toBe(LONG);
+  });
+
+  it('左侧「来源」一栏是空的（没写来源、联系人）→ 不显示', () => {
+    expect(sourceOf('project_site')).toBeNull();
+    expect(sourceOf('contacts')).toBeNull();
+  });
+
+  it('没选中字段、字段表里没有这一行、没有抽取结果 → 不显示', () => {
+    expect(sourceOf(null)).toBeNull();
+    expect(sourceOf('not_a_field')).toBeNull();
+    expect(
+      panelFieldSource({ caseState: caseWith({}), edits: {}, selectedKey: 'contract_no' }),
     ).toBeNull();
   });
 });

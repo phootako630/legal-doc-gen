@@ -7,8 +7,8 @@
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
 // 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染；
 // 材料加载中、加载失败时也显示（#469）。
-// 顶部标题条注明当前字段、它的值与状态（panelFieldLabel / panelFieldValue / panelFieldStatus），律师看 PDF 时
-// 不会跟丢是哪个字段的出处。
+// 顶部标题条注明当前字段、它的值、状态与来源说明（panelFieldLabel / panelFieldValue / panelFieldStatus /
+// panelFieldSource），律师看 PDF 时不会跟丢是哪个字段的出处，也看得到为什么待核实。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -42,6 +42,8 @@ type MaterialPanelProps = {
   fieldValue: string | null;
   /** 标题条字段名旁的状态小标（与左侧字段表这一行相同）；不出标时为 null */
   fieldStatus: FieldStatus | null;
+  /** 标题条上的来源说明全文（与左侧「来源」一栏同一份）；不显示时为 null */
+  fieldSource: string | null;
   /** 从合并文件拆出的材料：页码旁注明是合并文件的第几页（lib/merged-page） */
   merged?: MergedMaterial[];
 };
@@ -50,6 +52,7 @@ export default function MaterialPanel({
   view,
   fieldValue,
   fieldStatus,
+  fieldSource,
   merged,
 }: MaterialPanelProps) {
   const renderPage = (page: MaterialPageView, source?: string) => (
@@ -60,7 +63,7 @@ export default function MaterialPanel({
   const label = panelFieldLabel(view);
   if (!label) return content;
   return (
-    <FieldHeading label={label} value={fieldValue} status={fieldStatus}>
+    <FieldHeading label={label} value={fieldValue} status={fieldStatus} source={fieldSource}>
       {content}
     </FieldHeading>
   );

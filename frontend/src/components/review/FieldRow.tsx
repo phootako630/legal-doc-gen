@@ -1,4 +1,4 @@
-// 审核表格的单行（紧凑行高）：字段名 | 值（可点击编辑）| 来源（一行，悬停看全文）+ 页码 | 状态 + 反馈按钮
+// 审核表格的单行（紧凑行高）：字段名 | 值（可点击编辑）| 来源（一行，全文在选中后的材料面板标题条，悬停也能看）+ 页码 | 状态 + 反馈按钮
 import { useState, useRef, useEffect, useImperativeHandle, type Ref } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { changedDraft } from '@/lib/draft';
