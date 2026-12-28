@@ -73,3 +73,33 @@ jobs:
       - run: pnpm test
       # build 含 tsc -b 类型检查
       - run: pnpm build
+
+  # 依赖漏洞审计（纵深防御，#444/#445/#450 之后加）：pip-audit 查实时公告库，有【新增】漏洞即失败。
+  # 存量告警记在 .github/pip-audit-ignore.txt（逐条注明修复版本），由 Dependabot 逐步清；
+  # 前端 prod 依赖必须零告警（dev 依赖如构建期的 shadcn 不计）。新公告落到现有依赖上也会让本关卡变红——
+  # 这正是“拦截”：改法是升级该依赖（Dependabot 多半已有 PR），确无补丁再把 ID 加进忽略清单并注明原因。
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: 后端 pip-audit（忽略清单之外的漏洞即失败）
+        run: |
+          pip install pip-audit
+          ignores=$(grep -vE '^\s*#|^\s*$' .github/pip-audit-ignore.txt | awk '{print "--ignore-vuln " $1}' | tr '\n' ' ')
+          pip-audit -r backend/requirements.txt $ignores
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: 前端 pnpm audit --prod（任何生产依赖漏洞即失败）
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm audit --prod
