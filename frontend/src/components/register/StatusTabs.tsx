@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 const DOT: Record<Exclude<StatusTab, 'all'>, string> = {
   not_started: 'border-muted-foreground bg-muted-foreground',
   check: 'border-status-conflict bg-status-conflict',
-  in_progress: 'border-sky-600 bg-sky-600',
+  in_progress: 'border-primary bg-primary',
   expired: 'border-status-missing bg-status-missing',
   done: 'border-status-ok bg-status-ok',
 };
@@ -18,7 +18,7 @@ interface StatusTabsProps {
 
 export function StatusTabs({ tabs, value, onChange }: StatusTabsProps) {
   return (
-    <div role="group" aria-label="按状态筛选" className="flex flex-wrap gap-0.5 rounded-lg bg-muted p-1">
+    <div role="group" aria-label="按状态筛选" className="flex flex-wrap gap-0.5 rounded-lg bg-muted p-[3px]">
       {tabs.map(({ key, label, count }) => (
         <button
           key={key}
@@ -26,7 +26,7 @@ export function StatusTabs({ tabs, value, onChange }: StatusTabsProps) {
           aria-pressed={key === value}
           onClick={() => onChange(key)}
           className={cn(
-            'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+            'flex h-6.5 items-center gap-1.5 rounded-md px-2 text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
             key === value ? 'bg-background font-medium shadow-sm' : 'hover:bg-background/60',
             count === 0 && key !== value && 'text-muted-foreground',
           )}

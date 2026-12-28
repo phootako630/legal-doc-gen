@@ -1,6 +1,7 @@
 // 第二步：读取材料——轮询后端真实阶段驱动进度展示。分析在后台跑，离开本页不影响；
 // 回来时（切换页面、重新登录、刷新、从「我的案件」打开）重新挂载，按案件编号接着等即可
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StepProgress, type SubStep, type SubStepStatus } from './StepProgress';
@@ -137,36 +138,41 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
   const steps = buildSteps(phase, activeStage, elapsed, errorMsg);
 
   return (
-    <Card className="shadow-sm">
-      <CardHeader className="border-b border-border pb-5">
+    <Card>
+      <CardHeader>
         <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
         <CardDescription>通常需要几分钟</CardDescription>
       </CardHeader>
-      <CardContent className="px-10 py-10">
+      <CardContent className="flex flex-col items-start gap-6 pt-2">
         <StepProgress
           steps={steps}
           onRetry={phase === 'error' ? () => setAttempt((n) => n + 1) : undefined}
         />
         {phase === 'error' && (
-          <Button variant="outline" onClick={onNewCase} className="mt-6">
+          <Button variant="outline" onClick={onNewCase}>
             重新上传材料
           </Button>
         )}
         {phase !== 'error' && (
-          <div className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-primary/30 bg-primary/5 px-5 py-4">
-            <p className="text-sm">
-              <span className="font-medium">不用在这里等。</span>
-              离开后分析照常进行，结束时右下角会提醒您。
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={onOpenCases}>
-                查看我的案件
-              </Button>
-              <Button size="sm" onClick={onNewCase}>
-                新建案件
-              </Button>
-            </div>
-          </div>
+          <Notice
+            tone="info"
+            role="note"
+            icon={null}
+            className="w-full"
+            action={
+              <>
+                <Button variant="outline" size="sm" onClick={onOpenCases}>
+                  查看我的案件
+                </Button>
+                <Button size="sm" onClick={onNewCase}>
+                  新建案件
+                </Button>
+              </>
+            }
+          >
+            <span className="font-medium">不用在这里等。</span>
+            离开后分析照常进行，结束时右下角会提醒您。
+          </Notice>
         )}
       </CardContent>
     </Card>

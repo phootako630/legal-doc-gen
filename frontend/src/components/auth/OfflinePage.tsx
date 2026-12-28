@@ -7,7 +7,7 @@ export function OfflinePage({ onRetry }: { onRetry: () => void }) {
   return (
     <AuthLayout title="暂时连不上服务器">
       <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed">
-        <CloudOff className="mt-1 h-4 w-4 shrink-0 text-amber-600" />
+        <CloudOff className="mt-1 h-4 w-4 shrink-0 text-status-review" />
         可能是系统正在更新或网络不稳，请稍后重试
       </p>
       <AuthButton onClick={onRetry}>重试</AuthButton>

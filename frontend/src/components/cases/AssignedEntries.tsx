@@ -1,6 +1,7 @@
 // 「我的案件」页最上方：管理员分给本人的起诉要求（#413），除了点「已收到」（#438）只能看。没完成的在前，
 // 做完的收起来；没有分给本人的就不显示
 import { useMemo, useRef, useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { DataRow, DataTable } from '@/components/layout/DataTable';
 import { Progress, Received, StatusBadge } from '@/components/register/EntryCells';
 import { Button } from '@/components/ui/button';
@@ -123,9 +124,9 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
       </CardHeader>
       <CardContent className="space-y-3">
         {!error && data && !data.synced && (
-          <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
+          <Notice icon={null} dense>
             有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
-          </p>
+          </Notice>
         )}
         {data && total > 0 && unfinished.length === 0 && (
           <p className="text-sm text-muted-foreground">分给您的都已完成。</p>

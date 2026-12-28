@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { FormField } from '@/components/layout/FormField';
 import { Input } from '@/components/ui/input';
 import type { Person } from '@/lib/account-links';
 import type { Account } from '@/lib/accounts-api';
@@ -51,20 +52,18 @@ export function EditProfileDialog({ account, onSave, onClose }: EditProfileDialo
               : `补上手机号后，用原账号名「${account.username}」和手机号都能登录；密码和案件不变。`}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-3">
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">姓名</span>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <FormField label="姓名">
             <Input value={name} onChange={(e) => setName(e.target.value)} className="h-9" />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">手机号</span>
+          </FormField>
+          <FormField label="手机号">
             <Input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               inputMode="tel"
               className="h-9"
             />
-          </label>
+          </FormField>
           {error && (
             <p role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -75,7 +74,7 @@ export function EditProfileDialog({ account, onSave, onClose }: EditProfileDialo
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
               取消
             </Button>
-            <Button type="submit" disabled={saving || !name.trim()} className="gap-2">
+            <Button type="submit" disabled={saving || !name.trim()}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               保存
             </Button>

@@ -1,6 +1,7 @@
 // 审核页右侧侧栏（审核工作区，#246）：「材料」「核对结果」「重点提示」三个标签，律师点字段自动切到「材料」。
 import { Suspense, lazy } from 'react';
 import { cn } from '@/lib/utils';
+import { Card } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValidationReport } from './ValidationReport';
 import { HighlightList } from './HighlightList';
@@ -42,16 +43,13 @@ interface ReviewSidebarProps {
   className?: string;
 }
 
-const ASIDE =
-  'flex min-h-0 flex-col overflow-hidden rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 xl:h-[calc(100vh-var(--spacing-header)-9rem)] xl:min-h-[520px]';
-
 export function ReviewSidebar({ caseState, live, workspace, className }: ReviewSidebarProps) {
   return (
-    <aside className={cn(ASIDE, className)}>
+    <Card role="complementary" className={cn('min-h-0 p-4 xl:h-workspace xl:min-h-[520px]', className)}>
       <Tabs
         value={workspace.tab}
         onValueChange={(v) => workspace.onTabChange(v as SidebarTab)}
-        className="flex min-h-0 flex-1 flex-col"
+        className="flex min-h-0 flex-1 flex-col gap-3"
       >
         <TabsList className="w-full">
           <TabsTrigger value="material" className="flex-1 text-xs">材料</TabsTrigger>
@@ -59,7 +57,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
           <TabsTrigger value="highlight" className="flex-1 text-xs">重点提示</TabsTrigger>
         </TabsList>
         {/* 切到别的标签再回来不重新下载材料 */}
-        <TabsContent value="material" keepMounted className="mt-3 min-h-0 flex-1">
+        <TabsContent value="material" keepMounted className="min-h-0 flex-1">
           <Suspense fallback={<MaterialLoading />}>
             <MaterialPanel
               view={workspace.material}
@@ -70,7 +68,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
             />
           </Suspense>
         </TabsContent>
-        <TabsContent value="report" className="mt-3 min-h-0 flex-1 overflow-y-auto">
+        <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto">
           <ValidationReport
             report={caseState.validation_report}
             validations={live.validations}
@@ -78,10 +76,10 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
             stale={live.stale}
           />
         </TabsContent>
-        <TabsContent value="highlight" className="mt-3 min-h-0 flex-1 overflow-y-auto">
+        <TabsContent value="highlight" className="min-h-0 flex-1 overflow-y-auto">
           <HighlightList highlightList={caseState.highlight_list} edited={live.edited} />
         </TabsContent>
       </Tabs>
-    </aside>
+    </Card>
   );
 }

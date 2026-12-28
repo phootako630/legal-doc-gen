@@ -38,11 +38,11 @@ export function FileList({ files, onRemove }: FileListProps) {
   if (files.length === 0) return null;
 
   return (
-    <ul className="flex flex-col gap-2">
+    <ul className="divide-y divide-border rounded-lg border border-border">
       {files.map((file, idx) => (
         <li
           key={`${file.name}-${idx}`}
-          className="flex items-center gap-3 rounded-lg border border-border bg-white px-3 py-2.5 shadow-sm transition-shadow hover:shadow"
+          className="flex items-center gap-3 px-3 py-2"
         >
           <FileIcon filename={file.name} />
           <div className="min-w-0 flex-1">
@@ -51,10 +51,10 @@ export function FileList({ files, onRemove }: FileListProps) {
           </div>
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label={`删除 ${file.name}`}
             onClick={() => onRemove(idx)}
-            className="h-7 w-7 shrink-0 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >
             <X className="h-3.5 w-3.5" />
           </Button>

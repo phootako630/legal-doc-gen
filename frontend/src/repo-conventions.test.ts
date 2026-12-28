@@ -1,4 +1,5 @@
-// 前端编码约定测试：文件命名、文件头职责注释、前端不引入 docx 库、不加彩色左边条（规则原先只写在文档里）
+// 前端编码约定测试：文件命名、文件头职责注释、前端不引入 docx 库、不加彩色左边条、
+// 间距 / 圆角 / 阴影 / 颜色只用设计系统里的几档（规则原先只写在文档里）
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -40,6 +41,40 @@ function hasAccentBar(source: string): boolean {
     .some((s) => (LEFT_EDGE.test(s) && (THICK.test(s) || COLORED.test(s))) || OTHER_BAR.test(s));
 }
 
+// 设计系统的几档（含义见 CODING_STANDARDS.md「间距、边框、圆角」）。前缀允许 sm: / hover: 等变体
+const DESIGN_RULES = {
+  间距: {
+    re: /(?<![\w-])-?(?:[pm][xytrblse]?|gap(?:-[xy])?|space-[xy])-(?:2\.5|3\.5|5|7|9|11|\[[^\]]+\])(?![\w.])/,
+    // 登录前页面是整屏版式，自成一套；状态标签的内边距要和 shadcn Tabs 的 3px 一样
+    allowed: [/^components\/auth\/Auth/, 'components/register/StatusTabs.tsx'],
+  },
+  圆角: { re: /(?<=['"`\s:])rounded(?=['"`\s])/, allowed: [] },
+  阴影: {
+    re: /(?<![\w-])shadow-(?:2xs|xs|sm|md|xl|2xl)(?![\w-])/,
+    // 纸张、PDF 页面有阴影才像一页纸；状态标签的选中块与 shadcn Tabs 同款
+    allowed: [
+      'components/review/MaterialPanel.tsx',
+      'components/upload/SplitPagePreview.tsx',
+      'components/register/StatusTabs.tsx',
+    ],
+  },
+  颜色: {
+    re: new RegExp(`(?<![\\w-])(?:bg|text|border|ring|fill|stroke|accent)-(?:${HUES}|gray|slate|zinc|neutral|stone)-\\d`),
+    // 起诉状预览标记和原文高亮要区分多种含义；文件类型图标沿用原来的颜色
+    allowed: [
+      'components/preview/ComplaintPreview.tsx',
+      'components/preview/PreviewMarksPanel.tsx',
+      'components/review/MaterialPanel.tsx',
+      'components/review/WordText.tsx',
+      'components/upload/FileList.tsx',
+    ],
+  },
+} satisfies Record<string, { re: RegExp; allowed: (string | RegExp)[] }>;
+
+/** 去掉注释再查，注释里提到类名不算 */
+const withoutComments = (source: string) =>
+  source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
 describe('前端编码约定', () => {
   it('组件文件 PascalCase', () => {
     const bad = files.filter(
@@ -76,6 +111,33 @@ describe('前端编码约定', () => {
         hasAccentBar(readFileSync(join(SRC, f), 'utf8')),
     );
     expect(bad).toEqual([]);
+  });
+
+  it.each(Object.entries(DESIGN_RULES))('%s只用设计系统里的几档', (_, { re, allowed }) => {
+    const exempt = (f: string) =>
+      (allowed as (string | RegExp)[]).some((a) => (typeof a === 'string' ? a === f : a.test(f)));
+    const bad = files
+      .filter((f) => f.endsWith('.tsx') && !exempt(f))
+      .flatMap((f) => {
+        const hit = withoutComments(readFileSync(join(SRC, f), 'utf8')).match(re);
+        return hit ? [`${f}: ${hit[0]}`] : [];
+      });
+    expect(bad).toEqual([]);
+  });
+
+  it.each([
+    ['间距', 'sm:px-5', true],
+    ['间距', '-mt-[7px]', true],
+    ['间距', 'gap-1.5 p-4', false],
+    ['间距', 'min-w-5 h-3.5', false],
+    ['圆角', `'rounded bg-card'`, true],
+    ['圆角', `'rounded-lg'`, false],
+    ['阴影', 'hover:shadow-sm', true],
+    ['阴影', 'shadow-lg', false],
+    ['颜色', 'bg-amber-50', true],
+    ['颜色', 'bg-status-review-bg', false],
+  ] as const)('%s检查：%s → %s', (rule, source, expected) => {
+    expect(DESIGN_RULES[rule].re.test(source)).toBe(expected);
   });
 
   it.each([

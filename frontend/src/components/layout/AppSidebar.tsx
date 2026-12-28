@@ -50,14 +50,14 @@ const navFor = (props: AppSidebarProps) =>
     ...n,
     reminder: reminderOf(n.key, props),
   }));
-const COUNT = 'rounded-full bg-red-600 text-center font-medium text-white tabular-nums';
+const COUNT = 'rounded-full bg-destructive text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {
   if (props.collapsed) return <CollapsedSidebar {...props} />;
   const { view, onNavigate, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-sidebar shrink-0 flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
+      <div className="flex h-header items-center gap-2 border-b border-sidebar-border px-4">
         <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
         <div className="min-w-0">
           <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">{PRODUCT_NAME}</p>
@@ -65,7 +65,7 @@ export function AppSidebar(props: AppSidebarProps) {
         </div>
       </div>
 
-      <nav aria-label="功能导航" className="flex flex-col gap-0.5 p-3">
+      <nav aria-label="功能导航" className="flex flex-col gap-0.5 p-2">
         {navFor(props).map(({ key, label, icon: Icon, reminder }) => (
           <button
             key={key}
@@ -73,7 +73,7 @@ export function AppSidebar(props: AppSidebarProps) {
             onClick={() => onNavigate(key)}
             aria-current={view === key ? 'page' : undefined}
             className={cn(
-              'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'flex items-center gap-2 rounded-md px-2 py-2 text-sm font-medium transition-colors',
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
@@ -95,9 +95,9 @@ export function AppSidebar(props: AppSidebarProps) {
         ))}
       </nav>
 
-      <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border p-4">
+      <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border px-2 py-4">
         {displayName && onLogout && <UserMenu displayName={displayName} onLogout={onLogout} />}
-        <p className="text-xs leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
+        <p className="px-2 text-xs leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
       </div>
     </aside>
   );

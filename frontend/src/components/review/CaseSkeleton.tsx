@@ -8,7 +8,7 @@ export function CaseSkeleton() {
   const tier = useLayoutTier();
   const { rowRef, width } = useSidebarWidth(tier);
   return (
-    <div ref={rowRef} className="flex gap-3">
+    <div ref={rowRef} className="flex gap-4">
       <div className="min-w-0 flex-1">
         <TableSkeleton label="正在打开案件" columns={4} rows={10} tall />
       </div>

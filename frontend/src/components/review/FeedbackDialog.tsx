@@ -3,6 +3,7 @@
 // 分类是固定选项：后端只把「字段 + 分类」写进运行日志用于统计；说明文字可能含案件内容，
 // 随案件数据保存在服务器、到期自动删除。
 import { useEffect, useRef, useState } from 'react';
+import { ChoiceChip } from '@/components/layout/ChoiceChip';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,7 +16,6 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { CheckCircle2, Loader2, TriangleAlert } from 'lucide-react';
 import { submitFeedback } from '@/lib/api';
-import { cn } from '@/lib/utils';
 import type { FeedbackCategory } from '@/lib/types';
 
 /** 反馈针对的字段；null 表示整体反馈 */
@@ -110,29 +110,23 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
         </DialogHeader>
 
         {done ? (
-          <p className="flex items-center gap-2 py-4 text-sm text-emerald-700">
+          <p className="flex items-center gap-2 py-4 text-sm text-status-ok">
             <CheckCircle2 className="h-4 w-4" />
             已收到，感谢反馈。
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="问题类型">
               {CATEGORIES.map((c) => (
-                <button
+                <ChoiceChip
                   key={c.value}
-                  type="button"
                   role="radio"
+                  selected={category === c.value}
                   aria-checked={category === c.value}
                   onClick={() => setCategory(c.value)}
-                  className={cn(
-                    'rounded-md border px-3 py-1.5 text-xs transition-colors',
-                    category === c.value
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border bg-white text-foreground hover:border-primary/50',
-                  )}
                 >
                   {c.label}
-                </button>
+                </ChoiceChip>
               ))}
             </div>
             <Textarea
@@ -160,7 +154,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
             <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={sending}>
               取消
             </Button>
-            <Button onClick={handleSubmit} disabled={!category || sending} className="gap-2">
+            <Button onClick={handleSubmit} disabled={!category || sending}>
               {sending && <Loader2 className="h-4 w-4 animate-spin" />}
               提交反馈
             </Button>

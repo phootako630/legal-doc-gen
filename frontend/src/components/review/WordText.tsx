@@ -61,7 +61,7 @@ export default function WordText({ url, word, target }: WordTextProps) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <p className="text-xs text-muted-foreground">{word.note}</p>
-      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-md border bg-white p-3">
+      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-lg border border-border bg-card p-3">
         <p
           aria-label="Word 材料的文字"
           className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"

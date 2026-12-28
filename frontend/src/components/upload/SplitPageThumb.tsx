@@ -50,7 +50,7 @@ export function SplitPageThumb({
         aria-pressed={selected}
         onClick={() => onSelect(page)}
         className={cn(
-          'flex h-[166px] w-full items-center justify-center overflow-hidden rounded border bg-white p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+          'flex h-[166px] w-full items-center justify-center overflow-hidden rounded-sm border bg-white p-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
           selected ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/50',
         )}
       >
@@ -66,7 +66,7 @@ export function SplitPageThumb({
           disabled={disabled}
           onClick={() => onSplit(page)}
           aria-label={`从第 ${page} 页分开`}
-          className="flex h-6 items-center gap-1 rounded px-1.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
+          className="flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
         >
           <Scissors className="h-3 w-3" />
           从此页分开

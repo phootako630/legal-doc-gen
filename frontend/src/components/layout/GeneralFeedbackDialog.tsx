@@ -3,6 +3,7 @@
 // 失败时保留已写的文字并显示后端的中文原因，律师可以直接重试。审核页的字段反馈另见 review/FeedbackDialog。
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, MessageSquareText, TriangleAlert } from 'lucide-react';
+import { ChoiceChip } from '@/components/layout/ChoiceChip';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -107,7 +108,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
       <Button
         variant="outline"
         size="sm"
-        className="shrink-0 gap-1.5"
+        className="shrink-0"
         onClick={() => setOpen(true)}
       >
         <MessageSquareText className="h-4 w-4" />
@@ -123,29 +124,23 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
           </DialogHeader>
 
           {done ? (
-            <p className="flex items-center gap-2 py-4 text-sm text-emerald-700">
+            <p className="flex items-center gap-2 py-4 text-sm text-status-ok">
               <CheckCircle2 className="h-4 w-4" />
               已收到，感谢反馈。
             </p>
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="反馈分类">
                 {GENERAL_FEEDBACK_CATEGORIES.map((c) => (
-                  <button
+                  <ChoiceChip
                     key={c.value}
-                    type="button"
                     role="radio"
+                    selected={category === c.value}
                     aria-checked={category === c.value}
                     onClick={() => setCategory(c.value)}
-                    className={cn(
-                      'rounded-md border px-3 py-1.5 text-xs transition-colors',
-                      category === c.value
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border bg-white text-foreground hover:border-primary/50',
-                    )}
                   >
                     {c.label}
-                  </button>
+                  </ChoiceChip>
                 ))}
               </div>
               <Textarea
@@ -157,7 +152,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
                 aria-label="说明"
               />
               <div className="flex items-start justify-between gap-3 text-xs">
-                <p className="text-amber-700">请勿填写当事人名称、金额等案件信息。</p>
+                <p className="text-status-review">请勿填写当事人名称、金额等案件信息。</p>
                 <span
                   className={cn(
                     'shrink-0 tabular-nums',
@@ -184,7 +179,6 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
               <Button
                 onClick={handleSubmit}
                 disabled={!category || sending || tooLong}
-                className="gap-2"
               >
                 {sending && <Loader2 className="h-4 w-4 animate-spin" />}
                 提交

@@ -1,4 +1,5 @@
 // 核对结果：顶部为确定性代码校验结论（权威，律师改字段后重算，#216），下方为 LLM 生成的自然语言说明（分析时写的，不重写）
+import { Notice } from '@/components/layout/Notice';
 import { RECHECK_FAILED_NOTE, REPORT_OUTDATED_NOTE } from '@/lib/live-validations';
 import type { ValidationCheck } from '@/lib/types';
 
@@ -21,17 +22,12 @@ function DeterministicChecks({ checks, stale }: { checks: ValidationCheck[]; sta
     <section className="mb-4">
       <p className="mb-2 text-xs font-semibold text-muted-foreground">系统核对</p>
       {stale && (
-        <p
-          role="status"
-          className="mb-2 rounded-md bg-status-review-bg px-2 py-1.5 text-xs text-status-review"
-        >
-          {RECHECK_FAILED_NOTE}
-        </p>
+        <Notice dense role="status" icon={null} className="mb-2 text-xs">{RECHECK_FAILED_NOTE}</Notice>
       )}
       <ul className="flex flex-col gap-1.5">
         {shown.map((c) => {
           const color = !c.applicable
-            ? 'bg-gray-300'
+            ? 'bg-muted-foreground/50'
             : !c.passed
               ? 'bg-status-conflict'
               : c.needs_review
@@ -70,7 +66,7 @@ export function ValidationReport({
     <div>
       <DeterministicChecks checks={validations} stale={stale} />
       {hasReport && (
-        <section className="border-t border-border pt-3">
+        <section className="border-t border-border pt-4">
           {edited && <p className="mb-2 text-xs text-status-review">{REPORT_OUTDATED_NOTE}</p>}
           <p className="mb-2 text-xs font-semibold text-muted-foreground">说明</p>
           <p className="whitespace-pre-wrap text-sm text-foreground/85">{report}</p>

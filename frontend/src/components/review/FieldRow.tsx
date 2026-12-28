@@ -10,7 +10,7 @@ import { FieldStatusBadge } from './FieldStatusBadge';
 
 // 按状态着色的行背景（斑马纹叠加状态色）
 const ROW_BG: Record<FieldStatus, { even: string; odd: string }> = {
-  normal:        { even: 'bg-white',         odd: 'bg-muted/30' },
+  normal:        { even: 'bg-card',          odd: 'bg-muted/30' },
   missing:       { even: 'bg-status-missing-bg/70',  odd: 'bg-status-missing-bg' },
   conflict:      { even: 'bg-status-conflict-bg/70', odd: 'bg-status-conflict-bg' },
   ocr_uncertain: { even: 'bg-status-review-bg/70',   odd: 'bg-status-review-bg' },
@@ -118,13 +118,13 @@ export function FieldRow({
       {/* 字段名 */}
       <td className="py-2 pl-4 pr-3 align-top">
         {/* 字段名列定宽，长名称（如「引用的付款节点（写入起诉状）」）换行，不压到值列 */}
-        <span className="block break-words text-sm font-medium leading-snug text-foreground/80">
+        <span className="block break-words text-sm font-medium text-foreground/80">
           {field.label}
         </span>
       </td>
 
       {/* 值（可编辑） */}
-      <td className="px-3 py-1.5 align-top min-w-0">
+      <td className="px-3 py-2 align-top min-w-0">
         {editing ? (
           <textarea
             ref={inputRef}
@@ -134,14 +134,14 @@ export function FieldRow({
             onBlur={commit}
             onKeyDown={handleKeyDown}
             rows={Math.max(2, (draft.match(/\n/g)?.length ?? 0) + 1)}
-            className="w-full resize-none rounded-md border border-primary bg-white px-2.5 py-1.5 text-sm tabular-nums shadow-sm outline-none ring-2 ring-primary/25"
+            className="w-full resize-none rounded-lg border border-primary bg-card px-2 py-1 text-sm tabular-nums outline-none ring-3 ring-ring/50"
           />
         ) : (
           <button
             type="button"
             onClick={startEdit}
             title="点击编辑"
-            className="group/val flex w-full items-start gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-white/80 hover:shadow-sm transition-all"
+            className="group/val flex w-full items-start gap-1.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <span
               className={cn(
@@ -200,7 +200,7 @@ export function FieldRow({
             }}
             title={`「${field.label}」识别有误，提交反馈`}
             aria-label={`「${field.label}」识别有误，提交反馈`}
-            className="flex items-center gap-0.5 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
+            className="flex items-center gap-1 text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
           >
             <MessageSquareWarning className="h-3 w-3" />
             识别有误

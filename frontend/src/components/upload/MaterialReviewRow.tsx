@@ -1,5 +1,6 @@
 // 材料确认页的一份材料：文件名、类型下拉框、没识别的页的提醒；PDF 可拆分，拆出来的几份可重新拆分或撤销
 import { CircleHelp, ScanText, Scissors, TriangleAlert } from 'lucide-react';
+import { NativeSelect } from '@/components/layout/NativeSelect';
 import { Button } from '@/components/ui/button';
 import { canSplit, pageList, splitHint } from '@/lib/material-split';
 import { DOC_TYPE_OPTIONS, docTypeLabel } from '@/lib/materials';
@@ -29,8 +30,8 @@ export function MaterialReviewRow({
   return (
     <li
       className={cn(
-        'flex flex-col gap-1.5 rounded-md border px-3 py-2',
-        unknown || hint ? 'border-amber-300 bg-amber-50' : 'border-border bg-white',
+        'flex flex-col gap-1.5 px-3 py-2',
+        (unknown || hint) && 'bg-status-review-bg',
       )}
     >
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
@@ -52,7 +53,7 @@ export function MaterialReviewRow({
               </span>
             )}
             {unknown && (
-              <span className="inline-flex items-center gap-1 text-amber-700">
+              <span className="inline-flex items-center gap-1 text-status-review">
                 <CircleHelp className="h-3 w-3" />
                 未能识别材料类型，请选择
               </span>
@@ -74,23 +75,23 @@ export function MaterialReviewRow({
             <Button variant="outline" size="sm" onClick={onUndoSplit}>撤销拆分</Button>
           </>
         )}
-        <select
+        <NativeSelect
           aria-label={`${f.filename} 的材料类型`}
           value={f.identified_type}
           onChange={(e) => onChangeType(e.target.value as DocType)}
-          className="h-8 w-full rounded-md border border-input bg-white px-2 text-sm sm:w-auto focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="w-full sm:w-auto"
         >
           {DOC_TYPE_OPTIONS.map((o) => (
             <option key={o.value} value={o.value} title={o.hint}>
               {o.label}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </div>
       {[hint, f.unread_note].map(
         (text) =>
           text && (
-            <p key={text} className="flex items-start gap-1.5 text-xs text-amber-800">
+            <p key={text} className="flex items-start gap-1.5 text-xs text-status-review">
               <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{text}。</span>
             </p>

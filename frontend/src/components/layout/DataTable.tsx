@@ -29,7 +29,7 @@ export function DataRow({ overdue, onOpen, ref, children }: DataRowProps) {
       className={cn(
         // 焦点框画在各个格子上：画在行上会被固定的操作列盖住
         'outline-none focus:*:inset-shadow-[0_2px_var(--color-ring),0_-2px_var(--color-ring)]',
-        overdue ? 'bg-red-50 hover:bg-red-50' : 'bg-card hover:bg-muted',
+        overdue ? 'bg-status-missing-bg hover:bg-status-missing-bg' : 'bg-card hover:bg-muted',
         onOpen && 'cursor-pointer',
       )}
     >

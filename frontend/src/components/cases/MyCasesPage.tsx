@@ -81,7 +81,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
               </CardDescription>
             )}
           </div>
-          <Button variant="outline" size="sm" onClick={refresh} disabled={loading} className="gap-1.5">
+          <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
             {loading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
@@ -109,7 +109,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
         </CardContent>
       </Card>
 
-      <Button variant="outline" onClick={onBack} className="gap-2">
+      <Button variant="outline" onClick={onBack}>
         <ArrowLeft className="h-4 w-4" />
         返回起诉状生成
       </Button>

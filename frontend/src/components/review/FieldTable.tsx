@@ -117,7 +117,7 @@ export function FieldTable({
         onKeyDown={keyboard.onKeyDown}
         className={
           'min-h-0 flex-1 overflow-auto focus-visible:outline-none ' +
-          'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30'
+          'focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50'
         }
       >
         <table className="w-full table-fixed text-sm">
@@ -129,16 +129,16 @@ export function FieldTable({
           </colgroup>
           <thead ref={theadRef} className="sticky top-0 z-10">
             <tr className="h-9 border-b border-border bg-muted">
-              <th className="py-2.5 pl-4 pr-3 text-left text-xs font-semibold tracking-wide text-muted-foreground">
+              <th className="py-0 pl-4 pr-3 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                 信息
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-muted-foreground">
+              <th className="px-3 py-0 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                 内容&nbsp;<span className="font-normal">(点击编辑)</span>
               </th>
-              <th className="px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-muted-foreground">
+              <th className="px-3 py-0 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                 来源
               </th>
-              <th className="py-2.5 pr-4 text-left text-xs font-semibold tracking-wide text-muted-foreground">
+              <th className="py-0 pr-4 text-left text-xs font-semibold tracking-wide text-muted-foreground">
                 状态
               </th>
             </tr>

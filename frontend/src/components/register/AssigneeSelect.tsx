@@ -1,6 +1,6 @@
 // 选律师的下拉框：登记弹窗、导入比对选指派给谁，登记表按律师筛选，三处共用。空着的选项各处含义不同，由调用方给出
 import type { Lawyer } from '@/lib/register';
-import { cn } from '@/lib/utils';
+import { NativeSelect } from '@/components/layout/NativeSelect';
 
 interface AssigneeSelectProps {
   label: string;
@@ -15,11 +15,11 @@ interface AssigneeSelectProps {
 export function AssigneeSelect(props: AssigneeSelectProps) {
   const { label, value, lawyers, others, onChange, className } = props;
   return (
-    <select
+    <NativeSelect
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={cn('rounded-lg border border-input bg-background px-2 text-sm', className)}
+      className={className}
     >
       {others.map((o) => (
         <option key={o.value} value={o.value}>
@@ -31,6 +31,6 @@ export function AssigneeSelect(props: AssigneeSelectProps) {
           {l.name}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }

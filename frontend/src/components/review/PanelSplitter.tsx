@@ -61,7 +61,7 @@ export function PanelSplitter({ width, min, max, onResize, onCommit }: PanelSpli
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onKeyDown={onKeyDown}
-      className="group flex w-3 shrink-0 cursor-col-resize touch-none items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="group flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <div className="h-12 w-1 rounded-full bg-border transition-colors group-hover:bg-primary/60 group-active:bg-primary" />
     </div>

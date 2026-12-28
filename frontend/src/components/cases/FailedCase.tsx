@@ -29,8 +29,8 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
   };
 
   return (
-    <Card className="shadow-sm">
-      <CardContent className="flex flex-col items-center gap-4 py-12 text-center">
+    <Card>
+      <CardContent className="flex flex-col items-center gap-4 py-8 text-center">
         <TriangleAlert className="h-8 w-8 text-destructive" />
         <h2 className="text-base font-semibold">这个案件没有分析完</h2>
         <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
@@ -39,9 +39,9 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
             ? '重新分析会从中断的地方接着做，不用重新上传材料；还是不行的话，请重新上传。'
             : '材料没有保留下来，请重新上传，系统会作为一个新案件分析；这个案件到期后自动清除。'}
         </p>
-        <div className="flex gap-3">
+        <div className="flex gap-2">
           {caseState.can_reanalyze && (
-            <Button onClick={() => void reanalyze()} disabled={submitting} className="gap-2">
+            <Button onClick={() => void reanalyze()} disabled={submitting}>
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
@@ -53,7 +53,6 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
           <Button
             variant={caseState.can_reanalyze ? 'outline' : 'default'}
             onClick={onReupload}
-            className="gap-2"
           >
             <Upload className="h-4 w-4" />
             重新上传材料

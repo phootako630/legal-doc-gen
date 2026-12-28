@@ -59,7 +59,7 @@ export function SplitPagePreview({
       </div>
       <div
         ref={boxRef}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll rounded-md border bg-muted/30 p-2"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll rounded-lg border border-border bg-muted/30 p-2"
       >
         {message && <p className="py-10 text-center text-sm text-muted-foreground">{message}</p>}
         {/* 按 A4 的比例占位 */}

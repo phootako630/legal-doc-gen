@@ -39,7 +39,7 @@ export function Stepper({ currentStep }: StepperProps) {
                 aria-current={isActive ? 'step' : undefined}
                 title={isActive ? undefined : step.label}
                 className={cn(
-                  'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium whitespace-nowrap',
+                  'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-medium whitespace-nowrap',
                   isActive && 'bg-primary text-primary-foreground',
                   isDone && 'text-primary',
                   !isDone && !isActive && 'text-muted-foreground',
@@ -51,7 +51,7 @@ export function Stepper({ currentStep }: StepperProps) {
                     'flex h-5 w-5 items-center justify-center rounded-full text-xs font-semibold',
                     isActive && 'bg-primary-foreground text-primary',
                     isDone && 'bg-primary text-primary-foreground',
-                    !isDone && !isActive && 'border border-border bg-white',
+                    !isDone && !isActive && 'border border-border bg-card',
                   )}
                 >
                   {isDone ? <Check className="h-3 w-3" strokeWidth={3} /> : idx + 1}

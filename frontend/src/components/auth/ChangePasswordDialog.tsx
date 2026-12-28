@@ -78,7 +78,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
 
         {done ? (
           <>
-            <p className="flex items-center gap-2 py-2 text-sm text-emerald-700">
+            <p className="flex items-center gap-2 py-4 text-sm text-status-ok">
               <CheckCircle2 className="h-4 w-4" />
               密码已修改
             </p>
@@ -87,7 +87,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
             </DialogFooter>
           </>
         ) : (
-          <form onSubmit={submit} className="space-y-3">
+          <form onSubmit={submit} className="flex flex-col gap-4">
             <PasswordField
               label="当前密码"
               value={oldPassword}
@@ -121,7 +121,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
               >
                 取消
               </Button>
-              <Button type="submit" disabled={!canSubmit} className="gap-2">
+              <Button type="submit" disabled={!canSubmit}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 确认修改
               </Button>

@@ -7,6 +7,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -89,7 +90,7 @@ export default function MaterialSplitDialog({
         </DialogHeader>
 
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="grid min-h-0 auto-rows-max grid-cols-[repeat(auto-fill,120px)] content-start justify-center gap-3 overflow-y-auto rounded-md border p-3">
+          <div className="grid min-h-0 auto-rows-max grid-cols-[repeat(auto-fill,120px)] content-start justify-center gap-3 overflow-y-auto rounded-lg border border-border p-3">
             {sections.map((seg, i) => (
               <Fragment key={seg.start}>
                 <SplitSectionHeader
@@ -128,7 +129,7 @@ export default function MaterialSplitDialog({
         </div>
 
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <div className="flex items-center justify-end gap-3">
+        <DialogFooter className="sm:items-center">
           <span className="mr-auto text-xs text-muted-foreground">
             {count > 1 ? `将拆成 ${count} 份材料` : '还没有分开，请先找到第二份材料的首页'}
           </span>
@@ -137,7 +138,7 @@ export default function MaterialSplitDialog({
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             {submitting ? '正在拆分…' : '确认拆分'}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

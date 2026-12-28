@@ -54,8 +54,8 @@ export function SetPasswordForm(props: SetPasswordFormProps) {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-5">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 bg-muted/60 px-3 py-2.5 text-sm">
+    <form onSubmit={submit} className="space-y-6">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 bg-muted/60 px-3 py-2 text-sm">
         <dt className="text-muted-foreground">姓名</dt>
         <dd className="font-medium break-all">{info.display_name}</dd>
         <dt className="text-muted-foreground">{isInvite ? '手机号' : '登录账号'}</dt>
@@ -92,9 +92,9 @@ export function SetPasswordForm(props: SetPasswordFormProps) {
       />
 
       {isInvite && (
-        <div className="space-y-2.5 border border-border px-3 py-2.5">
+        <div className="space-y-2 border border-border px-3 py-2">
           <p className="text-sm font-medium">数据存放说明</p>
-          <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground">
+          <ul className="list-disc space-y-1 pl-6 text-xs leading-relaxed text-muted-foreground">
             {DATA_NOTICE.map((item) => (
               <li key={item}>{item}</li>
             ))}

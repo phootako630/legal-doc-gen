@@ -80,11 +80,11 @@ function MaterialPages({
   const { name, materialUrl, read, unread, tag, word = false } = material;
   const pick = (url: string, page: number) => onPick(url, page, word);
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-2.5">
+    <section className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2">
       <h4 className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
         <span className="break-all">{name}</span>
         {tag && (
-          <span className="rounded border px-1.5 py-0.5 font-normal text-muted-foreground">{tag}</span>
+          <span className="rounded-sm border border-border px-1.5 py-0.5 font-normal text-muted-foreground">{tag}</span>
         )}
       </h4>
       <PageRow label="未读取" pages={unread} url={materialUrl} onPick={pick} emphasize />

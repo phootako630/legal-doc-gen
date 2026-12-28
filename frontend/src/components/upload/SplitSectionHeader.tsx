@@ -1,5 +1,6 @@
 // 拆分弹窗里一段页的标题行：属于第几份材料、页码范围、类型（或归入另一份材料）下拉框、并回上一段
 import { Undo2 } from 'lucide-react';
+import { NativeSelect } from '@/components/layout/NativeSelect';
 import { materialNumber, pageRange, roots, type Section } from '@/lib/material-split';
 import { DOC_TYPE_OPTIONS, docTypeLabel } from '@/lib/materials';
 import type { DocType } from '@/lib/types';
@@ -31,7 +32,7 @@ export function SplitSectionHeader({
       ? onJoin(index, Number(value.slice(JOIN.length)))
       : onType(index, value as DocType);
   return (
-    <div className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-secondary px-3 py-1.5 text-sm">
+    <div className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-secondary px-3 py-1 text-sm">
       <span className="font-semibold">
         材料 {number}
         {section.joinTo !== null && '（续）'}
@@ -39,12 +40,12 @@ export function SplitSectionHeader({
       <span className="text-xs text-muted-foreground tabular-nums">
         {pageRange(section.start, section.end)}
       </span>
-      <select
+      <NativeSelect
         aria-label={`第 ${section.start} 页起这一段的材料类型`}
         value={section.joinTo === null ? section.type : `${JOIN}${section.joinTo}`}
         disabled={disabled}
         onChange={(e) => change(e.target.value)}
-        className="ml-auto h-7 w-56 rounded-md border border-input bg-white px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="ml-auto h-7 w-56 text-xs"
       >
         <optgroup label="单独一份材料">
           {DOC_TYPE_OPTIONS.map((o) => (
@@ -62,7 +63,7 @@ export function SplitSectionHeader({
             ))}
           </optgroup>
         )}
-      </select>
+      </NativeSelect>
       {index > 0 && (
         <button
           type="button"

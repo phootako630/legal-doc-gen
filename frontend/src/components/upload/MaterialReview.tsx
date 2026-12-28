@@ -22,7 +22,7 @@ export function MaterialReview({
   const status = materialStatus(files);
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3.5">
+    <div className="flex flex-col gap-2">
       <div>
         <p className="text-sm font-medium">请确认每份材料的类型</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
@@ -30,7 +30,7 @@ export function MaterialReview({
         </p>
       </div>
 
-      <ul className="flex flex-col gap-2">
+      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
         {files.map((f, idx) => (
           <MaterialReviewRow
             key={`${f.filename}-${idx}`}
@@ -46,7 +46,7 @@ export function MaterialReview({
       {status.missing.length > 0 && (
         <p
           className={`flex items-start gap-1.5 text-xs ${
-            status.canProceed ? 'text-muted-foreground' : 'text-orange-700'
+            status.canProceed ? 'text-muted-foreground' : 'text-status-conflict'
           }`}
         >
           <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />

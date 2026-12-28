@@ -1,4 +1,5 @@
 // 三个子步骤的进度展示：pending → active（spinner）→ done（绿勾）→ error（红叉 + 摘要）
+import { Notice } from '@/components/layout/Notice';
 import { cn } from '@/lib/utils';
 import { CheckCircle2, XCircle, Loader2, Circle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ interface StepProgressProps {
 }
 
 function StatusIcon({ status }: { status: SubStepStatus }) {
-  if (status === 'done')    return <CheckCircle2 className="h-5 w-5 text-emerald-500" />;
+  if (status === 'done')    return <CheckCircle2 className="h-5 w-5 text-status-ok" />;
   if (status === 'error')   return <XCircle className="h-5 w-5 text-destructive" />;
   if (status === 'active')  return <Loader2 className="h-5 w-5 animate-spin text-primary" />;
   return <Circle className="h-5 w-5 text-border" />;
@@ -27,11 +28,11 @@ function StatusIcon({ status }: { status: SubStepStatus }) {
 
 export function StepProgress({ steps, onRetry }: StepProgressProps) {
   return (
-    <div className="flex flex-col gap-0">
+    <div className="flex flex-col">
       {steps.map((step, idx) => {
         const isLast = idx === steps.length - 1;
         return (
-          <div key={step.label} className="flex gap-5">
+          <div key={step.label} className="flex gap-4">
             {/* 左侧：图标 + 连接线 */}
             <div className="flex flex-col items-center">
               <div className="flex h-5 w-5 shrink-0 items-center justify-center">
@@ -41,7 +42,7 @@ export function StepProgress({ steps, onRetry }: StepProgressProps) {
                 <div
                   className={cn(
                     'mt-2 w-px flex-1 rounded-full transition-colors duration-700',
-                    step.status === 'done' ? 'bg-emerald-400' : 'bg-border',
+                    step.status === 'done' ? 'bg-status-ok' : 'bg-border',
                   )}
                   style={{ minHeight: '2.5rem' }}
                 />
@@ -49,7 +50,7 @@ export function StepProgress({ steps, onRetry }: StepProgressProps) {
             </div>
 
             {/* 右侧：标签 + 摘要/错误 */}
-            <div className={cn('pb-7', isLast && 'pb-0')}>
+            <div className={cn('pb-6', isLast && 'pb-0')}>
               <p
                 className={cn(
                   'text-sm font-semibold leading-5',
@@ -70,18 +71,16 @@ export function StepProgress({ steps, onRetry }: StepProgressProps) {
               )}
 
               {step.status === 'done' && step.summary && (
-                <p className="mt-0.5 text-xs text-emerald-600">{step.summary}</p>
+                <p className="mt-0.5 text-xs text-status-ok">{step.summary}</p>
               )}
 
               {step.status === 'error' && (
-                <div className="mt-2 flex flex-col gap-2.5">
+                <div className="mt-2 flex flex-col gap-2">
                   {step.error && (
-                    <p className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs leading-relaxed text-destructive">
-                      {step.error}
-                    </p>
+                    <Notice tone="error" dense icon={null} className="text-xs">{step.error}</Notice>
                   )}
                   {onRetry && (
-                    <Button size="sm" variant="outline" onClick={onRetry} className="w-fit border-primary/30 text-primary hover:bg-primary/5">
+                    <Button size="sm" variant="outline" onClick={onRetry} className="w-fit">
                       重试
                     </Button>
                   )}

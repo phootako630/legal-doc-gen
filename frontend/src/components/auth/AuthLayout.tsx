@@ -27,7 +27,7 @@ export function AuthLayout({ title, help, progress = EMPTY_FORM, children }: Aut
         title ? '[--banner:max(16vh,5.5rem)]' : '[--banner:28vh]',
       )}
     >
-      <main className="flex flex-col gap-6 px-5 pt-[calc(var(--banner)+1.5rem)] pb-8 lg:min-h-screen lg:w-[42%] lg:gap-8 lg:py-10 lg:pr-12 lg:pl-[7vw]">
+      <main className="flex flex-col gap-6 px-6 pt-[calc(var(--banner)+1.5rem)] pb-8 lg:min-h-screen lg:w-[42%] lg:gap-8 lg:py-10 lg:pr-12 lg:pl-[7vw]">
         <div className="absolute top-4 left-4 z-10 flex items-center gap-3 rounded-lg bg-white py-1.5 pr-3 pl-1.5 font-semibold text-primary lg:static lg:p-0">
           <AppLogo className="h-10 w-10" />
           {title ? (

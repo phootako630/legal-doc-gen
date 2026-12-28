@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { SaveState } from '@/lib/auto-save';
 import { purgeInfo } from '@/lib/case-list';
 import type { CaseState } from '@/lib/types';
-import { Notice } from './Notice';
+import { Notice } from '@/components/layout/Notice';
 
 interface CaseNoticesProps {
   caseState: CaseState;
@@ -32,17 +32,17 @@ export function CaseNotices({ caseState, save }: CaseNoticesProps) {
     (save.version > generatedVersion || save.phase === 'saving' || save.phase === 'retrying');
 
   return (
-    <div className="mb-4 flex flex-col gap-3 empty:hidden">
+    <div className="flex flex-col gap-3 empty:hidden">
       {expired && (
-        <Notice urgent>
+        <Notice tone="error">
           这个案件已到期清除，之后的修改没有保存，也不能再生成起诉状。如仍需要，请重新上传材料。
         </Notice>
       )}
       {!expired && save?.phase === 'retrying' && (
-        <Notice urgent>有修改没存上，系统正在自动重试。存上之前请不要关闭这个页面。</Notice>
+        <Notice tone="error">有修改没存上，系统正在自动重试。存上之前请不要关闭这个页面。</Notice>
       )}
       {!expired && purge.lastDay && (
-        <Notice urgent>这个案件{purge.text}，请在此之前导出起诉状。</Notice>
+        <Notice tone="error">这个案件{purge.text}，请在此之前导出起诉状。</Notice>
       )}
       {!expired && changedSinceGenerated && (
         <Notice>已生成起诉状，之后又改过。请重新生成，以免用到旧的内容。</Notice>

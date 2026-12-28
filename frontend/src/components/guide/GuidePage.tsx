@@ -6,7 +6,7 @@ import { LawyerGuide } from './LawyerGuide';
 
 function GuideCard({ children }: { children: React.ReactNode }) {
   return (
-    <Card className="py-0 shadow-sm">
+    <Card className="py-0">
       <CardContent className="divide-y divide-border px-0">{children}</CardContent>
     </Card>
   );

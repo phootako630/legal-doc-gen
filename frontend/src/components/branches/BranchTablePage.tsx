@@ -1,16 +1,16 @@
 // 「原告信息表」页面：所有人可查看、下载；管理员可上传新版本或恢复历史版本
 import { useEffect, useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BRANCH_EXPORT_URL, fetchBranchTable, formatBranchDate } from '@/lib/branch-api';
 import type { BranchTable } from '@/lib/types';
+import { cn } from '@/lib/utils';
 import { BranchAdminPanel } from './BranchAdminPanel';
 import { BranchList } from './BranchList';
-import { ArrowLeft, Download, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 
 /** 「（上传人：xxx）」；没有记录上传人（本地开发或旧版本）时为空 */
 const uploader = (user?: string | null) => (user ? `（上传人：${user}）` : '');
@@ -64,10 +64,11 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
                   : '尚未上传原告信息表，起诉状中原告的这几项会留【待补充】'}
               </p>
               {hasTable && (
+                // 经 cn 合并：直接用 buttonVariants 时透明边框会盖掉描边
                 <a
                   href={BRANCH_EXPORT_URL}
                   download
-                  className={cn(buttonVariants({ variant: 'outline' }), 'gap-2')}
+                  className={cn(buttonVariants({ variant: 'outline' }))}
                 >
                   <Download className="h-4 w-4" />
                   下载当前 Excel
@@ -77,12 +78,9 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
           )}
 
           {hasTable && table.stale && (
-            <Alert className="border-amber-200 bg-amber-50">
-              <TriangleAlert className="h-4 w-4 text-amber-600" />
-              <AlertDescription className="text-amber-900">
-                此表已超过 {table.stale_days} 天未更新，负责人可能已变更，请管理员核对后上传新版本。
-              </AlertDescription>
-            </Alert>
+            <Notice dense>
+              此表已超过 {table.stale_days} 天未更新，负责人可能已变更，请管理员核对后上传新版本。
+            </Notice>
           )}
 
           {isAdmin && (
@@ -99,19 +97,11 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
         </CardContent>
       </Card>
 
-      {(loading || hasTable) && (
-        <Card>
-          <CardContent className="pt-2">
-            {hasTable ? (
-              <BranchList entries={table.entries} />
-            ) : (
-              <TableSkeleton label="正在读取原告信息表" columns={4} rows={8} />
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {/* 表格自带外框，外面不再套卡片 */}
+      {loading && <TableSkeleton label="正在读取原告信息表" columns={4} rows={8} />}
+      {hasTable && <BranchList entries={table.entries} />}
 
-      <Button variant="outline" onClick={onBack} className="gap-2">
+      <Button variant="outline" onClick={onBack}>
         <ArrowLeft className="h-4 w-4" />
         返回起诉状生成
       </Button>
