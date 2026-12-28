@@ -6,7 +6,7 @@ import type { ComplaintMarks, MissingNote } from '@/lib/complaint-marks';
 
 const ROWS: { key: keyof ComplaintMarks; label: string; hint: string; swatch: string }[] = [
   { key: 'missing', label: '缺失', hint: '标为【待补充】', swatch: 'bg-red-100 ring-red-200' },
-  { key: 'conflict', label: '冲突', hint: '材料不一致，或金额、信用代码、日期有误', swatch: 'bg-orange-100 ring-orange-200' },
+  { key: 'conflict', label: '冲突', hint: '材料或数据对不上', swatch: 'bg-orange-100 ring-orange-200' },
   {
     key: 'uncertain',
     label: '待核实',
