@@ -3207,13 +3207,13 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
 def _dispute_elsewhere(dispute: str) -> str | None:
     """
     争议条款把解决方式转到别处时返回转到哪里（写进出处），否则 None。从第一个讲争议、协商的分句看起：前面的「付款按附件一
-    约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认附录 / 附件，写在诉讼之后的还要讲怎么
-    「解决」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
+    约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认附录 / 附件，写在诉讼之后的还要提到
+    「解决」或「机构」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
     """
     before, *after = _LITIGATION_RE.split(dispute, maxsplit=1)
     parts = _CLAUSE_SPLIT_RE.split(before)
     start = next((i for i, part in enumerate(parts) if _DISPUTE_CONTEXT_RE.search(part)), 0)
-    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if "解决" in part]
+    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if re.search("解决|机构", part)]
     moved = "，".join(part for part in parts if _ELSEWHERE_RE.search(part))
     if not moved or "法院" in dispute:
         return None
