@@ -30,7 +30,7 @@ openai==1.61.0
 langgraph==0.2.76
 # checkpoint 持久化（SQLite）。2.0.x 与 langgraph 0.2.x 配套；其 AsyncSqliteSaver 调用了
 # aiosqlite 0.22 已移除的 Connection.is_alive()，故 aiosqlite 必须钉在 0.22 以下
-langgraph-checkpoint-sqlite>=2.0,<3
+langgraph-checkpoint-sqlite>=3.2.0,<4
 aiosqlite>=0.20,<0.22
 
 # eval 链路追踪（自托管 Langfuse，scripts/eval_cases.py --langfuse）：只有 eval 脚本导入，线上系统不用
