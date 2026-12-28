@@ -222,6 +222,16 @@ _APPENDIX_DISPUTE_REF_RE = re.compile(
 _APPENDIX_BODY_REF_RE = re.compile(rf"{_APPENDIX_LEAD}{_APPENDIX_HEAD}{_APPENDIX_VIA}(?:机构|解决|管辖)")
 _DISPUTE_CONTEXT_RE = re.compile(rf"{_DISPUTE_WORD}|协商不成|协商未果|协商无果|协商不能")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
+# 条款写了走法院的字样（「由工程所在地管辖」也是），才能说「约定诉讼」（#311）
+_LITIGATION_RE = re.compile(r"法院|诉讼|起诉|诉诸|司法|地管辖")
+# 没写诉讼、仲裁时，仍按未约定处理的只有两种：只写协商，或「依法解决」；其余都留给律师，不逐个列转引主合同的说法（#311）。
+# 从正面认：分句写到「协商」或「协商 / 法……解决、处理、执行」就完，后面不再提协商（「协商期间……」除外）。
+# 「协商不成的」「按主合同约定的办法处理」靠排除「不未无合」和「办法」「方法」「无法」挡住
+_NO_FORUM_RE = re.compile(
+    r"(?:[协磋]商|(?:[协磋]商|(?<![办方无])法)[^，,；;。！!？?不未无合]*(?:解决|处理|执行))(?:[，,；;。.！!？?]|$)"
+    r"(?!.*[协磋]商(?!期间))"
+)
+_FORUM_UNSAID = "争议条款没写诉讼还是仲裁，可能写在别的合同或附录里"
 _DELIVERY_RE = re.compile(r"交货地")
 _SIGN_PLACE_RE = re.compile(r"合同签订地|签订地")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -3132,7 +3142,8 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     机构名以仲裁委员会 / 仲裁院 / 仲裁中心或其「××分会」结尾；补充确认单第 6 题）→ 条款指向附录 / 附件却没拿到
     仲裁机构（appendix：法院留空交律师）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
     按工程所在地）→ 没有条款（读完才按未约定，否则交律师；#176 评审）→ 工程所在地 / 交货地点（确认单（三）
-    第 9 题）→ 其余按未约定地点（第二十四条）。
+    第 9 题）→ 没写诉讼还是仲裁、又不是只写协商或依法解决（多半写在主合同等别处，#311）的同 appendix →
+    其余按未约定地点（第二十四条）。
     """
     dispute, picked = _dispute_selection(fields)
     # 主合同把争议解决交给战略 / 框架合同，又没读到战略合同的争议条款（没上传或没识别出）：
@@ -3204,6 +3215,9 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         return "unread", None, f"{why}合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
+    if not (_LITIGATION_RE.search(dispute) or _NO_FORUM_RE.search(dispute)):
+        extracted = f"，抽取到的「{body}」未能确认是否为约定的仲裁机构" if body else ""
+        return "appendix", None, _forum_unresolved_note(_FORUM_UNSAID + extracted)
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))
 
 
@@ -3224,15 +3238,17 @@ def _refers_dispute_to_appendix(dispute: str) -> bool:
 
 def _appendix_unresolved_note(body: str) -> str:
     """
-    appendix 方式的说明（管辖法院、文书类型、致送共用）：没有抽取值 = 附录没读到；有值但认不出是仲裁机构的照写原值。
+    条款按附录约定时的说明（管辖法院、文书类型、致送共用）：没有抽取值 = 附录没读到；有值但认不出是仲裁机构的照写原值。
     """
     if not body:
         basis = "争议条款按附录 / 附件约定，附录 / 附件未读到"
     else:
         basis = f"争议条款按附录 / 附件约定，未能确认附录 / 附件所列机构「{body}」是否为约定的仲裁机构"
-    return (
-        f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同材料确定，待核实"
-    )
+    return _forum_unresolved_note(basis)
+
+
+def _forum_unresolved_note(basis: str) -> str:
+    return f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同材料确定，待核实"
 
 
 # 动词后常见的介词 / 修饰语：「提交至」「向有管辖权的」
@@ -3387,7 +3403,8 @@ def _with_clause_branch(name: str, dispute: str) -> str:
 def document_kind_field(fields: dict) -> dict:
     """
     文书类型：争议条款约定仲裁 → 仲裁申请书，否则民事起诉状（补充确认单第 6 题）。
-    条款按附录 / 附件约定而附录没读到（appendix）时暂按民事起诉状，出处提示待核实，不写「争议条款约定诉讼」。
+    条款按附录 / 附件约定而附录没读到（appendix）、或没写诉讼还是仲裁时暂按民事起诉状，出处提示待核实，
+    不写「争议条款约定诉讼」（#311）。
     """
     mode, _, note = _jurisdiction(fields)
     note_text = dispute_choice_note(fields)
@@ -3396,7 +3413,7 @@ def document_kind_field(fields: dict) -> dict:
     if mode == "strategic":
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
     if mode == "appendix":
-        # 条款按附录 / 附件约定、附录没读到：不凭空认定仲裁（宁缺勿造），也不能说「约定诉讼」
+        # 条款按附录 / 附件等别处约定、没读到：不凭空认定仲裁（宁缺勿造），也不能说「约定诉讼」
         return {"value": "民事起诉状", "src": note}
     if not _str_value(fields, "dispute_clause_text"):
         # 没读到争议条款时不能说「约定诉讼」（#126）
@@ -3413,6 +3430,8 @@ def document_kind_field(fields: dict) -> dict:
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
         return {"value": "民事起诉状", "src": f"{note_text}，待核实"}
+    if not _LITIGATION_RE.search(_dispute_selection(fields)[0]):
+        return {"value": "民事起诉状", "src": f"{_FORUM_UNSAID}，暂按民事起诉状，请律师查看合同材料确定，待核实"}
     return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
 
 
