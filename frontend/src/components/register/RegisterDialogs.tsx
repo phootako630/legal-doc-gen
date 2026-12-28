@@ -10,6 +10,7 @@ import {
 } from '@/lib/register';
 import type { DefendantIndex } from '@/lib/same-defendant';
 import { addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
+import { shortDay } from '@/lib/short-time';
 import { AssignmentDialog } from './AssignmentDialog';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
@@ -53,7 +54,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
     else if (opened.kind === 'add') await addEntry(values, allowDuplicate, opened.from?.ref);
     const elsewhere = !isShown(values.received_on);
     await run(async () =>
-      `已保存「${values.defendant}」。${elsewhere ? `收到日期是 ${values.received_on}，切换到那个月可以看到。` : ''}`,
+      `已保存「${values.defendant}」。${elsewhere ? `收到日期是${shortDay(values.received_on, today)}，切换到那个月可以看到。` : ''}`,
     );
   };
 

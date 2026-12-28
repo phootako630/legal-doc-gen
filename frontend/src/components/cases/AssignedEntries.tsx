@@ -45,6 +45,7 @@ function EntryRows({ entries, defendants, today, busy, onReceive }: EntryRowsPro
           {e.awaiting_receipt && (
             <Button
               size="xs"
+              variant="outline"
               disabled={busy}
               onClick={() => onReceive(e)}
               aria-label={`已收到：${e.defendant}`}

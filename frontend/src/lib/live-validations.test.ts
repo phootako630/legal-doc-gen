@@ -112,7 +112,7 @@ describe('改字段后重算', () => {
 
   it('新结论更新面板与字段表冲突标记：金额改正后冲突消失，律师确认的台数照后端结论显示', () => {
     const edits = { total_amount: '894934' };
-    const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED));
+    const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED), edits);
     const live = liveValidationsView(BASE, edits, outcome);
     expect(live).toEqual({
       validations: [AMOUNT_OK, QTY_CONFIRMED, MATERIALS],
@@ -146,7 +146,7 @@ describe('改字段后重算', () => {
 
   it('改出新冲突时标上；别的分析结论上的重算结果作废', () => {
     const clean = [AMOUNT_OK];
-    const outcome = nextOutcome(null, clean, fresh(AMOUNT_CONFLICT));
+    const outcome = nextOutcome(null, clean, fresh(AMOUNT_CONFLICT), {});
     expect(
       statusOf(
         liveValidationsView(clean, { paid_amount: '1' }, outcome).validations,
@@ -270,11 +270,11 @@ describe('接口失败', () => {
 
     const edits = { total_amount: '894934' };
     // 从没成功过：保留分析时的结论
-    const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null));
+    const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null, edits));
     expect(never).toEqual({ validations: BASE, edited: true, stale: true });
     // 上一次成功过：保留那一次的结论
-    const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK));
-    const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null));
+    const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK), edits);
+    const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null, edits));
     expect(later.validations).toEqual(ok.validations);
     expect(later.stale).toBe(true);
 
@@ -320,7 +320,7 @@ describe('没有修改', () => {
     scheduleRecheck({ original: FIELDS, edits: {}, recheck, onDone: vi.fn(), onFail: vi.fn() });
     await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS * 4);
     expect(recheck).not.toHaveBeenCalled();
-    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK)))).toEqual({
+    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK), {}))).toEqual({
       validations: BASE,
       edited: false,
       stale: false,

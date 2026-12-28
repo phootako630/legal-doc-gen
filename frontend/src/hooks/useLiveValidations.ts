@@ -26,8 +26,8 @@ export function useLiveValidations(
         original,
         edits,
         recheck: (validatedJson, signal) => recheckValidations(validatedJson, runId, signal),
-        onDone: (fresh) => setOutcome((prev) => nextOutcome(prev, base, fresh)),
-        onFail: () => setOutcome((prev) => nextOutcome(prev, base, null)),
+        onDone: (fresh) => setOutcome((prev) => nextOutcome(prev, base, fresh, edits)),
+        onFail: () => setOutcome((prev) => nextOutcome(prev, base, null, edits)),
       }),
     [original, base, runId, edits],
   );

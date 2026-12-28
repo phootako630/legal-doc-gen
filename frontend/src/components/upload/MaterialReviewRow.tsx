@@ -63,7 +63,7 @@ export function MaterialReviewRow({
           </p>
         </div>
         {canSplit(f) && (
-          <Button variant={hint ? 'default' : 'outline'} size="sm" onClick={onSplit}>
+          <Button variant="outline" size="sm" onClick={onSplit}>
             <Scissors className="h-3.5 w-3.5" />
             拆分
           </Button>
