@@ -426,7 +426,7 @@ def test_marking_after_expiry_moves_nothing(mark):
 
 @pytest.mark.parametrize(("generated_day", "day"), [(None, 12), (13, 14), (None, 20)])
 def test_done_outside_keeps_the_case_in_place(generated_day, day):
-    """案件正在做时标「系统外完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
+    """案件正在做时标「未用系统，已完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
     entries = [E0, _entry("E1", 8, "external", 11)]
     expected = {"E0": "not_started!", "E1": "external/甲", "没有的": ""}
     assert _table(entries, [_brief("甲", 9, generated_day)], day) == expected

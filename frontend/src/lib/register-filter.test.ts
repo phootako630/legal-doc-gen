@@ -141,7 +141,7 @@ describe('筛选', () => {
     expect(ids({ period: { kind: 'reassign' } })).toEqual(['left']);
   });
 
-  it('已生成、系统外完成、不用处理合成「已完成」', () => {
+  it('已生成、未用系统，已完成、不用处理合成「已完成」', () => {
     expect(ids({ tab: 'done' })).toEqual(['c', 'd']);
     expect(ids({ tab: 'check' })).toEqual(['b']);
   });

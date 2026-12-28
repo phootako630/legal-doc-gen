@@ -1,4 +1,4 @@
-# 审核页「系统自动校验」的结论：agent 校验节点（分析时）与 POST /api/validate（律师在审核页改字段后重算，#216）共用。
+# 审核页「系统核对」的结论：agent 校验节点（分析时）与 POST /api/validate（律师在审核页改字段后重算，#216）共用。
 #
 # 设计意图：面板结论要与起诉状一致。重算前的字段预处理与起诉状渲染判冲突用同一个函数
 # （complaint_renderer.prepare_fields），字段级校验同为 validators.run_all_checks；另几项提醒

@@ -37,10 +37,10 @@ export function PendingResolver({
     onValuesChange(update(values));
 
   const isConfirm = pending.kind === 'confirm';
-  const title = isConfirm ? '待确认事项' : '数据冲突待确认';
+  const title = isConfirm ? '请您确认' : '有内容对不上，请您确定';
   const desc = isConfirm
-    ? '以下信息需要人工确认后方可继续生成'
-    : '检测到数据冲突，请核对各来源后确定最终取值';
+    ? '确认后系统继续分析'
+    : '请核对各处来源，确定以哪个为准';
 
   const handleSubmit = () => {
     // 提交律师确认的取值；trim 后为空的字段按 null 提交（表示仍缺失）
@@ -72,12 +72,12 @@ export function PendingResolver({
             <div key={key} className="space-y-1.5">
               {/* 只显示中文字段名：律师不看英文字段 key（UX 审计 P2-8） */}
               <label className="text-sm font-medium text-foreground">
-                {fieldNameMap[key] ?? '待确认字段'}
+                {fieldNameMap[key] ?? '待确认的内容'}
               </label>
               <Input
                 value={values[key] ?? ''}
                 disabled={loading}
-                placeholder="请输入确认后的取值（留空表示该字段缺失）"
+                placeholder="请填写；暂不确定可留空，起诉状会写【待补充】"
                 onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
               />
               {/* 冲突字段的候选值：各来源的值及推算值，点选即回填，来源写在值下方 */}

@@ -1,6 +1,6 @@
-// 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
+// 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
-// 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
+// 律师改字段后重算「系统核对」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
@@ -51,7 +51,7 @@ export function ReviewStep({
   onGenerate,
   onBack,
 }: ReviewStepProps) {
-  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 校验报告均从这里渲染
+  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 核对结果均从这里渲染
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [resumeLoading, setResumeLoading] = useState(false);
@@ -196,7 +196,7 @@ export function ReviewStep({
       {/* 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉 */}
       <ReviewWorkspaceLayout
         table={
-          <section aria-label="字段审核" className={`${TABLE_CARD} min-h-0 flex-1`}>
+          <section aria-label="核对案件信息" className={`${TABLE_CARD} min-h-0 flex-1`}>
             {fieldTable}
           </section>
         }

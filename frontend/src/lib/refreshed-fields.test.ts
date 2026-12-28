@@ -165,7 +165,7 @@ describe('重新推出的字段换进字段表', () => {
       );
     expect(table(true)).toContain(`role="status"`);
     expect(table(true)).toContain(RECHECK_FAILED_NOTE);
-    expect(RECHECK_FAILED_NOTE).toContain('校验结果和系统推出的字段可能不是最新');
+    expect(RECHECK_FAILED_NOTE).toContain('核对结果和系统推出的内容可能不是最新');
     expect(table(false)).not.toContain(RECHECK_FAILED_NOTE);
   });
 

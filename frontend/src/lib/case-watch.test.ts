@@ -189,7 +189,7 @@ it('文案：完成、等您选择、失败不同；失败的说明能不能重�
     const { title, detail } = noticeText({ status, can_reanalyze } as CaseSummary);
     return `${title}，${detail}`;
   };
-  expect(text('review')).toBe('分析完成，可以审核了');
+  expect(text('review')).toBe('分析完成，可以核对了');
   expect(text('pending')).toBe('有问题等您选择，回答后系统接着分析');
   expect(text('failed', true)).toBe('分析失败，打开后可以重新分析');
   expect(text('failed')).toBe('分析失败，请重新上传材料');

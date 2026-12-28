@@ -267,7 +267,7 @@ sequenceDiagram
 - **Layered confidence**:
   - Hard signals set the status: normal / missing / conflict / to verify.
   - Soft signals give a `confidence` score from 0 to 100, used only to sort the review page and decide which fields start expanded. It is computed as `channel×40 + anchoring×30 + self-consistency×20 + model self-rating×10`.
-- **Complaint readiness**: the share of template blanks that have a value and no conflict. It uses the same count as the preview's "N blanks left", and turns green only at 100%.
+- **Complaint readiness**: the share of template blanks that have a value and no conflict. It uses the same count as the preview's "N blanks left", and is not shown in the UI: eval and snapshot statistics use it.
 
 ---
 

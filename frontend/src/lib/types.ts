@@ -223,7 +223,7 @@ export interface FieldOption {
   source_fields?: string[] | null;
 }
 
-/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
+/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待核对 / 已生成过起诉状 / 分析失败 */
 export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
 
 /** 定稿状态（#452）；outdated 是交上（或标记未修改）之后又重新生成过起诉状 */

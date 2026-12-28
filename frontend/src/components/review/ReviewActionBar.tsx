@@ -30,7 +30,7 @@ export function ReviewActionBar({
           className="gap-1.5 text-muted-foreground hover:text-foreground"
         >
           <MessageSquareWarning className="h-4 w-4" />
-          反馈问题
+          识别有误
         </Button>
       </div>
 

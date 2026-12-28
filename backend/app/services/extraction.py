@@ -1580,6 +1580,8 @@ def format_checks_for_llm(checks: list[ValidationCheck]) -> str:
     """把确定性校验结论渲染成给 LLM 的只读事实清单——LLM 据此措辞，不得重新判断。"""
     lines: list[str] = []
     for c in checks:
+        if not c.relevant:
+            continue
         if not c.applicable:
             verdict = "未校验（信息不足）"
         elif c.passed:

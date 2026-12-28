@@ -18,7 +18,7 @@ export type Period =
 
 export type StatusTab = 'all' | 'not_started' | 'check' | 'in_progress' | 'expired' | 'done';
 
-/** 状态筛选，按显示顺序；已生成、系统外完成、不用处理都不用再管，合成「已完成」 */
+/** 状态筛选，按显示顺序；已生成、未用系统，已完成、不用处理都不用再管，合成「已完成」 */
 export const STATUS_TABS: { key: StatusTab; label: string; statuses: RegisterStatus[] | null }[] = [
   { key: 'all', label: '全部', statuses: null },
   { key: 'not_started', label: STATUS_LABEL.not_started, statuses: ['not_started'] },

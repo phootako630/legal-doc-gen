@@ -39,7 +39,7 @@ export interface MissingNote {
 export function missingNotes(fields: MissingField[] = []): MissingNote[] {
   return fields.map(({ key, src }) => ({
     key,
-    label: fieldNameMap[key] ?? '其他字段',
+    label: fieldNameMap[key] ?? '其他内容',
     reason: src === LAWYER_EDIT_SRC ? EDITED_BUT_MISSING : src || NO_MISSING_REASON,
   }));
 }

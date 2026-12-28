@@ -17,7 +17,7 @@ export const STATUS_LABEL: Record<RegisterStatus, string> = {
   in_progress: '进行中',
   expired: '案件已过期，需重做',
   generated: '已生成起诉状',
-  external: '系统外完成',
+  external: '未用系统，已完成',
   ignored: '不用处理',
 };
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as RegisterStatus[];

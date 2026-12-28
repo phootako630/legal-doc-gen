@@ -28,10 +28,16 @@ class ValidationCheck:
     passed: bool
     message: str
     related_fields: list[str] = field(default_factory=list)
-    # applicable=False 表示输入不足、本次检查跳过（既非通过也非冲突）
+    # applicable=False 表示本次检查跳过（既非通过也非冲突）：passed=False 是没读到、没法核对，要让律师知道没核对过；
+    # passed=True 是本案没有这回事（如没有转引战略合同），审核页与给模型的清单都不列（relevant）
     applicable: bool = True
     # 通过但需律师留意（如台数不一致、已按律师规则取验收报告口径）：前端标橙色提醒，不算冲突
     needs_review: bool = False
+
+    @property
+    def relevant(self) -> bool:
+        """本案有这回事：核对过，或该核对却没读到。"""
+        return self.applicable or not self.passed
 
     @property
     def is_conflict(self) -> bool:
@@ -135,14 +141,14 @@ def check_amounts(
 
     if t is None or p is None or u is None:
         return ValidationCheck(
-            key, False, "金额字段不完整，无法进行勾稽校验。", related, applicable=False
+            key, False, "合同总价、已付、未付金额没有读全，未核对。", related, applicable=False
         )
 
     if abs(t - (p + u)) <= 0.01:
         return ValidationCheck(
             key,
             True,
-            f"金额勾稽通过：总价 {_yuan(t)} = 已付 {_yuan(p)} + 未付 {_yuan(u)}。",
+            f"金额对得上：总价 {_yuan(t)} = 已付 {_yuan(p)} + 未付 {_yuan(u)}。",
             related,
         )
     gap = t - (p + u)
@@ -151,10 +157,10 @@ def check_amounts(
         return ValidationCheck(
             key,
             True,
-            f"金额勾稽通过：总价 {_yuan(t)}，已付 {_yuan(p)} + 未付 {_yuan(u)}，{undue}。",
+            f"金额对得上：总价 {_yuan(t)}，已付 {_yuan(p)} + 未付 {_yuan(u)}，{undue}。",
             related,
         )
-    mismatch = f"金额勾稽不一致：总价 {_yuan(t)} ≠ 已付 {_yuan(p)} + 未付 {_yuan(u)}（差 {_yuan(gap)}）"
+    mismatch = f"金额对不上：总价 {_yuan(t)} ≠ 已付 {_yuan(p)} + 未付 {_yuan(u)}（差 {_yuan(gap)}）"
     if all(is_lawyer_src(s) for s in srcs):
         return ValidationCheck(
             key, True, f"{mismatch}。律师已确认以上金额，请留意。", related, needs_review=True
@@ -226,7 +232,7 @@ def check_elevator_qty(
 
     if len(present) < 2:
         return ValidationCheck(
-            key, False, "可比对的台数来源不足两个，暂不校验。", related, applicable=False
+            key, False, "写明台数的材料不足两份，未比对台数。", related, applicable=False
         )
 
     lawyer_qty = parse_qty(final_qty) if is_lawyer_src(final_src) else None
@@ -245,7 +251,7 @@ def check_elevator_qty(
     if acceptance is None and not confirmed:
         # 没有验收报告、律师也没定台数：审批表与合同不一致即冲突
         return ValidationCheck(
-            key, False, f"台数不一致：{detail}。请核实以哪一口径为准。", related
+            key, False, f"台数不一致：{detail}。请核实以哪份材料为准。", related
         )
     if confirmed:
         note = confirmed
@@ -300,7 +306,7 @@ def validate_credit_code(code: object) -> ValidationCheck:
 
     if code is None or str(code).strip() == "":
         return ValidationCheck(
-            key, False, "统一社会信用代码缺失，无法校验。", related, applicable=False
+            key, False, "没有统一社会信用代码，未核对。", related, applicable=False
         )
 
     text = str(code).strip().upper()
@@ -310,16 +316,16 @@ def validate_credit_code(code: object) -> ValidationCheck:
         )
     if not _USCC_RE.match(text):
         return ValidationCheck(
-            key, False, "统一社会信用代码含非法字符（不含 I、O、S、V、Z）。", related
+            key, False, "统一社会信用代码含不该有的字符（不含 I、O、S、V、Z）。", related
         )
 
     expected = _uscc_check_char(text[:17])
     if expected is not None and expected == text[17]:
-        return ValidationCheck(key, True, "统一社会信用代码校验通过。", related)
+        return ValidationCheck(key, True, "统一社会信用代码格式正确。", related)
     return ValidationCheck(
         key,
         False,
-        f"统一社会信用代码校验位不符（末位应为 {expected}，实为 {text[17]}）。",
+        f"统一社会信用代码有误（按编码规则末位应为 {expected}，实为 {text[17]}），请核对。",
         related,
     )
 
@@ -332,15 +338,15 @@ def check_date_valid(date_value: object, field_key: str = "contract_sign_date") 
     key = "date_valid"
     if date_value is None or str(date_value).strip() == "":
         return ValidationCheck(
-            key, False, "日期缺失，无法校验。", [field_key], applicable=False
+            key, False, "没有读到签约日期，未核对。", [field_key], applicable=False
         )
     parsed = parse_date(date_value)
     if parsed is None:
         return ValidationCheck(
-            key, False, f"日期无法解析或非法：{date_value}。", [field_key]
+            key, False, f"签约日期不是有效日期：{date_value}。", [field_key]
         )
     y, m, d = parsed
-    return ValidationCheck(key, True, f"日期合法：{y}年{m}月{d}日。", [field_key])
+    return ValidationCheck(key, True, f"签约日期有效：{y}年{m}月{d}日。", [field_key])
 
 
 def latest_acceptance_date(dates: list[object]) -> tuple[int, int, int] | None:
@@ -366,7 +372,7 @@ def check_payment_progress(
     t, p, u = parse_amount(total), parse_amount(paid), parse_amount(unpaid)
     stages = parse_payment_stages(payment_clause if isinstance(payment_clause, str) else None)
     if not t or p is None or u is None or not stages:
-        return ValidationCheck(key, False, "付款条款未拆出付款节点，未核对付款比例。", related, applicable=False)
+        return ValidationCheck(key, False, "没有从付款条款读出各期比例，未核对付款进度。", related, applicable=False)
     due = (p + u) / t * 100
     hit = match_cumulative(stages, due)
     due_text = f"{due:.2f}".rstrip("0").rstrip(".")
@@ -399,7 +405,7 @@ def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationC
         key,
         True,
         "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请上传战略合同，"
-        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。",
+        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。补材料需新建案件，重新上传全部材料。",
         related,
         needs_review=True,
     )
@@ -417,7 +423,7 @@ def check_strategic_original(from_supplement: bool) -> ValidationCheck:
     return ValidationCheck(
         key,
         True,
-        "争议条款取自战略合作协议的补充协议：律师要求引用战略合作合同原文条款，请上传原文；"
+        "争议条款取自战略合作协议的补充协议：律师要求引用战略合作合同原文条款，请上传原文（补材料需新建案件，重新上传全部材料）；"
         "补充协议只是到期后对条款的再确认，原文条款号可能不同。",
         related,
         needs_review=True,
@@ -447,8 +453,12 @@ def check_contract_total(
     key = "contract_total_match"
     related = ["total_amount", "contract_total_in_contract"]
     approval, contract = parse_amount(approval_total), parse_amount(contract_total)
-    if approval is None or contract is None or has_supplement:
-        return ValidationCheck(key, True, "未核对合同总价与审批表合同总额。", related, applicable=False)
+    if has_supplement:
+        return ValidationCheck(key, True, "有补充协议，不比对合同总价与审批表合同总额。", related, applicable=False)
+    if approval is None or contract is None:
+        return ValidationCheck(
+            key, False, "没有读到合同正文里的总价或审批表合同总额，两者未核对。", related, applicable=False
+        )
     parts = [parse_amount(p) for p in integrated_parts]
     if (
         all(p is not None for p in parts)

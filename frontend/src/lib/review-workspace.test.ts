@@ -240,7 +240,7 @@ describe('materialPanelView', () => {
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: null }),
-    ).toEqual({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' });
+    ).toEqual({ kind: 'empty', message: '点击左侧任意一项，这里显示它所在的上传材料页' });
   });
 });
 

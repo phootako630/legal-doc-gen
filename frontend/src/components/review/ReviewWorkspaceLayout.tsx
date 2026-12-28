@@ -13,7 +13,7 @@ import { PanelSplitter } from './PanelSplitter';
 interface ReviewWorkspaceLayoutProps {
   /** 字段表（自带卡片外框） */
   table: ReactNode;
-  /** 右侧侧栏（材料 / 校验报告 / 高亮列表） */
+  /** 右侧侧栏（材料 / 核对结果 / 重点提示） */
   sidebar: ReactNode;
   /** 抽屉档（<1280）下侧栏是否展开；点字段时由审核页打开 */
   drawerOpen: boolean;
@@ -79,18 +79,18 @@ function DrawerLayout({
         <button
           type="button"
           onClick={openFromButton}
-          aria-label="材料与校验"
+          aria-label="材料与核对"
           className="fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-background px-1 py-3 text-xs font-medium leading-tight shadow-md transition-colors hover:bg-muted"
         >
           <PanelRightOpen className="h-3.5 w-3.5" />
-          {[...'材料与校验'].map((ch) => (
+          {[...'材料与核对'].map((ch) => (
             <span key={ch}>{ch}</span>
           ))}
         </button>
       )}
       <div
         role="complementary"
-        aria-label="材料与校验面板"
+        aria-label="材料与核对面板"
         aria-hidden={!drawerOpen}
         inert={!drawerOpen}
         onKeyDown={(e) => {
@@ -102,7 +102,7 @@ function DrawerLayout({
         )}
       >
         <div className="flex items-center justify-between px-4 pt-3">
-          <span className="text-sm font-medium">材料与校验</span>
+          <span className="text-sm font-medium">材料与核对</span>
           <Button
             ref={closeRef}
             variant="ghost"

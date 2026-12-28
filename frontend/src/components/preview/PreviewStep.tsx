@@ -11,7 +11,7 @@ import type { CaseSummary, GeneratedComplaint } from '@/lib/types';
 interface PreviewStepProps {
   complaint: GeneratedComplaint;
   onBack: () => void;
-  /** 开始新案件：当前案件仍在「我的案件」里 */
+  /** 新建案件：当前案件仍在「我的案件」里 */
   onNewCase: () => void;
   /** 这个案件在「我的案件」列表里的一项，据此显示定稿入口；列表还没取到时为空 */
   caseSummary: CaseSummary | undefined;
@@ -50,7 +50,7 @@ export function PreviewStep(props: PreviewStepProps) {
               className="gap-1.5 text-muted-foreground hover:text-foreground"
             >
               <FilePlus2 className="h-3.5 w-3.5" />
-              开始新案件
+              新建案件
             </Button>
           </div>
           {caseSummary?.final_draft && (

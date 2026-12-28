@@ -170,7 +170,7 @@ def _build_conflict_pending(conflicts: list[ValidationCheck], fields: dict) -> d
     deduped = [k for k in field_keys if not (k in seen or seen.add(k))]
     return {
         "kind": "conflict",
-        "question": "检测到数据冲突，请核实并确定取值：\n" + "；".join(msgs),
+        "question": "以下内容对不上，请核实后确定：\n" + "；".join(msgs),
         "options": [],
         "field_keys": deduped,
         # 各字段的候选值（{key: [{value, source}]}），前端逐字段显示成可点选的按钮
@@ -1485,7 +1485,7 @@ async def qty_check_node(state: GraphState) -> dict:
     lines = [
         f"合同约定 {contract} 台，验收报告 {acceptance} 台，两者不一致。请核对：",
         "1、验收报告是否齐全（有无漏传）？",
-        "2、是否存在补充协议更改了电梯台数？如有，请补充上传后重新分析。",
+        "2、是否存在补充协议更改了电梯台数？如有，请新建案件，连同补充协议重新上传全部材料。",
         "3、是否双方口头默认取消了部分电梯？",
     ]
     if isinstance(vge_node, dict):
