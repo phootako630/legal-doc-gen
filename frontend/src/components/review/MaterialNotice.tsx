@@ -34,7 +34,7 @@ export default function MaterialNotice({ notice, notes, children }: MaterialNoti
           {notice}
         </p>
       )}
-      <div className="min-h-0 flex-1">{children}</div>
+      <div className="flex-1">{children}</div>
     </div>
   );
 }

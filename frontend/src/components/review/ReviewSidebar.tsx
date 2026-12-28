@@ -26,6 +26,11 @@ export interface SidebarWorkspace {
    * 不出标；断点页不传：候选值是待律师选的提议，不是字段表里的一行，没有状态可标
    */
   fieldStatus?: FieldStatus | null;
+  /**
+   * 标题条上的来源说明全文（lib/review-workspace 的 panelFieldSource），与左侧「来源」一栏同一份；断点页不传：
+   * 候选值的来源由下面的来源标签显示
+   */
+  fieldSource?: string | null;
 }
 
 interface ReviewSidebarProps {
@@ -60,6 +65,7 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
               view={workspace.material}
               fieldValue={workspace.fieldValue}
               fieldStatus={workspace.fieldStatus ?? null}
+              fieldSource={workspace.fieldSource ?? null}
               merged={caseState.merged_materials}
             />
           </Suspense>

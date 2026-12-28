@@ -7,8 +7,8 @@
 // 材料页以外的内容（缺失字段、冲突来源、多份同等命中、只显示提示）由 PanelContent 显示，点开的页回到这里渲染。
 // 原文未找到的提示（#254）与说明（#256：律师修改后、画框说明）由提示层 MaterialNotice 叠在页面上方，不进页面渲染；
 // 材料加载中、加载失败时也显示（#469）。
-// 顶部标题条注明当前字段、它的值与状态（panelFieldLabel / panelFieldValue / panelFieldStatus），律师看 PDF 时
-// 不会跟丢是哪个字段的出处。
+// 顶部标题条注明当前字段、它的值、状态与来源说明（panelFieldLabel / panelFieldValue / panelFieldStatus /
+// panelFieldSource），律师看 PDF 时不会跟丢是哪个字段的出处，也看得到为什么待核实。
 // Word 材料（#247）不是 PDF：MaterialViewer 改为显示系统读出的文字（WordText），同样放在 MaterialNotice 下面。
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -21,6 +21,7 @@ import {
 import { usePanelWidth } from '@/hooks/usePanelWidth';
 import { usePdfDocument } from '@/hooks/usePdfDocument';
 import { fitScale } from '@/lib/material-fit';
+import { revealScroll } from '@/lib/material-reveal';
 import {
   panelFieldLabel,
   type MaterialPageView,
@@ -42,6 +43,8 @@ type MaterialPanelProps = {
   fieldValue: string | null;
   /** 标题条字段名旁的状态小标（与左侧字段表这一行相同）；不出标时为 null */
   fieldStatus: FieldStatus | null;
+  /** 标题条上的来源说明全文（与左侧「来源」一栏同一份）；不显示时为 null */
+  fieldSource: string | null;
   /** 从合并文件拆出的材料：页码旁注明是合并文件的第几页（lib/merged-page） */
   merged?: MergedMaterial[];
 };
@@ -50,6 +53,7 @@ export default function MaterialPanel({
   view,
   fieldValue,
   fieldStatus,
+  fieldSource,
   merged,
 }: MaterialPanelProps) {
   const renderPage = (page: MaterialPageView, source?: string) => (
@@ -60,7 +64,7 @@ export default function MaterialPanel({
   const label = panelFieldLabel(view);
   if (!label) return content;
   return (
-    <FieldHeading label={label} value={fieldValue} status={fieldStatus}>
+    <FieldHeading label={label} value={fieldValue} status={fieldStatus} source={fieldSource}>
       {content}
     </FieldHeading>
   );
@@ -187,7 +191,7 @@ function PageCanvas({
       {page !== startPage && (
         <p className="text-xs text-muted-foreground">这一项在材料第 {startPage} 页</p>
       )}
-      <div ref={boxRef} className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-2">
+      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2">
         {failed && (
           <p className="py-10 text-center text-sm text-status-missing">材料第 {page} 页显示失败</p>
         )}
@@ -213,18 +217,21 @@ function PageCanvas({
 }
 
 /**
- * 第一个框不在面板可见区域里时，只滚动面板（不滚动整页）把它移到可见处，放大后框常在可见区域外。命中多处时
- * 后端按在文字里的先后排列，滚到第一处即可，其余各处律师自己往下看
+ * 第一个框看不见时滚到可见处，不滚动整页（怎样算看得见、上下滚多少见 lib/material-reveal），放大后框常在可见区域外。
+ * 命中多处时后端按在文字里的先后排列，滚到第一处即可，其余各处律师自己往下看
  */
 function revealMark(box: HTMLElement, canvas: HTMLElement, mark: ScreenRect | undefined) {
   if (!mark) return;
+  const panel = box.closest('[data-material-scroller]') ?? box;
   const view = box.getBoundingClientRect();
   const page = canvas.getBoundingClientRect();
   const top = page.top + mark.top;
   const left = page.left + mark.left;
-  if (top < view.top || top + mark.height > view.bottom) {
-    box.scrollTop += top - view.top - view.height / 3;
-  }
+  const span = { top, bottom: top + mark.height };
+  const boxRoom = box.scrollHeight - box.clientHeight - box.scrollTop;
+  const move = revealScroll({ box: view, panel: panel.getBoundingClientRect(), mark: span, boxRoom });
+  box.scrollTop += move.box;
+  panel.scrollTop += move.panel;
   if (left < view.left || left + mark.width > view.right) {
     box.scrollLeft += left - view.left - 16;
   }

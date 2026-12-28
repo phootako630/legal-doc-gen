@@ -20,6 +20,7 @@ import { mergedPageOfField } from '@/lib/merged-page';
 import type { SelectVia } from '@/lib/material-view-report';
 import {
   materialPanelView,
+  panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   refreshedCase,
@@ -172,6 +173,7 @@ export function ReviewStep({
     onTabChange: setSidebarTab,
     material: materialPanelView({ caseState: shown, edits, selectedKey }),
     fieldValue: panelFieldValue({ caseState: shown, edits, selectedKey }),
+    fieldSource: panelFieldSource({ caseState: shown, edits, selectedKey }),
     // 与字段表同一份校验结论（live.validations），状态小标与左侧这一行一致
     fieldStatus: panelFieldStatus({
       caseState: shown,

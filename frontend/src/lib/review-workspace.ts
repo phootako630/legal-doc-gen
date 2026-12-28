@@ -383,6 +383,17 @@ export function panelFieldValue({ caseState, edits, selectedKey }: WorkspaceInpu
 }
 
 /**
+ * 材料面板标题条上写的来源说明：左侧「来源」一栏这一行的全文。那一栏窄、只显示一行，为什么待核实、为什么留空常在
+ * 被截掉的后半句里，所以在这里写全。律师改过的字段照样显示原来的来源，与左侧一致。没有选中字段、字段表里没有
+ * 这一行、来源是空的时为 null（不显示）
+ */
+export function panelFieldSource({ caseState, selectedKey }: WorkspaceInput): string | null {
+  if (selectedKey === null || !caseState.extracted_fields) return null;
+  const row = buildReviewFields(caseState.extracted_fields).find((r) => r.key === selectedKey);
+  return row?.src.trim() || null;
+}
+
+/**
  * 材料面板标题条上的状态小标：与左侧字段表这一行显示的状态相同，正常值不出标（返回 null）。字段表按提交的字段
  * （律师修改写回后）与当前校验结论（律师改字段后重算的，#216）推状态（withValidations），这里照同一口径算：
  * 律师改正待核实的值后不再标、改成空白标缺失、可选句字段清空不算缺失，重算仍判冲突的照样标冲突
