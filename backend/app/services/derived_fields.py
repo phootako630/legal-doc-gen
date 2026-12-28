@@ -206,9 +206,10 @@ _ARB_BODY_SUFFIX_RE = re.compile(f"{_ARB_BODY_SUFFIX}$")
 # 仲裁机构名（合同附录里写「仲裁机构：上海国际经济贸易仲裁委员会」，正文争议条款只写「按附录」）；
 # 分会只认挂在仲裁委员会 / 仲裁院 / 仲裁中心之后的，「××协会分会」「××仲裁协会分会」不算
 _ARBITRATION_BODY_NAME_RE = re.compile(f"{_ARB_BODY_SUFFIX}(?:{_ARB_BRANCH_NAME})?$")
-# 争议条款写了走法院的字样（「由工程所在地管辖」也是），才能说「约定诉讼」（#311）
-_LITIGATION_RE = re.compile(r"法院|诉讼|起诉|诉诸|司法|地管辖")
-# 分句提到主合同、附录等别处的约定（_dispute_elsewhere 用）；「因主合同产生的纠纷」「附件为合同组成部分」不算
+# 争议条款写了走法院的字样（「由工程所在地管辖」也是，「公司法定代表人」不是），才能说「约定诉讼」（#311）
+_LITIGATION_RE = re.compile(r"法院|诉讼|起诉|诉诸|(?<!公)司法|地管辖")
+# 分句提到主合同、附录等别处的约定（_dispute_elsewhere 用）；「因主合同产生的纠纷」「附件为合同组成部分」不算。
+# 「按……约定」这一支有意从宽，可能把别的约定也留给律师
 _ELSEWHERE_RE = re.compile(
     r"(?:主合同|(?:业主|总承?包)[^商]*(?:合同|方式|约定)|附录|附件|[专通]用条|招标文件|[按照].*(?<!本合同)约定)"
     r"(?![^决理]*(?:产生|引起|发生|有关的|组成))"
@@ -3206,11 +3207,14 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
 def _dispute_elsewhere(dispute: str) -> str | None:
     """
     争议条款把解决方式转到别处时返回转到哪里（写进出处），否则 None。从第一个讲争议、协商的分句看起：前面的「付款按附件一
-    约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认写在诉讼之前的附录 / 附件（「见附件二，也可依法起诉」）。
+    约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认附录 / 附件，写在诉讼之后的还要讲怎么
+    「解决」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
     """
-    parts = _CLAUSE_SPLIT_RE.split(_LITIGATION_RE.split(dispute)[0])
+    before, *after = _LITIGATION_RE.split(dispute, maxsplit=1)
+    parts = _CLAUSE_SPLIT_RE.split(before)
     start = next((i for i, part in enumerate(parts) if _DISPUTE_CONTEXT_RE.search(part)), 0)
-    moved = "，".join(part for part in parts[start:] if _ELSEWHERE_RE.search(part))
+    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if "解决" in part]
+    moved = "，".join(part for part in parts if _ELSEWHERE_RE.search(part))
     if not moved or "法院" in dispute:
         return None
     if "附录" in moved or "附件" in moved:
