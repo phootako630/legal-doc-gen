@@ -8,7 +8,7 @@ export function LostList({ notice: { kind, lost } }: { notice: LostNotice }) {
     <ul className="mt-1 list-disc space-y-0.5 pl-5">
       {Object.entries(lost).map(([key, value]) => (
         <li key={key} className="break-words">
-          {fieldNameMap[key] ?? '其他字段'}：{value.trim() || blank}
+          {fieldNameMap[key] ?? '其他内容'}：{value.trim() || blank}
         </li>
       ))}
     </ul>

@@ -31,7 +31,7 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
           <DialogTitle>关联已有登记</DialogTitle>
           <DialogDescription>
             案件：{target.defendant || '未识别被告'}，合同编号 {target.contract_no || '（空）'}
-            。关联后，登记的状态更新为「{STATUS_LABEL.generated}」；标为系统外完成、不用处理的不变。
+            。关联后，登记的状态更新为「{STATUS_LABEL.generated}」；标为「未用系统，已完成」「不用处理」的不变。
           </DialogDescription>
         </DialogHeader>
         <Input

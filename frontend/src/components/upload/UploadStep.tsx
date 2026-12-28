@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FileDropzone } from './FileDropzone';
 import { FileList } from './FileList';
-import { InternetToggle } from './InternetToggle';
 import { MaterialReview } from './MaterialReview';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
@@ -62,7 +61,6 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
               onUndoSplit={split.undo}
             />
           )}
-          <InternetToggle checked={draft.internetAllowed} onChange={draft.setInternetAllowed} />
         </div>
         {split.target && (
           <Suspense fallback={null}>

@@ -17,7 +17,7 @@ export function UploadProgressPanel({ progress }: { progress: UploadProgress | n
             ? '正在上传文件…'
             : progress.stage === 'OCR识别中'
               ? `正在识别扫描件：${progress.filename ?? ''}`
-              : `正在解析：${progress.filename ?? ''}`}
+              : `正在读取：${progress.filename ?? ''}`}
         </span>
         {progress !== null && progress.total_files > 1 && (
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">

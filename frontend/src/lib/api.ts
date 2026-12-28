@@ -197,7 +197,6 @@ export class RequestKeySpentError extends Error {}
  */
 export async function startAnalysis(
   files: ParsedFile[],
-  internetAllowed: boolean,
   requestKey: string,
 ): Promise<string> {
   const res = await safeFetch(`${BASE}/analyze/start`, {
@@ -218,7 +217,8 @@ export async function startAnalysis(
         source_id: f.source_id ?? null,
         origin: f.origin ?? null,
       })),
-      internet_allowed: internetAllowed,
+      // 系统没有联网查询：固定为 false，模型才不会在说明里写「需联网补全」
+      internet_allowed: false,
     }),
   });
   if (res.ok) return ((await res.json()) as { run_id: string }).run_id;

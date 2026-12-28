@@ -1,4 +1,4 @@
-// 字段审核表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关、重算失败的提示
+// 核对表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关、重算失败的提示
 import { RECHECK_FAILED_NOTE } from '@/lib/live-validations';
 import { cn } from '@/lib/utils';
 
@@ -41,8 +41,8 @@ export function FieldTableToolbar({
   return (
     <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="text-sm font-semibold">字段审核</span>
-        <span className="text-muted-foreground">共 {total} 个字段</span>
+        <span className="text-sm font-semibold">核对案件信息</span>
+        <span className="text-muted-foreground">共 {total} 项</span>
         {STATUS_COUNTS.map(
           (s) =>
             (counts[s.key] ?? 0) > 0 && (
@@ -53,7 +53,7 @@ export function FieldTableToolbar({
             ),
         )}
         <span className="ml-auto text-muted-foreground">
-          改过的值显示为蓝色；↑ / ↓ 切换字段，回车编辑
+          改过的内容显示为蓝色；↑ / ↓ 切换，回车编辑
         </span>
       </div>
 

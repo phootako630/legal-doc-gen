@@ -87,7 +87,7 @@ def test_lawyer_fixes_amount_conflict_disappears():
     validations = _validate(fixed).json()["validations"]
     amount = _check(validations, "amount_reconcile")
     assert amount["is_conflict"] is False and amount["passed"] is True
-    assert amount["message"] == "金额勾稽通过：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
+    assert amount["message"] == "金额对得上：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
     assert not _conflict_keys(validations)
 
 

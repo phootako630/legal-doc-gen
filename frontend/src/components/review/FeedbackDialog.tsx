@@ -33,8 +33,8 @@ interface FeedbackDialogProps {
 }
 
 const CATEGORIES: { value: FeedbackCategory; label: string }[] = [
-  { value: 'wrong_value', label: '取值错误' },
-  { value: 'missing', label: '缺失或未抽取' },
+  { value: 'wrong_value', label: '内容错误' },
+  { value: 'missing', label: '没有读出来' },
   { value: 'wrong_source', label: '来源或页码错误' },
   { value: 'other', label: '其他' },
 ];
@@ -101,11 +101,11 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{target ? `反馈：${target.label}` : '反馈问题'}</DialogTitle>
+          <DialogTitle>{target ? `识别有误：${target.label}` : '识别有误'}</DialogTitle>
           <DialogDescription>
             {target
               ? `当前显示：${target.value ?? '【待补充】'}`
-              : '对本案抽取结果的整体问题，或表格里没有的字段'}
+              : '本案整体识别得不对，或表格里少了哪一项'}
           </DialogDescription>
         </DialogHeader>
 
@@ -140,7 +140,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
               onChange={(e) => setComment(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder="补充说明（选填）：例如正确的取值及所在页码"
+              placeholder="补充说明（选填）：例如正确的内容及所在页码"
               aria-label="补充说明"
             />
             <p className="text-xs text-muted-foreground">

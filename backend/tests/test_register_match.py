@@ -71,7 +71,7 @@ def test_linked_case_is_not_replaced_by_a_later_one_with_the_same_number(model):
 
 
 def test_linked_case_expired_then_redone(model):
-    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「到期未完成」。"""
+    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「案件已过期，需重做」。"""
     case = _linked_entry(model, days_ago=9)
     _age(case["run_id"], 8)
     assert _status() == {_day(9): "expired"}
@@ -426,7 +426,7 @@ def test_marking_after_expiry_moves_nothing(mark):
 
 @pytest.mark.parametrize(("generated_day", "day"), [(None, 12), (13, 14), (None, 20)])
 def test_done_outside_keeps_the_case_in_place(generated_day, day):
-    """案件正在做时标「系统外完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
+    """案件正在做时标「未用系统，已完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
     entries = [E0, _entry("E1", 8, "external", 11)]
     expected = {"E0": "not_started!", "E1": "external/甲", "没有的": ""}
     assert _table(entries, [_brief("甲", 9, generated_day)], day) == expected

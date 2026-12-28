@@ -11,7 +11,7 @@ const amount = (conflict: boolean): ValidationCheck => ({
   applicable: true,
   is_conflict: conflict,
   needs_review: false,
-  message: conflict ? '金额勾稽不一致' : '金额勾稽通过',
+  message: conflict ? '金额对不上' : '金额对得上',
   related_fields: AMOUNT_KEYS,
 });
 

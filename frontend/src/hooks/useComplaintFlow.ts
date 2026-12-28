@@ -261,9 +261,9 @@ export function useComplaintFlow(
     }));
 
   /** 开始分析上传好的材料：受理了才进进度页，没受理抛中文原因，材料留在上传页 */
-  const startAnalysis = async (files: ParsedFile[], internetAllowed: boolean): Promise<void> => {
+  const startAnalysis = async (files: ParsedFile[]): Promise<void> => {
     const seq = ++pageSeq.current;
-    const id = await starter(files, internetAllowed).catch((err: unknown) => {
+    const id = await starter(files).catch((err: unknown) => {
       onUnsure();
       throw err;
     });

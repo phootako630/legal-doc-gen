@@ -1,4 +1,4 @@
-// 审核页右侧侧栏（审核工作区，#246）：「材料」「校验报告」「高亮列表」三个标签，律师点字段自动切到「材料」。
+// 审核页右侧侧栏（审核工作区，#246）：「材料」「核对结果」「重点提示」三个标签，律师点字段自动切到「材料」。
 import { Suspense, lazy } from 'react';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -30,7 +30,7 @@ export interface SidebarWorkspace {
 
 interface ReviewSidebarProps {
   caseState: CaseState;
-  /** 「系统自动校验」显示的结论：律师改字段后重算的（#216） */
+  /** 「系统核对」显示的结论：律师改字段后重算的（#216） */
   live: LiveValidations;
   workspace: SidebarWorkspace;
   /** 审核工作区布局容器给的尺寸类（#257：并排时撑满分出的宽度，抽屉里撑满高度） */
@@ -50,8 +50,8 @@ export function ReviewSidebar({ caseState, live, workspace, className }: ReviewS
       >
         <TabsList className="w-full">
           <TabsTrigger value="material" className="flex-1 text-xs">材料</TabsTrigger>
-          <TabsTrigger value="report" className="flex-1 text-xs">校验报告</TabsTrigger>
-          <TabsTrigger value="highlight" className="flex-1 text-xs">高亮列表</TabsTrigger>
+          <TabsTrigger value="report" className="flex-1 text-xs">核对结果</TabsTrigger>
+          <TabsTrigger value="highlight" className="flex-1 text-xs">重点提示</TabsTrigger>
         </TabsList>
         {/* 切到别的标签再回来不重新下载材料 */}
         <TabsContent value="material" keepMounted className="mt-3 min-h-0 flex-1">

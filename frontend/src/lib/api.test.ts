@@ -27,7 +27,7 @@ describe('startAnalysis', () => {
       file_id: 'f'.repeat(32),
     };
 
-    expect(await startAnalysis([file], true, 'key-page-count-01')).toBe('run-1');
+    expect(await startAnalysis([file], 'key-page-count-01')).toBe('run-1');
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/analyze/start');
@@ -40,7 +40,7 @@ describe('startAnalysis', () => {
       vi.stubGlobal('window', new EventTarget());
       const body = JSON.stringify({ detail: '虚构的原因' });
       vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })));
-      return startAnalysis([], true, 'key-refused-01').catch((e: unknown) => e);
+      return startAnalysis([], 'key-refused-01').catch((e: unknown) => e);
     };
     for (const status of [429, 503]) {
       const err = await refuse(status);

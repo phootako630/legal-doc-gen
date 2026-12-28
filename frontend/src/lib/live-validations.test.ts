@@ -43,11 +43,11 @@ function check(key: string, over: Partial<ValidationCheck> = {}): ValidationChec
 const AMOUNT_CONFLICT = check('amount_reconcile', {
   passed: false,
   is_conflict: true,
-  message: '金额勾稽不一致',
+  message: '金额对不上',
   related_fields: ['total_amount', 'paid_amount', 'unpaid_amount'],
 });
 const AMOUNT_OK = check('amount_reconcile', {
-  message: '金额勾稽通过',
+  message: '金额对得上',
   related_fields: ['total_amount', 'paid_amount', 'unpaid_amount'],
 });
 const QTY_CONFLICT = check('qty_consistency', {
@@ -136,9 +136,9 @@ describe('改字段后重算', () => {
         edited: true,
       }),
     );
-    expect(html).toContain('金额勾稽通过');
+    expect(html).toContain('金额对得上');
     expect(html).toContain('律师已确认按 5 台');
-    expect(html).not.toContain('金额勾稽不一致');
+    expect(html).not.toContain('金额对不上');
     expect(html).toContain('模型写的说明'); // 说明不重写
     expect(html.indexOf(REPORT_OUTDATED_NOTE)).toBeLessThan(html.indexOf('模型写的说明'));
     expect(html).not.toContain(RECHECK_FAILED_NOTE);
@@ -159,7 +159,7 @@ describe('改字段后重算', () => {
 
   it('后端这次没算的提醒保留分析时的结论，顺序不变', () => {
     expect(mergeValidations(BASE, [QTY_CONFIRMED, AMOUNT_OK]).map((c) => c.message)).toEqual([
-      '金额勾稽通过',
+      '金额对得上',
       QTY_CONFIRMED.message,
       '缺验收报告',
     ]);
@@ -287,7 +287,30 @@ describe('接口失败', () => {
       }),
     );
     expect(html).toContain(RECHECK_FAILED_NOTE);
-    expect(html).toContain('金额勾稽不一致');
+    expect(html).toContain('金额对不上');
+  });
+});
+
+describe('核对结果列哪些', () => {
+  it('本案没有的情况不列；该核对却没读到的照样列出', () => {
+    const skipped = (key: string, passed: boolean, message: string): ValidationCheck => ({
+      ...AMOUNT_OK,
+      key,
+      passed,
+      applicable: false,
+      message,
+    });
+    const html = renderToStaticMarkup(
+      createElement(ValidationReport, {
+        report: '',
+        validations: [
+          skipped('strategic_dispute', true, '争议条款未转引战略合同。'),
+          skipped('amount_reconcile', false, '金额没有读全，未核对。'),
+        ],
+      }),
+    );
+    expect(html).not.toContain('未转引战略合同');
+    expect(html).toContain('金额没有读全，未核对。');
   });
 });
 
@@ -335,7 +358,7 @@ describe('recheckValidations', () => {
   });
 });
 
-describe('高亮列表', () => {
+describe('重点提示', () => {
   it('律师改过字段后上方加提示，列表内容不重写；没改时不加', () => {
     const edited = renderToStaticMarkup(
       createElement(HighlightList, { highlightList: '- 金额不一致', edited: true }),

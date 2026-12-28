@@ -417,7 +417,7 @@ def update_entry(
 
 
 def set_mark(entry_id: str, version: int, mark: Mark | None, user: str | None) -> None:
-    """标为「系统外完成」/「不用处理」；mark 为 None 是撤销，状态重新按案件推出。"""
+    """标为「未用系统，已完成」/「不用处理」；mark 为 None 是撤销，状态重新按案件推出。"""
     with _write() as conn:
         _require(conn, entry_id, version)
         _update(conn, entry_id, user, "mark = ?, marked_at = ?", mark, time.time() if mark else None)
@@ -550,7 +550,7 @@ def save_cases(cases: list[SyncedCase]) -> None:
 def purge(now: float | None = None) -> tuple[int, int]:
     """
     清除到期的记录，返回 (登记, 案件信息) 条数：
-    - 登记：完成（生成、系统外完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
+    - 登记：完成（生成、未用系统，已完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
       对上的案件信息：留下后一种，登记没了它们会自己算到别的登记上，让没人做过的显示已生成。这些案件里还有没到期的
       （最近几天又重做过），等都到期了再一起清，最多晚 CASE_RETENTION_DAYS 天：案件还在时清掉，下次同步又会抄回来。
       没完成的一直留着；
