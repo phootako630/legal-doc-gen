@@ -1568,7 +1568,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
         if qty is not None:
             node = fields.get(key)
             src = str(node.get("src") or "").strip() if isinstance(node, dict) else ""
-            sources.append((qty, f"{name}写 {qty} 台：{src or '出处未注明'}"))
+            sources.append((qty, f"{name}写 {qty} 台：{src or '来源未注明'}"))
     if not sources:
         return None
     if any(f.get("identified_type") == "验收报告" for f in files):

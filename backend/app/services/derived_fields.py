@@ -2884,11 +2884,11 @@ def warranty_expiry_field(fields: dict) -> dict:
     location = _warranty_clause_location(fields)
     loc_text = location or _MISSING
     # 出处：质保期条款、质保金（分期）条款、验收日期，各自的文件与位置（#170 复审）
-    parts = [f"质保期条款：{_node(fields, 'warranty_period').get('src') or '出处未注明'}"]
+    parts = [f"质保期条款：{_node(fields, 'warranty_period').get('src') or '来源未注明'}"]
     if _str_value(fields, "retention_clause_text"):
-        parts.append(f"质保金条款：{_node(fields, 'retention_clause_text').get('src') or '出处未注明'}")
+        parts.append(f"质保金条款：{_node(fields, 'retention_clause_text').get('src') or '来源未注明'}")
     if _str_value(fields, "acceptance_latest_date"):
-        parts.append(f"验收日期：{_node(fields, 'acceptance_latest_date').get('src') or '出处未注明'}")
+        parts.append(f"验收日期：{_node(fields, 'acceptance_latest_date').get('src') or '来源未注明'}")
     basis = "；".join(parts)
     if not location:
         basis += "；质保期条款位置未识别，请律师补写"

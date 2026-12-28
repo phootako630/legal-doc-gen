@@ -212,7 +212,9 @@ def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
 
 
 # 拆出的材料里认不出出处写的是哪一份：没法判断是不是取自合同，值保留、交律师核对
-UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
+UNCLEAR_PIECE_NOTE = "来源没写清是哪一份材料，待核实"
+# 改用词之前的写法：升级时停在抽取之后的案件，checkpoint 里存的是这句，仍要认得，否则「待核实」会丢
+_OLD_UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
 # 合同当事人的名称不能从合同里证实（`_resolve_party`）：随后被清空时也留着这句，原告、被告名称改按别的依据写时
 # 据此标待核实（`derived_fields`），不悄悄换掉
 PARTY_UNCONFIRMED_NOTE = "合同的甲方 / 乙方处没核对到这个名称，待核实"
@@ -1099,7 +1101,7 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
         if not isinstance(node, dict):
             continue
         src = str(node.get("src") or "")
-        if UNCLEAR_PIECE_NOTE in src:
+        if UNCLEAR_PIECE_NOTE in src or _OLD_UNCLEAR_PIECE_NOTE in src:
             continue  # 按需识别后会再把关一次，那时锚定可能已把出处改成先命中的那份（如验收报告），不能据此清空
         if node.get("value") and _cites_unclear_piece(src, files):
             node["src"] = f"{src}；{UNCLEAR_PIECE_NOTE}"
@@ -1369,7 +1371,7 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
 # 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
+_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE, _OLD_UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:

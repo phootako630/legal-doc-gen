@@ -54,7 +54,7 @@ def test_upload_file_hints_say_material_not_original():
     assert "请律师查看合同材料确定" in msgs["附录未读到"]
     assert f"（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）" in msgs["起诉状页数上限提醒"]
     assert "材料中没有验收报告，验收合格的台数无从印证" in msgs["没有验收报告台数"]
-    assert "出处和查看材料按新名称区分" in msgs["上传页同名改称"]
+    assert "来源和查看材料按新名称区分" in msgs["上传页同名改称"]
     assert material.NOT_FOUND.startswith("材料不存在")
     # 维护者决定（PR #288）：战略合同可能根本没上传，改说「查看战略合同」
     assert "请上传战略合同，或查看战略合同后确定文书类型与管辖，待核实" in msgs["战略合同未读到（出处）"]
