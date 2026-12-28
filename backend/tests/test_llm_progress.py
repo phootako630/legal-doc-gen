@@ -80,7 +80,7 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
 
     async def fake_chat(messages, json_mode=False, **_):
         prompt = messages[0]["content"]
-        tid = llm_progress._table.current()  # noqa: SLF001 —— 断言 contextvar 已传入节点
+        tid = llm_progress._table.current()
         seen.append((tid, llm_progress.snapshot(tid)["stage"]))
         await asyncio.sleep(0)  # 让两个分析交错执行
         if prompt == "prompt-a-extract.md":

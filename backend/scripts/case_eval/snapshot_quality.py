@@ -20,9 +20,10 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 
 from app import config
 from app.services import case_snapshot, final_draft, run_log
@@ -30,8 +31,15 @@ from app.services.complaint_readiness import conflict_keys, readiness
 from app.services.ocr_source import is_ocr_src
 from app.services.validators import run_all_checks
 from scripts.case_eval.draft_export import edited_in_word
-from scripts.case_eval.scoring import _TO_FILL, REVIEW_FIELD_KEYS, _contacts_text, _norm_text
-from scripts.case_eval.scoring import _blank as _unfilled  # 比下面的 _blank 宽：还带着【待补充】的也算没填上
+from scripts.case_eval.scoring import (
+    _TO_FILL,
+    REVIEW_FIELD_KEYS,
+    _contacts_text,
+    _norm_text,
+)
+from scripts.case_eval.scoring import (
+    _blank as _unfilled,  # 比下面的 _blank 宽：还带着【待补充】的也算没填上
+)
 
 STATUS_LABELS = {"normal": "正常", "ocr_uncertain": "待核实", "missing": "缺失", "conflict": "冲突"}
 CHANNEL_LABELS = {"text": "文字", "ocr": "OCR"}
@@ -514,13 +522,13 @@ def _comparison_lines(s: dict[str, Any]) -> list[str]:
         "",
         "上线前后只比这三项；「点开材料后是否修改」不比（见该节说明）。",
         "",
-        f"- 整体修改率：审核页字段 {s['fields']} 个，律师改了（补填 / 清空 / 修改）{s['edited_fields']} 个，"
-        f"{_pct(s['edited_fields'], s['fields'])}",
+        (f"- 整体修改率：审核页字段 {s['fields']} 个，律师改了（补填 / 清空 / 修改）{s['edited_fields']} 个，"
+        f"{_pct(s['edited_fields'], s['fields'])}"),
         f"- 被抓到的静默错误：{sum(s['silent'].values())} 个（{s['with_review']} 个记了校验结论的案件，明细见下文）",
         f"- 审核时长：{duration}",
         "",
-        "审核时长 = 案件第一次交到审核页（分析完成或停在断点，律师都已在审核页上）到律师第一次生成起诉状；"
-        "刷新、续审不重新计时。律师可能开着标签页去做别的事，所以只给中位数和 P90，不给平均数。",
+        ("审核时长 = 案件第一次交到审核页（分析完成或停在断点，律师都已在审核页上）到律师第一次生成起诉状；"
+        "刷新、续审不重新计时。律师可能开着标签页去做别的事，所以只给中位数和 P90，不给平均数。"),
     ]
     if note := _no_log_note(s):
         lines.append(note)
@@ -532,10 +540,10 @@ def _opened_lines(s: dict[str, Any]) -> list[str]:
     lines = [
         "## 点开材料后是否修改（仅作字段级参考，界面改版前后不可比）",
         "",
-        "审核工作区上线前，只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；上线后律师选中字段就在右侧"
-        "显示材料，点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。",
-        "点开 = 律师最后一次生成起诉状前在审核工作区选中了这个字段（键盘上下切换停留约 1 秒才算）；上线前的旧记录"
-        "算成功打开「材料第 N 页」的（打开失败、只看到报错的不算）。修改 = 补填 / 清空 / 修改。",
+        ("审核工作区上线前，只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；上线后律师选中字段就在右侧"
+        "显示材料，点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。"),
+        ("点开 = 律师最后一次生成起诉状前在审核工作区选中了这个字段（键盘上下切换停留约 1 秒才算）；上线前的旧记录"
+        "算成功打开「材料第 N 页」的（打开失败、只看到报错的不算）。修改 = 补填 / 清空 / 修改。"),
         "",
     ]
     opened = s["opened"]
@@ -557,11 +565,11 @@ def _unfilled_lines(s: dict[str, Any]) -> list[str]:
     lines = [
         "## 系统和律师都没填上的字段",
         "",
-        f"共 {s['cases']} 个案件。审核页上的字段都看，本来就该空的也在内（起诉状里的仲裁机构、没有补充协议时的补充协议句等），"
-        "高不等于抽取有问题；审核页不显示的中间字段不列。",
+        (f"共 {s['cases']} 个案件。审核页上的字段都看，本来就该空的也在内（起诉状里的仲裁机构、没有补充协议时的补充协议句等），"
+        "高不等于抽取有问题；审核页不显示的中间字段不列。"),
         "「快照里没有」指模型没返回这一项，或分析时还没有这个字段：除联系人外，审核页上没有这一行，律师也没法填。",
-        f"「还带着{_TO_FILL}」指两边的值里都还有（如「{_TO_FILL}人民法院」），或一边有、另一边空着；"
-        "不算进「两边都空」。按两者合计从多到少排。",
+        (f"「还带着{_TO_FILL}」指两边的值里都还有（如「{_TO_FILL}人民法院」），或一边有、另一边空着；"
+        "不算进「两边都空」。按两者合计从多到少排。"),
         "",
     ]
     rows = [(key, c["blank"] + c["absent"], c["absent"], c["to_fill"]) for key, c in s["unfilled"].items()]
@@ -582,22 +590,22 @@ def _draft_lines(s: dict[str, Any]) -> list[str]:
         "",
         f"- 已生成：{generated} 件" + (
             f"，其中 {only_here} 件没记到系统交付的字段，不在开头的案件数里，只算进本节和下一节" if only_here else ""),
-        f"- 已交定稿：{d['submitted']} 件（{_pct(d['submitted'], generated)}），"
-        f"其中上传 Word 文件的 {d['submitted'] - d['unmodified']} 件，标记「未修改」的 {d['unmodified']} 件",
+        (f"- 已交定稿：{d['submitted']} 件（{_pct(d['submitted'], generated)}），"
+        f"其中上传 Word 文件的 {d['submitted'] - d['unmodified']} 件，标记「未修改」的 {d['unmodified']} 件"),
         f"- 交过之后又重新生成的：{d['outdated']} 件，仍算在已交里",
     ]
     if d["unreadable"]:
         lines.append(f"- 另有 {d['unreadable']} 件的定稿记录读不出，不知道交的是哪种，没算进已交")
     lines += [
         "",
-        "已生成 = 律师生成过起诉状或仲裁申请书、快照还没到期清除的。每件只算一次：重新上传、改了标记的按最后一次，"
-        "撤回了的算没交。律师自愿交，交的可能多是改动大的，也可能相反，看下一节时要连同收集率一起看。",
+        ("已生成 = 律师生成过起诉状或仲裁申请书、快照还没到期清除的。每件只算一次：重新上传、改了标记的按最后一次，"
+        "撤回了的算没交。律师自愿交，交的可能多是改动大的，也可能相反，看下一节时要连同收集率一起看。"),
         "",
         "## 可能在 Word 里改过的字段",
         "",
-        f"共比对 {d['compared']} 件上传的 Word 文件；标记「未修改」的没有文件可比，不在内。判断与导出 eval 案卷时的提示相同："
+        (f"共比对 {d['compared']} 件上传的 Word 文件；标记「未修改」的没有文件可比，不在内。判断与导出 eval 案卷时的提示相同："
         "律师最终确认的取值写在系统全文里，定稿里却没有了。代码按文字比，会漏也会多报。"
-        "交过之后又重新生成的，按交上时对应的那一次比。",
+        "交过之后又重新生成的，按交上时对应的那一次比。"),
     ]
     if d["rendered"]:
         lines.append(f"其中 {d['rendered']} 件没存当时的系统全文，按现在的模板重新生成后再比（当时的原告信息表也不在的，用现在那份），可能多报。")
@@ -623,8 +631,8 @@ def render(s: dict[str, Any]) -> str:
     edits = s["edits_per_case"]
     lines += [
         f"- 案件：{n} 个（生成过起诉状、且记到了系统交付的字段）；其中 {s['with_review']} 个记了交付时的校验结论，能还原审核页状态",
-        f"- 每个案件律师改的字段：平均 {sum(edits) / n:.1f} 个，最多 {max(edits)} 个，"
-        f"一个都没改的 {sum(1 for e in edits if not e)} 个",
+        (f"- 每个案件律师改的字段：平均 {sum(edits) / n:.1f} 个，最多 {max(edits)} 个，"
+        f"一个都没改的 {sum(1 for e in edits if not e)} 个"),
         "",
         *_comparison_lines(s),
         "",

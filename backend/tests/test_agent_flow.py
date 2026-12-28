@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
 
+
 def _patch_chat(monkeypatch, side_effect):
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=side_effect))
 

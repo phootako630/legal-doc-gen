@@ -960,7 +960,7 @@ _OUR_ROLE_RE = re.compile(r"乙方|供货方|供方|卖方|出卖人|承包方|�
 
 
 def _parse_signature_json(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", text or "", re.S)
+    m = re.search(r"\{.*\}", text or "", re.DOTALL)
     if not m:
         return None
     try:

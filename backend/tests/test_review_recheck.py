@@ -13,7 +13,11 @@ from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.main import app
 from app.services import auth_store
-from app.services.complaint_renderer import _conflict_field_keys, prepare_fields, render_complaint
+from app.services.complaint_renderer import (
+    _conflict_field_keys,
+    prepare_fields,
+    render_complaint,
+)
 from app.services.review_checks import recheck
 from app.services.validators import check_to_dict, run_all_checks
 

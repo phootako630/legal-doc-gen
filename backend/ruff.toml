@@ -5,6 +5,12 @@
 [lint]
 extend-select = ["T20", "TID251"]
 
+[lint.flake8-bugbear]
+# FastAPI 的 File() / Form() 写在参数默认值里是官方依赖声明写法，不是可变默认值。
+# ruff 的 B008 默认已豁免 Depends / Query / Path / Header 等 FastAPI 标记，唯独漏了 File / Form，
+# 这里补上这两个，避免对官方写法误报（不放宽 B008 对真正可变默认值的检查）。
+extend-immutable-calls = ["fastapi.File", "fastapi.Form"]
+
 [lint.per-file-ignores]
 "scripts/**" = ["T20"]
 "eval_fixtures/**" = ["T20"]

@@ -13,9 +13,10 @@ import json
 import os
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from app.config import RUN_LOG_ENABLED, RUN_LOG_PATH, RUN_LOG_RETENTION_DAYS
 from app.services.error_category import error_types
@@ -69,7 +70,7 @@ def log_event(event: str, run_id: str | None = None, **data: Any) -> None:
     if not RUN_LOG_ENABLED:
         return
     record = {
-        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "run_id": run_id or _run_id.get(),
         "event": event,
         **data,
@@ -96,7 +97,7 @@ def _rotated_path(path: str, day: date) -> str:
 
 
 def _utc_day(ts: float) -> date:
-    return datetime.fromtimestamp(ts, timezone.utc).date()
+    return datetime.fromtimestamp(ts, UTC).date()
 
 
 def _rotate_if_new_day(path: str) -> None:
@@ -174,7 +175,7 @@ def traced_node(
         token = _node.set(name)
         try:
             return await fn(state)
-        except Exception as exc:  # noqa: BLE001 — 只记录后原样抛出
+        except Exception as exc:
             if type(exc).__name__ == "GraphInterrupt":
                 outcome = {"outcome": "interrupt", **_interrupt_info(exc)}
             else:

@@ -80,7 +80,7 @@ def test_every_python_module_starts_with_a_purpose_comment():
         if not text.strip():
             continue
         first = text.lstrip("﻿").splitlines()[0]
-        if not (first.startswith("#") or first.startswith(('"""', "'''", 'r"""'))):
+        if not (first.startswith(("#", '"""', "'''", 'r"""'))):
             missing.append(_rel(path))
     assert not missing, f"文件顶部缺少说明职责的注释：{missing}"
 
@@ -104,7 +104,7 @@ def test_no_import_fallbacks():
 
 def test_langchain_is_not_a_dependency():
     reqs = (BACKEND / "requirements.txt").read_text(encoding="utf-8").lower()
-    assert not re.search(r"^langchain(?![-_]?graph)", reqs, re.M), "只用 LangGraph，不引入 LangChain 本体"
+    assert not re.search(r"^langchain(?![-_]?graph)", reqs, re.MULTILINE), "只用 LangGraph，不引入 LangChain 本体"
 
 
 def test_services_do_not_depend_on_the_orchestrator():
@@ -312,7 +312,7 @@ def test_eval_fixture_cases_are_fictional():
     assert not real, f"eval_fixtures 里只能放虚构案卷（目录名以「虚构」开头）：{real}"
 
 
-_CASE_FILE_RE = re.compile(r"\.(pdf|docx?|xlsx?|jpe?g|png|tiff?|zip|rar|7z)$", re.I)
+_CASE_FILE_RE = re.compile(r"\.(pdf|docx?|xlsx?|jpe?g|png|tiff?|zip|rar|7z)$", re.IGNORECASE)
 _CASE_FILE_ALLOWED = (
     "backend/eval_fixtures/",   # 虚构案卷
     "frontend/public/",         # 站点静态资源
@@ -342,21 +342,21 @@ def test_exported_final_drafts_are_gitignored():
 
 
 def _ts_string_array(source: str, name: str) -> list[str]:
-    m = re.search(rf"export const {name}[^=]*=\s*\[(.*?)\];", source, re.S)
+    m = re.search(rf"export const {name}[^=]*=\s*\[(.*?)\];", source, re.DOTALL)
     assert m, f"找不到 {name}"
     return re.findall(r"'(\w+)'", m.group(1))
 
 
 def _ts_object_keys(source: str, name: str) -> set[str]:
-    m = re.search(rf"export const {name}[^=]*=\s*\{{(.*?)\n\}};", source, re.S)
+    m = re.search(rf"export const {name}[^=]*=\s*\{{(.*?)\n\}};", source, re.DOTALL)
     assert m, f"找不到 {name}"
-    return set(re.findall(r"^\s+(\w+):", m.group(1), re.M))
+    return set(re.findall(r"^\s+(\w+):", m.group(1), re.MULTILINE))
 
 
 def _ts_interface_keys(source: str, name: str) -> set[str]:
-    m = re.search(rf"export interface {name}\s*\{{(.*?)\n\}}", source, re.S)
+    m = re.search(rf"export interface {name}\s*\{{(.*?)\n\}}", source, re.DOTALL)
     assert m, f"找不到 interface {name}"
-    return set(re.findall(r"^\s+(\w+)\??:", m.group(1), re.M))
+    return set(re.findall(r"^\s+(\w+)\??:", m.group(1), re.MULTILINE))
 
 
 def _ts_label_pairs(source: str, name: str, key: str) -> dict[str, str]:
@@ -364,8 +364,8 @@ def _ts_label_pairs(source: str, name: str, key: str) -> dict[str, str]:
     对象数组常量 [{ <key>: '…', label: '…' }, …] → {分类值: 显示文字}。只认单引号、<key> 在前的写法：
     取走认得的条目后还剩别的内容（双引号、调换属性顺序、展开别的数组等）就报错，不悄悄漏掉条目。
     """
-    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)  # 注释掉的条目不算
-    m = re.search(rf"\bconst {name}\b[^=]*=\s*\[(.*?)\];", source, re.S)
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)  # 注释掉的条目不算
+    m = re.search(rf"\bconst {name}\b[^=]*=\s*\[(.*?)\];", source, re.DOTALL)
     assert m, f"找不到 {name}（改名、移走或改了写法时，一并改这里的解析）"
     entry = rf"\{{\s*{key}:\s*'([^'\\]*)',\s*label:\s*'([^'\\]*)',?\s*\}}"
     pairs = re.findall(entry, m.group(1))

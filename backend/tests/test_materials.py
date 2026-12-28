@@ -1,5 +1,9 @@
 # 材料齐全判定（#69）：纯函数，与 /api/upload、前端 lib/materials.ts 同一口径；文件名均为虚构
-from app.services.materials import material_lawyer_note, material_prompt_note, material_status
+from app.services.materials import (
+    material_lawyer_note,
+    material_prompt_note,
+    material_status,
+)
 
 
 def test_complete():

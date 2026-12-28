@@ -274,7 +274,7 @@ def test_irregular_district_names(address, court):
         ("阿勒泰地区虚构县", None),
         *(
             (f"{name}区虚构路1号", None)
-            for name in "扎赉诺尔 富拉尔基 加格达奇 管城回族 顺河回族 瀍河回族 神农架林 堆龙德庆 沙依巴克 克拉玛依".split()
+            for name in ["扎赉诺尔", "富拉尔基", "加格达奇", "管城回族", "顺河回族", "瀍河回族", "神农架林", "堆龙德庆", "沙依巴克", "克拉玛依"]
         ),
     ],
 )
@@ -316,10 +316,7 @@ def test_province_without_sheng_and_split_boundaries(address, court):
         ("新疆乌鲁木齐市天山区", "乌鲁木齐市天山区"),
         ("新疆吐鲁番市高昌区", "吐鲁番市高昌区"),
         # 只写省和区：省名不当市名
-        *((f"{name}虚构区", None) for name in (
-            "河北 山西 辽宁 吉林 黑龙江 江苏 浙江 安徽 福建 江西 山东 河南 湖北 湖南 广东 海南 四川 贵州 云南 陕西 甘肃 青海 "
-            "内蒙古 广西 西藏 宁夏 新疆"
-        ).split()),
+        *((f"{name}虚构区", None) for name in ["河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "海南", "四川", "贵州", "云南", "陕西", "甘肃", "青海", "内蒙古", "广西", "西藏", "宁夏", "新疆"]),
     ],
 )
 def test_every_province_without_sheng(address, court):
@@ -367,7 +364,6 @@ def test_every_province_without_sheng(address, court):
         ("于栖霞市场虚构项目", None),
         ("于栖霞市民广场虚构项目", None),
         ("江苏苏州昆山市政工程虚构项目", None),
-        ("于昆山市虚构路1号", "昆山市"),
         ("于昆山市中心虚构路1号", "昆山市"),
         ("丹阳市政工程虚构项目", "丹阳市"),
         ("江苏昆山市政工程虚构项目", "昆山市"),
@@ -862,9 +858,7 @@ def test_picked_option_extracted_head_office_takes_branch():
 # ── 合同没有争议条款：按未约定，依民诉法第二十四条向被告住所地法院起诉（新案件核对）─────────────────
 def test_no_dispute_clause_goes_to_defendant_seat_not_site():
     from app.services.complaint_renderer import render_complaint
-    from app.services.derived_fields import apply_derived_fields
-
-    from app.services.derived_fields import DISPUTE_ABSENT_NOTE
+    from app.services.derived_fields import DISPUTE_ABSENT_NOTE, apply_derived_fields
 
     fields = apply_derived_fields({
         "project_site": {"value": "上海市杨浦区虚构路1号", "src": "《合同.pdf》"},
@@ -927,8 +921,8 @@ def test_page_with_only_page_number_does_not_count_as_fully_read(monkeypatch):
     from unittest.mock import AsyncMock
 
     from app.agent import nodes as nodes_mod
-    from app.services.clause_absence import mark_dispute_absent
     from app.services import file_store
+    from app.services.clause_absence import mark_dispute_absent
     from app.services.derived_fields import DISPUTE_ABSENT_NOTE, OCR_BUDGET_HINT
 
     async def fake(_pdf, n):

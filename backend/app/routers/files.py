@@ -150,7 +150,7 @@ async def upload(
                 logger.warning("第 %d 份文件解析失败：%s", idx, type(e).__name__)
                 warnings.append(f"{upload_file.filename}：解析失败 — {e}")
                 warning_indexes.append(idx - 1)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 逐份兜底：任一文件的服务器端故障都转成律师可读的中文提示，不拦住整批
                 # 服务器这边的故障（磁盘写满 OSError、内存不足 MemoryError 等）或代码问题：异常原文是英文、
                 # 也不是律师能处理的，给中文通用提示；排查信息写日志。必须打印，否则只能靠猜。
                 # 不记文件名与异常消息全文：案卷名常含当事人名称，OSError 消息里还带路径（#84 评审）

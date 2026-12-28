@@ -10,7 +10,12 @@ from app.agent import nodes as nodes_mod
 from app.services import derived_fields, file_store, ocr_engine
 from app.services.clause_absence import mark_breach_absent, mark_dispute_absent
 from app.services.complaint_renderer import render_complaint
-from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, TOC_CLAUSES_READ_NOTE, apply_derived_fields
+from app.services.derived_fields import (
+    LPR_INTEREST_BASIS,
+    OCR_BUDGET_HINT,
+    TOC_CLAUSES_READ_NOTE,
+    apply_derived_fields,
+)
 from app.services.page_reads import page_failure_note, page_failures, read_and_unread
 
 _NAME = "虚构安装合同.pdf"

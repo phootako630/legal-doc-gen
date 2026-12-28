@@ -13,6 +13,7 @@
 # 解析不出（没有目录、行数太少、页码倒退）时返回空，照原顺序读。纯函数、可单测。
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass
 
@@ -109,7 +110,7 @@ def toc_priority_pages(pages: list[dict], page_total: int, targets: set[str]) ->
     if len(rows) < _MIN_ROWS:
         return []
     counts = any(_COUNT_HEADER_RE.match(line) for line in text.splitlines())
-    if not counts and any(b.num < a.num for a, b in zip(rows, rows[1:])):
+    if not counts and any(b.num < a.num for a, b in itertools.pairwise(rows)):
         return []  # 页码倒退：多半没解析对
     ranges = _ranges(rows, counts, first[-1]["page"], page_total)
     patterns = [_TARGET_TITLE_RE[t] for t in sorted(targets) if t in _TARGET_TITLE_RE]

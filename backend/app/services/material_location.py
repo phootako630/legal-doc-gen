@@ -38,13 +38,17 @@ from typing import Any
 from app import config
 from app.services.anchoring import field_value_kind
 from app.services.complaint_renderer import _OPTIONAL_KEYS
-from app.services.derived_fields import CITE_FIELD, RULE_SOURCE, derived_source
 from app.services.conflict_options import source_fields_of
+from app.services.derived_fields import CITE_FIELD, RULE_SOURCE, derived_source
 from app.services.extraction import model_cited_file, model_cited_src
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import is_ocr_src
 from app.services.page_reads import read_and_unread
-from app.services.provenance import cited_file_page, resolve_provenance, src_for_candidate
+from app.services.provenance import (
+    cited_file_page,
+    resolve_provenance,
+    src_for_candidate,
+)
 from app.services.word_material import is_word, word_location, word_ref_of
 
 

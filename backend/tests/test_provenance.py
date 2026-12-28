@@ -391,8 +391,7 @@ def test_clause_location_page_is_where_the_clause_number_is():
         "dispute_clause_location": {"value": "第五条5.1及第一条", "src": "《合同.pdf》争议解决"},
     }
     enrich_provenance(fields, [contract])
-    for key in fields:
-        node = fields[key]
+    for key, node in fields.items():
         assert node["verified"] is True and node["page"] == 2, key
         assert "原文未找到" not in node["src"]
 

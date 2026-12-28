@@ -1,7 +1,10 @@
 # 日期「日」的两位数字被换行 / 空格隔开（#394）：取日期的几处按同一份写法读，结果一致。全部虚构数据
 import pytest
 
-from app.services.acceptance_report import first_pages_without_date, latest_approved_date
+from app.services.acceptance_report import (
+    first_pages_without_date,
+    latest_approved_date,
+)
 from app.services.anchoring import anchor_value
 from app.services.extraction import apply_acceptance_date, approval_sign_date
 from app.services.validators import check_date_valid, parse_date

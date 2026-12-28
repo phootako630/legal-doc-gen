@@ -10,7 +10,9 @@ import re
 import unicodedata
 from typing import Any
 
-from app.services.case_contract import _DASHES_RE  # 只共用连字符的写法，匹配规则各管各的
+from app.services.case_contract import (
+    _DASHES_RE,  # 只共用连字符的写法，匹配规则各管各的
+)
 from app.services.register_match import strip_invisible
 
 # 字母与数字之间的连字符、空格写不写都行（「AH-9000071」「AH 9000071」）；数字之间的不能省（1-12 与 11-2）

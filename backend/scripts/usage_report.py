@@ -18,7 +18,7 @@ import glob
 import json
 import os
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 _CST = timezone(timedelta(hours=8))
 _NO_USER = "（未登录 / 旧记录）"
@@ -76,7 +76,7 @@ def main() -> int:
     if not files:
         print(f"找不到运行日志：{args.log}")
         return 1
-    since = datetime.now(timezone.utc) - timedelta(days=args.days) if args.days > 0 else None
+    since = datetime.now(UTC) - timedelta(days=args.days) if args.days > 0 else None
     lines: list[str] = []
     for path in files:
         with open(path, encoding="utf-8") as f:

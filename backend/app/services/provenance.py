@@ -139,7 +139,7 @@ def _file_pages(file: dict) -> list[dict]:
 
 
 def resolve_provenance(
-    value: str | int | float | None,
+    value: str | float | None,
     src: str | None,
     files: list[dict],
     kind: ValueKind = "text",

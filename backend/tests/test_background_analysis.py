@@ -2,8 +2,8 @@
 # 经 HTTP 接口测，同 test_my_cases：真实的 SQLite 与 agent 流程，只打桩模型与 OCR。账号、材料、名称均为虚构。
 import asyncio
 import json
-import sqlite3
 import os
+import sqlite3
 import time
 from unittest.mock import AsyncMock
 

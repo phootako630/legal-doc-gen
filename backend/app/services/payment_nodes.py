@@ -143,7 +143,7 @@ def _table_stages(text: str) -> list[PaymentStage]:
         no_match = _NO_CELL_RE.match(cells[0].strip()) if cells else None
         no = no_match.group(1) if no_match else ""
 
-        def pct(col: int | None) -> float | None:
+        def pct(col: int | None, cells: list[str] = cells) -> float | None:
             if col is None or col >= len(cells):
                 return None
             m = _PCT_CELL_RE.search(cells[col])

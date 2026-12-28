@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -100,7 +101,7 @@ def test_online_case_exports_and_replays(online, monkeypatch):
     case_dir = os.path.join(out, info["case"])
     assert run_id[:8] in info["case"] and info["edited"] == ["contract_no"] and info["warnings"] == []
     assert sorted(os.listdir(os.path.join(case_dir, "materials"))) == ["001.pdf", "审批表.pdf"]
-    expected = json.load(open(os.path.join(case_dir, "expected.json"), encoding="utf-8"))
+    expected = json.loads(Path(os.path.join(case_dir, "expected.json")).read_text(encoding="utf-8"))
     assert expected["internet_allowed"] is True and expected["decision_rounds"] == [{"total_amount": 900.0}]
     # 整棵导出目录：目录 0700、文件 0600（含案卷原文与原告信息表，#160 评审）
     for dirpath, _dirs, names in os.walk(case_dir):

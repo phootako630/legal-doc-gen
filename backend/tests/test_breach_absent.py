@@ -7,15 +7,18 @@ import asyncio
 from unittest.mock import AsyncMock
 
 from app.agent import nodes as nodes_mod
-from app.services.clause_absence import BREACH_ABSENT_NOTE, mark_breach_absent
 from app.services import file_store
+from app.services.clause_absence import BREACH_ABSENT_NOTE, mark_breach_absent
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import (
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
     apply_derived_fields,
 )
-from app.services.extraction import RETENTION_CLAUSE_DROPPED_NOTE, SELLER_RATE_DROPPED_NOTE
+from app.services.extraction import (
+    RETENTION_CLAUSE_DROPPED_NOTE,
+    SELLER_RATE_DROPPED_NOTE,
+)
 from app.services.page_reads import format_page_ranges
 
 _NAME = "虚构安装合同.pdf"
