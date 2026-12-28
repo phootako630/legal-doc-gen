@@ -21,6 +21,7 @@ import {
 import { usePanelWidth } from '@/hooks/usePanelWidth';
 import { usePdfDocument } from '@/hooks/usePdfDocument';
 import { fitScale } from '@/lib/material-fit';
+import { revealScroll } from '@/lib/material-reveal';
 import {
   panelFieldLabel,
   type MaterialPageView,
@@ -216,18 +217,21 @@ function PageCanvas({
 }
 
 /**
- * 第一个框不在面板可见区域里时，只滚动面板（不滚动整页）把它移到可见处，放大后框常在可见区域外。命中多处时
- * 后端按在文字里的先后排列，滚到第一处即可，其余各处律师自己往下看
+ * 第一个框看不见时滚到可见处，不滚动整页（怎样算看得见、上下滚多少见 lib/material-reveal），放大后框常在可见区域外。
+ * 命中多处时后端按在文字里的先后排列，滚到第一处即可，其余各处律师自己往下看
  */
 function revealMark(box: HTMLElement, canvas: HTMLElement, mark: ScreenRect | undefined) {
   if (!mark) return;
+  const panel = box.closest('[data-material-scroller]') ?? box;
   const view = box.getBoundingClientRect();
   const page = canvas.getBoundingClientRect();
   const top = page.top + mark.top;
   const left = page.left + mark.left;
-  if (top < view.top || top + mark.height > view.bottom) {
-    box.scrollTop += top - view.top - view.height / 3;
-  }
+  const span = { top, bottom: top + mark.height };
+  const boxRoom = box.scrollHeight - box.clientHeight - box.scrollTop;
+  const move = revealScroll({ box: view, panel: panel.getBoundingClientRect(), mark: span, boxRoom });
+  box.scrollTop += move.box;
+  panel.scrollTop += move.panel;
   if (left < view.left || left + mark.width > view.right) {
     box.scrollLeft += left - view.left - 16;
   }

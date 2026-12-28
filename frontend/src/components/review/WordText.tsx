@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fetchMaterialText } from '@/lib/api';
 import { materialLoadErrorMessage } from '@/lib/review-workspace';
+import { revealScroll } from '@/lib/material-reveal';
 import { splitAtMark, type WordTextView } from '@/lib/word-material';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 
@@ -86,11 +87,15 @@ export default function WordText({ url, word, target }: WordTextProps) {
   );
 }
 
-/** 标出的文字不在可见区域里时，只滚动文字框（不滚动整页）把它移到可见处 */
+/** 标出的文字看不见时滚到可见处，不滚动整页；怎样算看得见、滚多少见 lib/material-reveal */
 function revealMark(box: HTMLElement, mark: HTMLElement) {
-  const view = box.getBoundingClientRect();
-  const rect = mark.getBoundingClientRect();
-  if (rect.top < view.top || rect.bottom > view.bottom) {
-    box.scrollTop += rect.top - view.top - view.height / 3;
-  }
+  const panel = box.closest('[data-material-scroller]') ?? box;
+  const move = revealScroll({
+    box: box.getBoundingClientRect(),
+    panel: panel.getBoundingClientRect(),
+    mark: mark.getBoundingClientRect(),
+    boxRoom: box.scrollHeight - box.clientHeight - box.scrollTop,
+  });
+  box.scrollTop += move.box;
+  panel.scrollTop += move.panel;
 }
