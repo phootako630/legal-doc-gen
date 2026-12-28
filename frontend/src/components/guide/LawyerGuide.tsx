@@ -6,11 +6,11 @@ import { ACCEPTED_FORMATS_LABEL, MAX_TOTAL_MB } from '@/lib/upload-limits';
 import { GuideList, GuideSection, GuideSteps, GuideTable } from './GuideSection';
 
 const STATUSES: { status: FieldStatus; meaning: string; action: string }[] = [
-  { status: 'normal', meaning: '系统没有发现问题', action: '仍请对照出处看一遍' },
+  { status: 'normal', meaning: '系统没有发现问题', action: '仍请对照来源看一遍' },
   {
     status: 'ocr_uncertain',
     meaning: '扫描件识别、系统推算，或在原文里没找到',
-    action: '对照材料原件确认，不对就改',
+    action: '对照上传材料确认，不对就改',
   },
   { status: 'conflict', meaning: '几份材料写得不一样', action: '比较各处来源，确定用哪个' },
   { status: 'missing', meaning: '材料里没有读到', action: '查看哪些页没读过，找到后填上' },
@@ -41,7 +41,7 @@ export function LawyerGuide() {
           </li>
           <li>
             <strong>核对案件信息。</strong>
-            点一栏，旁边会打开它在材料中的出处；点内容可以直接修改，自动保存。
+            点一栏，旁边会打开它在材料中的来源；点内容可以直接修改，自动保存。
           </li>
           <li>
             <strong>生成并下载。</strong>看过预览再下载
