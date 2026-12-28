@@ -1,7 +1,7 @@
 # 多份材料同等命中时「系统所选」与派生字段的材料定位（#354）：
 #   - 模型出处写的文件不在同等命中的候选里、或出处没写文件时，锚定改写 / 补上的那份只是按上传顺序挑的，
 #     不标「系统所选」；模型写的文件补读后才命中的，出处不改回（PR #434 维护者决定，选 A），只在候选里把它排第一、
-#     标「抽取时所写」（extraction.SRC_FILE_CITED_BY_MODEL、material_location._same_hit_candidates）；
+#     标「最初所写」（extraction.SRC_FILE_CITED_BY_MODEL、material_location._same_hit_candidates）；
 #   - 派生字段（被告名称等）沿用的上游字段同等命中时，材料面板按上游列出全部候选，不跳到出处前缀写的那一份
 #     （derived_fields.CITE_FIELD、material_location.locate_noted_fields）。
 # 整条链（抽取 → 锚定 → 派生 → 定位）见 test_material_field_notes.py。材料、名称均为虚构。
@@ -118,7 +118,7 @@ def test_same_hit_picked_by_upload_order_marks_none_as_chosen():
 def test_same_hit_cited_by_model_keeps_chosen_first():
     fields = _contract_no(f"《{_INSTALL}》第2页")
     out = locate_noted_fields(_RUN, fields, _files(), [], set())
-    # 出处现在写的就是模型写的那份：照旧「系统所选」，不带抽取时所写的标记
+    # 出处现在写的就是模型写的那份：照旧「系统所选」，不带最初所写的标记
     assert [(c["name"], c["chosen"], c.get("cited_at_extraction")) for c in out["contract_no"]["candidates"]] == [
         (_INSTALL, True, None),
         (_SALE, False, None),
@@ -256,7 +256,7 @@ def test_model_cited_file_hit_after_ocr_is_chosen_without_changing_src():
     assert not _uncertain_src(node["src"])
     assert node["source_file"] is None and set(node["source_candidates"]) == {_SALE, _INSTALL}
     out = locate_noted_fields(_RUN, fields, after, [], set())
-    # 标 chosen 的买卖合同不是出处现在写的那份：另带 cited_at_extraction，材料面板标「抽取时所写」而不是「系统所选」
+    # 标 chosen 的买卖合同不是出处现在写的那份：另带 cited_at_extraction，材料面板标「最初所写」而不是「系统所选」
     assert [_cand(c) for c in out["contract_no"]["candidates"]] == [
         (_SALE, True, True, 2),
         (_INSTALL, False, None, None),
@@ -333,7 +333,7 @@ def test_derived_field_keeps_model_choice_of_upstream(ocr_later):
     assert fields["interest_rate_basis"][CITE_FIELD] == "breach_clause_text"
     out = locate_noted_fields(_RUN, fields, files, [], set())
     assert out["interest_rate_basis"]["source"] == "rule"
-    # 补读后才命中时出处仍是安装合同，买卖合同带抽取时所写的标记
+    # 补读后才命中时出处仍是安装合同，买卖合同带最初所写的标记
     assert [_cand(c) for c in out["interest_rate_basis"]["candidates"]] == [
         (_SALE, True, True if ocr_later else None, 2),
         (_INSTALL, False, None, 3),

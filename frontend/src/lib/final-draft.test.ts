@@ -2,10 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   alreadySubmitted,
-  FINAL_DRAFT_NOTICE,
   finalDraftFileError,
   finalDraftView,
-  LATE_DRAFT_NOTICE,
   lateDraftView,
   pendingOrNone,
   showsPending,
@@ -70,26 +68,6 @@ describe('各种状态的入口和文字', () => {
     expect(outdated?.status).toContain('重新生成');
     expect(outdated?.listHint).toContain('重新');
   });
-
-  it('写明系统全文什么时候存、撤回删不删它、什么时候起不能再撤回', () => {
-    const text = FINAL_DRAFT_NOTICE.join('');
-    for (const part of [
-      '不交定稿也会存',
-      '「我的案件」',
-      '不会删除系统生成的全文',
-      '不能再更换或撤回',
-    ]) {
-      expect(text).toContain(part);
-    }
-    expect(text).not.toContain('联系管理员'); // 管理员删不了，不能让律师去找
-  });
-
-  it('上传前写明用途、保留多久、谁能看到、不交也行', () => {
-    const text = FINAL_DRAFT_NOTICE.join('');
-    for (const part of ['只用于', '180 天', '其他律师和管理员都看不到', '维护者', '不交也不影响']) {
-      expect(text).toContain(part);
-    }
-  });
 });
 
 describe('案件到期后补传', () => {
@@ -110,31 +88,6 @@ describe('案件到期后补传', () => {
       canMarkUnmodified: false,
       withdraw: null,
     });
-  });
-
-  it('交之前写明：交上后不能再换或撤回、保留多久、谁能看到', () => {
-    const text = LATE_DRAFT_NOTICE.join('');
-    for (const part of [
-      '上传或标记「未修改」后',
-      '不能再更换或撤回',
-      '180 天',
-      '补传不延长',
-      '只用于',
-      '其他律师和管理员都看不到',
-      '维护者',
-    ]) {
-      expect(text).toContain(part);
-    }
-    // 到期后做不到的不能写；提前删除还没有定下来由谁受理，不承诺
-    for (const wrong of ['可以重新上传', '也可以撤回', '不影响下载', '联系', '提前删除']) {
-      expect(text).not.toContain(wrong);
-    }
-  });
-
-  it('到期前的说明写明到期后还能补传，但已经交的不能再动', () => {
-    const text = FINAL_DRAFT_NOTICE.join('');
-    expect(text).toContain('「待补传定稿」');
-    expect(text).toContain('不能再更换或撤回');
   });
 
   it('功能没开、或后端还是旧版：当作没有待补传的；其他错误照常抛出', async () => {

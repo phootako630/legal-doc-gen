@@ -19,7 +19,7 @@ import type {
 import { wordPageView, wordTextUrl, wordTextView, type WordTextView } from './word-material';
 
 /**
- * 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「出处未注明」；
+ * 视图模型用到的案件状态；extracted_fields 给冲突来源定不到页时显示出处文字（#255），没有时写「来源未注明」；
  * 也用来看跳页的派生字段值是不是空的（换一条提示）
  */
 export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
@@ -173,13 +173,13 @@ export type MaterialPanelView =
 export const NO_MATERIAL_PAGE = '暂无可查看的材料页';
 
 /** 缺失字段的提示（#243 决定的用词） */
-export const FIELD_NOT_FOUND = '系统未找到此字段';
+export const FIELD_NOT_FOUND = '系统没有找到这一项';
 
 /** 原文未找到的待核实字段跳到模型出处写的页时，材料页上方的提示（#243 决定的用词） */
 export const VALUE_NOT_ON_PAGE = '系统在这一页没有找到这个值，请核对';
 
 /** 原文未找到、出处没写页码或页码对不上材料时的提示（PR #299 维护者决定第 3 点） */
-export const CITED_PAGE_UNAVAILABLE = '模型标注的出处没有可查看的页，请在材料中自行核对';
+export const CITED_PAGE_UNAVAILABLE = '系统注明的来源没有可查看的页，请在材料中自行核对';
 
 /** 原文未找到、出处写的材料在材料面板打不开时的提示（PR #299 维护者决定第 3 点） */
 export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
@@ -188,10 +188,10 @@ export const MATERIAL_CANNOT_OPEN = '这份材料无法在线打开';
 export const CANNOT_OPEN_TAG = '无法在线打开';
 
 /** 审核页冲突字段的材料面板顶部提示（#255） */
-export const CONFLICT_SOURCES = '各来源的取值不一致，点上方标签逐个查看来源';
+export const CONFLICT_SOURCES = '几处来源不一致，点下方标签逐个查看来源';
 
 /** 审核页冲突字段只有一个来源时的顶部提示（PR #310 维护者决定第 3 点） */
-export const SINGLE_SOURCE = '这个值与其他来源不一致，下方是它自己的出处';
+export const SINGLE_SOURCE = '这个值与其他来源不一致，下方是它自己的来源';
 
 /** 断点选择时，律师点了某个候选值：材料面板顶部提示（#255） */
 export const CANDIDATE_SOURCES = '这个候选值的来源';
@@ -200,7 +200,7 @@ export const CANDIDATE_SOURCES = '这个候选值的来源';
 export const CANDIDATE_TEXT_ONLY = '这个候选值没有可查看的材料页，来源说明如下';
 
 /** 冲突来源定不到页时，出处文字前的说明（#255） */
-export const SOURCE_WITHOUT_PAGE = '这个来源没有可查看的材料页，出处为：';
+export const SOURCE_WITHOUT_PAGE = '没有可查看的材料页，来源为：';
 
 /** 断点选择时还没点候选值的提示（#255） */
 export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
@@ -219,8 +219,8 @@ export const DERIVED_NOTES: Record<DerivedSource, string> = {
  */
 export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
   rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的材料页，写法可能不同，请对照核对',
-  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
-  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+  plaintiff_table: '这一项取自原告信息表，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
+  lawyer_fixed: '这一项是律师给定的固定号码，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
 };
 
 /**
@@ -229,7 +229,7 @@ export const DERIVED_PAGE_NOTICES: Record<DerivedSource, string> = {
  * 原告信息表、律师固定号码类不沿用上游出处，所以只有这一句
  */
 export const DERIVED_SAME_HIT_NOTE =
-  '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的字段同样命中的几份材料，写法可能不同，请对照核对';
+  '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的内容同样命中的几份材料，写法可能不同，请对照核对';
 
 /**
  * 派生字段的出处没写页码（只写「签章页」「第十二条」等，后端 page_from_anchor）：跳到的是上游字段回原文锚定命中的页
@@ -239,7 +239,7 @@ export const DERIVED_SAME_HIT_NOTE =
  * 只说是系统找到的相关原文所在页，请律师对照核对。前半句按值从哪来分开写，同 DERIVED_PAGE_NOTICES 注明「不是原样
  * 摘录」，免得律师在这一页找这个值（如计算标准「一年期LPR…」不在条款页上）；后半句共用
  */
-const ANCHORED_PAGE_TAIL = '出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对';
+const ANCHORED_PAGE_TAIL = '来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对';
 
 export const DERIVED_ANCHORED_PAGE_NOTICES: Record<DerivedSource, string> = {
   rule: `这一项按律师确认的规则推出，不是原样摘录；${ANCHORED_PAGE_TAIL}`,
@@ -266,7 +266,7 @@ export function multipleHitsNote(hits: number): string {
 
 /** 值在材料页上命中却没画框时的说明（#256），按后端给的原因分类 */
 export const NO_BOX_NOTES: Record<NoBoxReason, string> = {
-  equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
+  equivalent: '原文写法与左侧内容不同，未标出位置，请在本页核对',
   no_coords: '未能在本页标出位置，请在本页核对',
   scanned: '扫描页暂不标出位置，请在本页核对',
 };
@@ -281,7 +281,7 @@ const SAME_HIT_WHY: Record<SameHitChoice, string> = {
   system: '系统所选的来源不是原文核实出来的，请核对',
   // 审核页左侧出处写的与标签不是同一份：两份各指什么都说清，不叫它「系统所选」
   extraction:
-    '左侧出处写的是系统另挑的一份，标「抽取时所写」的是抽取时出处原本写的那份，系统没能确定取自哪一份，请逐份核对',
+    '左侧「来源」一栏写的是系统另挑的一份，标「最初所写」的是来源最初写的那份，系统没能确定取自哪一份，请逐份核对',
   // 模型写的文件不在候选里、出处没写文件、派生字段列上游候选等（#397 评审）
   none: '系统没能确定取自哪一份，请逐份核对',
 };
@@ -295,7 +295,7 @@ export function sameHitMessage(others: number, choice: SameHitChoice): string {
 export const CHOSEN_TAG = '（系统所选）';
 
 /** 多份材料同等命中的小标签里，抽取时出处原本写、出处现在不写的那份的标注（SameHitChoice 的 extraction） */
-export const CITED_AT_EXTRACTION_TAG = '（抽取时所写）';
+export const CITED_AT_EXTRACTION_TAG = '（最初所写）';
 
 function sameHitChoice(candidates: SameHitMaterial[]): SameHitChoice {
   const chosen = candidates.find((c) => c.chosen);
@@ -336,7 +336,7 @@ function sameHitTab(
   fieldKey: string,
   cand: SameHitMaterial,
 ): SameHitTab {
-  // 只有后端明确给了 chosen 才标：出处里认不出是哪一份时，排第一的只是上传顺序在前；出处写的不是它时标「抽取时所写」
+  // 只有后端明确给了 chosen 才标：出处里认不出是哪一份时，排第一的只是上传顺序在前；出处写的不是它时标「最初所写」
   const tag = !cand.chosen ? '' : cand.cited_at_extraction ? CITED_AT_EXTRACTION_TAG : CHOSEN_TAG;
   if (!cand.material) {
     return { label: `${shortName(cand.name)}${tag}`, text: MATERIAL_CANNOT_OPEN };
@@ -522,7 +522,7 @@ function isBlankValue(caseState: WorkspaceCase, key: string): boolean {
 function fieldSrc(caseState: WorkspaceCase, key: string): string {
   const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
   const src = node && typeof node === 'object' ? (node as { src?: unknown }).src : undefined;
-  return typeof src === 'string' && src.trim() ? src.trim() : '出处未注明';
+  return typeof src === 'string' && src.trim() ? src.trim() : '来源未注明';
 }
 
 /** 上传材料名去掉扩展名，小标签短一些 */
