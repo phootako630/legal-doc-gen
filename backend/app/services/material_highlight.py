@@ -39,7 +39,7 @@
 # 连字、私有区字符），浏览器搜到的位置会和后端锚定的结果对不上——律师看到的框必须是锚定核实过的那处原文。
 #
 # 坐标：PDF 用户空间，单位 pt（1/72 英寸），原点在页面左下角、y 向上，不随页面旋转（/Rotate）变，与 PDF 里
-# /Rect 的写法相同；前端交给 PDF.js 的 viewport.convertToViewportRectangle 换成屏幕坐标，缩放、旋转都由它处理。
+# /Rect 的写法相同；前端交给 PDF.js 的 viewport.convertToViewportPoint 逐角换成屏幕坐标，缩放、旋转都由它处理。
 # 值跨行时每行一个框；多处命中时每处各自的框依次排列。
 from __future__ import annotations
 
