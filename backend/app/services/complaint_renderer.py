@@ -257,7 +257,7 @@ def _contacts_display(contacts: object) -> str:
 
 
 # 随合同类型切换的模板措辞（安装/供货、安装价格/产品价格、违约金/逾期付款利息）：
-# 不是填空，不标注、不高亮
+# 写出措辞时不是填空，不高亮、不计入就绪度；认不出、留成【待补充】时才算填空（#409，见 _is_fill）
 _WORDING_KEYS = {"contract_action", "price_term", "plaintiff_rep_label", "interest_term", "debt_term"}
 # 可有可无的句子 / 括注（违约条款引用、已付与欠款的比例或算式）：规则判定不需要时为空，
 # 渲染为空串，不算【待补充】，也不计入就绪度（上限值为 None 是认不全、不是不需要，见 _annotate）
@@ -371,6 +371,11 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     return base
 
 
+def _is_fill(key: str, text: str) -> bool:
+    """占位符写出来的字（_annotate 的结果）算不算填空：标黄与就绪度都按这里。可选句不写时不算，措辞类只有留空才算。"""
+    return _MISSING_MARK in text if key in _WORDING_KEYS else bool(text)
+
+
 def _is_blank(node: object) -> bool:
     value = node.get("value") if isinstance(node, dict) else node
     return value is None or (isinstance(value, str) and value.strip() == "")
@@ -427,18 +432,13 @@ def fill_status(
 ) -> tuple[list[str], set[str]]:
     """返回 (模板中的填空字段，去重保序；其中会渲染成【待补充】的字段)。
 
-    供「起诉状就绪度」使用：与预览页统计的【待补充】处数口径一致。措辞类占位符
-    （安装/供货等）由合同类型决定、恒有值，不计入。
+    供「起诉状就绪度」使用：与预览页统计的【待补充】口径一致。措辞类占位符（安装/供货等）
+    写出措辞时不计入，留成【待补充】时计入填空与缺项。
     """
     fields, template = _prepare(fields, template)
-    keys = [
-        k
-        for k in dict.fromkeys(_PLACEHOLDER_RE.findall(template))
-        if k not in _WORDING_KEYS
-        and not (k in _OPTIONAL_KEYS and _annotate(k, fields, set()) == "")
-    ]
-    missing = {k for k in keys if _MISSING_MARK in _annotate(k, fields, set())}
-    return keys, missing
+    texts = {k: _annotate(k, fields, set()) for k in _PLACEHOLDER_RE.findall(template)}
+    keys = [k for k, text in texts.items() if _is_fill(k, text)]
+    return keys, {k for k in keys if _MISSING_MARK in texts[k]}
 
 
 def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
@@ -446,7 +446,7 @@ def missing_fields(fields: dict, template: str | None = None) -> dict[str, str]:
     正文里写着【待补充】的填空 → 它的出处（为什么留空），按在正文里第一次出现的先后。出处没写的，缺上游字段才推不出的
     写明缺哪一项（只写在这里，不写回字段，免得审核页多出原来没有的行），其余为空串。
     值里夹着【待补充】的（如管辖句）也算。只给预览页的提醒面板用（#422），不写进起诉状。
-    与 fill_status 的 missing 不同：律师清空的措辞类填空同样会写成【待补充】，这里要列出来。
+    列出的字段与 fill_status 的 missing 相同，这里另带出处和先后。
     """
     fields, template = _prepare(fields, template)
     out: dict[str, str] = {}
@@ -464,7 +464,7 @@ def render_complaint(
     """
     将律师确认的字段渲染为起诉状全文（确定性填槽 + 代码贴标注）。
     模板中未知/缺失的占位符一律填 【待补充】（落款日期由律师手写，模板留空）。
-    mark_fills=True 时每个填空值包在 ⟦…⟧ 里，供前端预览与 Word 导出标黄。
+    mark_fills=True 时每个填空值包在 ⟦…⟧ 里，供前端预览与 Word 导出标黄；哪些算填空见 _is_fill。
     """
     fields, template = _prepare(fields, template)
     conflict_keys = _conflict_field_keys(fields)
@@ -472,7 +472,7 @@ def render_complaint(
     def _repl(m: re.Match[str]) -> str:
         key = m.group(1)
         text = _annotate(key, fields, conflict_keys)
-        if mark_fills and key not in _WORDING_KEYS and text:
+        if mark_fills and _is_fill(key, text):
             return f"{FILL_OPEN}{text}{FILL_CLOSE}"
         return text
 

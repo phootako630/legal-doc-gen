@@ -105,7 +105,7 @@ def maybe_filled(final: dict[str, Any], system_text: str, draft_text: str) -> li
     是哪个字段要用 final 重推一遍才知道：调用时原告信息表与日期须是生成那天的。重推出来的那几行与全文不同
     （模板后来改过），认不出是哪个字段，不提示。
     """
-    if _gap_lines(render_complaint(final, mark_fills=True)) != _gap_lines(system_text):
+    if _gap_lines(render_complaint(final)) != _gap_lines(system_text):
         return []
     keys = [key for key, text in placeholder_texts(final) for _ in range(text.count(_TO_FILL))]
     before, left = _gaps(strip_marks(system_text)), Counter(_gaps(draft_text))
@@ -126,4 +126,5 @@ def _gaps(text: str) -> list[str]:
 
 
 def _gap_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if _TO_FILL in line]
+    """带【待补充】的各行。不看填空标记 ⟦⟧：哪些地方标黄改过（#409），以前存下的全文文字没变，照样认得出。"""
+    return [line for line in re.sub("[⟦⟧]", "", text).splitlines() if _TO_FILL in line]

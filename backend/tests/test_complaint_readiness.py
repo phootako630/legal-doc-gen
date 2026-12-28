@@ -1,5 +1,6 @@
 # 就绪度与冲突字段的共用口径（#163 评审）：agent、案件 eval、快照统计调同一个函数，不各写一份。全部虚构数据。
 from app.services.complaint_readiness import conflict_keys, readiness
+from app.services.complaint_renderer import fill_status, missing_fields
 from app.services.validators import ValidationCheck, check_to_dict, run_all_checks
 from scripts.case_eval import snapshot_quality as sq
 
@@ -26,6 +27,28 @@ def test_readiness_drops_conflicted_fills():
     }
     assert readiness(fields, CHECKS) < readiness(fields, [])
     assert readiness({}, []) == readiness({}, CHECKS)
+
+
+def test_wording_left_blank_counts_as_missing_fill():
+    # 「违约金 / 逾期付款利息」留成【待补充】时算一项填空、也算缺项（正文写两处只算一项）；写出来时不算（#409）
+    template = "被告{{defendant_name}}负责{{contract_action}}，支付{{interest_term}}，应支付{{interest_term}}"
+    fields = {"contract_type": {"value": "安装合同", "src": "x"}, "defendant_name": {"value": "虚构置业", "src": "x"}}
+    cleared = fields | {"interest_term": {"value": "", "src": "律师人工确认修改"}}
+    assert fill_status(cleared, template) == (["defendant_name", "interest_term"], {"interest_term"})
+    for term in ("违约金", "逾期付款利息"):
+        written = fields | {"interest_term": {"value": term, "src": "律师人工确认修改"}}
+        assert fill_status(written, template) == (["defendant_name"], set())
+    assert fill_status(fields, template) == (["defendant_name"], set())
+
+    # 整份模板：只多出这一项填空，就绪度相应降低；缺项与预览页列出的字段一致
+    (keys, missing), (blank_keys, blank_missing) = fill_status(fields), fill_status(cleared)
+    assert "interest_term" not in keys
+    assert set(blank_keys) - set(keys) == blank_missing - missing == {"interest_term"}
+    assert len(blank_keys) == len(keys) + 1
+    good = len(keys) - len(missing)
+    assert readiness(fields, []) == round(good / len(keys) * 100)
+    assert readiness(cleared, []) == round(good / (len(keys) + 1) * 100) < readiness(fields, [])
+    assert blank_missing == set(missing_fields(cleared))
 
 
 def test_snapshot_export_readiness_uses_shared_function():

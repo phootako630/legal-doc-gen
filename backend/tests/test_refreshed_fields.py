@@ -169,7 +169,7 @@ def test_generate_lists_missing_fields_outside_the_document():
 
 
 @pytest.mark.parametrize(("key", "node", "listed"), [
-    ("interest_term", _node("", LAWYER), True),  # 措辞类填空不计入就绪度，律师清空了正文同样写【待补充】
+    ("interest_term", _node("", LAWYER), True),  # 措辞类占位符平时不算填空，律师清空了正文同样写【待补充】
     ("defendant_name", _node("  ", LAWYER), True),
     ("penalty_cap", _node("", LAWYER), False),  # 可选句清空就是不写，正文没有【待补充】
     ("contract_no", _node("XX-【待补充】", LAWYER), True),
