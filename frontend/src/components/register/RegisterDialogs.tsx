@@ -1,4 +1,4 @@
-// 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、同一被告的登记、给案件选择已有登记，以及它们保存时的处理
+// 起诉登记表的弹窗：新增、补登记、编辑、核对案件、指派记录、同一被告的登记、把案件关联到已有登记，以及它们保存时的处理
 import { useEffect } from 'react';
 import {
   assigneeChoices,
@@ -63,7 +63,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
     <>
       {opened.kind === 'add' && (
         <EntryDialog
-          title={opened.from ? '补登' : '新增登记'}
+          title={opened.from ? '补登记' : '新增登记'}
           description={
             opened.from
               ? '被告和合同编号取自系统里的案件，请核对，并填上收到邮件的日期。'
