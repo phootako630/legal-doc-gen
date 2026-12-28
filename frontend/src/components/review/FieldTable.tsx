@@ -148,7 +148,8 @@ export function FieldTable({
               key={g.title}
               ref={(el) => { groupRefs.current[gi] = el; }}
             >
-              <tr className="sticky top-9 z-[5] border-b border-border bg-secondary">
+              {/* 表头高 36px，这里吸在 35px：叠 1px，滚动时行里的字不会从两条之间漏出来 */}
+              <tr className="sticky top-8.75 z-[5] border-b border-border bg-secondary">
                 <th
                   colSpan={4}
                   scope="colgroup"
