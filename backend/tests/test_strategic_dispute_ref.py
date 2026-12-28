@@ -140,9 +140,10 @@ def test_reference_wrapped_across_lines_in_text_pdf():
 
 
 def test_reference_mentioning_forum_words_is_still_unresolved():
-    # 「按战略合同关于管辖 / 仲裁的条款执行」说的是战略合同的条款：仍是没读到的转引（#133 评审）
+    # 「按战略合同关于管辖 / 仲裁的条款执行」说的是战略合同的条款：仍是没读到的转引（#133 评审）；后面跟套话的也是（#547）
     for text in ("争议解决按战略合同关于管辖的条款执行。", "争议解决按战略合同关于仲裁的条款执行。",
-                 "本合同争议的解决，按双方签订的《电梯战略合作协议》约定执行。"):
+                 "本合同争议的解决，按双方签订的《电梯战略合作协议》约定执行。",
+                 "争议解决方式按战略合同约定执行，诉讼费用由败诉方承担。"):
         fields = apply_derived_fields({"dispute_clause_text": {"value": text, "src": "《虚构供货合同.pdf》第2条"}})
         assert fields["document_kind"]["value"] is None, text
         assert fields["court_district"]["src"] == STRATEGIC_UNRESOLVED_NOTE, text

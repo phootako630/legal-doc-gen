@@ -26,7 +26,14 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
     [
         (_REFERRAL, True),
         ("争议解决方式按双方签订的框架协议执行", True),
+        # 「诉讼 / 仲裁」后接「期间」「费」的是套话，不是主合同自己的约定（#547）
+        ("争议按战略合同执行。诉讼期间双方应继续履行合同。", True),
+        ("争议解决方式按战略合同约定执行，诉讼费用由败诉方承担。", True),
+        ("争议按战略合同执行。仲裁期间双方应继续履行合同。", True),
         ("争议提交南京仲裁委员会仲裁；其他事项按战略合同执行", False),  # 本身写了仲裁机构
+        ("争议提交虚构仲裁委员会仲裁，仲裁费用由败诉方承担；其他事项按战略合同执行", False),
+        ("其他事项按战略合同执行。协商不成的，提起诉讼，诉讼费用由败诉方承担", False),
+        ("其他事项按战略合同执行。争议向工程所在地人民法院提起诉讼，诉讼费用由败诉方承担", False),
         ("向工程所在地人民法院提起诉讼", False),
         (None, False),
     ],
@@ -94,10 +101,11 @@ def test_guard_clears_case_fields_taken_from_strategic_contract():
     assert fields["dispute_clause_text"]["value"] == "提交南京仲裁委员会仲裁"
 
 
-def test_guard_turns_referral_into_missing_and_keeps_main_location():
+@pytest.mark.parametrize("text", [_REFERRAL, _REFERRAL + "诉讼期间双方应继续履行合同。"])
+def test_guard_turns_referral_into_missing_and_keeps_main_location(text):
     fields = {
         "dispute_clause_location": {"value": "第十条", "src": "《主合同.pdf》"},
-        "dispute_clause_text": {"value": _REFERRAL, "src": "《主合同.pdf》第十条"},
+        "dispute_clause_text": {"value": text, "src": "《主合同.pdf》第十条"},
     }
     apply_strategic_guards(fields, _FILES)
     assert fields["dispute_clause_text"]["value"] is None
