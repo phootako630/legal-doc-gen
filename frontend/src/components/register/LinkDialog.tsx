@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { STATUS_LABEL, textMatches, type RegisterCase, type RegisterEntry } from '@/lib/register';
+import { shortDay } from '@/lib/short-time';
 
 const SHOWN = 50;
 
@@ -50,7 +51,7 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
               <div className="min-w-0 flex-1">
                 <p className="break-words font-medium">{e.defendant}</p>
                 <p className="text-xs text-muted-foreground">
-                  {e.contract_no} · {e.received_on} 收到 · {STATUS_LABEL[e.status]}
+                  {e.contract_no} · {shortDay(e.received_on)}收到 · {STATUS_LABEL[e.status]}
                 </p>
               </div>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => onChoose(e)}>

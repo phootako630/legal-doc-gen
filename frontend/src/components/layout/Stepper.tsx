@@ -48,7 +48,7 @@ export function Stepper({ currentStep }: StepperProps) {
               >
                 <span
                   className={cn(
-                    'flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold',
+                    'flex h-5 w-5 items-center justify-center rounded-full text-xs font-semibold',
                     isActive && 'bg-primary-foreground text-primary',
                     isDone && 'bg-primary text-primary-foreground',
                     !isDone && !isActive && 'border border-border bg-white',

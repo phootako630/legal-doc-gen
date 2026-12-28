@@ -24,7 +24,7 @@ export function UnfinishedCasesNotice({ cases, reload, onOpen }: UnfinishedCases
     <div className="mb-6 flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3">
       <FolderOpen className="h-5 w-5 shrink-0 text-primary" />
       <p className="flex-1 text-sm font-medium">您有 {count} 个案件还没生成起诉状</p>
-      <Button size="sm" onClick={onOpen}>
+      <Button size="sm" variant="outline" onClick={onOpen}>
         查看我的案件
       </Button>
     </div>

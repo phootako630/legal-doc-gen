@@ -67,7 +67,7 @@ export function FieldTableToolbar({
           >
             {g.title}
             {g.attention > 0 && (
-              <span className="rounded bg-muted px-1 text-[11px] text-muted-foreground">
+              <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
                 {g.attention}
               </span>
             )}

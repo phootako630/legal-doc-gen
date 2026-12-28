@@ -60,7 +60,7 @@ export function AppSidebar(props: AppSidebarProps) {
         <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
         <div className="min-w-0">
           <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">{PRODUCT_NAME}</p>
-          <p className="truncate text-[11px] leading-tight text-sidebar-foreground/70">{PRODUCT_SUBTITLE}</p>
+          <p className="truncate text-xs leading-tight text-sidebar-foreground/70">{PRODUCT_SUBTITLE}</p>
         </div>
       </div>
 
@@ -96,7 +96,7 @@ export function AppSidebar(props: AppSidebarProps) {
 
       <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border p-4">
         {displayName && onLogout && <UserMenu displayName={displayName} onLogout={onLogout} />}
-        <p className="text-[11px] leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
+        <p className="text-xs leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
       </div>
     </aside>
   );
@@ -129,7 +129,7 @@ function CollapsedSidebar(props: AppSidebarProps) {
           >
             <Icon className="h-4 w-4" />
             {reminder && (
-              <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-[10px] leading-4')}>
+              <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-xs leading-4')}>
                 {reminder.count}
               </span>
             )}
