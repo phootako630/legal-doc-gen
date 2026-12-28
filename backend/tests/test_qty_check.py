@@ -162,6 +162,20 @@ def test_mismatch_pauses_then_lawyer_decides(monkeypatch):
     assert resumed.extracted_fields["elevator_qty"]["src"] == "律师确认"
 
 
+def test_mismatch_unanswered_uses_report_qty_marked_for_review(monkeypatch):
+    # 律师在台数断点留空：先按验收报告的台数写、标待核实，不写【待补充】，也不再停下来问。
+    # 「使用说明」页（frontend/src/components/guide/LawyerGuide.tsx「回答提问」）照此告诉律师，改了这里要一起改
+    files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
+    state = _run(monkeypatch, _qty(15, 13), files)
+    assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
+
+    resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": ""}))
+    assert resumed.pending is None
+    qty = resumed.extracted_fields["elevator_qty"]
+    assert qty["value"] == 13
+    assert "待核实" in qty["src"]
+
+
 # 文字版清单里 VGE 行切出的列数与表头不同：台数数不准（虚构）
 _MISALIGNED_VGE = "序号  型号      层站      台数\n1    VGE-2     3/3/3 1\n"
 

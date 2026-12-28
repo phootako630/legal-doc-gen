@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import type { CaseWatching } from '@/hooks/useCaseWatch';
 import type { MyEntriesState } from '@/hooks/useMyEntries';
 import { usePendingDrafts } from '@/hooks/usePendingDrafts';
+import { CASE_RETENTION_DAYS } from '@/lib/guide-limits';
 import { messageOf } from '@/lib/request';
 import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { AssignedEntries } from './AssignedEntries';
@@ -76,7 +77,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
               </p>
             ) : (
               <CardDescription>
-                案件从发起起保留 7 天，到期后不能再打开，请在此之前下载起诉状。
+                案件从发起起保留 {CASE_RETENTION_DAYS} 天，到期后不能再打开，请在此之前下载起诉状。
               </CardDescription>
             )}
           </div>

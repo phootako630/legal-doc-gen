@@ -1,4 +1,4 @@
-// 使用说明里写到的期限与次数。都由后端 backend/app/config.py 决定，那边改了这里要一起改（guide.test.ts 会比对）；
+// 界面上写到的期限与次数。都由后端 backend/app/config.py 决定，那边改了这里要一起改（guide.test.ts 会比对）；
 // 上传大小、登记表天数另有出处（lib/upload-limits.ts、lib/register.ts），不在这里重复
 
 /** 案件从发起起保留的天数 = CASE_RETENTION_DAYS */

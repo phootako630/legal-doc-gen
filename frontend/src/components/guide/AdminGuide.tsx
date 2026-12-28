@@ -12,7 +12,7 @@ const FOLLOW_UPS: { see: string; meaning: string; action: string }[] = [
   {
     see: '标红',
     meaning: `收到邮件超过 ${OVERDUE_DAYS} 天还没开始`,
-    action: '联系指派的律师',
+    action: '还没指派的先指派；已指派的，联系该律师',
   },
   { see: '还没确认收到', meaning: '律师没有点「已收到」', action: '提醒律师登录查看' },
   {
@@ -27,8 +27,8 @@ const FOLLOW_UPS: { see: string; meaning: string; action: string }[] = [
   },
   {
     see: '未匹配到登记的案件',
-    meaning: '律师做了，但登记表里没有对应的登记',
-    action: '补登记，或关联已有登记',
+    meaning: '已生成起诉状，但没匹配到登记：没登记过，或合同编号不一致',
+    action: '没登记过的补登记，登记过的关联已有登记',
   },
 ];
 

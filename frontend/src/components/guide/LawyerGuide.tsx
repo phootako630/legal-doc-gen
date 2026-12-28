@@ -12,7 +12,11 @@ const STATUSES: { status: FieldStatus; meaning: string; action: string }[] = [
     meaning: '扫描件识别、系统推算，或在原文里没找到',
     action: '对照上传材料确认，不对就改',
   },
-  { status: 'conflict', meaning: '几份材料写得不一样', action: '比较各处来源，确定用哪个' },
+  {
+    status: 'conflict',
+    meaning: '几份材料写得不一样，或金额对不上、信用代码或日期有误',
+    action: '对照上传材料，确定正确的内容',
+  },
   { status: 'missing', meaning: '材料里没有读到', action: '查看哪些页没读过，找到后填上' },
 ];
 
@@ -33,11 +37,14 @@ export function LawyerGuide() {
             <strong>确认材料类型。</strong>认错的请改正；几份材料合成一个 PDF 的，点「拆分」。
           </li>
           <li>
-            <strong>开始分析。</strong>通常要几分钟，不用在页面上等，结束时右下角会提醒。
+            <strong>开始分析。</strong>
+            通常要几分钟，不用在页面上等，结束时右下角会提醒；关掉了网页的，到「我的案件」查看。
           </li>
           <li>
             <strong>回答提问。</strong>
-            材料对不上、验收台数定不下来、欠款含不含质保金等，系统会停下来问您。暂不确定可以留空，起诉状会写【待补充】。
+            材料对不上、验收台数定不下来、欠款含不含质保金等，系统会停下来问您。框里已有内容的，不改就提交，就按现有内容写；暂不确定的请清空再提交，起诉状会写【待补充】。
+            <strong>合同与验收报告台数不一致时例外</strong>
+            ：留空会先按验收报告的台数写，请在下载前核对。
           </li>
           <li>
             <strong>核对案件信息。</strong>
@@ -64,10 +71,10 @@ export function LawyerGuide() {
         <GuideList>
           <li>
             <strong>「冲突」和「待核实」的提醒只在网页上有，Word 里没有</strong>
-            ，请在下载前处理完。
+            ，请在下载前核对完。「待核实」的内容核对无误就不用改，标记会一直在。
           </li>
           <li>
-            Word 里的黄色底色只表示由系统填入，定稿前请去掉；【待补充】要您手动填写。
+            Word 里的黄色底色只表示由系统填入，定稿前请去掉；【待补充】要您手动填写，后面括号里的说明一并删掉。
           </li>
           <li>
             案件从发起起保留 {CASE_RETENTION_DAYS}{' '}
@@ -89,7 +96,7 @@ export function LawyerGuide() {
           </li>
           <li>
             <strong>发现问题：</strong>
-            某一栏读错了，点那一栏的「识别有误」；其他问题点页面顶部的「意见反馈」，其中请勿填写当事人名称和金额。
+            某一栏读错了，先改正，再点那一栏的「识别有误」告诉我们；其他问题点页面顶部的「意见反馈」，其中请勿填写当事人名称和金额。
           </li>
         </GuideList>
       </GuideSection>
