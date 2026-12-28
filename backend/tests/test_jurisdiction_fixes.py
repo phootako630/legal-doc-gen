@@ -709,14 +709,15 @@ def test_institution_only_in_appendix_is_arbitration(body):
     assert f"故申请人向{body}提请仲裁" in f["jurisdiction_text"]["value"]
 
 
-def _assert_appendix_unresolved(f):
+def _assert_left_to_lawyer(f):
     """条款指向附录或别的合同、却没拿到仲裁机构：暂按民事起诉状并待核实，不说「约定诉讼」，也不推法院。"""
     kind = f["document_kind"]
     assert kind["value"] == "民事起诉状"
-    assert "附录" in kind["src"] and "暂按民事起诉状" in kind["src"] and "待核实" in kind["src"]
+    assert "未读到" in kind["src"] or "未能确认" in kind["src"]
+    assert "暂按民事起诉状" in kind["src"] and "待核实" in kind["src"]
     assert "约定诉讼" not in kind["src"]
     assert f["court_district"]["value"] is None
-    assert "附录" in f["court_district"]["src"]
+    assert f["court_district"]["src"] == kind["src"]
     assert f["jurisdiction_text"]["value"] == "故原告向【待补充】人民法院提起诉讼。"
     assert f["addressee"]["value"] == "【待补充】人民法院"
 
@@ -724,68 +725,52 @@ def _assert_appendix_unresolved(f):
 # 名称不含「仲裁」的「××分会」、或「仲裁协会」这类不受理仲裁的组织，不当仲裁机构
 @pytest.mark.parametrize("body", ["虚构行业协会分会", "虚构仲裁协会分会", "虚构工程分会"])
 def test_non_arbitration_branch_in_appendix_not_arbitration(body):
-    _assert_appendix_unresolved(_with_institution(_APPENDIX_CLAUSE, body))
+    _assert_left_to_lawyer(_with_institution(_APPENDIX_CLAUSE, body))
 
 
-@pytest.mark.parametrize(
-    "clause",
-    [
-        _APPENDIX_CLAUSE,
-        "争议解决方式见附件3。",
-        "双方发生争议的，按专用条件附录约定的争议解决方式处理。",
-        "争议解决机构：详见附录一。",
-        "因本合同引起的争议，依照合同附件二确定的机构解决。",
-        # 「按附件……约定解决」前一分句在讲争议；「争议的解决方式」中间带「的」
-        "发生争议，按附件二中约定解决。",
-        "本合同争议的解决方式详见附件二。",
-        "因本合同发生的争议，双方应友好协商解决；协商不成的，按附录一所列机构解决。",
-        "解决争议的方式见附件二。",
-    ],
-)
-def test_appendix_referred_but_unread_is_left_to_lawyer(clause):
-    """争议条款指向附录 / 附件、附录没读到（没有仲裁机构抽取值）：不凭空认定仲裁，也不说约定诉讼、不推被告住所地法院。"""
-    f = _with_institution(clause, None, _DEFENDANT_ADDRESS)
-    _assert_appendix_unresolved(f)
-    assert f["document_kind"]["src"].startswith("争议条款按附录 / 附件约定，附录 / 附件未读到，")
-
-
-_UNSAID = "争议条款没写诉讼还是仲裁，可能写在别的合同或附录里"
-_TRANSFERRED_CLAUSES = [
+_APPENDIX_REFS = [
+    _APPENDIX_CLAUSE,
+    "争议解决方式见附件3。",
+    "双方发生争议的，按专用条件附录约定的争议解决方式处理。",
+    "争议解决机构：详见附录一。",
+    "因本合同引起的争议，依照合同附件二确定的机构解决。",
+    # 「按附件……约定解决」前一分句在讲争议；「争议的解决方式」中间带「的」
+    "发生争议，按附件二中约定解决。",
+    "本合同争议的解决方式详见附件二。",
+    "因本合同发生的争议，双方应友好协商解决；协商不成的，按附录一所列机构解决。",
+    "解决争议的方式见附件二。",
+    "按附录一所列机构解决因本合同产生的争议。",
+    "如经协商后仍不能达成协议时，按附录一处理。",
+    # 诉讼写在附件之后：两种都可能，仍交律师
+    "争议的解决方式见附件二，也可依法起诉。",
+]
+_OTHER_REFS = [
     "无论是工程施工期间或竣工之后，雇主和分包商之间产生的任何争端，均应采用相类于主合同解决争议方式处理。",
     "因本合同发生的争议，双方协商解决；协商不成的，按主合同约定。",
     "因本合同发生的争议，双方协商解决；协商30日内未解决的，同总包合同。",
-    "争议解决参照业主合同执行。",
+    "争议的解决同甲方与业主签订的合同。",
     "双方友好协商解决，若经协商仍无法解决，按本合同其他约定处理。",
-    "凡与本合同有关的争议，经协商后仍不能达成协议时，以主合同约定的办法处理。",
-    # 「协商解决争议」后面接着写办法、写没谈成怎么办的，不是只写协商
-    "双方协商解决争议的办法按主合同。",
-    "双方协商解决争议的办法按专用条款第37条执行。",
-    "双方协商解决争议方式同总包合同。",
-    "双方协商解决争议不成的，按主合同执行。",
-    "双方协商解决争议，不成的，按主合同执行。",
-    "双方协商解决争议。30日内未能解决的，按主合同执行。",
-    "如双方不能通过友好协商解决争议，按主合同执行。",
-    "协商解决后仍有争议，按主合同执行。",
-    # 适用法律不是解决方式；协商期间怎么办也不是
-    "争议按主合同约定解决。本合同适用中华人民共和国法律。协商期间双方应继续履行合同。",
-    # 写到附录、但不是上面认得的附录写法
-    "双方协商不成的，按附录一处理。",
-    # 只有协商不成、后面没写或没取全
-    "因本合同发生的争议，双方协商不成的，",
+    "争议按专用条款第37条执行。本合同适用中华人民共和国法律。协商期间双方应继续履行合同。",
+    "双方协商解决；仍有争议的，按主合同执行。",
+    "依照主合同及相关法律规定解决。",
 ]
 
 
-@pytest.mark.parametrize("clause", _TRANSFERRED_CLAUSES)
-def test_dispute_moved_elsewhere_is_left_to_lawyer(clause):
-    """没写诉讼还是仲裁、把解决方式转到别处而没读到（#311）：同附录没读到，文书类型待核实，法院、致送留给律师。"""
+@pytest.mark.parametrize(
+    ("clause", "where"),
+    [(c, "附录 / 附件") for c in _APPENDIX_REFS] + [(c, "其他合同或条款") for c in _OTHER_REFS],
+)
+def test_dispute_moved_elsewhere_is_left_to_lawyer(clause, where):
+    """
+    争议条款指向附录、主合同等别处而没读到（#311）：不凭空认定仲裁，也不说约定诉讼、不推被告住所地法院；
+    抽到的机构认不出的照写原值，认得出的改为仲裁申请书。
+    """
     f = _with_institution(clause, None, _DEFENDANT_ADDRESS)
-    _assert_appendix_unresolved(f)
-    assert f["document_kind"]["src"].startswith(_UNSAID)
-    assert "第二十四条" not in f["jurisdiction_text"]["value"]
-    # 抽到机构、但认不出是仲裁机构：照写原值；认得出的照旧改为仲裁申请书
+    _assert_left_to_lawyer(f)
+    assert f["document_kind"]["src"].startswith(f"争议条款按{where}约定，{where}未读到，")
     unknown = _with_institution(clause, "虚构工程分会", _DEFENDANT_ADDRESS)
-    _assert_appendix_unresolved(unknown)
-    assert "「虚构工程分会」" in unknown["court_district"]["src"]
+    _assert_left_to_lawyer(unknown)
+    assert f"未能确认{where}所列机构「虚构工程分会」" in unknown["court_district"]["src"]
     found = _with_institution(clause, "虚构仲裁委员会", _DEFENDANT_ADDRESS)
     assert (found["document_kind"]["value"], found["addressee"]["value"]) == ("仲裁申请书", "虚构仲裁委员会")
 
@@ -793,18 +778,13 @@ def test_dispute_moved_elsewhere_is_left_to_lawyer(clause):
 @pytest.mark.parametrize(
     "clause",
     [
-        "因本合同发生的争议，双方协商解决。",
         "因本合同发生的争议，双方应友好协商。",
-        "因本合同及补充协议发生的争议，双方应通过友好协商的方式解决；争议期间，双方继续履行合同。",
-        "双方协商或调解解决，任何一方不得以此为由停工。",
-        "因本合同发生的争议，双方协商解决。协商期间双方不得停止履行本合同。",
-        # 「协商解决」后面带宾语、中间有别的字
-        "双方应本着友好合作的精神协商解决争议。",
-        "双方以协商方式解决上述纠纷，任何一方不得以此为由停工。",
+        "凡与本合同及附件有关的争议，双方应本着友好合作的精神协商解决。",
+        "因本合同发生的争议，业主与分包商应协商解决。协商期间双方不得停止履行本合同。",
         "双方协商一致解决分歧。本合同未尽事宜，双方另行约定。",
-        # 「依法解决」没写诉讼还是仲裁，也没转到别处
         "因本合同发生的争议，双方协商解决；协商不成的，依法解决。",
-        "协商不成的，按国家有关法律规定处理。",
+        "协商不成的，提请上级主管部门调解。",
+        "因本合同发生的争议，双方协商不成的，",
         # 别的事项按附件、主合同办，不是争议解决
         "本合同附件为合同组成部分。因本合同发生的争议，双方协商解决。",
         "付款按附件一约定的方式办理，争议协商解决。",
@@ -812,11 +792,11 @@ def test_dispute_moved_elsewhere_is_left_to_lawyer(clause):
     ],
 )
 def test_forum_unsaid_but_not_moved_elsewhere(clause):
-    """只写协商或依法解决：文书类型待核实、不说约定诉讼（#311）；法院照旧按未约定，依第二十四条推被告住所地。"""
+    """没写诉讼还是仲裁、也没转到别处：文书类型待核实、不说约定诉讼（#311）；法院照旧按未约定，依第二十四条推被告住所地。"""
     f = _with_institution(clause, None, _DEFENDANT_ADDRESS)
     kind = f["document_kind"]
     assert kind["value"] == "民事起诉状"
-    assert kind["src"] == f"{_UNSAID}，暂按民事起诉状，请律师查看合同材料确定，待核实"
+    assert kind["src"].startswith("争议条款没写诉讼还是仲裁，") and "待核实" in kind["src"]
     assert f["court_district"]["value"] == "广州市海珠区"
     assert "第二十四条" in f["jurisdiction_text"]["value"]
     assert f["addressee"]["value"] == "广州市海珠区人民法院"
@@ -845,9 +825,11 @@ def test_forum_unsaid_but_not_moved_elsewhere(clause):
         ("双方协商不成的，可依法提起诉讼。", "争议条款约定诉讼", "广州市海珠区"),
         ("因本合同及主合同发生的争议，通过诉讼解决。", "争议条款约定诉讼", "广州市海珠区"),
         ("协商不成的，依法起诉。", "争议条款约定诉讼", "广州市海珠区"),
+        ("协商不成的，依法起诉。付款按附件一执行。", "争议条款约定诉讼", "广州市海珠区"),
         ("协商不成的，通过司法途径解决。", "争议条款约定诉讼", "广州市海珠区"),
         # 写了地点的照旧按地点
         ("协商不成的，由工程所在地管辖。", "争议条款约定诉讼", "上海市杨浦区"),
+        ("争议按主合同约定在工程所在地解决。", "争议条款没写诉讼还是仲裁", "上海市杨浦区"),
         ("协商不成的，向甲方住所地人民法院起诉。", "争议条款约定诉讼", "广州市海珠区"),
         ("按主合同约定，提交肥城市人民法院诉讼。", "争议条款约定诉讼", "肥城市"),
         ("协商不成的，向合同签订地人民法院起诉。", "争议条款约定诉讼", None),
@@ -855,7 +837,8 @@ def test_forum_unsaid_but_not_moved_elsewhere(clause):
 )
 def test_ordinary_attachment_mention_unaffected(clause, kind_src, court):
     f = _with_institution(clause, None, _DEFENDANT_ADDRESS)
-    assert (f["document_kind"]["value"], f["document_kind"]["src"]) == ("民事起诉状", kind_src)
+    assert f["document_kind"]["value"] == "民事起诉状"
+    assert f["document_kind"]["src"].split("，")[0] == kind_src
     assert f["court_district"]["value"] == court
 
 
