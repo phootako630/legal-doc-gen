@@ -6,7 +6,7 @@ fastapi==0.133.1
 starlette==1.0.1
 uvicorn[standard]==0.34.0
 python-multipart==0.0.31
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 pydantic==2.10.4
 pydantic-settings==2.7.0
 
