@@ -156,7 +156,11 @@ export async function boxesOnPage(
 ): Promise<ScreenRect[]> {
   const viewport = (await getPage(doc, pageNumber)).getViewport({ scale });
   return boxes.map(({ x0, y0, x1, y1 }) => {
-    const [ax, ay, bx, by] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
+    // pdfjs 6 删除了 viewport.convertToViewportRectangle，用 convertToViewportPoint 分别变换两个角点后组装；
+    // 两者底层都是对点做同一个 viewport.transform（旧版 convertToViewportRectangle 就是对两角分别 applyTransform），
+    // 结果与升级前一致
+    const [ax, ay] = viewport.convertToViewportPoint(x0, y0);
+    const [bx, by] = viewport.convertToViewportPoint(x1, y1);
     return {
       left: Math.min(ax, bx),
       top: Math.min(ay, by),
