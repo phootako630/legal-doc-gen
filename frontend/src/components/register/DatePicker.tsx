@@ -5,7 +5,7 @@ import { zhCN } from 'react-day-picker/locale';
 import { Button } from '@/components/ui/button';
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
-import { fromLocalDate, toLocalDate, weekday } from '@/lib/short-time';
+import { fromLocalDate, shortDay, toLocalDate, weekday } from '@/lib/short-time';
 
 /** 日历从 2000 年 1 月开始，与后端 register_store 的 _validate 允许的最早年份一致 */
 const FIRST_MONTH = new Date(2000, 0);
@@ -47,7 +47,7 @@ export function DatePicker({ labelledBy, value, today, onChange }: DatePickerPro
       >
         {value ? (
           <span className="tabular-nums">
-            {value} {weekday(value)}
+            {shortDay(value, today)} {weekday(value)}
           </span>
         ) : (
           <span className="text-muted-foreground">请选择日期</span>

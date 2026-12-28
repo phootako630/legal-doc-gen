@@ -56,7 +56,7 @@ function EntryList({ title, entries, current, today, onShow }: EntryListProps) {
                   size="sm"
                   variant="outline"
                   onClick={() => onShow(e)}
-                  aria-label={`查看：${e.contract_no}，${e.received_on} 收到`}
+                  aria-label={`查看：${e.contract_no}，${shortDay(e.received_on, today)}收到`}
                 >
                   查看
                 </Button>

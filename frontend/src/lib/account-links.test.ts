@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildAccountLink,
-  formatTime,
   invitablePeople,
   newPasswordProblem,
   parsePeople,
@@ -135,8 +134,4 @@ it('新密码的问题', () => {
   expect(newPasswordProblem('short', 'short')).toContain('至少 10 位');
   expect(newPasswordProblem('correct-horse-1', 'correct-horse-2')).toContain('不一致');
   expect(newPasswordProblem('correct-horse-1', 'correct-horse-1')).toBeNull();
-});
-
-it('时间按北京时间显示', () => {
-  expect(formatTime(Date.UTC(2026, 11, 22, 16, 5) / 1000)).toBe('2026年12月23日 00:05');
 });
