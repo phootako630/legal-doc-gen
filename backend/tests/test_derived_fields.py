@@ -606,7 +606,7 @@ def test_blank_retention_answer_leaves_ratio_pending(monkeypatch, blank):
     assert len(asked) == 1  # 断点确实问过
     node = fields["payable_ratio"]
     assert node["value"] is None
-    assert node["src"].startswith("律师") and "暂不确定" in node["src"] and "待补充" in node["src"]
+    assert node["src"] == "律师确认：系统提问时留空"  # 来源只写当时留空，律师在审核页补填后也说得通（#589）
     # 派生规则不再兜底填 100%，出处保留「律师留空」
     derived = apply_derived_fields(fields)["payable_ratio"]
     assert derived["value"] is None and derived["src"] == node["src"]

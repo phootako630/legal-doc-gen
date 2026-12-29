@@ -20,7 +20,10 @@ LAWYER_SRCS = [
     "律师确认",
     "律师确认修改",
     "律师人工确认修改",
-    "律师确认：暂不确定，待补充",
+    "律师确认：系统提问时留空",
+    "律师确认修改：冲突确认时留空",
+    "律师确认：暂不确定，待补充",  # 以下两句是 #589 之前存下的案件写的，照样认得出
+    "律师确认修改：冲突确认时留空，待补充",
 ]
 
 
@@ -55,7 +58,7 @@ def test_missing_src_or_not_dict(node):
 
 @pytest.mark.parametrize("value", [None, "", "  "])
 def test_cleared_value_still_lawyer_confirmed(value):
-    # 律师清空了值（审核页删掉 / 断点选暂不确定）也算律师已确认：派生字段不覆盖、断点不重问
+    # 律师清空了值（审核页删掉 / 断点里留空）也算律师已确认：派生字段不覆盖、断点不重问
     assert is_lawyer_confirmed({"value": value, "src": "律师人工确认修改"})
 
 
@@ -73,7 +76,7 @@ def test_conflict_decision_write_back_counts():
 def test_conflict_decision_left_blank_says_so(value):
     for fields in ({"unpaid_amount": {"value": 1, "src": "《虚构审批表.pdf》第1页"}}, {}):
         node = _apply_decisions(fields, {"unpaid_amount": value})["unpaid_amount"]
-        assert node["src"] == "律师确认修改：冲突确认时留空，待补充" and is_lawyer_confirmed(node)
+        assert node["src"] == "律师确认修改：冲突确认时留空" and is_lawyer_confirmed(node)
     assert _apply_decisions({}, {"unpaid_amount": 0})["unpaid_amount"]["src"] == "律师确认修改"
 
 

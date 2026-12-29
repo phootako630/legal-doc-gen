@@ -201,7 +201,7 @@ def _apply_decisions(fields: dict, decisions: dict) -> dict:
     """把律师在断点处给出的取值写回字段（src 标记为人工确认；留空的写明是律师留空的）。"""
     for key, value in (decisions or {}).items():
         blank = value is None or not str(value).strip()
-        src = "律师确认修改：冲突确认时留空，待补充" if blank else "律师确认修改"
+        src = "律师确认修改：冲突确认时留空" if blank else "律师确认修改"
         node = fields.get(key)
         if isinstance(node, dict):
             node["value"] = value
@@ -1536,7 +1536,7 @@ def _with_qty_candidates(fields: dict, pending: dict, source_keys: list[str]) ->
 def _lawyer_answer(answer: object) -> dict:
     """确认断点的作答写成字段；留空记为律师已答、值为空，起诉状写【待补充】，派生规则不再兜底（宁缺勿造）。"""
     if answer is None or not str(answer).strip():
-        return {"value": None, "src": "律师确认：暂不确定，待补充"}
+        return {"value": None, "src": "律师确认：系统提问时留空"}
     return {"value": answer, "src": "律师确认"}
 
 

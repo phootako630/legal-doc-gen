@@ -254,7 +254,7 @@ def test_edited_row_is_not_called_cleared(upstream, key, cleared, reason):
 def test_edited_row_is_not_called_cleared_when_analysis_cleared_it():
     # 分析时依据就已经没了（如律师在暂停时把未付金额留空）：律师补填后，来源同样只写原因
     cleared = _node(None, "缺「未付金额」，推不出这一项，原自动填写的值已清除，待补充") | {"derived": True}
-    analyzed = {"unpaid_amount": _node(None, "律师确认修改：冲突确认时留空，待补充"), "claim_amount": cleared}
+    analyzed = {"unpaid_amount": _node(None, "律师确认修改：冲突确认时留空"), "claim_amount": cleared}
     assert "claim_amount" not in _validate_edited(analyzed, {})["refreshed_fields"]
     edited = _validate_edited(analyzed, {"claim_amount": "80000"})["edited_refreshed_fields"]
     assert edited["claim_amount"]["src"] == "缺「未付金额」，推不出这一项"
@@ -274,6 +274,73 @@ def test_qty_source_only_says_why_it_is_blank(signed, reason):
     assert _validate_edited(analyzed, cleared)["refreshed_fields"] == blank
     body = _validate_edited(analyzed, {**cleared, "elevator_qty": "4"})
     assert body["edited_refreshed_fields"] == blank and body["refreshed_fields"] == {}
+
+
+_PENALTY = {
+    "breach_interest_rate_text": _node(None, ""),
+    "contract_no": _node("XX-虚构-001", "《虚构审批表.pdf》第1页"),
+}
+
+
+@pytest.mark.parametrize(("clause", "reason"), [
+    ("甲方逾期付款的，每逾期一个月，应向乙方支付违约金1000元。",
+     "合同约定按期计付的固定金额违约金（如每月若干元），不自动填写，不套用 LPR"),
+    # 按日计、带上限的也走到这一句：按日固定金额的写法律师确认过（补充答复 Q6），来源不能说没有写法
+    ("甲方逾期付款的，每逾期一日支付违约金100元，累计不超过合同总价的5%。",
+     "合同约定按期计付的固定金额违约金（如每月若干元），不自动填写，不套用 LPR"),
+    ("甲方每迟付一个月，应向乙方支付违约金1000元。",
+     ("《虚构合同.pdf》第3页；合同违约条款约定了固定金额，可能是按期计付（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），"
+      "但系统识别不出确切的计算周期，不自动填写，不按一次性违约金计算金额，不套用 LPR")),
+])
+def test_periodic_amount_source_only_says_why_it_is_blank(clause, reason):
+    # 按期计付、系统不自动填的固定金额违约金（#589）：来源只写系统为什么没填。律师填好后来源不变、起诉状写律师填的；
+    # 预览页【待补充】清单写的也是这一句
+    key = "interest_rate_basis"
+    analyzed = prepare_fields({**_PENALTY, "breach_clause_text": _node(clause, "《虚构合同.pdf》第3页")})
+    assert (analyzed[key]["value"], analyzed[key]["src"]) == (None, reason)
+    assert _missing(analyzed)[key] == reason
+    body = _validate_edited(analyzed, {key: "律师填的虚构标准"})
+    assert key not in body["refreshed_fields"] and body["edited_refreshed_fields"] == {}
+    edited, _ = _edited(analyzed, {key: "律师填的虚构标准"})
+    assert key not in _missing(edited) and "按照律师填的虚构标准计至实际付清之日止" in render_complaint(edited)
+
+
+@pytest.mark.parametrize(("key", "old", "new"), [
+    ("elevator_qty", "律师确认：暂不确定，待补充", "律师确认：系统提问时留空"),
+    ("payable_ratio", "律师确认：暂不确定，待补充", "律师确认：系统提问时留空"),
+    ("unpaid_amount", "律师确认修改：冲突确认时留空，待补充", "律师确认修改：冲突确认时留空"),
+])
+def test_old_left_blank_source_behaves_the_same(key, old, new):
+    # #589 之前存下的案件，断点里留空的来源还是旧文字：不迁移、不重新推出，校验、起诉状、缺项都与新文字的一样
+    def case(src):
+        return prepare_fields({
+            "elevator_qty_by_contract": _node(3), "elevator_qty_by_acceptance": _node(2),
+            "total_amount": _node("90000"), "paid_amount": _node("45000"), "unpaid_amount": _node("45000"),
+            "retention_ratio": _node("5%"), "retention_clause_text": _node("质保金5%，质保期满后无息返还。"),
+            key: _node(None, src),
+        })
+
+    before, after = case(old), case(new)
+    assert before[key] == _node(None, old)
+    results = []
+    for fields in (before, after):
+        checked, generated = _post("/api/validate", fields), _post("/api/generate", fields)
+        assert key not in checked["refreshed_fields"]
+        results.append((checked["validations"], generated["complaint_text"], list(_missing(fields))))
+        # 律师补填后以律师填的为准，来源一栏仍是存下的那句
+        edited = _validate_edited(fields, {key: "95%" if key == "payable_ratio" else "4"})
+        assert key not in edited["refreshed_fields"] and key not in edited["edited_refreshed_fields"]
+    assert results[0] == results[1]
+
+
+def test_old_periodic_amount_source_still_works():
+    # #589 之前存下的「逾期利息计算标准」仍是旧文字：起诉状一样；律师改了别的栏、重新推出时，来源换成现在的说法
+    clause = _node("甲方逾期付款的，每逾期一个月，应向乙方支付违约金1000元。", "《虚构合同.pdf》第3页")
+    now = prepare_fields({**_PENALTY, "breach_clause_text": clause})
+    key = "interest_rate_basis"
+    stored = {**now, key: {**now[key], "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}}
+    assert render_complaint(stored) == render_complaint(now)
+    assert _validate_edited(stored, {"contract_no": "XX-虚构-002"})["refreshed_fields"] == {key: now[key]}
 
 
 def test_edited_row_lists_upstream_candidates(monkeypatch):

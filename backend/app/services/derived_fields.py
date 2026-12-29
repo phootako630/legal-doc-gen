@@ -2140,7 +2140,7 @@ def interest_basis_field(fields: dict) -> dict:
                 "value": None,
                 "src": "合同违约条款约定了固定金额，可能是按期计付（写有「每……日 / 周 / 月 / 年」「逾期一日……」等字样），"
                 "但系统识别不出确切的计算周期，"
-                "写法待律师确认，不按一次性违约金计算金额，不套用 LPR",
+                "不自动填写，不按一次性违约金计算金额，不套用 LPR",
             }
             return _with_cite(result, fields, "breach_clause_text") if _str_value(fields, "breach_clause_text") else result
         # 写的是比率：先按一年期 LPR 写、标待核实，条款里的上限照写（确认单（九）第 4 题、（八）第 3 题，#330）
@@ -2154,7 +2154,7 @@ def interest_basis_field(fields: dict) -> dict:
         clause = _str_value(fields, "breach_clause_text")
         if _is_periodic_amount(breach) or _is_periodic_amount(clause):
             # 按周 / 月 / 年计的每期固定金额（按日的已由 is_daily_amount_penalty 处理）：写法待律师确认（补充答复 Q6）
-            return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），写法待律师确认，不套用 LPR"}
+            return {"value": None, "src": "合同约定按期计付的固定金额违约金（如每月若干元），不自动填写，不套用 LPR"}
         # 条款按日 / 周 / 月 / 年计违约金，但费率没抽出来：先按 LPR 写、标待核实（确认单（九）第 4 题）
         return _unrecognized_standard_lpr(fields, "合同按日 / 周 / 月 / 年计违约金，但未识别出约定费率")
     rate_edited = is_lawyer_confirmed(fields.get("breach_interest_rate_text"))  # 律师填的违约利率照用
