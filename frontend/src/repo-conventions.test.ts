@@ -110,11 +110,19 @@ function nodesIn(node: ts.Node): ts.Node[] {
   return nodes;
 }
 
-/** 只在字符串里找（模板字符串按 ${} 分段），变量名、属性名、注释不算 */
-const findInStrings = (source: string, re: RegExp): string[] =>
-  nodesIn(parse(source))
-    .filter((node) => ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node))
-    .flatMap((node) => node.getText().match(re) ?? []);
+/** 对象里不带引号的键，如 cn({ shadow: on }) 里的 shadow，它就是类名 */
+const isObjectKey = (node: ts.Node): node is ts.Identifier =>
+  ts.isIdentifier(node) &&
+  (ts.isPropertyAssignment(node.parent) || ts.isShorthandPropertyAssignment(node.parent)) &&
+  node.parent.name === node;
+
+/** 只在字符串（模板字符串按 ${} 分段）和对象的键里找类名，变量名、标签属性名、注释不算 */
+const findClasses = (source: string, re: RegExp): string[] =>
+  nodesIn(parse(source)).flatMap((node) => {
+    if (isObjectKey(node)) return `'${node.text}'`.match(re) ?? [];
+    const isString = ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node);
+    return (isString && node.getText().match(re)) || [];
+  });
 
 interface Tag {
   name: string;
@@ -136,7 +144,12 @@ function jsxTags(source: string): Tag[] {
   const options = { noLib: true, noResolve: true, types: [] };
   const checker = ts.createProgram([file.fileName], options, host).getTypeChecker();
   const variableText = (node: ts.Node) => {
-    const found = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!ts.isIdentifier(node)) return '';
+    // 对象简写 { item } 里的 item 既是键也是变量，要找的是变量
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    const found = symbol?.valueDeclaration;
     return (found && ts.isVariableDeclaration(found) && found.initializer?.getText()) || '';
   };
   const tags: Tag[] = [];
@@ -186,7 +199,10 @@ function oddIconSizes(source: string): string[] {
     });
 }
 
-/** 没有统一聚焦外圈的 <button>；buttonVariants() 自带 */
+/**
+ * 没有统一聚焦外圈的 <button>；buttonVariants() 自带。
+ * 只在某种条件下才有外圈的写法认不出，靠评审
+ */
 const buttonsWithoutRing = (source: string) =>
   jsxTags(source)
     .filter((t) => t.name === 'button' && !/focus-visible:ring-3|buttonVariants\(/.test(t.classes))
@@ -204,7 +220,7 @@ const handmadeNotices = (source: string) =>
 
 /** 去掉注释再查，注释里提到类名不算 */
 const withoutComments = (source: string) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  ts.createPrinter({ removeComments: true }).printFile(parse(source));
 
 describe('前端编码约定', () => {
   it('组件文件 PascalCase', () => {
@@ -257,7 +273,7 @@ describe('前端编码约定', () => {
       (allowed as (string | RegExp)[]).some((a) =>
         typeof a === 'string' ? hit === a || hit.startsWith(`${a}: `) : a.test(hit),
       );
-    const bad = findInComponents((source) => findInStrings(source, re)).filter(
+    const bad = findInComponents((source) => findClasses(source, re)).filter(
       (hit) => !exempt(hit),
     );
     expect(bad).toEqual([]);
@@ -307,6 +323,7 @@ describe('前端编码约定', () => {
         'const B = () => { const c = "size-4"; return <div className={c} />; };',
       ['X h-9', 'X w-9'],
     ],
+    ['const c = "h-9"; <X className={box({ c })} />', ['X h-9']],
   ])('图标尺寸检查：%s', (jsx, expected) => {
     expect(oddIconSizes(`import { X } from 'lucide-react';\n${jsx}`)).toEqual(expected);
   });
@@ -352,7 +369,7 @@ describe('前端编码约定', () => {
     ['颜色', 'bg-white', true],
     ['颜色', 'bg-status-review-bg', false],
   ] as const)('%s检查：%s → %s', (rule, classes, expected) => {
-    const hits = findInStrings(`<p className="${classes}" />`, DESIGN_RULES[rule].re);
+    const hits = findClasses(`<p className="${classes}" />`, DESIGN_RULES[rule].re);
     expect(hits.length > 0).toBe(expected);
   });
 
@@ -363,8 +380,17 @@ describe('前端编码约定', () => {
     ['颜色', `cn('bg-card', // 不用 bg-white\n'gap-2')`, []],
     ['间距', '<p className={`p-5 ${on ? "p-7" : `p-8 ${x}`} p-9 ${y} p-10`} />', ['p-5', 'p-7', 'p-8', 'p-9', 'p-10']],
     ['圆角', '<p className={`rounded ${x} rounded-${size}`} />', ['rounded', 'rounded-${']],
-  ] as const)('%s只查字符串里的：%s', (rule, source, expected) => {
-    expect(findInStrings(source, DESIGN_RULES[rule].re)).toEqual(expected);
+    ['阴影', `cn('p-2', { shadow: on })`, ['shadow']],
+    ['阴影', `cn(on && [{ shadow }])`, ['shadow']],
+    ['阴影', 'const c = { shadow: on }; cn(c)', ['shadow']],
+    ['圆角', 'cn({ rounded })', ['rounded']],
+  ] as const)('%s只查字符串和对象的键：%s', (rule, source, expected) => {
+    expect(findClasses(source, DESIGN_RULES[rule].re)).toEqual(expected);
+  });
+
+  it('字符串里的 /* 不当成注释', () => {
+    const source = '<><input accept="image/*" />{/* p-9 */}<p className="p-8" /></>';
+    expect(findClasses(withoutComments(source), DESIGN_RULES.间距.re)).toEqual(['p-8']);
   });
 
   it.each([
