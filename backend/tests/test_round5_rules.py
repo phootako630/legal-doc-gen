@@ -10,7 +10,7 @@ from app.services.clause_no import finest_clause_no
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
 from app.services.extraction import apply_rule_guards, mark_supplement_agreements
-from app.services.file_parser import _identify_type
+from app.services.material_type import identify_type
 
 HQ = PLAINTIFF_HQ_NAME
 
@@ -346,11 +346,11 @@ def test_warranty_sentence_staged_return(monkeypatch, ratio, expected):
     ["设备补协.pdf", "某项目电梯设备买卖合同补充协议.pdf", "合同修改单.pdf", "变更协议.docx"],
 )
 def test_supplement_files_identified_before_contract(name):
-    assert _identify_type(name) == "补充协议"
+    assert identify_type(name) == "补充协议"
 
 
 def test_litigation_flow_file_is_approval_form():
-    assert _identify_type("某某置业有限公司诉讼流程文件.pdf") == "审批表"
+    assert identify_type("某某置业有限公司诉讼流程文件.pdf") == "审批表"
 
 
 def test_supplement_sentence_and_original_price():
@@ -506,8 +506,8 @@ def test_unanchored_party_keeps_review_mark_in_complaint():
 
 def test_main_contract_mentioning_supplement_is_still_contract():
     text = "电梯安装合同\n甲方：某公司\n乙方：某电梯公司\n第一条 本合同未尽事宜，双方另行签订补充协议。"
-    assert _identify_type("001.pdf", text) == "合同"
-    assert _identify_type("002.pdf", "某某项目\n电梯设备买卖合同补充协议\n甲方：某公司") == "补充协议"
+    assert identify_type("001.pdf", text) == "合同"
+    assert identify_type("002.pdf", "某某项目\n电梯设备买卖合同补充协议\n甲方：某公司") == "补充协议"
 
 
 @pytest.mark.parametrize(

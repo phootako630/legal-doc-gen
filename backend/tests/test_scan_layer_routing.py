@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import fitz
 
 from app.agent import nodes as nodes_mod
-from app.services import file_parser, file_store
+from app.services import file_parser, file_store, material_type
 from app.services.complaint_renderer import OCR_BUDGET_HINT
 from app.services.page_reads import fully_read, known_pages
 
@@ -30,7 +30,7 @@ def _text_page(doc: fitz.Document, text: str) -> None:
 def _parse(filename: str, doc: fitz.Document) -> dict:
     content = doc.tobytes()
     return asyncio.run(
-        file_parser._parse_pdf(filename, content, file_parser._identify_type(filename))
+        file_parser._parse_pdf(filename, content, material_type.identify_type(filename))
     )
 
 
