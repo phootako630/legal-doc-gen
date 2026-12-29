@@ -290,7 +290,7 @@ EXPORT_COLUMNS: list[tuple[str, int, Callable[[EntryView, Lawyers], str]]] = [
     ("状态", 16, lambda v, _: STATUS_LABELS[v.status]),
     ("经办律师", 14, _handler),
     ("开始时间", 18, lambda v, _: _time_text(v.case.started_at if v.case else None)),
-    ("生成时间", 18, lambda v, _: _time_text(v.case.generated_at if v.case else None)),
+    ("起诉状生成时间", 18, lambda v, _: _time_text(v.case.generated_at if v.case else None)),
     (FIELD_LABELS["note"], 40, lambda v, _: v.entry.note),
 ]
 
