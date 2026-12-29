@@ -29,8 +29,8 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
     (re.compile(r"(?:检验|验收|检测)报告(?:书)?$"), "验收报告"),
     (re.compile(r"合同(?:书)?$"), "合同"),
 ]
-# 标题后常跟的括注（「安装合同（正本）」）去掉再比
-_TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
+# 标题后常跟的括注（「安装合同（正本）」）去掉再比；material_type 认起诉状标题也用
+TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
 # 附件页的标题（「附件三 电梯验收报告」）是所在材料的一部分；目录行带点线和页码
 _NOT_A_TITLE_RE = re.compile(r"^(?:附件|附表|附录|第[一二三四五六七八九十百\d]+[条章节])|[：:。；;，,]|\.{3}|…")
 # 正文折行后，后半句常正好以「检验报告」「补充协议」结尾，看着像标题：带正文用语的不算。
@@ -55,7 +55,7 @@ def title_type(line: str) -> DocType | None:
         return None
     if _BODY_WORDS_RE.search(text):
         return None
-    text = _TRAILING_NOTE_RE.sub("", text)
+    text = TRAILING_NOTE_RE.sub("", text)
     for pattern, doc_type in _TITLE_RULES:
         if pattern.search(text):
             return doc_type

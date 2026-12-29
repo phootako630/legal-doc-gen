@@ -8,7 +8,7 @@ import fitz
 import pytest
 
 from app.agent import nodes as nodes_mod
-from app.services import file_parser, file_store
+from app.services import file_parser, file_store, material_type
 
 _TEXT_PAGE = "专用条件 第19条 争议解决：提交某某仲裁委员会仲裁。本页为电子版文字层，长度足够判定为文字页。"
 
@@ -25,7 +25,7 @@ def _pdf(page_texts: list[str]) -> bytes:
 
 def _parse(filename: str, content: bytes) -> dict:
     return asyncio.run(
-        file_parser._parse_pdf(filename, content, file_parser._identify_type(filename))
+        file_parser._parse_pdf(filename, content, material_type.identify_type(filename))
     )
 
 
@@ -187,9 +187,9 @@ def test_partially_scanned_report_keeps_text_date_and_ocrs_scanned_pages(monkeyp
 # ── 第二批：战略协议分类、战略合同单独预算、审批表买卖 / 安装分栏 ─────────────────
 def test_strategic_supplement_filename_is_strategic_contract():
     # 「战略协议补充协议」是战略合同的补充，不是本案合同的补充协议（律师新案例：一件买卖案）
-    assert file_parser._identify_type("某集团战略协议补充协议七-2019至2022年.pdf") == "战略合同"
-    assert file_parser._identify_type("某项目设备补充协议.pdf") == "补充协议"
-    assert file_parser._identify_type("x.pdf", "某集团战略合作协议书之\n补充协议（七）") == "战略合同"
+    assert material_type.identify_type("某集团战略协议补充协议七-2019至2022年.pdf") == "战略合同"
+    assert material_type.identify_type("某项目设备补充协议.pdf") == "补充协议"
+    assert material_type.identify_type("x.pdf", "某集团战略合作协议书之\n补充协议（七）") == "战略合同"
 
 
 def test_strategic_contract_has_own_ocr_budget(monkeypatch):

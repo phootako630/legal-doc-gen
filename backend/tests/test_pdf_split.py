@@ -21,6 +21,7 @@ from app.services import (
     file_parser,
     file_store,
     material_location,
+    material_type,
     pdf_split,
 )
 from app.services.pdf_segments import page_title_type, suggest_segments, title_type
@@ -135,35 +136,35 @@ def test_title_may_follow_company_name_or_labelled_lines():
 def test_wrapped_sentence_or_annex_does_not_split_a_contract():
     texts = [CONTRACT, "正文", "乙方应在安装完成后七日内向甲方提交电梯监督检验报告\n原件，甲方收到后付款"]
     texts += ["正文"] * 10 + ["附件三\n电梯安装验收报告（样本）\n项目名称"]
-    assert suggest_segments(texts, [], file_parser._identify_type) == []
+    assert suggest_segments(texts, [], material_type.identify_type) == []
 
 
 def test_suggest_groups_repeated_headers_and_reports():
     texts = [APPROVAL, "续表", CONTRACT, CONTRACT, "", REPORT, REPORT]
-    segs = suggest_segments(texts, [], file_parser._identify_type)
+    segs = suggest_segments(texts, [], material_type.identify_type)
     assert [(s.start, s.end, s.type) for s in segs] == [
         (1, 2, "审批表"), (3, 5, "合同"), (6, 7, "验收报告"),
     ]
 
 
 def test_no_suggestion_for_a_single_material():
-    assert suggest_segments([CONTRACT, CONTRACT, "正文"], [], file_parser._identify_type) == []
+    assert suggest_segments([CONTRACT, CONTRACT, "正文"], [], material_type.identify_type) == []
     # 合同自己的章节书签不是另一份材料
     outline = [(1, "第一章 合同价款", 1), (1, "附件一 验收报告", 3)]
-    assert suggest_segments([CONTRACT, "正文", "正文"], outline, file_parser._identify_type) == []
+    assert suggest_segments([CONTRACT, "正文", "正文"], outline, material_type.identify_type) == []
 
 
 def test_suggest_from_bookmarks_and_leading_pages():
     # 全扫描件看不到标题，合并工具留下的文件名书签可用；第一份材料之前的页单列，交律师归类
     outline = [(1, "虚构诉讼流程.pdf", 2), (1, "安装合同.pdf", 4), (2, "验收报告.pdf", 5)]
-    segs = suggest_segments([""] * 6, outline, file_parser._identify_type)
+    segs = suggest_segments([""] * 6, outline, material_type.identify_type)
     assert [(s.start, s.end, s.type) for s in segs] == [
         (1, 1, "未知"), (2, 3, "审批表"), (4, 6, "合同"),
     ]
 
 
 def _suggest(texts: list[str], outline=(), images=()) -> list[tuple[int, int, str]]:
-    segs = suggest_segments(texts, outline, file_parser._identify_type, images)
+    segs = suggest_segments(texts, outline, material_type.identify_type, images)
     return [(s.start, s.end, s.type) for s in segs]
 
 
