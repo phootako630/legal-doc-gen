@@ -207,12 +207,18 @@ export const SOURCE_WITHOUT_PAGE = '没有可查看的材料页，来源为：';
 /** 断点选择时还没点候选值的提示（#255） */
 export const PICK_A_CANDIDATE = '点击左侧候选值，这里显示它的来源';
 
-/** 派生字段没有出处页时的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
+/** 派生字段没有出处页、系统填了值时的提示（#256，按值从哪来分开写，PR #314 维护者决定第 1 点）：不跳页 */
 export const DERIVED_NOTES: Record<DerivedSource, string> = {
   rule: '按律师确认的规则推出，请在预览页核对',
   plaintiff_table: '这一项取自原告信息表，不在案件材料里，请在预览页核对',
   lawyer_fixed: '这一项是律师给定的固定号码，不在案件材料里，请在预览页核对',
 };
+
+/**
+ * 派生字段没有出处页、系统也没有填值时的提示（#581），不分值从哪来。推不出的和按规则不写的（如已付款比例）都走这里，
+ * 所以只说没有填写；原因写在标题条的来源说明里（panelFieldSource），空值的来源由后端派生规则写明
+ */
+export const DERIVED_BLANK_NOTE = '系统没有填写这一项，原因见上方来源';
 
 /**
  * 派生字段跳到出处页时，材料页上方的提示（按值从哪来分开写）：值是推出来的，不一定在这一页原样出现，免得律师在
@@ -433,7 +439,9 @@ function baseView({ caseState, selectedKey }: WorkspaceInput): MaterialPanelView
   if (!loc) return hint(NO_MATERIAL_PAGE);
   if (loc.reason === 'derived') {
     const source = loc.source ?? 'rule';
-    if (!loc.material || !loc.page) return hint(DERIVED_NOTES[source]);
+    if (!loc.material || !loc.page) {
+      return hint(isUnfilled(caseState, selectedKey) ? DERIVED_BLANK_NOTE : DERIVED_NOTES[source]);
+    }
     // 出处沿用了上游材料与页码：跳到这一页，不画框（后端也不给）——派生值不一定与原文逐字相同，
     // 用醒目的 notice 告诉律师值是推出来的，免得在这一页里来回找；值是空的，请律师对照这一页填写。
     // 出处没写页码（page_from_anchor）时这一页是系统找到的上游原文所在页（名称、违约条款等），
@@ -524,11 +532,21 @@ export function missingFieldPageView(
   return word ? { ...pageView, word: wordTextView() } : pageView;
 }
 
-/** 系统给的字段值是空的（`isMissingValue`）；案件状态没带字段时不算空，照常提示 */
-function isBlankValue(caseState: WorkspaceCase, key: string): boolean {
+/** 系统给的字段值，不看律师改成了什么（律师的修改在 edits 里）；案件状态没带这个字段时为 undefined */
+function systemValue(caseState: WorkspaceCase, key: string): unknown {
   const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
-  if (!node || typeof node !== 'object' || !('value' in node)) return false;
-  return isMissingValue(key, (node as { value: unknown }).value);
+  return node && typeof node === 'object' ? (node as { value?: unknown }).value : undefined;
+}
+
+/** 系统给的字段值算缺失（`isMissingValue`）；案件状态没带字段时不算，照常提示 */
+function isBlankValue(caseState: WorkspaceCase, key: string): boolean {
+  return isMissingValue(key, systemValue(caseState, key));
+}
+
+/** 系统没有填值：比 isBlankValue 多算可选句字段的空串——按规则不写不是缺失，但同样没有可核对的值（#581） */
+function isUnfilled(caseState: WorkspaceCase, key: string): boolean {
+  const value = systemValue(caseState, key);
+  return value === null || (typeof value === 'string' && value.trim() === '');
 }
 
 /** 字段出处文字（冲突来源定不到页时显示） */

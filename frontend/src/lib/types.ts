@@ -435,7 +435,7 @@ export type DerivedSource = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
 
 /**
  * 派生字段（#256，后端 DerivedLocation）：按值从哪来说明。出处沿用了上游字段的材料与页码时带 material、page，
- * 材料面板跳到这一页并提示值是推出来的、只跳页不画框；没有时不跳页，提示在预览页核对
+ * 材料面板跳到这一页并提示值是推出来的、只跳页不画框；没有时不跳页，提示在预览页核对（系统没有填值的，提示看来源）
  */
 export interface DerivedLocation {
   reason: 'derived';
