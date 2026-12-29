@@ -29,9 +29,10 @@ export function useLiveValidations(
       scheduleRecheck({
         original,
         edits,
-        recheck: (validatedJson, signal) => recheckValidations(validatedJson, runId, signal),
-        onDone: (fresh) => updateOutcome((prev) => nextOutcome(prev, base, fresh, edits)),
-        onFail: () => updateOutcome((prev) => nextOutcome(prev, base, null, edits)),
+        recheck: (validatedJson, originals, signal) =>
+          recheckValidations(validatedJson, originals, runId, signal),
+        onDone: (fresh) => updateOutcome((prev) => nextOutcome(prev, base, fresh)),
+        onFail: () => updateOutcome((prev) => nextOutcome(prev, base, null)),
       }),
     [original, base, runId, edits, updateOutcome],
   );
