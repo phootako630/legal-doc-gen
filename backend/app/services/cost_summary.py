@@ -67,7 +67,8 @@ def summarize(lines: list[str], since: datetime | None, prices: dict) -> dict[st
             ok = rec.get("ok") or 0
             ocr_pages += ok
             price = prices.get("ocr_page")
-            add_cost(run_id, node, ok * price if isinstance(price, (int, float)) else (0.0 if not ok else None))
+            sent = ok - (rec.get("blank") or 0)  # 空白页没送识别，不花钱（#570）
+            add_cost(run_id, node, sent * price if isinstance(price, (int, float)) else (0.0 if not sent else None))
             timeouts, limited = rec.get("timeouts") or 0, rec.get("rate_limited") or 0
             errors["ocr_timeout"] += timeouts
             errors["ocr_rate_limit"] += limited

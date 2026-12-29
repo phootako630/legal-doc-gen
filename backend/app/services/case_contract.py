@@ -166,12 +166,18 @@ def approval_numbers(files: list[dict]) -> dict[str, str]:
 
 
 def unread_head_pages(f: dict) -> list[int]:
-    """开头几页里还没读到文字的页码。扫描件用 `known_pages` 的严格口径：只识别出页码的页可能是没识别好。"""
+    """
+    开头几页里还没读到文字的页码。扫描件用 `known_pages` 的严格口径：只识别出页码的页可能是没识别好。空白页算读过，但读到的
+    全是空白页时（多半是扫坏了）看不出合同编号，都算没读到（#570）。
+    """
     pages = f.get("pages") or []
     if not f.get("is_scanned") and not pages:
         return [] if str(f.get("text") or "").strip() else [1]
     read = known_pages(f) if f.get("is_scanned") else {p.get("page") for p in pages if is_read(p)}
-    return [n for n in range(1, min(f.get("page_count") or len(pages) or 1, CONTRACT_HEAD_PAGES) + 1) if n not in read]
+    head = range(1, min(f.get("page_count") or len(pages) or 1, CONTRACT_HEAD_PAGES) + 1)
+    if f.get("is_scanned") and all(read[n].get("blank") for n in head if n in read):
+        return list(head)
+    return [n for n in head if n not in read]
 
 
 def _unread_note(f: dict, unread: list[int]) -> str:
