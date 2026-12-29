@@ -76,6 +76,20 @@ export function materialStatus(files: ParsedFile[]): MaterialStatus {
   };
 }
 
+/** 类型为 type 的材料有几份；files 是已识别的材料，拆出来的各算一份 */
+export function materialCount(files: ParsedFile[], type: DocType): number {
+  return files.filter((f) => f.identified_type === type).length;
+}
+
+/**
+ * 「合同」有 2 份及以上时请律师核对类型，返回份数，否则返回 0：战略合同、起诉状认成合同时看不出异常，
+ * 会让系统认不准哪份是本案合同。买卖合同和安装合同各一份是正常情况，所以只提醒核对，不说有错
+ */
+export function contractsToCheck(files: ParsedFile[]): number {
+  const count = materialCount(files, '合同');
+  return count >= 2 ? count : 0;
+}
+
 /** 刚上传完：记下系统识别的类型，之后律师改了也能看出改过 */
 export function withDetectedTypes(files: ParsedFile[]): ParsedFile[] {
   return files.map((f) => ({

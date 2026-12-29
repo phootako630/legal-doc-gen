@@ -296,7 +296,7 @@ function Workspace({ auth }: { auth: AuthState }) {
             onOpenBranches={() => navigate('branches')}
           />
           <div className="lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
-            <UploadGuide />
+            <UploadGuide materials={draft.upload.session?.result.files ?? null} />
           </div>
           </div>
           </>

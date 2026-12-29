@@ -1,8 +1,8 @@
 // 上传页的文件表：一个文件一行（MaterialRow）。上传前只有文件名和大小，读完后在同一行确认材料类型、拆分，
-// 并按当前选择提示缺哪些材料
+// 并按当前选择提示缺哪些材料、有几份合同要核对
 import { TriangleAlert } from 'lucide-react';
 import { canSplit } from '@/lib/material-split';
-import { materialStatus } from '@/lib/materials';
+import { contractsToCheck, materialStatus } from '@/lib/materials';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { uploadRows } from '@/lib/upload-rows';
 import type { UploadSession } from '@/lib/upload-session';
@@ -23,6 +23,7 @@ interface MaterialTableProps {
 export function MaterialTable({ files, session, sending, ...actions }: MaterialTableProps) {
   const materials = session?.result.files ?? [];
   const status = session ? materialStatus(materials) : null;
+  const contracts = contractsToCheck(materials);
 
   return (
     <div className="flex flex-col gap-2">
@@ -38,9 +39,21 @@ export function MaterialTable({ files, session, sending, ...actions }: MaterialT
 
       <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
         {uploadRows(files, session, sending).map((row, i) => (
-          <MaterialRow key={i} row={row} uploaded={session !== null} {...actions} />
+          <MaterialRow
+            key={i}
+            row={row}
+            uploaded={session !== null}
+            checkContracts={contracts > 0}
+            {...actions}
+          />
         ))}
       </ul>
+
+      {contracts > 0 && (
+        <p className="text-xs text-status-review">
+          有 {contracts} 份材料的类型是「合同」，请核对类型是否正确。买卖合同和安装合同各有一份是正常的。
+        </p>
+      )}
 
       {status && status.missing.length > 0 && (
         <p

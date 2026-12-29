@@ -1,4 +1,4 @@
-// 拖拽/点击上传区域，支持 PDF 和 DOCX，大小限制见 lib/upload-limits.ts
+// 拖拽/点击上传区域，已有文件后缩成一行；支持 PDF 和 DOCX，大小限制见 lib/upload-limits.ts
 import { useRef, useState, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import { TriangleAlert, UploadCloud } from 'lucide-react';
@@ -14,9 +14,11 @@ const MAX_SIZE_BYTES = MAX_TOTAL_MB * 1024 * 1024;
 
 interface FileDropzoneProps {
   onFiles: (files: File[]) => void;
+  /** 已经选了文件：缩成一行，让出位置给文件列表 */
+  compact: boolean;
 }
 
-export function FileDropzone({ onFiles }: FileDropzoneProps) {
+export function FileDropzone({ onFiles, compact }: FileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragError, setDragError] = useState<string | null>(null);
@@ -71,7 +73,8 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
         onClick={() => inputRef.current?.click()}
         onKeyDown={(e) => e.key === 'Enter' && inputRef.current?.click()}
         className={cn(
-          'relative flex cursor-pointer flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed px-6 py-12 text-center transition-all duration-200 select-none outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          'relative flex cursor-pointer items-center rounded-lg border-2 border-dashed transition-colors duration-200 select-none outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          compact ? 'gap-3 px-4 py-3' : 'flex-col justify-center gap-4 px-6 py-12 text-center',
           isDragging
             ? 'border-primary bg-primary/5'
             : 'border-border bg-card hover:border-primary/40 hover:bg-accent/30',
@@ -80,28 +83,30 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
         {/* 上传图标 */}
         <div
           className={cn(
-            'flex h-14 w-14 items-center justify-center rounded-full transition-colors',
-            isDragging ? 'bg-primary/10' : 'bg-muted',
+            'flex shrink-0 items-center justify-center rounded-full transition-colors',
+            !compact && 'h-14 w-14',
+            !compact && (isDragging ? 'bg-primary/10' : 'bg-muted'),
           )}
         >
           <UploadCloud
             className={cn(
-              'h-6 w-6 transition-colors',
+              'transition-colors',
+              compact ? 'h-4 w-4' : 'h-6 w-6',
               isDragging ? 'text-primary' : 'text-muted-foreground/50',
             )}
           />
         </div>
 
-        <div>
+        <div className={cn(compact && 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5')}>
           <p
             className={cn(
               'text-sm font-semibold transition-colors',
               isDragging ? 'text-primary' : 'text-foreground',
             )}
           >
-            {isDragging ? '松开即可上传' : '拖拽文件至此，或点击选择'}
+            {isDragging ? '松开即可上传' : compact ? '继续添加文件' : '拖拽文件至此，或点击选择'}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className={cn('text-xs text-muted-foreground', !compact && 'mt-1')}>
             支持 {ACCEPTED_FORMATS_LABEL} &nbsp;·&nbsp; 合计不超过 {MAX_TOTAL_MB} MB &nbsp;·&nbsp; 合并成一份的 PDF 上传后可拆分
           </p>
         </div>

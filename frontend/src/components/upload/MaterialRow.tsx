@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { CircleHelp, FileText, ScanText, Scissors, TriangleAlert, X } from 'lucide-react';
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canSplit, pageList, splitHint } from '@/lib/material-split';
 import {
   DOC_TYPE_OPTIONS,
@@ -21,6 +22,8 @@ interface MaterialRowProps {
   row: UploadRow;
   /** 已经传过一次：这时还没传的是补传的文件，要写明 */
   uploaded: boolean;
+  /** 「合同」不止一份，类型是合同的几行标黄 */
+  checkContracts: boolean;
   onRemove: (file: File) => void;
   onChangeType: (index: number, type: DocType) => void;
   onSplit: (material: ParsedFile) => void;
@@ -98,14 +101,34 @@ function Hints({ material: m }: { material: ParsedFile }) {
   );
 }
 
+/** 多数文件用不上拆分：系统提示要拆时才加边框 */
+function SplitButton({ suggested, onClick }: { suggested: boolean; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button variant={suggested ? 'outline' : 'ghost'} size="sm" onClick={onClick} />}
+      >
+        <Scissors />
+        拆分
+      </TooltipTrigger>
+      <TooltipContent>
+        几份材料合在这一个 PDF 里时，点这里按页拆成几份，分别选类型。
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function MaterialRow(props: MaterialRowProps) {
-  const { row, uploaded, onRemove, onChangeType, onSplit, onUndoSplit } = props;
+  const { row, uploaded, checkContracts, onRemove, onChangeType, onSplit, onUndoSplit } = props;
   const { file, status, parts } = row;
   const name = rowName(row);
   const first = parts[0]?.material;
   const isSplit = first?.origin != null;
   const whole = isSplit ? undefined : parts[0];
-  const attention = parts.some(({ material: m }) => typeUnrecognized(m) || splitHint(m));
+  const attention = parts.some(
+    ({ material: m }) =>
+      typeUnrecognized(m) || splitHint(m) || (checkContracts && m.identified_type === '合同'),
+  );
 
   return (
     <li className={cn('flex gap-2 px-3 py-2', attention && 'bg-status-review-bg')}>
@@ -129,10 +152,10 @@ export function MaterialRow(props: MaterialRowProps) {
           }
         >
           {whole && canSplit(whole.material) && (
-            <Button variant="outline" size="sm" onClick={() => onSplit(whole.material)}>
-              <Scissors />
-              拆分
-            </Button>
+            <SplitButton
+              suggested={splitHint(whole.material) !== null}
+              onClick={() => onSplit(whole.material)}
+            />
           )}
           {isSplit && (
             <>

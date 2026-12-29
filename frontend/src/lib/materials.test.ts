@@ -1,13 +1,15 @@
 // 材料清单标注：与 materialStatus 的必需 / 期望口径一致；材料类型是没认出还是律师改过
 import { describe, expect, it } from 'vitest';
 import {
+  contractsToCheck,
   DOC_TYPE_OPTIONS,
+  materialCount,
   materialRequirement,
   typeChanged,
   typeUnrecognized,
   unrecognizedNote,
 } from './materials';
-import type { ParsedFile } from './types';
+import type { DocType, ParsedFile } from './types';
 
 const material = (over: Partial<ParsedFile>): ParsedFile => ({
   filename: '虚构材料.pdf',
@@ -77,5 +79,43 @@ describe('没认出类型时的提醒', () => {
     ],
   ])('%s', (_, over, expected) => {
     expect(unrecognizedNote(material(over))).toBe(expected);
+  });
+});
+
+describe('材料清单的份数、多份合同', () => {
+  const files = (...types: DocType[]) => types.map((identified_type) => material({ identified_type }));
+
+  it('按当前选择的类型数，没有的是 0', () => {
+    const all = files('合同', '审批表', '合同', '未知');
+    expect(DOC_TYPE_OPTIONS.map((o) => [o.value, materialCount(all, o.value)])).toEqual([
+      ['审批表', 1],
+      ['合同', 2],
+      ['补充协议', 0],
+      ['验收报告', 0],
+      ['战略合同', 0],
+      ['未知', 1],
+    ]);
+  });
+
+  it('律师改过的按改后的数，拆出来的各算一份', () => {
+    const origin = { filename: '虚构合并文件.pdf', pages: [1] };
+    const all = [
+      material({ detected_type: '合同', identified_type: '战略合同' }),
+      material({ identified_type: '验收报告', origin }),
+      material({ identified_type: '验收报告', origin }),
+    ];
+    expect(materialCount(all, '合同')).toBe(0);
+    expect(materialCount(all, '战略合同')).toBe(1);
+    expect(materialCount(all, '验收报告')).toBe(2);
+  });
+
+  it.each<[string, DocType[], number]>([
+    ['没有材料', [], 0],
+    ['一份合同', ['审批表', '合同'], 0],
+    ['两份合同', ['合同', '审批表', '合同'], 2],
+    ['三份合同', ['合同', '合同', '合同'], 3],
+    ['战略合同、补充协议不算', ['合同', '战略合同', '补充协议'], 0],
+  ])('要核对的合同：%s', (_, types, expected) => {
+    expect(contractsToCheck(files(...types))).toBe(expected);
   });
 });

@@ -1,6 +1,6 @@
 // 第一步：上传案件材料
 import { Suspense, lazy } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/layout/Notice';
 import { FileDropzone } from './FileDropzone';
@@ -37,18 +37,13 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
     <Card>
       <CardHeader>
         <CardTitle>上传案件材料</CardTitle>
-        <CardDescription>
-          请上传<strong className="font-medium text-foreground/80">审批表</strong>、
-          <strong className="font-medium text-foreground/80">安装合同</strong>及
-          <strong className="font-medium text-foreground/80">验收报告</strong>
-        </CardDescription>
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4">
         <BranchTableNotice onOpen={onOpenBranches} />
         {/* 提交途中不能再动材料：受理后就离开本页，这时的改动进不了这次分析 */}
         <div className="flex flex-col gap-4 inert:opacity-60" inert={starting}>
-          <FileDropzone onFiles={upload.addFiles} />
+          <FileDropzone onFiles={upload.addFiles} compact={files.length > 0} />
 
           {files.length > 0 && (
             <MaterialTable
