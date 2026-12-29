@@ -61,8 +61,17 @@ describe('没认出类型时的提醒', () => {
     { start: 2, end: 3, type: '合同' as const },
   ];
   it.each<[string, Partial<ParsedFile>, string | null]>([
-    ['起诉状', { pleading: '起诉状' }, '看着像起诉状，不是案件材料，建议移除'],
-    ['仲裁申请书', { pleading: '仲裁申请书' }, '看着像仲裁申请书，不是案件材料，建议移除'],
+    [
+      '多页 PDF：里面可能还合并了别的材料',
+      { pleading: '起诉状' },
+      '看着像起诉状，不是案件材料，建议移除；里面如果还有合同等其他材料，请先拆分',
+    ],
+    ['单页 PDF', { pleading: '起诉状', page_count: 1 }, '看着像起诉状，不是案件材料，建议移除'],
+    [
+      'Word 不能拆分',
+      { pleading: '仲裁申请书', filename: '虚构仲裁申请书.docx', page_count: 1 },
+      '看着像仲裁申请书，不是案件材料，建议移除',
+    ],
     ['普通的没认出', { pleading: null }, '未能识别材料类型，请选择'],
     ['旧数据没有 pleading', {}, '未能识别材料类型，请选择'],
     ['律师改了类型', { pleading: '起诉状', identified_type: '合同' }, null],

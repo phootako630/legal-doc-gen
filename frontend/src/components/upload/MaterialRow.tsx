@@ -57,8 +57,8 @@ function MaterialNotes({ material: m }: { material: ParsedFile }) {
         </span>
       )}
       {unrecognized && (
-        <span className="inline-flex items-center gap-1 text-status-review">
-          <CircleHelp className="h-3.5 w-3.5 shrink-0" />
+        <span className="inline-flex items-start gap-1 text-status-review">
+          <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {unrecognized}
         </span>
       )}

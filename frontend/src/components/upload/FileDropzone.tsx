@@ -66,7 +66,7 @@ export function FileDropzone({ onFiles, compact }: FileDropzoneProps) {
       <div
         role="button"
         tabIndex={0}
-        aria-label="点击或拖拽上传文件"
+        aria-label={compact ? '继续添加文件，点击或拖拽上传' : '点击或拖拽上传文件'}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
