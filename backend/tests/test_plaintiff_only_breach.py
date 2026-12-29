@@ -8,11 +8,13 @@ from app.services.derived_fields import (
     LPR_INTEREST_BASIS,
     apply_derived_fields,
     is_lump_sum_penalty,
+    plaintiff_rate_extracted,
 )
 
 _SRC = "《虚构安装合同.pdf》第2页"
 _NOTE = "抽到的违约条款只写了乙方的违约责任，没有采用，请律师核对合同有没有甲方逾期付款的约定，待核实"
 _DAILY = "乙方未按约定期限竣工的，每逾期一日，按合同总价的万分之三向甲方支付违约金。"
+_CAPPED = _DAILY[:-1] + "，最高不超过合同总价的5%。"
 
 
 def _derived(clause: str, rate: str | None = None, **extra) -> dict:
@@ -60,6 +62,14 @@ def _assert_not_agreed(fields: dict) -> None:
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金。违约金总额不超过合同总价的5%。", "每逾期一日万分之三"),
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，最高不超过合同总价的5%。", "每逾期一日万分之三，最高不超过合同总价的5%"),
         ("乙方逾期竣工的，按同期贷款利率向甲方支付违约金。", "同期贷款利率"),
+        ("乙方逾期竣工的，按同期贷款基准利率向甲方支付违约金。", "同期贷款基准利率"),
+        ("乙方逾期竣工的，按贷款基准利率下浮10%向甲方支付违约金。", "贷款基准利率下浮10%"),
+        ("乙方逾期竣工的，按贷款基准利率加50个基点向甲方支付违约金。", "贷款基准利率加50个基点"),
+        ("乙方逾期竣工的，按贷款基准利率的1.5倍向甲方支付违约金。", "贷款基准利率"),  # 摘录漏了倍数
+        (_CAPPED, "每逾期一日，按合同总价的万分之三，最高不超过合同总价的5%"),
+        (_CAPPED, "每日0.03%，以合同总价的百分之五为限"),
+        (_CAPPED, "最高不超过合同总价的5%"),  # 只抽到上限
+        ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，以合同总价的5%为限。", "每日万分之三，以合同总价的5%为限"),
         ("4.2 " + _DAILY, None),
         ("第八条 违约责任：" + _DAILY, "每日万分之三"),
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金；乙方安装质量不合格的，按合同总价的百分之五（5%）支付违约金。", None),
@@ -190,6 +200,42 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
     assert fields["interest_rate_basis"]["value"] == "每日万分之五" and fields["interest_term"]["value"] == "逾期付款利息"
     src = fields["interest_term"]["src"]
     assert "未约定" not in src and "请律师核对是违约金还是利息" in src and _NOTE in src
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        (_CAPPED, "每日万分之五，最高不超过合同总价的5%"),  # 只有上限相同
+        (_CAPPED, "每日万分之五，以合同总价的5%为限"),
+        (_CAPPED, "每日万分之五（最高不超过合同总价的百分之五）"),
+        (_CAPPED, "合同总价的5%"),  # 条款里的 5% 是上限，不是计付标准
+        (_CAPPED, "逾期不超过30日的每日万分之五，最高不超过合同总价的5%"),  # 「不超过30日」不是上限
+        # 几个标准只对得上一个
+        (_DAILY, "逾期30日内每日万分之三，超过30日的每日万分之五"),
+        (_DAILY, "每日万分之三，或按同期贷款利率"),
+        (_DAILY[:-1] + "；乙方安装质量不合格的，按合同总价的5%支付违约金。", "每日万分之五，另付合同总价5%的违约金"),
+        # 都按贷款利率，幅度不同
+        ("乙方逾期竣工的，按贷款基准利率下浮10%向甲方支付违约金。", "贷款基准利率上浮30%"),
+        ("乙方逾期竣工的，按贷款基准利率向甲方支付违约金。", "贷款基准利率的1.5倍"),
+        ("乙方逾期竣工的，按贷款基准利率向甲方支付违约金。", "贷款基准利率加50个基点"),
+        (_DAILY, "同期贷款基准利率"),
+    ],
+)
+def test_rate_sharing_only_part_of_the_clause_is_not_the_plaintiffs(clause, rate):
+    # 上限或某一个标准与乙方那句相同，不能说明费率是乙方的：费率不丢，乙方那句不引用
+    fields = _derived(clause, rate)
+    assert not plaintiff_rate_extracted(fields)
+    assert "竣工" not in fields["breach_clause_sentence"]["value"]  # 费率写了「违约金」的留【待补充】，其余不写引用句
+
+
+def test_rate_with_the_same_cap_as_the_plaintiffs_is_used():
+    rate = "每日万分之五，最高不超过合同总价的5%"
+    fields = _derived(_CAPPED, rate)
+    assert fields["interest_term"]["value"] == "逾期付款利息"
+    assert "请律师核对是违约金还是利息" in fields["interest_term"]["src"]
+    assert "万分之五" in fields["interest_rate_basis"]["value"]
+    text = _breach_lines(fields)
+    assert "万分之五" in text and "万分之三" not in text and "依据合同" not in text
 
 
 def test_quoted_breach_is_still_left_to_the_lawyer():

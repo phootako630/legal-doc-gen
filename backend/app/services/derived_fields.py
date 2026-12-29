@@ -1656,10 +1656,30 @@ def _after_plaintiff_breach(part: str) -> str | None:
     return after
 
 
+_STANDARD_VALUE_RE = re.compile(
+    rf"([万千百])分之([{_CN_NUM}\d.]+)|(\d+(?:\.\d+)?)([%‰])|([{_CN_NUM}]+|\d+(?:\.\d+)?)(万?)元"
+)
+# 限额连同它的数：「最高不超过合同总价的5%」「上限为5万元」（不跨分句、不跨「每日」），以及写在数后面的「5%为限」「5%封顶」
+_CAP_BEFORE_VALUE_RE = re.compile(
+    rf"(?:最高|最多|上限|封顶|不[得应]?(?:超过|高于|超出))(?:(?![日天])[^，,；;。])*?(?:{_STANDARD_VALUE_RE.pattern})"
+)
+_CAP_AFTER_VALUE_RE = re.compile(rf"(?:{_STANDARD_VALUE_RE.pattern})(?:为限|为上限|封顶|以内)")
+
+
+def _normalized(text: str) -> str:
+    """去空白和千分位逗号，全角、大写数字换成普通写法，用于比较计付标准。"""
+    return re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", text)).translate(CN_UPPER)
+
+
+def _without_cap(text: str) -> str:
+    """去掉上限和紧跟着重写一遍的括注（「百分之五（5%）」），只留实际计付标准；「不超过30日」是期限，不当上限。返回归一后的文字。"""
+    text = re.sub(rf"([\d{_CN_NUM}%‰元])[(【\[][^()】\]]*[)】\]]", r"\1", _normalized(text))
+    return _CAP_AFTER_VALUE_RE.sub("", _CAP_BEFORE_VALUE_RE.sub("", _WITHIN_PERIOD_RE.sub("", text)))
+
+
 def _standard_count(part: str) -> int:
-    """分句写了几个计付标准（比率、金额、按贷款利率）：上限不算，紧跟着重写一遍的括注（「百分之五（5%）」）不重复算。"""
-    text = re.sub(rf"([\d{_CN_NUM}%％‰元])[（(【\[][^（()）】\]]*[)）】\]]", r"\1", part)
-    text = re.sub(rf"(?:{_LIMIT_HINT_RE.pattern})(?:(?![日天])[^，,])*?(?:{_STANDARD_VALUE_RE.pattern})", "", text)
+    """分句写了几个计付标准（比率、金额、按贷款利率），上限和重复的括注不算。"""
+    text = _without_cap(part)
     return len(_STANDARD_VALUE_RE.findall(text)) or int(bool(_LOAN_RATE_RE.search(text)))
 
 
@@ -1702,33 +1722,42 @@ def _only_plaintiff_penalty(clause: str) -> bool:
     return found
 
 
-_STANDARD_VALUE_RE = re.compile(
-    rf"([万千百])分之([{_CN_NUM}\d.]+)|(\d+(?:\.\d+)?)([%‰])|([{_CN_NUM}]+|\d+(?:\.\d+)?)(万?)元"
-)
+# 在贷款利率上调整的幅度（「1.5倍」「加50个基点」），上浮、下浮的百分比由 _STANDARD_VALUE_RE 认
+_LOAN_ADJUST_VALUE_RE = re.compile(rf"([{_CN_NUM}]+|\d+(?:\.\d+)?)个?(倍|基点|BP|百分点)", re.IGNORECASE)
 
 
 def _standard_values(text: str) -> set[tuple[str, float | str]]:
-    """文字里的计付标准，换算成可比较的数：「万分之三」与「0.03%」「0.3‰」相同；认不出的中文数字留原字。"""
-    text = re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", text)).translate(CN_UPPER)
-    values: set[tuple[str, float | str]] = set()
-    for base, ratio, num, sign, yuan, wan in _STANDARD_VALUE_RE.findall(text):
-        raw = ratio or num or yuan
-        scale = {"万": 1e-4, "千": 1e-3, "百": 1e-2, "%": 1e-2, "‰": 1e-3}.get(base or sign, 1e4 if wan else 1)
+    """
+    文字里的计付标准，换算成可比较的数：「万分之三」与「0.03%」「0.3‰」相同；认不出的中文数字留原字。按贷款利率计的也算一个，
+    连同倍数、基点。
+    """
+    text = _normalized(text)
+    values: set[tuple[str, float | str]] = {("贷款利率", "")} if _LOAN_RATE_RE.search(text) else set()
+    found = [
+        ("元" if yuan else "比率", ratio or num or yuan,
+         {"万": 1e-4, "千": 1e-3, "百": 1e-2, "%": 1e-2, "‰": 1e-3}.get(base or sign, 1e4 if wan else 1))
+        for base, ratio, num, sign, yuan, wan in _STANDARD_VALUE_RE.findall(text)
+    ]
+    found += [(unit.upper(), raw, 1) for raw, unit in _LOAN_ADJUST_VALUE_RE.findall(text)]
+    for unit, raw, scale in found:
         number = float(raw) if re.fullmatch(r"\d+(?:\.\d+)?", raw) else _cn_int(raw)
-        values.add(("元" if yuan else "比率", raw if number is None else round(number * scale, 8)))
+        values.add((unit, raw if number is None else round(number * scale, 8)))
     return values
 
 
 def _rate_beyond_clause(rate: str, clause: str) -> bool:
     """
     抽出的费率不是条款里乙方那句的：费率自己写到甲方付款（「甲方逾期付款的，每日万分之三」「按欠款的……」），或写的标准
-    （比率、金额、按贷款利率）条款里没有——条款抽的是乙方那句，费率却取自别处。
+    （比率、金额、按贷款利率）有一个条款里没有——条款抽的是乙方那句，费率却取自别处。上限不比：两方的违约金常写同一个上限，
+    只有上限相同不能说明费率是乙方的。费率写了几个标准、只对得上一部分的，也不当成乙方的，照用。费率去掉上限后
+    没有标准的（只抽到上限），连上限一起比；一个数都没有的，当作条款里的。
     """
     if _maybe_defendant_pays(re.sub(r"\s+", "", rate)):
         return True
-    if values := _standard_values(rate):
-        return not values & _standard_values(clause)
-    return bool(_LOAN_RATE_RE.search(rate)) and not _LOAN_RATE_RE.search(clause)
+    own, in_clause = _standard_values(_without_cap(rate)), _standard_values(_without_cap(clause))
+    if not own:
+        own, in_clause = _standard_values(rate), _standard_values(clause)
+    return not own <= in_clause
 
 
 def plaintiff_rate_extracted(fields: dict) -> bool:
