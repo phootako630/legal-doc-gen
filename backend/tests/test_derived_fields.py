@@ -1181,6 +1181,45 @@ def test_benchmark_loan_rate_needs_check_and_keeps_cap(rate, word):
     assert fields["penalty_cap"]["value"] == "，最高不超过合同总价10%"
 
 
+@pytest.mark.parametrize("word", ["违约金", "利息"])
+@pytest.mark.parametrize("rate", ["同期同类贷款基准利率", "同期贷款利率"])
+@pytest.mark.parametrize("amount", ["50000元", "伍万元"])
+def test_loan_rate_notes_extra_penalty(rate, word, amount):
+    # 按贷款利率写利息，甲方另付的固定金额违约金不写进诉请，出处要提示律师（PR #558 评审）
+    clause = f"甲方逾期付款的，按{rate}支付{word}，违约金总额最高不超过80000元；逾期超过90日的，甲方另支付违约金{amount}。"
+    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause))
+    for key in ("interest_term", "breach_clause_sentence"):
+        assert f"合同另约定了违约金（「甲方另支付违约金{amount}」），系统未写入诉请" in fields[key]["src"]
+    # 只有按贷款利率计的违约金与上限、或乙方付的违约金：不提示
+    clause = clause.replace("甲方另支付", "乙方应支付")
+    assert "违约金（「" not in apply_derived_fields(_f(breach_clause_text=clause))["interest_term"]["src"]
+
+
+@pytest.mark.parametrize("rate", ["同期同类贷款基准利率", "同期贷款利率"])
+@pytest.mark.parametrize(
+    ("edited", "term", "basis", "amount"),
+    [("每日万分之五", "违约金", "每日万分之五", None), ("5000元", "违约金", None, 5000), ("LPR", "逾期付款利息", LPR_INTEREST_BASIS, None)],
+)
+def test_lawyer_edited_rate_wins_over_loan_rate_in_clause(rate, edited, term, basis, amount):
+    # 律师在审核页改了违约利率：按律师填的写，不被条款里的贷款利率盖掉（PR #558 评审）
+    fields = _f(breach_clause_text=f"甲方逾期付款的，按{rate}支付违约金。")
+    fields["breach_interest_rate_text"] = {"value": edited, "src": "律师人工确认修改"}
+    apply_derived_fields(fields)
+    assert fields["interest_term"]["value"] == term
+    if basis:
+        assert fields["interest_rate_basis"]["value"] == basis
+    if amount:
+        assert fields["penalty_amount"]["value"] == amount
+
+
+@pytest.mark.parametrize("edited", ["同期贷款利率", "同期同类贷款基准利率", "LPR"])
+def test_lawyer_edited_loan_rate_still_checks_clause_adjustment(edited):
+    # 律师填的仍是贷款利率、条款另写着倍数：照旧交律师，不悄悄写成一年期 LPR
+    fields = _f(breach_clause_text="甲方逾期付款的，按同期贷款利率的1.5倍支付违约金。")
+    fields["breach_interest_rate_text"] = {"value": edited, "src": "律师人工确认修改"}
+    assert apply_derived_fields(fields)["interest_rate_basis"]["value"] is None
+
+
 def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
     # 出处带上实际采用的条款位置（#169 评审）；「最高不超过合同总价的10%」是另一句的上限，不是利率加成
     clause_src = "《安装合同》第8页第11.4条"

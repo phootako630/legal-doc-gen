@@ -33,7 +33,7 @@ def test_lpr_fallback_keeps_contract_cap_and_page():
     assert basis.get("page") == 7 and basis["src"].startswith("《虚构合同.pdf》")
     cap = f["penalty_cap"]
     assert cap["value"] == "，最高不超过合同总价的10%" and "待核实" in cap["src"]
-    assert "约定费率未识别" in cap["src"] and "请按条款原文核对" in cap["src"]
+    assert "计付标准先按一年期 LPR 写" in cap["src"] and "请按条款原文核对" in cap["src"]
 
 
 def test_per_day_penalty_without_rate_number_falls_back_to_lpr_with_cap():
@@ -443,7 +443,7 @@ def test_limit_in_rate_copied_when_lpr_used(limit, cap):
     f = _interest(f"每逾期一日按{rate}支付利息", rate)
     assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
     assert f["penalty_cap"]["value"] == f"，{cap}"
-    assert "约定费率未识别" in f["penalty_cap"]["src"] and "待核实" in f["penalty_cap"]["src"]
+    assert "计付标准先按一年期 LPR 写" in f["penalty_cap"]["src"] and "待核实" in f["penalty_cap"]["src"]
 
 
 def test_limit_in_rate_copied_for_penalty_too():
