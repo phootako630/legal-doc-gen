@@ -164,6 +164,11 @@ def _render_page_b64(pdf_bytes: bytes, page_num: int) -> str | None:
     return base64.b64encode(pix.tobytes("png")).decode()
 
 
+def _render_unless_blank(pdf_bytes: bytes, page_num: int) -> str | None:
+    """送识别用的页面图片；空白页、页码越界返回 None。"""
+    return None if _is_blank_page(pdf_bytes, page_num) else _render_page_b64(pdf_bytes, page_num)
+
+
 # 一页认出的字数（不计空白）少于「字迹占比 × 每单位字数」就是没认全。真实扫描合同 149 页实测，字数 ÷ 占比：唯一没认全的
 # 一页（报价表只认出印章上的字）是 21，其余最低 203（只有几行标签的附件页），正文页都在 235 以上
 _MIN_CHARS_PER_INK = 150
@@ -171,35 +176,71 @@ _MIN_CHARS_PER_INK = 150
 _SPARSE_INK_SHARE = 0.045
 
 
-def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
-    """第 page_num 页有字迹的像素行占页高的比例（四周各去掉 4%，免得扫描黑边算进来）；打不开、没有这一页返回 0。"""
+# 看页面是不是空白时，与纸色差这么多灰度级就算字迹（#570）：比认全与否用的 60 级严，颜色很浅的字、图纸线条也算有内容
+_BLANK_INK_DEPTH = 25
+_INVERT = bytes(range(255, -1, -1))
+# 有字迹的像素行不到页高的 1% 就是空白页。真实扫描页 217 页实测：空白页（含有透印的背面）最高 0.4%，有内容的页最低 7%；
+# 合成页实测：印一整行 8 磅的小字就有 1.03%，只印「- 3 -」这样的页码不到 0.7%（按空白页算）
+_BLANK_INK_SHARE = 0.01
+
+
+def _page_rows(pdf_bytes: bytes, page_num: int) -> tuple[list[bytes], int] | None:
+    """第 page_num 页的灰度像素行（四周各去掉 4%，免得扫描黑边算进来）与纸的底色；打不开、没有这一页返回 None。"""
     import fitz  # PyMuPDF
 
     try:
         pix = fitz.open(stream=pdf_bytes, filetype="pdf")[page_num - 1].get_pixmap(dpi=72, colorspace=fitz.csGRAY)
-    except Exception as exc:  # noqa: BLE001 — 判断不了就不下「没认全」的结论
-        logger.warning("第 %s 页渲染失败，无法核对是否认全：%s", page_num, type(exc).__name__)
-        return 0.0
+    except Exception as exc:  # noqa: BLE001 — 判断不了就不下「没认全」「空白页」的结论
+        logger.warning("第 %s 页渲染失败，无法核对页面上的字迹：%s", page_num, type(exc).__name__)
+        return None
     top, side = pix.height // 25, pix.width // 25
     data = pix.samples
     rows = [data[y * pix.stride + side : y * pix.stride + pix.width - side] for y in range(top, pix.height - top)]
     if not rows or not rows[0]:
-        return 0.0
+        return None
     paper = sorted(b"".join(rows)[::97])  # 抽样取中位数当纸的底色
-    limit = max(paper[len(paper) // 2] - 60, 0)
+    return rows, paper[len(paper) // 2]
+
+
+def _row_share(rows: list[bytes], limit: int) -> float:
+    """比 limit 更深的像素超过 1% 的行，占全部行的比例。"""
     dark = bytes(1 if v < limit else 0 for v in range(256))
     return sum(row.translate(dark).count(1) > len(row) * 0.01 for row in rows) / len(rows)
 
 
+def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
+    """第 page_num 页有字迹的像素行占页高的比例；判断不了返回 0。"""
+    page = _page_rows(pdf_bytes, page_num)
+    return _row_share(page[0], max(page[1] - 60, 0)) if page else 0.0
+
+
+def _is_blank_page(pdf_bytes: bytes, page_num: int) -> bool:
+    """
+    这一页看不到字迹（全白，或只有很淡的透印）。字比底色深、比底色浅（彩色底上印白字）都看，有一种就不是空白页。
+    渲染失败、底色偏深（黑页、深色封面）的判断不了，不算。
+    """
+    page = _page_rows(pdf_bytes, page_num)
+    if page is None or page[1] < 128:
+        return False
+    rows, paper = page
+    inverted = [row.translate(_INVERT) for row in rows]  # 灰度取反后，比底色浅的字就成了比底色深的
+    darker = _row_share(rows, paper - _BLANK_INK_DEPTH)
+    lighter = _row_share(inverted, 255 - paper - _BLANK_INK_DEPTH)
+    return max(darker, lighter) < _BLANK_INK_SHARE
+
+
 async def page_under_read(pdf_bytes: bytes, page_num: int, text: str) -> bool:
     """
-    这一页没认全：一个字都没有，或认出的字与页面上的字迹明显对不上（只回来页码、页眉、残句）。
-    分隔页、空白页本来就没几个字，不算；只有三行以内正文、又只认出页码的页分不出来，也不算。
+    这一页没认全：页面上有字迹却一个字都没有，或认出的字与页面上的字迹明显对不上（只回来页码、页眉、残句）。
+    分隔页、空白页本来就没几个字，不算（空白页 `ocr_page` 返回空串）；只有三行以内正文、又只认出页码的页分不出来，也不算。
     """
     chars = len("".join(text.split()))
-    if not chars or chars >= _MIN_CHARS_PER_INK:  # 占比最大是 1，字数够了不用看页面
-        return not chars
-    ink = await asyncio.get_running_loop().run_in_executor(_RENDER_POOL, _ink_share, pdf_bytes, page_num)
+    if chars >= _MIN_CHARS_PER_INK:  # 占比最大是 1，字数够了不用看页面
+        return False
+    loop = asyncio.get_running_loop()
+    if not chars:
+        return not await loop.run_in_executor(_RENDER_POOL, _is_blank_page, pdf_bytes, page_num)
+    ink = await loop.run_in_executor(_RENDER_POOL, _ink_share, pdf_bytes, page_num)
     return ink > _SPARSE_INK_SHARE and chars < ink * _MIN_CHARS_PER_INK
 
 
@@ -207,6 +248,8 @@ async def ocr_page(pdf_bytes: bytes, page_num: int, prompt: str | None = None) -
     """
     对扫描件 PDF 的**指定页**（1 起）做 OCR，返回该页文本（按需 OCR，非整份）。
     prompt 为专用提示词（如签署栏识别，见 ocr_signature_page）；None 时识别全部文字。
+    页面上看不到字迹的空白页不送识别，返回空串：识别服务会给空白页编出整段合同（#570）。各处识别（按需读页、扫描件首页认类型、
+    签署栏）都走这里；调用方用 `page_under_read` 区分空白页与没读到。
 
     Raises:
         RuntimeError: API Key 未配置，或 OCR 处理失败
@@ -223,7 +266,7 @@ async def ocr_page(pdf_bytes: bytes, page_num: int, prompt: str | None = None) -
     try:
         # 名额里渲染 + 识别：同时渲染出来、占着内存的页图也不超过名额数
         running = loop.run_in_executor(
-            _RENDER_POOL, _render_page_b64, pdf_bytes, page_num
+            _RENDER_POOL, _render_unless_blank, pdf_bytes, page_num
         )
         img_b64 = await asyncio.shield(running)
         if img_b64 is None:

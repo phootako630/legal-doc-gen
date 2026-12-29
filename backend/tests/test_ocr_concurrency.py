@@ -13,7 +13,7 @@ from app.services import file_parser, ocr_engine
 def _pdf(pages: int) -> bytes:
     doc = fitz.open()
     for _ in range(pages):
-        doc.new_page()
+        doc.new_page().insert_text((60, 80), "Text printed on this page")  # 空白页不送识别（#570）
     return doc.tobytes()
 
 

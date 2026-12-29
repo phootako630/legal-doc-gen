@@ -10,6 +10,7 @@ from app.services.derived_fields import (
     DISPUTE_ABSENT_NOTE,
     OCR_BUDGET_HINT,
     TOC_CLAUSES_READ_NOTE,
+    only_plaintiff_breach,
 )
 from app.services.extraction import (
     RETENTION_CLAUSE_DROPPED_NOTE,
@@ -74,7 +75,11 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
     `extraction.apply_rule_guards` 写明了缘由）；审批表引述了违约条款（CLAUSE_QUOTED_HINT，#366）；主合同都是文字版（上传阶段模型已读过全文，它写的出处如「仅有乙方逾期交货违约金条款，
     无甲方逾期付款违约条款」更具体，也没有「暂未识别」可换）。
     派生规则与起诉状只看有没有识别失败的页：没有的，三个字段都为空时照旧按合同未约定写逾期付款利息 + 一年期 LPR。
+
+    抽到的违约条款只写了乙方违约责任的（#569）也按合同未约定写：提前停的，已识别 / 未识别的页码接在条款原文的出处后面，值不动。
     """
+    if only_plaintiff_breach(fields):
+        return _note_pages_beside_plaintiff_clause(fields, files, stopped_early or set())
     if any(not is_missing(fields, k) for k in BREACH_KEYS):
         return False
     nodes = [fields.get(k) if isinstance(fields.get(k), dict) else {} for k in BREACH_KEYS]
@@ -103,6 +108,17 @@ def mark_breach_absent(fields: dict, files: list[dict], stopped_early: set[str] 
         return False
     for key, node in zip(BREACH_KEYS, nodes):
         fields[key] = {**node, "value": None, "src": src}
+    return True
+
+
+def _note_pages_beside_plaintiff_clause(fields: dict, files: list[dict], stopped_early: set[str]) -> bool:
+    """抽到的违约条款只写了乙方违约责任：条款原文的出处后面接上提前停的各份主合同哪些页没识别；有接返回 True。"""
+    main = [f for f in files if f.get("identified_type") == "合同"]
+    notes = [f"{cited_names([f])}{n}" for f in main if (n := breach_pages_note(f, stopped_early))]
+    if not notes:
+        return False
+    node = fields["breach_clause_text"]
+    fields["breach_clause_text"] = {**node, "src": "；".join([str(node.get("src") or ""), *notes])}
     return True
 
 

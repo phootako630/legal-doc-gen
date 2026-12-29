@@ -104,7 +104,7 @@ def test_pages_never_tried_after_a_dead_batch_are_named(monkeypatch):
 
 @pytest.mark.parametrize("texts", [{}, {1: _FILLER}])
 def test_empty_results_count_as_failed(monkeypatch, texts):
-    # 空白页识别服务会返回「图中没有任何文字内容」这类说明；返回空串的是识别失败，全部为空、大部分为空都不能说合同没约定
+    # 页面判断不了是不是空白时，返回空串的是识别失败，全部为空、大部分为空都不能说合同没约定
     ocr = _ocr(set(), {n: "" for n in range(1, 9)} | texts)
     line = _breach_line(_run(monkeypatch, ocr, [_contract(8)])["extracted_fields"])
     assert f"第{2 if texts else 1}–8页因识别失败没有读到" in line and "利率" not in line
@@ -283,6 +283,38 @@ def test_clause_without_any_payment_does_not_hide_the_failed_page(monkeypatch, c
         assert "违约金" not in line and "依据合同" not in line  # 乙方的违约金不引用、不当成甲方的
         assert "抽到的条款没写甲方逾期付款要付什么" in fields["interest_term"]["src"]
         assert "没有读到" in fields["breach_clause_sentence"]["src"]
+
+
+def test_plaintiff_rate_does_not_hide_the_failed_page(monkeypatch):
+    # 连费率也抽了乙方那句的（#569）：甲方逾期付款的约定可能在没读到的第 3 页上，照样留【待补充】，抽到的费率留给律师看
+    src = f"《{_NAME}》第2页"
+    got = {
+        "breach_clause_text": {"value": "乙方逾期完工的，每日按合同总价的0.05%向甲方支付违约金", "src": src},
+        "breach_interest_rate_text": {"value": "每日按合同总价的0.05%", "src": src},
+    }
+    fields = _run(monkeypatch, _ocr({3}, {2: _PAYMENT}), [_contract()], {**_PAYMENT_CLAUSES, **got})["extracted_fields"]
+    line = _breach_line(fields)
+    assert "第3页因识别失败没有读到" in line
+    assert LPR_INTEREST_BASIS not in line and "违约金" not in line and "0.05%" not in line
+    assert fields["breach_interest_rate_text"]["value"] == "每日按合同总价的0.05%"
+
+
+def test_plaintiff_rate_is_left_to_the_lawyer_when_only_the_toc_clauses_were_read(monkeypatch):
+    # 按目录读完了条款部分、其余页因页数上限没读到：抽没抽出乙方那句的费率，都留【待补充】并写明原因
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 5)
+    monkeypatch.setattr(nodes_mod, "toc_priority_pages", lambda _pages, _total, _targets: [1, 2])
+    src = f"《{_NAME}》第2页"
+    clause = {"breach_clause_text": {"value": "乙方逾期完工的，每日按合同总价的0.05%向甲方支付违约金", "src": src}}
+    rate = {"breach_interest_rate_text": {"value": "每日按合同总价的0.05%", "src": src}}
+    for got in (clause, {**clause, **rate}):
+        fields = _run(monkeypatch, _ocr(set()), [_contract(9)], got)["extracted_fields"]
+        assert fields["breach_interest_rate_text"]["value"] == (rate["breach_interest_rate_text"]["value"] if len(got) > 1 else None)
+        assert OCR_BUDGET_HINT in fields["breach_interest_rate_text"]["src"]
+        assert ("费率没写明是甲方逾期付款的，没有采用" in fields["breach_interest_rate_text"]["src"]) == (len(got) > 1)  # 不断言是乙方的
+        line = _breach_line(fields)
+        assert f"【待补充】（{OCR_BUDGET_HINT}" in line and "0.05%" not in line and "利率" not in line
+        for key in ("interest_term", "interest_rate_basis"):
+            assert fields[key]["value"] is None and OCR_BUDGET_HINT in fields[key]["src"]
 
 
 def test_clause_without_any_payment_does_not_hide_unread_pages(monkeypatch):

@@ -6,6 +6,8 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.agent import nodes as nodes_mod
 from app.services import file_store
 from app.services.clause_absence import BREACH_ABSENT_NOTE, mark_breach_absent
@@ -257,6 +259,32 @@ def test_stopped_for_payment_and_dispute_lists_pages(monkeypatch):
         assert got[key]["src"] == f"《{_NAME}》合同第1–5页已识别，未见甲方逾期付款违约条款；第6–25页未识别，待核实"
 
 
+@pytest.mark.parametrize("rate", [None, "每逾期一日按合同总价的万分之三"])
+def test_stopped_with_only_the_plaintiffs_penalty_lists_unread_pages(monkeypatch, rate):
+    # 找到付款、争议条款就停，抽到的违约条款只写了乙方的：照旧按未约定写，没识别的页接在条款原文的出处后面，值不动
+    fields = _breach_only_fields()
+    for key in _CLAUSES:
+        fields[key] = {"value": None, "src": _UNREAD}
+    clause = "乙方逾期完工的，每逾期一日按合同总价的万分之三向甲方支付违约金。"
+    got = {"breach_clause_text": {"value": clause, "src": f"《{_NAME}》"}}
+    if rate:
+        got["breach_interest_rate_text"] = {"value": rate, "src": f"《{_NAME}》"}
+
+    async def ocr(_pdf, n):
+        return {3: _PAGES[3]}.get(n) or _STOP_PAGES.get(n, "附件：电梯技术参数表")
+
+    out = _run(monkeypatch, AsyncMock(side_effect=ocr), files=[_scanned(page_count=9)], fields=fields,
+               clauses={**_CLAUSES, **got})
+    fields = out["extracted_fields"]
+    assert out["ocr_pages_used"] == 5
+    node = fields["breach_clause_text"]
+    assert node["value"] == clause and node["src"].startswith(f"《{_NAME}》")
+    assert node["src"].endswith(f"；《{_NAME}》合同第1–5页已识别，未见甲方逾期付款违约条款；第6–9页未识别，待核实")
+    assert (fields["breach_interest_rate_text"]["value"] or None) == rate
+    apply_derived_fields(fields)
+    assert fields["interest_term"]["value"] == "逾期付款利息" and "只写了乙方" in fields["interest_term"]["src"]
+
+
 def test_read_pages_listed_as_ranges():
     # 按目录先读了后面的条款页：已识别的页不连续，照样按区间列
     f = dict(_scanned(page_count=12), pages=[{"page": n, "text": _LONG} for n in (1, 2, 3, 9, 10)])
@@ -302,7 +330,7 @@ def test_page_with_only_page_number_listed_as_unread(monkeypatch):
 
 
 def test_page_returned_empty_listed_as_unread(monkeypatch):
-    # 第 5 页 OCR 返回空串：空白页会返回「图中没有任何文字内容」这类说明，空串按识别失败处理（#406），列进未识别
+    # 第 5 页 OCR 返回空串、页面又判断不了是不是空白：按识别失败处理（#406），列进未识别
     async def ocr(_pdf, n):
         return "" if n == 5 else _STOP_PAGES.get(n, "附件：电梯技术参数表")
 
