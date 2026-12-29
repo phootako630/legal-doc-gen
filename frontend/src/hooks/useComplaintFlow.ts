@@ -1,6 +1,6 @@
 // 整体流程状态管理 hook：协调 upload → processing → review → preview 四步，以及案件的打开、自动保存与冲突处理（#359）。
 // 案件和律师的修改都在后端：打开时取最新的，改了自动存；本标签页只记着正在做哪个案件，刷新后直接回来。
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnalysisSource } from '@/lib/analysis-source';
 import { createAnalysisStarter } from '@/lib/analysis-starter';
 import type { CaseState, FlowStep, GeneratedComplaint, ParsedFile } from '@/lib/types';
@@ -33,6 +33,7 @@ import {
 import { commitDraft } from '@/lib/draft';
 import { setErrorContext } from '@/lib/error-report';
 import { generateSaved } from '@/lib/generate-saved';
+import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
 import {
   leaveRisk,
   replaceOpened,
@@ -50,6 +51,8 @@ interface FlowState {
   caseSeq: number;
   /** 律师的修改与保存情况；审核、预览阶段才有 */
   save: SaveState | null;
+  /** 律师改字段后最近一次重算的结果：审核页卸载后还在，载入案件、重新分析、离开案件时随 initialState 清空（#541） */
+  recheckOutcome: RecheckOutcome | null;
   complaint: GeneratedComplaint | null;
   /** 载入最新内容后的说明，见 lib/conflict-notice.ts */
   conflicts: ConflictNotice[];
@@ -64,6 +67,7 @@ const initialState: FlowState = {
   caseState: null,
   caseSeq: 0,
   save: null,
+  recheckOutcome: null,
   complaint: null,
   conflicts: [],
   restoring: null,
@@ -106,6 +110,10 @@ export function useComplaintFlow(
     if (opened.current) opened.current = { ...opened.current, notices };
     setState((s) => ({ ...s, conflicts: notices }));
   };
+  const updateRecheckOutcome = useCallback<UpdateOutcome>(
+    (next) => setState((s) => ({ ...s, recheckOutcome: next(s.recheckOutcome) })),
+    [],
+  );
   const openSeq = useRef(0);
   // 页面内容每换一次加一：等受理时换过了，就不再转到进度页
   const pageSeq = useRef(0);
@@ -343,6 +351,7 @@ export function useComplaintFlow(
       saver.update(edits);
       setNotices(noticesAfterEdit(notices, before, edits));
     },
+    updateRecheckOutcome,
     /** 页面上的案件；还没受理、没打开时为空 */
     runId,
     startAnalysis,

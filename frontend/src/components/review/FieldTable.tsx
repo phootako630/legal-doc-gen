@@ -62,7 +62,8 @@ export function FieldTable({
     [rows, onEditsChange],
   );
 
-  // 律师没改过的行按重新推出的字段与当前校验结论刷新；rows 里留着分析时的，撤销修改后照旧显示
+  // 各行按重新推出的字段与当前校验结论刷新；律师改过的行也换来源和页码，只是保留改后的值。
+  // rows 里留着分析时的，撤销修改后照旧显示
   const shown = withValidations(rows, currentFields, validations);
   const kept = keepAttention(keptStatus, shown);
   if (kept !== keptStatus) setKeptStatus(kept);

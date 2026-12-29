@@ -254,7 +254,7 @@ export const DERIVED_ANCHORED_PAGE_NOTICES: Record<DerivedSource, string> = {
 export const DERIVED_BLANK_PAGE_NOTICE =
   '这一项按律师确认的规则没能推出；下方是相关的材料页，请对照原文填写';
 
-/** 律师修改过的字段：材料页上方的标注（#256），仍显示系统原来抽取的位置 */
+/** 律师修改过的字段：材料页上方的标注（#256），仍显示系统给的位置 */
 export function editedNote(value: string): string {
   return value.trim() ? `已修改为 ${value}` : '已修改为空值';
 }

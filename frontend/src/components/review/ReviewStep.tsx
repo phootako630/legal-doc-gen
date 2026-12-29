@@ -27,6 +27,7 @@ import {
   refreshedCase,
   selectField,
 } from '@/lib/review-workspace';
+import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
 import type { CaseState } from '@/lib/types';
 
 interface ReviewStepProps {
@@ -34,6 +35,9 @@ interface ReviewStepProps {
   /** 律师已做的字段修改（存在流程状态里，从预览页返回时恢复） */
   edits: Record<string, string>;
   onEditsChange: (edits: Record<string, string>) => void;
+  /** 律师改字段后最近一次重算的结果（同样存在流程状态里，切换页面、从预览页返回时先显示它） */
+  recheckOutcome: RecheckOutcome | null;
+  onRecheckOutcome: UpdateOutcome;
   /** 提交断点决定；失败抛中文错误。新状态由流程状态换进来，可能仍带 pending */
   onAnswer: (decisions: Record<string, string | null>) => Promise<void>;
   /** 存完修改后生成起诉状并进入预览；失败抛中文错误 */
@@ -45,6 +49,8 @@ export function ReviewStep({
   caseState: current,
   edits,
   onEditsChange,
+  recheckOutcome,
+  onRecheckOutcome,
   onAnswer,
   onGenerate,
   onBack,
@@ -78,7 +84,7 @@ export function ReviewStep({
 
   const pending = current.pending;
   // 律师改字段后重算的校验结论；没有修改时就是分析时的
-  const live = useLiveValidations(current, edits);
+  const live = useLiveValidations(current, edits, recheckOutcome, onRecheckOutcome);
 
   const handleResume = async (decisions: Record<string, string>) => {
     setResumeLoading(true);
