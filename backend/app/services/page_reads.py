@@ -7,7 +7,7 @@
 # OCR 只回来页码、残句的页不能证明那页没有条款。按目录判「条款部分读完」（nodes._toc_clause_sections_read）
 # 仍用本口径（没认全的页除外，is_fully_read）：分隔页 OCR 只有几个字，改严会让这条规则不再成立，
 # 规则本身待律师确认，不随口径改。
-# 空白页（页面上看不到字迹、没送识别，`nodes._ocr_batch` 标 blank）没有文字，但算读过，各处口径都一样（#570）。
+# 空白页（页面上看不到字迹、没送识别，`nodes._ocr_pages` 标 blank）没有文字，但算读过，各处口径都一样（#570）。
 # 有几份合同时，认本案合同识别的开头几页另存在 head_pages（services/case_contract.py，#369），也算已有文字的页。
 # 没读过的常见原因：扫描页因 OCR 页数上限没识别、识别失败，文字版材料里零星的扫描页 / 乱码文字层页（上传解析时已清空）。
 # 另有页码列表写进出处时的写法（format_page_ranges），以及合同哪几页没读到、为什么（page_failure_note / page_failures）。

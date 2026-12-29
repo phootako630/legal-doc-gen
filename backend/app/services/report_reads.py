@@ -2,20 +2,22 @@
 # 据此告诉律师（#597）。
 #
 # 律师反馈：60 份报告只数出一部分，断点只问「有无漏传」，律师以为自己漏传，重传后还是一样。所以没读完时
-# 要在问题里直接说，并分清是页数用完、识别失败、没认全、空白页还是上传材料取不到。数量一律由这里的记录算，不从出处文字里解析。
+# 要在问题里直接说，并分清是页数用完、识别失败、没认全、空白页、识别服务暂时不可用还是上传材料取不到。
+# 数量一律由这里的记录算，不从出处文字里解析。
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
 
 from app.services.derived_fields import OCR_BUDGET_HINT
-from app.services.page_reads import known_pages
+from app.services.page_reads import is_fully_read, known_pages
 
 # 记在材料上的键：没读到的页 → 原因，[[页码, 原因], ...]，按页码升序；读完的不记
 _KEY = "report_unread"
 _COUNTED = "report_counted"  # 这份报告数出了台数、已算进验收报告台数（nodes._merge_acceptance_qty）
 OVER_LIMIT = OCR_BUDGET_HINT
 FAILED = "识别失败"
+UNAVAILABLE = "识别服务暂时不可用"  # 一批多页隔几秒重读后仍全部失败：那一批和后面没再去读的页（#601）
 LOST = "上传材料取不到"
 PARTIAL = "没认全"
 BLANK = "空白页"  # 只在整份都是空白页（多半是扫坏了）时记：夹在中间的空白页算读过
@@ -23,12 +25,17 @@ BLANK = "空白页"  # 只在整份都是空白页（多半是扫坏了）时记
 # 每份扫描报告先读的页数：首页有设备品种 / 设备代码 / 报告编号 / 批准日期，个别报告的编号在第 2 页。先读完各份的第 1 页、
 # 再读各份的第 2 页，最后才读其余页，预算不会被前几份报告的后页用完，后几份连首页都没读到、漏数台数
 REPORT_HEAD_PAGES = 2
+# 一批多页全部失败时，隔这么久把这一批再读一次：断网几秒不至于让后面几十份都没读
+RETRY_WAIT_S = 5
+
+# 停在台数断点上的案件没有「重新分析」，要重新识别只能重新上传
+_RETRY_HINT = "建议稍后新建案件，重新上传全部材料再分析一次。"
 
 
-def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> dict[int, list[int]]:
+def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> list[tuple[int, int]]:
     """
-    各份扫描报告（没读过的页码，升序，按份排）这次读哪些页：第几份 → 页码（升序）。先读各份第 1 页，只受全案剩余页数 left
-    约束：台数按首页数，60 份报告就要读 60 页。再读各份的第 2 页，最后读其余页，这两类合计不超过 rest_cap，也不超过 left。
+    各份扫描报告（没读过的页码，升序，按份排）这次读哪些页，按读的先后排：（第几份，页码）。先读各份第 1 页，只受全案剩余页数
+    left 约束：台数按首页数，60 份报告就要读 60 页。再读各份的第 2 页，最后读其余页，这两类合计不超过 rest_cap，也不超过 left。
     第 1 页已有文字的报告，剩下的页不算首页，排在别的报告首页之后。
     """
     heads = [(i, n) for i, pages in enumerate(unread) for n in pages if n == 1][:left]
@@ -39,10 +46,26 @@ def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> dict[int, l
         for turn, n in enumerate(pages)
         if n != 1
     )
-    plan: dict[int, list[int]] = {}
-    for i, n in [*heads, *((i, n) for _, i, n in others[: min(rest_cap, left - len(heads))])]:
-        plan.setdefault(i, []).append(n)
-    return {i: sorted(pages) for i, pages in plan.items()}
+    return [*heads, *((i, n) for _, i, n in others[: min(rest_cap, left - len(heads))])]
+
+
+def unread_reasons(
+    unread: list[list[int]], plan: list[tuple[int, int]], results: list[dict | None]
+) -> list[dict[int, str]]:
+    """
+    读完后各份报告仍没读到的页：页码 → 原因，按份排。unread 是读之前没读过的页，plan 是计划读的页（plan_pages）。results 是
+    读的结果，与 plan 逐项对应，识别失败的为 None；比 plan 短的，后面那些是识别服务不可用、停下时没读到的。
+    """
+    read = dict(zip(plan, results))
+    stopped = set(plan[len(results) :])
+
+    def why(key: tuple[int, int]) -> str | None:
+        if key in read:
+            page = read[key]
+            return FAILED if page is None else None if is_fully_read(page) else PARTIAL
+        return UNAVAILABLE if key in stopped else OVER_LIMIT
+
+    return [{n: reason for n in pages if (reason := why((i, n)))} for i, pages in enumerate(unread)]
 
 
 def record_unread(f: dict, pages: dict[int, str]) -> None:
@@ -71,6 +94,12 @@ def _why(reasons: Iterable[str], unit: str) -> str:
 
 
 def unread_reports_note(files: list[dict], counted: bool = True) -> str:
+    """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；写到识别服务暂时不可用的，提示稍后重新上传再分析。"""
+    note = _unread_note(files, counted)
+    return note + _RETRY_HINT if UNAVAILABLE in note else note
+
+
+def _unread_note(files: list[dict], counted: bool) -> str:
     """
     扫描报告没读完时，台数断点的问题里给律师看的说明；都读完了返回空串。counted：已经数出验收台数，要说明哪些没算进去。
 
