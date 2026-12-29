@@ -285,6 +285,20 @@ def test_clause_without_any_payment_does_not_hide_the_failed_page(monkeypatch, c
         assert "没有读到" in fields["breach_clause_sentence"]["src"]
 
 
+def test_plaintiff_rate_does_not_hide_the_failed_page(monkeypatch):
+    # 连费率也抽了乙方那句的（#569）：甲方逾期付款的约定可能在没读到的第 3 页上，照样留【待补充】，抽到的费率留给律师看
+    src = f"《{_NAME}》第2页"
+    got = {
+        "breach_clause_text": {"value": "乙方逾期完工的，每日按合同总价的0.05%向甲方支付违约金", "src": src},
+        "breach_interest_rate_text": {"value": "每日按合同总价的0.05%", "src": src},
+    }
+    fields = _run(monkeypatch, _ocr({3}, {2: _PAYMENT}), [_contract()], {**_PAYMENT_CLAUSES, **got})["extracted_fields"]
+    line = _breach_line(fields)
+    assert "第3页因识别失败没有读到" in line
+    assert LPR_INTEREST_BASIS not in line and "违约金" not in line and "0.05%" not in line
+    assert fields["breach_interest_rate_text"]["value"] == "每日按合同总价的0.05%"
+
+
 def test_clause_without_any_payment_does_not_hide_unread_pages(monkeypatch):
     # 页数用完没读完的同理
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 5)

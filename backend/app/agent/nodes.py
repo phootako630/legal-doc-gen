@@ -66,6 +66,7 @@ from app.services.derived_fields import (
     parse_percent,
     payable_ratio_field,
     payable_ratio_options,
+    plaintiff_rate_extracted,
     retention_is_guarantee,
 )
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
@@ -939,6 +940,11 @@ def _mark_clauses_unread(
             node["value"] = None
             node["src"] = f"{why}，合同可能未读完，未读到此条款，请查看合同材料"
         fields[key] = node
+    if not toc_read and plaintiff_rate_extracted(fields):
+        # 抽出的费率是乙方违约的（#569），甲方逾期付款的约定可能就在没读到的页上：值照旧给律师看，出处带上原因，
+        # 派生规则据此留【待补充】，不按合同未约定写
+        node = fields[_CLAUSE_INDICATOR["breach"]]
+        node["src"] = f"{node.get('src') or ''}（只写了乙方的违约责任；{why}，合同可能未读完，请查看合同材料）"
 
 
 def _acceptance_from_approval(fields: dict) -> bool:
