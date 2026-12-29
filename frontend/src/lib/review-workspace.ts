@@ -638,7 +638,10 @@ export function plainOptions(pending: PendingDecision, key: string): string[] {
 
 /**
  * 断点输入框的初值：每个待决字段取当前抽取值，律师据冲突说明修正。输入状态由不随布局切换卸载的父组件持有
- * （工作区跨 1280 宽换布局时断点表单会重新挂载，PR #310 Codex 评审），这里只算初值
+ * （工作区跨 1280 宽换布局时断点表单会重新挂载，PR #310 Codex 评审），这里只算初值。
+ *
+ * 台数确认断点不取抽取值，一开始是空的：抽取模型给的台数多是签约台数，不能证明已验收，预填后律师不改就提交会记为
+ * 律师确认（维护者决定 2026-12-29，#560）。候选台数仍列在输入框下方，由律师点选或自己填
  */
 export function pendingInputs(
   pending: PendingDecision,
@@ -647,7 +650,8 @@ export function pendingInputs(
   const raw = fields as unknown as Record<string, { value?: unknown } | undefined>;
   const init: Record<string, string> = {};
   for (const key of pending.field_keys) {
-    const value = raw[key]?.value;
+    const asksQty = pending.kind === 'confirm' && key === 'elevator_qty';
+    const value = asksQty ? null : raw[key]?.value;
     init[key] = value === null || value === undefined ? '' : String(value);
   }
   return init;

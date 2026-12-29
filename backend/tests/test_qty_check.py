@@ -173,7 +173,7 @@ def test_mismatch_left_blank_stays_missing(monkeypatch, blank):
     extracted["elevator_qty"] = {"value": 13, "src": "《验收报告》"}  # 模型预填的值也不能留下
     state = _run(monkeypatch, extracted, files)
     assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
-    assert "提交时让输入框空着，该处写【待补充】" in state.pending.question  # 输入框预填 13，不改就提交会记成律师确认
+    assert "提交时让输入框空着，该处写【待补充】" in state.pending.question
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": blank}))
     assert resumed.pending is None
