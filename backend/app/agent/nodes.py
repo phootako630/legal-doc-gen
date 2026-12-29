@@ -1513,7 +1513,7 @@ async def qty_check_node(state: GraphState) -> dict:
             if vge
             else "另：合同中出现 VGE 型号（家用电梯，无需验收报告），台数请核对。"
         )
-    lines.append("确认后，请选择起诉状「N 台电梯均于……验收合格」写几台。")
+    lines.append("确认后，请选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定的，提交时让输入框空着，该处写【待补充】。")
     return _ask_qty(
         fields,
         _with_qty_candidates(
@@ -1538,14 +1538,22 @@ def _with_qty_candidates(fields: dict, pending: dict, source_keys: list[str]) ->
     return {**pending, "field_options": {"elevator_qty": candidates}} if candidates else pending
 
 
+def _lawyer_answer(answer: object) -> dict:
+    """确认断点的作答写成字段；留空记为律师已答、值为空，起诉状写【待补充】，派生规则不再兜底（宁缺勿造）。"""
+    if answer is None or not str(answer).strip():
+        return {"value": None, "src": "律师确认：暂不确定，待补充"}
+    return {"value": answer, "src": "律师确认"}
+
+
 def _ask_qty(fields: dict, pending: dict) -> dict:
-    """暂停请律师定起诉状台数；律师没作答则不写（保持原值 / 【待补充】）。"""
+    """
+    暂停请律师定起诉状台数。律师留空：记为律师已答、值为空，起诉状写【待补充】，台数断点不再问，也不按验收报告
+    台数写（没人确认过的台数不进起诉状；维护者决定 2026-12-28，#545）。没有验收报告台数、审批表与合同台数又不同的，
+    留空仍算冲突，validate 的冲突断点会再问一次（complaint-rules「台数」）。
+    """
     decisions = interrupt({"pending": pending})
-    answer = (decisions or {}).get("elevator_qty")
-    if answer in (None, ""):
-        return {}
     fields = copy.deepcopy(fields)
-    fields["elevator_qty"] = {"value": answer, "src": "律师确认"}
+    fields["elevator_qty"] = _lawyer_answer((decisions or {}).get("elevator_qty"))
     return {"extracted_fields": fields}
 
 
@@ -1553,7 +1561,8 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     """
     没有验收报告台数、律师也没确认过起诉状台数，但审批表 / 合同写了台数：暂停请律师确认验收合格的
     台数。签约台数不能证明已验收（宁缺勿造），不自动写进「N 台电梯均于……验收合格」（抽取模型预填的
-    elevator_qty 已由 derived_fields.elevator_qty_field 清空，律师不作答也不会流入起诉状）。
+    elevator_qty 由 derived_fields.elevator_qty_field 清空；但断点输入框会预填它，律师不改就提交即记为律师确认，
+    所以问题里写明暂不确定的要让输入框空着）。
     问题里列出各来源台数及原出处，并区分「没有验收报告」与「报告已上传但没数出台数」（保留原因）。
     审批表 / 合同都没写台数时不问，起诉状留【待补充】。来由：#168 评审撤回「无验收报告时用审批表 /
     合同台数兜底」，#168 复审补上清空模型预填值。
@@ -1578,7 +1587,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     else:
         head = "材料中没有验收报告，验收合格的台数无从印证。"
     lines = [head, *(text for _, text in sources)]
-    lines.append("请核对后选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定可不选，该处留【待补充】。")
+    lines.append("请核对后选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定的，提交时让输入框空着，该处写【待补充】。")
     options = list(dict.fromkeys(str(q) for q, _ in sources))
     return _with_qty_candidates(
         fields,
@@ -1632,12 +1641,8 @@ async def retention_node(state: GraphState) -> dict:
     if "payable_ratio" not in decisions:
         # 请求里根本没有这个键（重复提交、两个标签页各提交一次等）≠ 律师留空：不记，下次断点照常追问（#198 评审）
         return {}
-    answer = decisions["payable_ratio"]
     fields = copy.deepcopy(fields)
-    if answer is None or not str(answer).strip():
-        # 律师留空（输入框写明暂不确定可留空）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
-        # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围（宁缺勿造，用户决定 2026-12-09）
-        fields["payable_ratio"] = {"value": None, "src": "律师确认：暂不确定，待补充"}
-    else:
-        fields["payable_ratio"] = {"value": answer, "src": "律师确认"}
+    # 律师留空（输入框写明暂不确定可留空）：记为律师已答、值为空，起诉状写【待补充】、不再追问。
+    # 不记的话派生规则会按「有质保金」兜底填 100%，等于替律师定了起诉范围（宁缺勿造，用户决定 2026-12-09）
+    fields["payable_ratio"] = _lawyer_answer(decisions["payable_ratio"])
     return {"extracted_fields": fields}
