@@ -101,7 +101,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{target ? `识别有误：${target.label}` : '识别有误'}</DialogTitle>
+          <DialogTitle>{target ? `反馈问题：${target.label}` : '反馈问题'}</DialogTitle>
           <DialogDescription>
             {target
               ? `当前显示：${target.value ?? '【待补充】'}`
