@@ -86,11 +86,19 @@ function roleText(e: RegisterEntry): string {
   return name ? `${e.lawyer ? '经办' : '指派'}：${name}` : '没指派';
 }
 
-/** 填写登记时的提示：已有哪几条没完成的、归谁 */
-export function fillingHint(unfinished: RegisterEntry[]): string | null {
-  if (!unfinished.length) return null;
-  const items = listed(unfinished.map((e) => `${e.contract_no}（${roleText(e)}）`));
-  return `同一被告已有没完成的登记：${items}。${mayMerge('律师')}；不影响保存。`;
+/** 填写登记时的提示：已有哪几条没完成的、归谁；inBatch 是批量登记时，这一批里同一被告的另外几条是第几条 */
+export function fillingHint(unfinished: RegisterEntry[], inBatch: number[] = []): string | null {
+  const parts: string[] = [];
+  if (unfinished.length) {
+    const items = listed(unfinished.map((e) => `${e.contract_no}（${roleText(e)}）`));
+    parts.push(`已有没完成的登记：${items}`);
+  }
+  if (inBatch.length) {
+    const items = listed(inBatch.map((n) => `第 ${n} 条`));
+    parts.push(`在这一批里还有${items}`);
+  }
+  if (!parts.length) return null;
+  return `同一被告${parts.join('；')}。${mayMerge('律师')}；不影响保存。`;
 }
 
 /** 律师看到的提示：只说分给他本人的 */

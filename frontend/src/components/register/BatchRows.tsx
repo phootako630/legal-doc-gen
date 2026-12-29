@@ -13,6 +13,8 @@ interface BatchRowsProps {
   rows: BatchRow[];
   /** 与 rows 一一对应 */
   issues: RowIssues[];
+  /** 「同一被告」的提示，与 rows 一一对应 */
+  sameDefendant: (string | null)[];
   lawyers: Lawyer[];
   today: string;
   onChange: (key: number, change: Partial<BatchRow>) => void;
@@ -48,13 +50,38 @@ function NumberCell({ row, n, repeat, noNumber, onChange }: {
             <input
               type="checkbox"
               checked={repeat.confirmed}
-              onChange={(e) => onChange({ confirmed: e.target.checked ? repeat.found : null })}
+              onChange={(e) => onChange({ confirmedDuplicates: e.target.checked ? repeat.found : null })}
               className="size-3.5 accent-primary"
             />
             再次要求起诉，仍然登记
           </label>
         </div>
       )}
+    </TableCell>
+  );
+}
+
+function DefendantCell({ row, n, hint, noDefendant, onChange }: {
+  row: BatchRow;
+  n: number;
+  hint: string | null;
+  noDefendant: boolean;
+  onChange: (change: Partial<BatchRow>) => void;
+}) {
+  const hintId = `batch-row-same-${row.key}`;
+  return (
+    <TableCell className="space-y-1 whitespace-normal align-top">
+      <Input
+        aria-label={`第 ${n} 条的被告名称`}
+        aria-invalid={noDefendant}
+        aria-describedby={hint ? hintId : undefined}
+        placeholder="请填写"
+        value={row.defendant}
+        onChange={(e) => onChange({ defendant: e.target.value })}
+        className="h-9 bg-card"
+      />
+      {row.file && <p className="text-xs break-all text-muted-foreground">{row.file.name}</p>}
+      {hint && <p id={hintId} className="text-xs text-status-review">{hint}</p>}
     </TableCell>
   );
 }
@@ -83,7 +110,7 @@ function AssigneeCell({ row, n, inactive, lawyers, onChange }: {
 }
 
 export function BatchRows(props: BatchRowsProps) {
-  const { rows, issues, lawyers, today, onChange, onCheckAll, onRemove } = props;
+  const { rows, issues, sameDefendant, lawyers, today, onChange, onCheckAll, onRemove } = props;
   return (
     <DataTable className="min-w-4xl table-fixed">
       <TableHeader>
@@ -132,19 +159,13 @@ export function BatchRows(props: BatchRowsProps) {
                 noNumber={issues[i].noNumber}
                 onChange={change}
               />
-              <TableCell className="space-y-1 whitespace-normal align-top">
-                <Input
-                  aria-label={`第 ${n} 条的被告名称`}
-                  aria-invalid={issues[i].noDefendant}
-                  placeholder="请填写"
-                  value={row.defendant}
-                  onChange={(e) => change({ defendant: e.target.value })}
-                  className="h-9 bg-card"
-                />
-                {row.file && (
-                  <p className="text-xs break-all text-muted-foreground">{row.file.name}</p>
-                )}
-              </TableCell>
+              <DefendantCell
+                row={row}
+                n={n}
+                hint={sameDefendant[i]}
+                noDefendant={issues[i].noDefendant}
+                onChange={change}
+              />
               <TableCell className="align-top">
                 <span id={`batch-row-day-${row.key}`} className="sr-only">
                   第 {n} 条的收到邮件日期

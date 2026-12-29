@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { RegisterEntry } from './register';
+import { defendantIndex } from './same-defendant';
 import {
   addBlank,
   addFiles,
@@ -12,6 +13,7 @@ import {
   changeDay,
   changeRow,
   rowIssues,
+  sameDefendantHints,
   savedText,
   type BatchRow,
 } from './register-batch';
@@ -113,7 +115,7 @@ describe('合同编号重复', () => {
   /** 在页面上勾选「再次要求起诉，仍然登记」 */
   const confirm = (rows: BatchRow[], index: number, entries: RegisterEntry[] = []) => {
     const { repeat } = issues(rows, entries)[index];
-    return changeRow(rows, rows[index].key, { confirmed: repeat?.found ?? null });
+    return changeRow(rows, rows[index].key, { confirmedDuplicates: repeat?.found ?? null });
   };
   const sent = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
     batchItems(rows, entries).map((i) => i.confirmed_duplicates);
@@ -212,4 +214,40 @@ it.each([
   [3, 3, '已登记 3 条。收到日期不在现在看的月份，切换月份可以看到。'],
 ])('保存后的说明：%i 条、%i 条在别的月份', (added, elsewhere, text) => {
   expect(savedText(added, elsewhere)).toBe(text);
+});
+
+describe('同一被告的提示', () => {
+  const NAME = '南京虚构置业有限公司';
+  const saved = (contract_no: string, status: string) =>
+    ({ ...entry(contract_no, DAY), defendant: NAME, status, lawyer: null }) as RegisterEntry;
+  const hints = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
+    sameDefendantHints(rows, defendantIndex(entries).unfinishedOf);
+
+  it('登记表里有没完成的就提示，完成的不算；不拦保存', () => {
+    const entries = [saved('AH9000008', 'not_started'), saved('AH9000009', 'generated')];
+    const rows = rowsOf(A, B);
+    const [a, b] = hints(rows, entries);
+    expect(a).toContain('同一被告已有没完成的登记：AH9000008（没指派）。');
+    expect(b).toBeNull();
+    expect(issues(rows, entries)[0].blocked).toBe(false);
+  });
+
+  it('同一批里的几条互相提示，写明第几条；移除、改名后跟着变', () => {
+    const rows = rowsOf(A, B, file(`AH9000003${NAME}诉讼审批表.pdf`));
+    expect(hints(rows)).toEqual([
+      expect.stringContaining('同一被告在这一批里还有第 3 条。'),
+      null,
+      expect.stringContaining('同一被告在这一批里还有第 1 条。'),
+    ]);
+    expect(hints(rows.slice(1))).toEqual([null, null]);
+    const renamed = changeRow(rows, rows[1].key, { defendant: ` ${NAME} ` });
+    expect(hints(renamed)[0]).toContain('还有第 2 条、第 3 条。');
+  });
+
+  it('两处都有时一起写；没填被告名称的不提示', () => {
+    const rows = [...rowsOf(A, file(`AH9000003${NAME}诉讼审批表.pdf`))];
+    const [first] = hints(rows, [saved('AH9000008', 'in_progress')]);
+    expect(first).toContain('AH9000008（没指派）；在这一批里还有第 2 条。可能需要合并起诉');
+    expect(hints(addBlank(addBlank([], DAY), DAY))).toEqual([null, null]);
+  });
 });

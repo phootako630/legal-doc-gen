@@ -21,6 +21,7 @@ import {
   changeDay,
   changeRow,
   rowIssues,
+  sameDefendantHints,
   type BatchItem,
   type BatchRow,
 } from '@/lib/register-batch';
@@ -33,13 +34,16 @@ interface BatchDialogProps {
   /** 已有的登记，用来看合同编号登记过没有 */
   entries: RegisterEntry[];
   lawyers: Lawyer[];
+  /** 这个被告已有的、没完成的登记 */
+  unfinishedOf: (defendant: string) => RegisterEntry[];
   today: string;
   /** 失败时抛出中文错误，一条都没有保存 */
   onSave: (items: BatchItem[]) => Promise<void>;
   onClose: () => void;
 }
 
-export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchDialogProps) {
+export function BatchDialog(props: BatchDialogProps) {
+  const { entries, lawyers, unfinishedOf, today, onSave, onClose } = props;
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [day, setDay] = useState(today);
   const [hint, setHint] = useState<string | null>(null);
@@ -157,6 +161,7 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
               <BatchRows
                 rows={rows}
                 issues={issues}
+                sameDefendant={sameDefendantHints(rows, unfinishedOf)}
                 lawyers={lawyers}
                 today={today}
                 onChange={(key, change) => update(changeRow(rows, key, change))}

@@ -104,6 +104,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
         <BatchDialog
           entries={entries}
           lawyers={lawyers}
+          unfinishedOf={(defendant) => defendants.unfinishedOf(defendant)}
           today={today}
           onSave={saveBatch}
           onClose={onClose}

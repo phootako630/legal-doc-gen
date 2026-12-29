@@ -1,6 +1,7 @@
 // 批量登记：从选中的附件文件名列出各条，改日期、一起指派，以及哪几条还不能保存。只读文件名，不读、不上传文件内容
 import { parseAttachmentName } from './attachment-name';
 import { looseText, type EntryValues, type Lawyer, type RegisterEntry } from './register';
+import { fillingHint } from './same-defendant';
 import { shortDay } from './short-time';
 
 /** 一次最多几条；= 后端 routers/register.py 的 _BATCH_MAX */
@@ -17,7 +18,7 @@ export interface BatchRow extends Omit<EntryValues, 'note'> {
   /** 来自哪个附件；手工加的一条为空 */
   file: AttachmentFile | null;
   /** 勾「再次要求起诉，仍然登记」时看到的重复，没勾为空。只对这些有效，之后又出现别的重复要重新勾 */
-  confirmed: Duplicates | null;
+  confirmedDuplicates: Duplicates | null;
   /** 单独改过收到日期，不跟着统一的日期变 */
   ownDay: boolean;
   /** 勾选了，准备一起指派 */
@@ -45,7 +46,7 @@ function newRow(key: number, day: string, file: AttachmentFile | null): BatchRow
     defendant,
     received_on: day,
     assignee: null,
-    confirmed: null,
+    confirmedDuplicates: null,
     ownDay: false,
     checked: false,
   };
@@ -86,7 +87,7 @@ export function changeRow(rows: BatchRow[], key: number, change: Partial<BatchRo
     return {
       ...r,
       ...change,
-      ...(renumbered && { confirmed: null }),
+      ...(renumbered && { confirmedDuplicates: null }),
       ...(change.received_on !== undefined && { ownDay: true }),
     };
   });
@@ -103,7 +104,7 @@ export const assignChecked = (rows: BatchRow[], assignee: string): BatchRow[] =>
 export interface Repeat {
   /** 重复在哪里 */
   text: string;
-  /** 现在与哪些重复；勾选时记到 confirmed */
+  /** 现在与哪些重复；勾选时记到 confirmedDuplicates */
   found: Duplicates;
   /** 现在的重复全都确认过 */
   confirmed: boolean;
@@ -122,7 +123,7 @@ function repeatOf(rows: BatchRow[], index: number, entries: RegisterEntry[]): Re
   ].filter(Boolean);
   if (!texts.length) return null;
   const found = { entries: registered.map((e) => e.id), rows: before.map((r) => r.key) };
-  const seen = rows[index].confirmed;
+  const seen = rows[index].confirmedDuplicates;
   const confirmed =
     seen !== null &&
     found.entries.every((id) => seen.entries.includes(id)) &&
@@ -154,6 +155,18 @@ export function rowIssues(
     const inactive = r.assignee !== null && !lawyers.some((l) => l.username === r.assignee);
     const blocked = noDefendant || noNumber || inactive || (repeat !== null && !repeat.confirmed);
     return { noDefendant, noNumber, repeat, inactive, blocked };
+  });
+}
+
+/** 每条的「同一被告」提示：登记表里没完成的，加上这一批里的另外几条（保存后也会在登记表上互相提示） */
+export function sameDefendantHints(
+  rows: BatchRow[],
+  unfinishedOf: (defendant: string) => RegisterEntry[],
+): (string | null)[] {
+  const names = rows.map((r) => looseText(r.defendant));
+  return names.map((name, i) => {
+    const others = names.flatMap((other, j) => (name && other === name && j !== i ? [j + 1] : []));
+    return fillingHint(unfinishedOf(rows[i].defendant), others);
   });
 }
 
