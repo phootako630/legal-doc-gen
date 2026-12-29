@@ -215,8 +215,8 @@ def check_elevator_qty(
     vge_qty 为合同设备清单里 VGE 家用电梯台数（nodes.contract_scan_node 数出）。
 
     律师留空或清空了台数（出处是律师、没有值）：起诉状写【待补充】，说明照此写，不写「按验收报告」（#545）；
-    合同与报告不一致时才请律师核对报告是否齐全等（补充确认单第 2 题）。律师填了但认不出数字的（「十三」）：
-    起诉状照填写的内容写，说明也照此写。
+    合同与报告的差额正好是 VGE 时提醒家用电梯，其余不一致的才请律师核对报告是否齐全等（补充确认单第 2 题）。
+    律师填了但认不出数字的（「十三」）：起诉状照填写的内容写，说明也照此写。
     律师没确认时，说明与起诉状台数的取法一致（derived_fields.elevator_qty_field、nodes.qty_check_node）：
     合同与报告不一致——差额正好是 VGE 时按报告写并提醒家用电梯，否则由台数确认断点请律师选定
     （补充确认单第 2 题），不写「以验收报告为准」；合同与报告一致、只有审批表不同时以验收报告为准
@@ -260,6 +260,13 @@ def check_elevator_qty(
         return ValidationCheck(
             key, False, f"台数不一致：{detail}。请核实以哪份材料为准。", related
         )
+    vge = parse_qty(vge_qty) or 0
+    # 差额正好是 VGE 家用电梯的台数：差额已有解释，不必再查报告是否漏传
+    vge_note = (
+        f"合同中含 VGE 家用电梯 {vge} 台（无需验收报告）"
+        if vge and contract is not None and acceptance == contract - vge
+        else ""
+    )
     if confirmed:
         note = confirmed
     elif is_lawyer_src(final_src) and str(final_qty or "").strip():
@@ -267,15 +274,13 @@ def check_elevator_qty(
         note = "律师填写的台数没有认出数字，起诉状照填写的内容写，请核对"
     elif is_lawyer_src(final_src):
         note = "律师未选定台数，起诉状写【待补充】"
-        if contract is not None and contract != acceptance:
+        if vge_note:
+            note += f"；{vge_note}"
+        elif contract is not None and contract != acceptance:
             note += "；请核对验收报告是否齐全、有无补充协议或口头取消部分电梯"
     elif contract is not None and contract != acceptance:
-        vge = parse_qty(vge_qty) or 0
-        if vge and acceptance == contract - vge:
-            note = (
-                f"合同中含 VGE 家用电梯 {vge} 台（无需验收报告），"
-                f"按验收报告 {acceptance} 台写、标待核实"
-            )
+        if vge_note:
+            note = f"{vge_note}，按验收报告 {acceptance} 台写、标待核实"
         else:
             # validate 排在 qty_check 之后（#212 评审）：差额不是 VGE 的，台数断点已问过、律师留空的走上面那支；
             # 走到这里的是律师在审核页改了或清空了 VGE 台数、差额才对不上的，以及 #545 之前在断点留空的案件

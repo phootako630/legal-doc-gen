@@ -148,6 +148,11 @@ def test_qty_lawyer_confirmed_other_cases():
     for c in (cleared, vge):
         assert "起诉状写【待补充】" in c.message and "按验收报告" not in c.message
         assert c.is_conflict is False and c.needs_review is True
+    # 差额正好是 VGE：提醒家用电梯，不让律师去查报告是否漏传；对不上的才请律师核对（#556 评审）
+    assert "；合同中含 VGE 家用电梯 3 台（无需验收报告）。" in vge.message
+    assert "验收报告是否齐全" not in vge.message
+    off = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改", vge_qty=2)
+    assert "验收报告是否齐全" in off.message and "VGE" not in off.message
 
 
 @pytest.mark.parametrize("qty", ["十三", "待定", "8.5"])
