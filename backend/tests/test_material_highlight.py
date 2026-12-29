@@ -577,3 +577,40 @@ def test_box_is_in_pdf_user_space_whatever_the_page_boxes_and_rotation(
     (box,) = boxes
     assert abs(box["x0"] - 100) < 1, box
     assert 295 <= box["y0"] <= 300 and 305 <= box["y1"] <= 314, box
+
+
+def _ink(page: fitz.Page) -> fitz.Rect:
+    """页面上渲染出来的字迹范围（页面坐标，pt）。"""
+    zoom = 4
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY)
+    dark = [i for i, v in enumerate(pix.samples) if v < 128]
+    xs, ys = [i % pix.stride for i in dark], [i // pix.stride for i in dark]
+    return fitz.Rect(min(xs), min(ys), max(xs) + 1, max(ys) + 1) / zoom
+
+
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+@pytest.mark.parametrize("ascent, descent", [(1058, -262), (1058, 262), (500, -500)])
+def test_box_covers_the_glyphs_whatever_the_font_says(rotate, ascent, descent):
+    """字体信息里的 Ascent / Descent 写错（如 Descent 写成正数）时，框仍盖住整行字，也不会高出一截压到邻行。"""
+    text, size = "虚构路88号（东侧）gp", 20
+    with fitz.open() as made:
+        page = made.new_page(width=600, height=600)
+        page.insert_font(fontname="F0", fontbuffer=fitz.Font("cjk").buffer)
+        page.insert_text((300, 300), text, fontname="F0", fontsize=size, rotate=rotate)
+        pdf = made.tobytes()
+    with fitz.open(stream=pdf, filetype="pdf") as doc:
+        for xref in range(1, doc.xref_length()):
+            if doc.xref_get_key(xref, "Type")[1] == "/FontDescriptor":
+                doc.xref_set_key(xref, "Ascent", str(ascent))
+                doc.xref_set_key(xref, "Descent", str(descent))
+        pdf = doc.tobytes()
+    with fitz.open(stream=pdf, filetype="pdf") as doc:
+        page = doc[0]
+        result, boxes, _ = material_highlight._search_page(page, text)
+        ink = _ink(page)
+    assert result == "boxed"
+    (b,) = boxes
+    box = fitz.Rect(b["x0"], 600 - b["y1"], b["x1"], 600 - b["y0"])
+    # 前端画框时四周各多留 2px，这里只容忍 0.5pt 的渲染误差
+    assert (box + (-0.5, -0.5, 0.5, 0.5)).contains(ink), (box, ink)
+    assert min(box.width, box.height) <= size * 1.2
