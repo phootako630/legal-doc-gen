@@ -34,6 +34,7 @@ import {
   pendingInputs,
   plainOptions,
   sameHitMessage,
+  jumpToField,
   selectField,
   type FieldKeyTarget,
 } from './review-workspace';
@@ -480,23 +481,40 @@ describe('plainOptions：断点里不带来源的快捷候选', () => {
   });
 });
 
-describe('selectField', () => {
-  it('选中一个新字段 → 选中它并报一次「查看字段材料」（只带字段 key）', () => {
+describe('selectField、jumpToField', () => {
+  it('选中一个新字段 → 选中它、右侧切到「材料」，并报一次「查看字段材料」（只带字段 key）', () => {
     expect(selectField(null, 'contract_no')).toEqual({
       selectedKey: 'contract_no',
+      tab: 'material',
+      drawerOpen: true,
+      jump: null,
       reportField: 'contract_no',
     });
-    expect(selectField('contract_no', 'total_amount')).toEqual({
+    expect(selectField('contract_no', 'total_amount')).toMatchObject({
       selectedKey: 'total_amount',
       reportField: 'total_amount',
     });
   });
 
   it('再点已选中的字段（如点值去编辑）→ 不重复上报', () => {
-    expect(selectField('contract_no', 'contract_no')).toEqual({
+    expect(selectField('contract_no', 'contract_no')).toMatchObject({
       selectedKey: 'contract_no',
       reportField: null,
     });
+  });
+
+  it('从清单跳来 → 同样选中、切到「材料」，字段表滚到这一行；之后在表里点别的行，不再滚回来', () => {
+    const jumped = jumpToField(null, 'contract_no');
+    expect(jumped).toEqual({ ...selectField(null, 'contract_no'), jump: { key: 'contract_no' } });
+    expect(selectField(jumped.selectedKey, 'total_amount').jump).toBeNull();
+  });
+
+  it('同一字段连跳两次 → 每次给新对象，照样滚；不重复上报', () => {
+    const first = jumpToField(null, 'contract_no');
+    const second = jumpToField(first.selectedKey, 'contract_no');
+    expect(second.jump).toEqual(first.jump);
+    expect(second.jump).not.toBe(first.jump);
+    expect(second.reportField).toBeNull();
   });
 });
 

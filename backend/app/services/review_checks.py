@@ -1,6 +1,7 @@
-# 审核页「系统核对」的结论：agent 校验节点（分析时）与 POST /api/validate（律师在审核页改字段后重算，#216）共用。
+# 确定性校验的结论：agent 校验节点（分析时）与 POST /api/validate（律师在审核页改字段后重算，#216）共用。
+# 审核页把有问题的列进「需处理」清单，断点页列成「系统核对」。
 #
-# 设计意图：面板结论要与起诉状一致。重算前的字段预处理与起诉状渲染判冲突用同一个函数
+# 设计意图：审核页的结论要与起诉状一致。重算前的字段预处理与起诉状渲染判冲突用同一个函数
 # （complaint_renderer.prepare_fields），字段级校验同为 validators.run_all_checks；另几项提醒
 # （审批表未付款总金额、签约日期疑似识别有误、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
 # 律师确认的取值（出处以「律师」开头，如审核页改过的台数）由各校验按出处自行体现（「律师已确认按 N 台」）。
@@ -11,7 +12,12 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from app.services.complaint_renderer import prepare_fields
-from app.services.extraction import approval_sign_date, approval_unpaid_total
+from app.services.derived_fields import contract_unclear_fields
+from app.services.extraction import (
+    approval_sign_date,
+    approval_unpaid_total,
+    is_missing,
+)
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.materials import MaterialStatus, material_lawyer_note
 from app.services.validators import (
@@ -101,3 +107,16 @@ def recheck_edited(
         if key in result.refreshed:
             results.append(result._replace(refreshed={key: result.refreshed[key]}))
     return results
+
+
+def still_unclear_fields(fields: dict, originals: dict[str, dict]) -> list[str]:
+    """
+    律师修改之后仍受「分不清本案合同」影响的字段（#586）。fields 是重算后的当前字段；originals 是律师改过的字段在系统里的原样，
+    推得出新来源的用新的（recheck_edited）。
+    由它推出的字段按律师填的值看：填了争议条款，管辖法院就不再等。律师清空的等于没填，仍按系统的原样看，原因还在那里。
+    律师改过的字段自己也算：逐个换回原样看它原来等不等。填好的审核页不列（状态已正常），清空的仍归在这一件事里。
+    """
+    current = {**fields, **{key: node for key, node in originals.items() if is_missing(fields, key)}}
+    waiting = set(contract_unclear_fields(current))
+    waiting |= {key for key, node in originals.items() if key in contract_unclear_fields({**current, key: node})}
+    return [key for key in current if key in waiting]

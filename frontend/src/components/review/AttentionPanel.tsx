@@ -71,7 +71,7 @@ function Group({ title, dot, items, onSelect }: GroupProps) {
       </GroupTitle>
       <ul className="flex flex-col gap-3 pl-4 text-sm">
         {items.map((item) => (
-          <li key={item.rows[0]?.key ?? item.reason}>
+          <li key={item.reason}>
             <FieldLinks rows={item.rows} onSelect={onSelect} />
             <ItemValue rows={item.rows} />
             {item.reason && (
@@ -98,17 +98,19 @@ function ItemValue({ rows }: { rows: ReviewField[] }) {
 function Unclear({ unclear, onSelect }: { unclear: NonNullable<AttentionList['unclear']>; onSelect: Select }) {
   const { contracts, reason, rows } = unclear;
   return (
-    <section className="flex flex-col gap-2 rounded-lg bg-status-missing-bg px-4 py-3 text-sm">
-      <h3 className="text-base font-semibold">先确认哪一份是本案合同</h3>
-      <p>材料里有 {contracts.length} 份合同，{reason}：</p>
-      <ul className="break-words">
-        {contracts.map((c) => <li key={c}>《{c}》</li>)}
-      </ul>
-      <p>
-        <span className="font-semibold text-status-missing">{rows.length} 项</span>要按本案合同填写或核对：
-        <FieldLinks rows={rows} onSelect={onSelect} />
-      </p>
-    </section>
+    <Notice tone="error" dense role="note" icon={null}>
+      <div className="flex flex-col gap-2">
+        <h3 className="text-base font-semibold">先确认哪一份是本案合同</h3>
+        <p>材料里有 {contracts.length} 份合同，{reason}：</p>
+        <ul>
+          {contracts.map((c) => <li key={c}>《{c}》</li>)}
+        </ul>
+        <p>
+          <span className="font-semibold text-status-missing">{rows.length} 项</span>要按本案合同填写或核对：
+          <FieldLinks rows={rows} onSelect={onSelect} />
+        </p>
+      </div>
+    </Notice>
   );
 }
 
@@ -153,7 +155,7 @@ export function AttentionPanel({ list, stale, onSelect }: AttentionPanelProps) {
           </ul>
         </section>
       )}
-      <div className="flex flex-col gap-2 border-t border-border pt-4 empty:hidden">
+      <div className="flex flex-col gap-2 empty:hidden">
         <Folded title="系统核对无误" lines={list.passed} />
         <Folded title="信息不全，没有核对" lines={list.skipped} />
       </div>

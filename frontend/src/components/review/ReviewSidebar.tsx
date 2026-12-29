@@ -5,13 +5,11 @@ import { cn } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MaterialLoading } from './MaterialLoadStatus';
-import type { MaterialPanelView } from '@/lib/review-workspace';
+import type { MaterialPanelView, SidebarTab } from '@/lib/review-workspace';
 import type { CaseState, FieldStatus } from '@/lib/types';
 
 // PDF.js 只在进入审核页时才下载（单独的 chunk）
 const MaterialPanel = lazy(() => import('./MaterialPanel'));
-
-export type SidebarTab = 'overview' | 'material';
 
 /** 工作区状态：当前标签与材料面板显示的内容 */
 export interface SidebarWorkspace {

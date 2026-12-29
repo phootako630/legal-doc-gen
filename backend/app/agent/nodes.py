@@ -58,6 +58,7 @@ from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
 from app.services.derived_fields import (
+    CONTRACT_UNCLEAR_HINT,
     OCR_BUDGET_HINT,
     PAYABLE_FROM_STAGES,
     TOC_CLAUSES_READ_NOTE,
@@ -1445,11 +1446,12 @@ async def contract_scan_node(state: GraphState) -> dict:
         vge = 0
     fields = copy.deepcopy(fields)
     if seen:
+        why = f"{CONTRACT_UNCLEAR_HINT}，设备清单台数未取" if unclear else "设备清单台数未能自动识别"
         fields["elevator_qty_vge"] = {
             "value": vge or None,
             "src": f"合同设备清单中 VGE 型号（家用电梯）台数{CODE_COUNT_MARK}"
             if vge
-            else "合同中出现 VGE 型号，但设备清单台数未能自动识别，待核实",
+            else f"合同中出现 VGE 型号，但{why}，待核实",
         }
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used + spent}
     if did_ocr:

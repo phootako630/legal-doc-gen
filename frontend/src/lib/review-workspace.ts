@@ -677,18 +677,39 @@ export function pendingInputs(
   return init;
 }
 
-/** 律师选中字段后的选中状态，以及要上报的「查看字段材料」事件 */
+/** 右侧侧栏的标签：「材料」与另一个（审核页是「需处理」清单，断点页是「核对结果」） */
+export type SidebarTab = 'overview' | 'material';
+
+/** 选中字段后的下一个状态，以及要上报的「查看字段材料」事件 */
 export interface FieldSelection {
   selectedKey: string;
+  tab: SidebarTab;
+  /** 抽屉档（<1280）点字段时滑出；并排档无效果，进入抽屉档时会先收起 */
+  drawerOpen: boolean;
+  /** 字段表要滚到的行；不用滚时为 null */
+  jump: { key: string } | null;
   reportField: string | null;
 }
 
 /**
+ * 在字段表里选中（点某行、按方向键）：右侧切到「材料」。上一次从清单跳来的位置作废：窄窗口里字段表会重新挂载，
+ * 留着就会滚回旧的那一行。
  * 每次选中一个字段报一次「查看字段材料」（#244 统计用，只带字段 key）；再点已选中的字段（如点值去编辑）不算新的
  * 一次。事件与材料下载分开：PDF.js 对一份材料发多次分段请求，不影响计数。
  */
 export function selectField(current: string | null, next: string): FieldSelection {
-  return { selectedKey: next, reportField: next === current ? null : next };
+  return {
+    selectedKey: next,
+    tab: 'material',
+    drawerOpen: true,
+    jump: null,
+    reportField: next === current ? null : next,
+  };
+}
+
+/** 从「需处理」清单点来：选中，并让字段表滚到这一行。每次给一个新对象，同一字段再点一次也照样滚 */
+export function jumpToField(current: string | null, next: string): FieldSelection {
+  return { ...selectField(current, next), jump: { key: next } };
 }
 
 /**

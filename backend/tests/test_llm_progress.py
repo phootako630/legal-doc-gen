@@ -111,3 +111,23 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
     # 结束后两个任务都复位为非活跃
     assert llm_progress.snapshot("key-lawyer-0001")["active"] is False
     assert llm_progress.snapshot("key-developer-02")["active"] is False
+
+
+def test_analysis_reaches_the_check_stage(monkeypatch):
+    """进度页的第三步「校验高亮」：跑真实的图，校验节点执行时进度已走到这一步（它不调 LLM，上面那条看不到）。"""
+    seen = []
+    real_checks = nodes_mod._all_checks
+
+    def checks(state, fields):
+        snap = llm_progress.snapshot("key-lawyer-0003")
+        seen.append((snap["stage"], snap["stage_index"], snap["total_stages"]))
+        return real_checks(state, fields)
+
+    async def chat(_messages, json_mode=False):
+        return {}
+
+    monkeypatch.setattr(nodes_mod, "chat", chat)
+    monkeypatch.setattr(nodes_mod, "_all_checks", checks)
+    files = [{"filename": "审批表.pdf", "identified_type": "审批表", "text": "某公司"}]
+    asyncio.run(run_analyze_once("key-lawyer-0003", files, True))
+    assert seen == [("校验高亮", 3, 3)]

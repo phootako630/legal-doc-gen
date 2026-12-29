@@ -119,6 +119,17 @@ export function buildReviewFields(
   return rows;
 }
 
+/** 建行后套上律师的修改（字段 key → 值）；状态仍是分析时的，由 withValidations 刷新 */
+export function buildEditedRows(
+  fields: ExtractedFields,
+  validations: ValidationCheck[],
+  edits: Record<string, string>,
+): ReviewField[] {
+  return buildReviewFields(fields, validations).map((r) =>
+    r.key in edits ? { ...r, editedValue: edits[r.key] } : r,
+  );
+}
+
 /** 检查是否所有可审核字段均为缺失状态（材料完全无法识别时使用） */
 export function isAllFieldsMissing(fields: ExtractedFields): boolean {
   return buildReviewFields(fields).every((f) => f.status === 'missing');

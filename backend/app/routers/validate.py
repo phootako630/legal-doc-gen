@@ -1,8 +1,8 @@
-# POST /api/validate：审核页律师改字段后重算「系统核对」（#216），只跑确定性代码校验，不调模型。
+# POST /api/validate：审核页律师改字段后重算「需处理」清单要用的校验结论与字段（#216），只跑确定性代码校验，不调模型。
 #
 # 入参与 /api/generate 的 validated_json 同形（审核页当前字段，含律师修改）；返回的 validations 与
 # 分析结果里的 validations 同一序列化格式（validators.check_to_dict）。重算逻辑见 services/review_checks.py：
-# 与起诉状渲染判冲突用同一份预处理后的字段，面板结论与起诉状一致。
+# 与起诉状渲染判冲突用同一份预处理后的字段，审核页的结论与起诉状一致。
 # 带 run_id 且会话可访问时，连同读材料原文的提醒、材料是否齐全一起重算；否则只算字段级校验，
 # 前端保留其余几项分析时的结论。系统按律师的修改重新推出的字段（值、出处）与它们的材料定位一并返回（#422），
 # 审核页据此更新律师没改过的行。律师改过的行另给一份：没改这一项时系统会推出什么，审核页只用它显示来源（#541），
@@ -12,8 +12,12 @@ from pydantic import BaseModel
 
 from app.agent.runner import refreshed_locations, review_materials
 from app.services import run_log
-from app.services.derived_fields import contract_unclear_fields
-from app.services.review_checks import Recheck, recheck, recheck_edited
+from app.services.review_checks import (
+    Recheck,
+    recheck,
+    recheck_edited,
+    still_unclear_fields,
+)
 from app.services.validators import check_to_dict
 
 router = APIRouter()
@@ -38,8 +42,7 @@ class ValidateResponse(BaseModel):
     # 只用来显示来源：值不是律师改的那个，不能写进起诉状、不能当成当前的值
     edited_refreshed_fields: dict[str, dict]  # type: ignore[type-arg]
     edited_refreshed_locations: dict[str, dict]  # type: ignore[type-arg]
-    # 仍受「分不清本案合同」影响的字段，形状同案件状态的 contract_unclear.fields。律师改过的按系统的来源算：填好的
-    # 审核页不再列（状态已正常），清空的仍归在这一件事里
+    # 仍受「分不清本案合同」影响的字段，形状同案件状态的 contract_unclear.fields。怎么算见 review_checks.still_unclear_fields
     contract_unclear_fields: list[str]
 
 
@@ -68,5 +71,5 @@ async def validate(req: ValidateRequest) -> ValidateResponse:
         refreshed_locations=await located(current),
         edited_refreshed_fields=edited_fields,
         edited_refreshed_locations=edited_locations,
-        contract_unclear_fields=contract_unclear_fields({**current.fields, **req.edited_originals, **edited_fields}),
+        contract_unclear_fields=still_unclear_fields(current.fields, {**req.edited_originals, **edited_fields}),
     )

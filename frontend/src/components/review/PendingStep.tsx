@@ -2,10 +2,15 @@
 // 断点也放进审核工作区布局（#255）：律师点某个候选值，右侧材料面板显示它的来源（各来源分小标签），
 // 选之前能先核对；选哪个值仍由律师定，系统不替律师选。
 import { useState } from 'react';
-import { candidateSourceView, pendingInputs, type CandidateFocus } from '@/lib/review-workspace';
+import {
+  candidateSourceView,
+  pendingInputs,
+  type CandidateFocus,
+  type SidebarTab,
+} from '@/lib/review-workspace';
 import type { CaseState, FieldOption, PendingDecision } from '@/lib/types';
 import { PendingResolver } from './PendingResolver';
-import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
+import { ReviewSidebar } from './ReviewSidebar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
 import { SystemChecks } from './SystemChecks';
 

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionPanel } from '@/components/review/AttentionPanel';
 import { ReviewStep } from '@/components/review/ReviewStep';
-import { attentionList, SCANNED_REASON, type AttentionItem } from './attention-list';
+import { attentionList, CLEARED_REASON, SCANNED_REASON, type AttentionItem } from './attention-list';
 import { liveValidationsView, nextOutcome, RECHECK_FAILED_NOTE } from './live-validations';
 import { refreshedCase } from './review-workspace';
 import type { CaseState, ValidateResponse, ValidationCheck } from './types';
@@ -114,6 +114,46 @@ describe('需处理清单', () => {
     expect(list.verify.at(-1)?.reason).toBe(SCANNED_REASON);
     expect(keys(list.verify).at(-1)?.sort()).toEqual(['contract_title', 'project_site']);
     expect(keys(list.verify)).toHaveLength(3);
+  });
+
+  it('律师清空了系统取到的值：写请填写，不写原来那个值的来源；原本就没有的保留原因', () => {
+    const list = listOf({ contract_no: ' ', defendant_legal_rep: '' });
+    expect(list.missing.map((i) => [i.rows.map((r) => r.key), i.reason])).toEqual([
+      [['defendant_legal_rep', 'defendant_address'], '没有企业信用信息'],
+      [['contract_no'], CLEARED_REASON],
+    ]);
+  });
+
+  it('只因另有类型不明的材料要核对的合成一条，写明是哪份材料；另有疑问的仍单独列', () => {
+    const tag = '（OCR识别，请核实）';
+    // 与后端 clause_source.mark_unknown_materials 写的一致
+    const note =
+      '（另有类型不明的材料《虚构移交单（二）.pdf》、《虚构函件.pdf》，请核对这一项出自的是不是本案合同，待核实）';
+    const verifyOf = (fields: Record<string, { value: string; src: string }>) =>
+      listOf({}, undefined, {
+        ...CASE,
+        contract_unclear: null,
+        extracted_fields: { contacts: CASE.extracted_fields.contacts, ...fields },
+      } as unknown as CaseState).verify;
+    const merged = {
+      contract_title: { value: '虚构安装合同', src: `《虚构待核实合同.pdf》第1页封面${tag}${note}` },
+      contract_party_b: { value: '虚构公司', src: `《虚构待核实合同.pdf》第3页盖章页${tag}${note}` },
+      elevator_qty_contract: { value: '6', src: `合同约定台数（《虚构合同.pdf》第1.2条${tag}${note}）` },
+    };
+    const items = verifyOf({
+      ...merged,
+      payment_clause_text: { value: '验收后付清', src: `《虚构合同.pdf》第5页${tag}（原文未找到，待核实）${note}` },
+      payment_clause_summary: { value: '验收后付清', src: `《虚构合同.pdf》第5页${tag}（AI 归纳，待核实）${note}` },
+      payment_clause_location: { value: '第5条', src: `《虚构合同.pdf》${tag}${note}（原写作「第五条」，按代码核对改写）` },
+    });
+    expect(keys(items).at(-1)?.sort()).toEqual(Object.keys(merged).sort());
+    expect(items.at(-1)?.reason).toBe(
+      '另有类型不明的材料《虚构移交单（二）.pdf》、《虚构函件.pdf》，请核对这几项出自的是不是本案合同；从扫描件识别的，也请对照上传材料核对',
+    );
+    expect(keys(items).slice(0, -1).every((k) => k.length === 1)).toBe(true);
+    expect(items).toHaveLength(4);
+    // 只有一项时照原样列出
+    expect(verifyOf({ contract_title: merged.contract_title })[0].reason).toContain('第1页封面');
   });
 
   it('条款原文这样的长内容只列开头', () => {

@@ -1,9 +1,9 @@
 // 审核页「需处理」清单（#586）：代码按字段当前状态和校验结论归组，不调模型。与字段表同一份状态，律师改好一项就少一项。
 // 分不清本案合同是一个原因影响很多字段，单独合成一件事放最前；哪些字段受影响由后端给，不看来源文字判断。
-import { buildReviewFields, conflictKeysOf, withValidations } from './build-review-fields';
+import { buildEditedRows, conflictKeysOf, withValidations } from './build-review-fields';
 import { needsAttention } from './field-groups';
 import type { LiveValidations } from './live-validations';
-import { stripCitedFilenames } from './ocr-source';
+import { isOcrSource, stripCitedFilenames } from './ocr-source';
 import type { CaseState, ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from './types';
 
 /** 一条：同一个原因的几个字段 */
@@ -28,11 +28,19 @@ export interface AttentionList {
   skipped: string[];
 }
 
-/** 来源说明相同的合成一条，按字段表的顺序 */
+/** 律师把系统取到的值清空了：来源说的是原来那个值，不是为什么空着 */
+export const CLEARED_REASON = '已清空，请填写';
+
+function reasonOf(row: ReviewField): string {
+  const cleared = row.editedValue !== undefined && !row.editedValue.trim() && !!row.value?.trim();
+  return cleared ? CLEARED_REASON : row.src.replace(/^按律师规则：/, '').trim();
+}
+
+/** 原因相同的合成一条，按字段表的顺序 */
 function byReason(rows: ReviewField[]): AttentionItem[] {
   const items = new Map<string, AttentionItem>();
   for (const row of rows) {
-    const reason = row.src.replace(/^按律师规则：/, '').trim();
+    const reason = reasonOf(row);
     const item = items.get(reason) ?? { rows: [], reason };
     item.rows.push(row);
     items.set(reason, item);
@@ -41,7 +49,7 @@ function byReason(rows: ReviewField[]): AttentionItem[] {
 }
 
 /** 只因扫描识别要核对的一条说明 */
-export const SCANNED_REASON = '这几项从扫描件识别，请对照原件核对';
+export const SCANNED_REASON = '这几项从扫描件识别，请对照上传材料核对';
 
 /** 直接从扫描件读出、没有别的疑问：后端统一标了附注，又不是推出来的，也没写其他待核实的原因 */
 function onlyScanned(row: ReviewField): boolean {
@@ -49,12 +57,38 @@ function onlyScanned(row: ReviewField): boolean {
   return src.includes('OCR识别，请核实') && !/待核实|按律师规则/.test(src);
 }
 
-/** 扫描合同读出的十几项出处各写各的页码，原因其实一样：合成一条放最后，免得淹没各有疑问的几项 */
+/**
+ * 后端附在出处里的提醒「（另有类型不明的材料《…》，请核对这一项出自的是不是本案合同，待核实）」，取出其中的材料名。
+ * 开头与 backend/app/services/derived_fields.py 的 UNKNOWN_MATERIAL_LEAD 相同，整句由 clause_source.mark_unknown_materials
+ * 拼成；那边改了写法，这里要跟着改
+ */
+const UNKNOWN_MATERIAL_RE = /（另有类型不明的材料((?:《[^》]*》、?)+)，请核对[^（）]*）/;
+/** 去掉这句提醒和 OCR 附注后还写着这些，就是另有疑问（原文未找到、AI 归纳、按代码核对改写等） */
+const OTHER_DOUBT_RE = /核实|核对|按律师规则|未找到|归纳|改写|可能/;
+
+/** 只因另有类型不明的材料要核对 */
+function onlyUnknownMaterial(row: ReviewField): boolean {
+  if (!UNKNOWN_MATERIAL_RE.test(row.src)) return false;
+  const rest = row.src.replace(UNKNOWN_MATERIAL_RE, '').replace('（OCR识别，请核实）', '');
+  return !OTHER_DOUBT_RE.test(stripCitedFilenames(rest));
+}
+
+function unknownMaterialReason(rows: ReviewField[]): string {
+  const names = UNKNOWN_MATERIAL_RE.exec(rows[0].src)?.[1] ?? '';
+  const scanned = rows.some((r) => isOcrSource(r.src)) ? '；从扫描件识别的，也请对照上传材料核对' : '';
+  return `另有类型不明的材料${names}，请核对这几项出自的是不是本案合同${scanned}`;
+}
+
+/** 从合同读出的十几项出处各写各的页码，原因其实一样：各合成一条放最后，免得淹没各有疑问的几项 */
 function verifyItems(rows: ReviewField[]): AttentionItem[] {
-  const scanned = rows.filter(onlyScanned);
-  if (scanned.length < 2) return byReason(rows);
-  const others = byReason(rows.filter((r) => !scanned.includes(r)));
-  return [...others, { rows: scanned, reason: SCANNED_REASON }];
+  const merged: AttentionItem[] = [];
+  const merge = (same: ReviewField[], reason: (same: ReviewField[]) => string) => {
+    if (same.length > 1) merged.push({ rows: same, reason: reason(same) });
+  };
+  merge(rows.filter(onlyUnknownMaterial), unknownMaterialReason);
+  merge(rows.filter(onlyScanned), () => SCANNED_REASON);
+  const covered = new Set(merged.flatMap((item) => item.rows));
+  return [...byReason(rows.filter((r) => !covered.has(r))), ...merged];
 }
 
 /** 每项校验冲突一条，写明哪里对不上；没有校验说明的（来源里写着「不一致」）接在后面 */
@@ -104,9 +138,7 @@ export function attentionList(
   edits: Record<string, string>,
   live: LiveValidations,
 ): AttentionList {
-  const rows = buildReviewFields(current.extracted_fields, current.validations).map((r) =>
-    r.key in edits ? { ...r, editedValue: edits[r.key] } : r,
-  );
+  const rows = buildEditedRows(current.extracted_fields, current.validations, edits);
   const waiting = live.refreshed?.contract_unclear_fields;
   const unclear = current.contract_unclear;
   return groupAttention(

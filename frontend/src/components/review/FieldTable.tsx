@@ -2,7 +2,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { FieldRow } from './FieldRow';
 import { FieldTableToolbar } from './FieldTableToolbar';
-import { buildReviewFields, collectEdits, withValidations } from '@/lib/build-review-fields';
+import { buildEditedRows, collectEdits, withValidations } from '@/lib/build-review-fields';
 import { attentionView, groupReviewFields, keepAttention, needsAttention } from '@/lib/field-groups';
 import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
 import type { SelectVia } from '@/lib/material-view-report';
@@ -50,9 +50,7 @@ export function FieldTable({
   pageNote,
 }: FieldTableProps) {
   const [rows, setRows] = useState<ReviewField[]>(() =>
-    buildReviewFields(extractedFields, analyzedValidations).map((r) =>
-      initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
-    ),
+    buildEditedRows(extractedFields, analyzedValidations, initialEdits ?? {}),
   );
   // 「只看需处理的」据此保留行（见 keepAttention）
   const [keptStatus, setKeptStatus] = useState<ReadonlyMap<string, FieldStatus>>(
