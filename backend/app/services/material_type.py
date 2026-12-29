@@ -13,8 +13,8 @@ from app.services.pdf_segments import TRAILING_NOTE_RE, title_type
 _TYPE_KEYWORDS: dict[str, DocType] = {
     # 战略 / 框架合同排在补充协议前：《某集团战略协议补充协议七》是战略合同的补充，仲裁条款就在里面，
     # 不能当成本案合同的补充协议（律师新案例：一件买卖案）。
-    # 标题区认战略 / 框架合同也用这几个词（`_STRATEGIC_TITLE` 从本表取），加词只改这里；
-    # 整行才算标题的口径另见 `pdf_segments._TITLE_RULES`，不随本表变
+    # 标题区认战略 / 框架合同也用这几个词（`_STRATEGIC_TITLE` 从本表取）：按文件名、按标题区认，加词只改本表。
+    # 合并 PDF 分段用的 `pdf_segments._TITLE_RULES` 按整行标题判断，不随本表变，加词时另看要不要一起改
     "战略合同": "战略合同",
     "战略合作": "战略合同",
     "战略协议": "战略合同",
@@ -50,8 +50,7 @@ _CONTENT_KEYWORDS: list[tuple[str, DocType]] = [
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
 # 标题区判战略 / 框架合同、补充协议用的关键词（`identify`）；水印单元不能含它们（`_is_watermark_line`），
-# 也用来判断标题行，遇到就停止去水印（`without_watermark_lines`）。
-# 战略 / 框架合同的词取自 `_TYPE_KEYWORDS`
+# 也用来判断标题行，遇到就停止去水印（`without_watermark_lines`）
 _STRATEGIC_TITLE = re.compile("|".join(re.escape(k) for k, t in _TYPE_KEYWORDS.items() if t == "战略合同"))
 _SUPPLEMENT_TITLE = "补充协议"
 _WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
