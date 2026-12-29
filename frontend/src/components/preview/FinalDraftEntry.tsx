@@ -17,7 +17,7 @@ export function FinalDraftEntry({ caseSummary, onChanged }: FinalDraftEntryProps
   const view = finalDraftView(caseSummary.final_draft);
   if (!view) return null;
   return (
-    <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-4">
+    <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
       <p
         className={cn('text-xs text-muted-foreground', view.tone === 'warn' && 'text-status-review')}
       >

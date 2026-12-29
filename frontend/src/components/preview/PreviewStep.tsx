@@ -36,24 +36,26 @@ export function PreviewStep(props: PreviewStepProps) {
 
       <aside className="flex flex-col gap-6 lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
         <Card>
-          <CardContent className="flex flex-col gap-2">
-            <Button onClick={() => downloadComplaint(complaint)} className="w-full">
-              <Download />
-              下载 Word 文档
-            </Button>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="outline" onClick={onBack}>
-                <ArrowLeft />
-                返回修改
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <Button onClick={() => downloadComplaint(complaint)} className="w-full">
+                <Download />
+                下载 Word 文档
               </Button>
-              <Button
-                variant="ghost"
-                onClick={onNewCase}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <FilePlus2 />
-                新建案件
-              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="outline" onClick={onBack}>
+                  <ArrowLeft />
+                  返回修改
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={onNewCase}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <FilePlus2 />
+                  新建案件
+                </Button>
+              </div>
             </div>
             {caseSummary?.final_draft && (
               <FinalDraftEntry caseSummary={caseSummary} onChanged={onDraftChanged} />
