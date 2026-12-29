@@ -1525,7 +1525,7 @@ def _sales_case(
     case: str, n: str, buyer: str, district: str, city: str, proj: str, contact: str, dates: dict, money: dict,
     breach: str, dispute: str, extra_pages: list[str] | None = None,
     contract_name: str | None = None, watermark: list[str] | None = None, seal_page: bool = False,
-    approve_dates: tuple[str, str] | None = None,
+    approve_dates: tuple[str, str] | None = None, report_remark: str | None = None,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
@@ -1534,6 +1534,7 @@ def _sales_case(
     seal_page：合同分成三页——封面（标题、编号、甲方 / 乙方、第一条）、条款页、签章页（虚构签章页案BC）；
     默认整份合同一页。
     approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BB）。
+    report_remark：两份验收报告首页表格末尾的一行（虚构代码末位案BL）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
@@ -1576,7 +1577,7 @@ def _sales_case(
             "report_no": f"XG-DTJ-2024-9{n}{i}", "user": buyer,
             "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": code,
             "inspect_date": dates["inspect_cn"], "approve_date": approve_dates[i - 1],
-            "site": site, "model": "HGP",
+            "site": site, "model": "HGP", "remark": report_remark,
         })
 
 
@@ -1712,6 +1713,21 @@ def case_dispute_as_main_contract() -> None:
         {"total": "230,000.00", "paid": "207,000.00", "unpaid": "23,000.00"},
         _BREACH_PENALTY,
         "无论是工程施工期间或竣工之后，双方之间产生的任何争端，均应采用相类于主合同解决争议方式处理。",
+    )
+
+
+def case_credit_code_last_digits() -> None:
+    """信用代码末两位读错、读错的那个校验位也正确（#474）：验收报告写「919901061062455382」，**LLM 缓存是手工构造的**，
+    抽成「919901061062455395」→ 格式校验通过，只有回原文核对能发现，应标「原文未找到，待核实」。两个数转成浮点数
+    相等，当成金额比时算命中、显示正常（静默错误），门槛失败。代码是编的（登记机关区划 990106 不存在）。"""
+    _sales_case(
+        "虚构代码末位案BL", "63", "南京虚构青桐实业有限公司", "雨花台区", "南京市", "虚构塘", "虚构丑",
+        {"buyer_address": "南京市秦淮区虚构路63号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
+         "accept_iso": "2024-09-10", "accept_cn": "2024年9月10日", "inspect_cn": "2024年9月3日", "last_pay": "2024-09-25"},
+        {"total": "260,000.00", "paid": "234,000.00", "unpaid": "26,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
+        report_remark="使用单位统一社会信用代码\n919901061062455382",
     )
 
 
@@ -3104,4 +3120,5 @@ if __name__ == "__main__":
     case_year_and_month_warranty()
     case_hundred_months_warranty()
     case_dispute_as_main_contract()
+    case_credit_code_last_digits()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
