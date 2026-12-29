@@ -18,6 +18,7 @@ PLEADING = (
     "民事起诉状\n原告：虚构电梯有限公司\n被告：虚构置业有限公司\n"
     "事实与理由：原被告签订《电梯安装合同》，合同编号：AH0000001，验收报告已出具。"
 )
+CONTRACT = "电梯设备安装合同\n甲方：虚构置业有限公司\n乙方：虚构电梯有限公司"
 ARBITRATION = PLEADING.replace("民事起诉状", "仲裁申请书").replace("原告", "申请人").replace("被告", "被申请人")
 
 
@@ -28,7 +29,7 @@ ARBITRATION = PLEADING.replace("民事起诉状", "仲裁申请书").replace("�
         ("起诉状-安装合同纠纷.pdf", "", "起诉状"),
         ("虚构置业补充协议纠纷 起 诉 状.pdf", "", "起诉状"),
         ("虚构置业诉状.docx", "", "起诉状"),
-        ("仲裁申请书（安装合同）.pdf", "", "仲裁申请书"),
+        ("仲裁申请书（安装合同纠纷）.pdf", "", "仲裁申请书"),
         # 文件名认不出，看标题
         ("001.pdf", PLEADING, "起诉状"),
         ("001.pdf", ARBITRATION, "仲裁申请书"),
@@ -37,6 +38,10 @@ ARBITRATION = PLEADING.replace("民事起诉状", "仲裁申请书").replace("�
         ("001.pdf", "民\n事\n起\n诉\n状\n原告：虚构电梯有限公司，安装合同", "起诉状"),
         ("001.pdf", "电梯安装合同纠纷\n民事起诉状\n原告：虚构电梯有限公司", "起诉状"),
         ("001.pdf", "\n".join(["万象签   万象签   万象签   万象签"] * 5) + "\n" + PLEADING, "起诉状"),
+        ("001.pdf", "民事起诉状：\n原告：虚构电梯有限公司，签订《电梯安装合同》", "起诉状"),
+        ("001.pdf", "案号：\n民事起诉状\n原告：虚构电梯有限公司，签订《电梯安装合同》", "起诉状"),
+        # 文件名还写着别的材料，标题写明是起诉状
+        ("起诉状及安装合同.pdf", PLEADING, "起诉状"),
         # 文件名带案由「合同」，标题写明是起诉状
         ("虚构置业安装合同纠纷.pdf", PLEADING, "起诉状"),
     ],
@@ -55,9 +60,21 @@ def test_pleading_is_not_a_material(filename, text, pleading):
         # 随起诉状提交的材料
         ("起诉状附件2-安装合同.pdf", "", "合同"),
         ("起诉状证据一 验收报告.pdf", "", "验收报告"),
+        ("起诉状-附件2-安装合同.pdf", "", "合同"),
+        # 文件名写着起诉状，标题是别的材料：以标题为准
+        ("起诉状-附件2-安装合同.pdf", CONTRACT, "合同"),
+        ("起诉状及安装合同.pdf", CONTRACT, "合同"),
+        ("安装合同-附起诉状.pdf", CONTRACT, "合同"),
+        ("起诉状及安装合同.pdf", "合同编号：AH0000001\n" + CONTRACT, "合同"),
+        ("起诉状.pdf", "电梯监督检验报告\n使用单位：虚构置业有限公司", "验收报告"),
+        # 文件名还写着别的材料，标题看不出：不说像起诉状
+        ("起诉状及安装合同.pdf", "虚构梧桐项目\n甲方：虚构置业有限公司", "未知"),
         # 正文、表格里提到起诉状、仲裁申请书
         ("001.pdf", "KA大客户收款不良合同诉讼审批表\n起诉状\n仲裁申请书\n编号", "审批表"),
         ("001.pdf", "电梯安装合同\n起诉状\n甲方：虚构置业有限公司", "合同"),
+        ("001.pdf", "附件\n起诉状\n电梯安装合同", "合同"),
+        ("001.pdf", "编号\n起诉状\n虚构公司诉讼审批表", "审批表"),
+        ("001.pdf", "附件：起诉状\n甲方：虚构置业有限公司\n乙方：虚构电梯有限公司\n电梯安装合同", "合同"),
         ("001.pdf", "电梯监督检验报告\n使用单位：虚构置业有限公司\n附起诉状", "验收报告"),
         ("001.pdf", "电梯安装合同\n第一条 争议向法院递交起诉状，或向仲裁委提交仲裁申请书", "合同"),
         ("001.pdf", "民事上诉状\n上诉人：虚构置业有限公司", "未知"),
@@ -103,10 +120,28 @@ def test_every_parse_path_reports_the_pleading(monkeypatch, filename, content):
     assert (parsed["identified_type"], parsed["pleading"]) == ("未知", "起诉状")
 
 
-def test_scanned_pleading_named_as_such_needs_no_ocr(monkeypatch):
+@pytest.mark.parametrize(
+    ("ocr", "expected"),
+    [
+        (AsyncMock(return_value=CONTRACT), ("合同", None)),
+        (AsyncMock(return_value=PLEADING), ("未知", "起诉状")),
+        (AsyncMock(return_value=""), ("未知", None)),
+        (AsyncMock(side_effect=RuntimeError("OCR 不可用")), ("未知", None)),
+    ],
+    ids=["contract_title", "pleading_title", "nothing_read", "ocr_failed"],
+)
+def test_scan_named_as_pleading_and_material_goes_by_its_title(monkeypatch, ocr, expected):
+    """认错会劝律师移除真正的合同：看首页标题，看不出时不说像起诉状。"""
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
+    parsed = asyncio.run(parse_file(UploadFile(filename="起诉状及安装合同.pdf", file=io.BytesIO(_pdf("")))))
+    assert (parsed["identified_type"], parsed["pleading"]) == expected
+
+
+@pytest.mark.parametrize("filename", ["起诉状.pdf", "起诉状-安装合同纠纷.pdf"])
+def test_scanned_pleading_named_as_such_needs_no_ocr(monkeypatch, filename):
     ocr = AsyncMock(return_value="")
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
-    parsed = asyncio.run(parse_file(UploadFile(filename="起诉状.pdf", file=io.BytesIO(_pdf("")))))
+    parsed = asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(_pdf("")))))
     assert parsed["pleading"] == "起诉状"
     ocr.assert_not_awaited()
 

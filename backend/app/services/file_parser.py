@@ -15,7 +15,7 @@ from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
 from app.services.doc_types import DocType, PleadingKind
 from app.services.error_category import UnsupportedFileError
-from app.services.pdf_segments import suggest_segments
+from app.services.pdf_segments import suggest_segments, title_type
 from app.services.text_layer import PageKind, is_image_page, page_kind
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 ]
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
-# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify_type`）；水印单元不能含它们（`_is_watermark_line`），
+# 标题区判战略 / 框架合同、补充协议用的关键词（`_identify`）；水印单元不能含它们（`_is_watermark_line`），
 # 也用来判断标题行，遇到就停止去水印（`_without_watermark_lines`）
 _STRATEGIC_TITLE = re.compile(r"战略合同|战略合作|战略协议|框架合同|框架协议")
 _SUPPLEMENT_TITLE = "补充协议"
@@ -140,13 +140,13 @@ def _without_watermark_lines(text: str) -> str:
     就认成「未知」。
 
     只去标题前面的：从上往下看，遇到第一行含认类型关键词的行（`_names_a_type`，一般就是标题）就停，
-    该行及以后的行原样保留；判断前先去空白（标题字间可能有空格，如「合 同 审 批 表」），与 `_identify_type`
+    该行及以后的行原样保留；判断前先去空白（标题字间可能有空格，如「合 同 审 批 表」），与 `_identify`
     看正文开头的口径一致。标题后面「同意 同意 同意」「合格 合格 合格」这类整行重复是表格里的正文，
     删了会让后面的行挤进标题区和正文开头，认成别的类型。也不能只去开头连续的水印行：水印前面可能还有
     页眉一类的行，第 1 行不是水印、水印从第 2 行开始。
 
     只影响认类型：`text` / `pages` 原样保留，出处定位照旧按原文。文字版、半扫描、扫描文字层、扫描件首页 OCR、
-    Word 认类型都经 `_identify_type`，在那里去一次即可。
+    Word 认类型都经 `_identify`，在那里去一次即可。
     """
     kept: list[str] = []
     titled = False
@@ -157,7 +157,7 @@ def _without_watermark_lines(text: str) -> str:
     return "\n".join(kept)
 
 
-def _title_lines(text: str) -> list[str]:
+def _title_lines(text: str) -> str:
     """
     标题区：开头最多 3 个非空短行，遇到「甲方：」这类当事人行或「第一条」就停。补充协议只按标题
     判断——主合同正文写「未尽事宜，双方另行签订补充协议」不能把整份合同当成补充协议（#53 复审）。
@@ -169,7 +169,7 @@ def _title_lines(text: str) -> list[str]:
         if len(title) >= 3 or len(line) > 40 or re.search(r"[:：]|^第[一二三四五六七八九十\d]+[条章]", line):
             break
         title.append(line)
-    return title
+    return "".join(title)
 
 
 # 起诉状、仲裁申请书是律师写的文书，不是案件材料（#572）。「上诉状」「反诉状」不是起诉状，不认
@@ -177,8 +177,9 @@ _PLEADING_WORDS: list[tuple[str, PleadingKind]] = [
     (r"(?<![上反])诉状", "起诉状"),
     ("仲裁申请书", "仲裁申请书"),
 ]
-# 文件名「起诉状附件2-安装合同.pdf」「起诉状证据一.pdf」说的是随诉状提交的材料，不是诉状本身
-_PLEADING_ENCLOSURE = r"(?!的?(?:附件|证据))"
+# 文件名「起诉状附件2-安装合同.pdf」「起诉状-证据一.pdf」说的是随诉状提交的材料，不是诉状本身
+_PLEADING_ENCLOSURE = r"(?![-—_－、（()）]*[及和与]?的?(?:附件|证据))"
+_CAUSE = re.compile(r"(?:合同|协议)纠纷")  # 案由，不是材料名
 _APPROVAL_FILENAME = re.compile(r"审批|诉讼流程")
 _TRAILING_NOTE = re.compile(r"[（(][^（）()]*[）)]$")  # 标题后的括注：「民事起诉状（正本）」
 # 标题字距拉得很开时，PDF 文字层一字一行（「民\n事\n起\n诉\n状」）：连着的单字行合成一行再看
@@ -190,19 +191,27 @@ def _pleading_in_filename(filename: str) -> PleadingKind | None:
     return next((k for word, k in _PLEADING_WORDS if re.search(word + _PLEADING_ENCLOSURE, name)), None)
 
 
-def _pleading_in_title(text: str) -> PleadingKind | None:
+def _head_lines(text: str) -> list[str]:
     """
-    标题区里有没有整行就是起诉状 / 仲裁申请书的标题（「民事起诉状」「民 事 起 诉 状」，首页 OCR 带的
-    markdown 记号不管）。前面已有别的材料标题的不算：审批表标题下面的表格里会列「起诉状」。
-    「合同纠纷」是案由，不是合同标题。
+    开头 3 个非空行，去掉空白和首页 OCR 带的 markdown 记号。认诉状标题用：不像 `_title_lines` 遇到冒号就停，
+    「案号：」「合同编号：」这样的栏目行常排在标题前面。
     """
-    for line in _title_lines(_ONE_CHAR_LINES.sub(r"\1", text)):
-        title = _TRAILING_NOTE.sub("", re.sub(r"[\s#*]+", "", line))
+    lines = (re.sub(r"[\s#*]+", "", line) for line in _ONE_CHAR_LINES.sub(r"\1", text).splitlines())
+    return [line for line in lines if line][:3]
+
+
+def _pleading_in_title(head: list[str]) -> PleadingKind | None:
+    """
+    开头几行（`_head_lines`）里有没有整行就是起诉状 / 仲裁申请书的标题：「民事起诉状」「民 事 起 诉 状」
+    「民事起诉状：」。「附件：起诉状」这样冒号后面还有字的是栏目，不是标题。
+    """
+    for line in head:
+        title = _TRAILING_NOTE.sub("", line.rstrip(":："))
+        if len(title) > 40 or re.search(r"[:：]", title):
+            continue
         for word, kind in _PLEADING_WORDS:
             if re.search(word + "$", title):
                 return kind
-        if _names_a_type(title.replace("合同纠纷", "")):
-            return None
     return None
 
 
@@ -215,20 +224,31 @@ class _Identified(NamedTuple):
 
 def _identify(filename: str, text: str = "") -> _Identified:
     """
-    先认起诉状、仲裁申请书（文件名或标题），归「未知」：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，
-    按下面的关键词会认成合同（#572）。文件名写明是审批表的不看这一步。
+    先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
+    关键词会认成合同。认错会劝律师移除真正的材料，所以：
+    - 文件名写明是审批表的不看这一步；
+    - 开头几行里有别的材料标题（整行才算，`pdf_segments.title_type`）时一律不算诉状，文件名写着「诉状」的也以标题
+      为准：「安装合同-附起诉状.pdf」里是合同，审批表标题前后的表格里会列「起诉状」；
+    - 文件名除了「诉状」还写着别的材料（「起诉状及安装合同.pdf」），标题又看不出时，只归「未知」，不说像诉状。
     再按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
     写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
     看正文前先去掉签章平台的水印行（`_without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
     text = _without_watermark_lines(text)
-    pleading = _pleading_in_filename(filename) or _pleading_in_title(text)
-    if pleading and not _APPROVAL_FILENAME.search(filename):
-        return _Identified("未知", pleading)
+    if not _APPROVAL_FILENAME.search(filename):
+        head = _head_lines(text)
+        material = next((found for line in head if (found := title_type(line))), None)
+        named = _pleading_in_filename(filename)
+        if material is None and (titled := _pleading_in_title(head)):
+            return _Identified("未知", titled)
+        if named and material:
+            return _Identified(material)
+        if named:
+            return _Identified("未知", None if _names_a_type(_CAUSE.sub("", filename)) else named)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return _Identified(doc_type)
-    title = "".join(_title_lines(text))
+    title = _title_lines(text)
     if _STRATEGIC_TITLE.search(title):
         return _Identified("战略合同")
     if _SUPPLEMENT_TITLE in title:
@@ -371,7 +391,7 @@ async def _parse_pdf(
     if doc_type != "未知":
         identified = _Identified(doc_type)
     elif layout == "scanned" and not scan_layer_pages:
-        identified = await _identify_scanned_by_title(name_for_type, content)
+        identified = await _identify_scanned(name_for_type, content)
     else:
         identified = _identify(name_for_type, title_text)
     if layout == "partial":
@@ -430,12 +450,12 @@ async def _parse_pdf(
     }
 
 
-async def _identify_scanned_by_title(filename: str, content: bytes) -> _Identified:
+async def _identify_scanned(filename: str, content: bytes) -> _Identified:
     """
-    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」）时，只 OCR 第 1 页、按标题再认一次：
-    每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用或失败时仍为「未知」，交给律师在
-    材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text 为空是后续节点判断
-    「还没读过」的依据）。
+    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」「起诉状及安装合同.pdf」）时，
+    只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用
+    或失败时仍为「未知」，交给律师在材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text
+    为空是后续节点判断「还没读过」的依据）。
     """
     by_name = _identify(filename)
     if by_name != _Identified("未知"):
