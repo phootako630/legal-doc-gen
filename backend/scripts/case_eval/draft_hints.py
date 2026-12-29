@@ -62,7 +62,8 @@ def _contains(text: str, key: str, value: Any) -> bool:
     """
     shown = _plain(_base_display(key, value))
     if field_value_kind(key) == "qty":
-        return anchor_value(shown, text, "qty").hit
+        # 写进文书的样子不带「台」，补上再找：「一台」只拿「一」去找，会在「一年期」里命中（#561）
+        return bool(shown) and anchor_value(f"{shown}台", text, "qty").hit
     if anchor_value(shown, text).literal:
         return True
     if key not in _AMOUNT_KEYS:

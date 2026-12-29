@@ -128,6 +128,9 @@ _DATE_KEYS = {
     "penalty_start_date",
     "penalty_until_date",
 }
+# 台数：模板在填空后面自带「台」（「安装{{elevator_qty_contract}}台电梯」），见 _strip_qty_unit
+_QTY_KEYS = {"elevator_qty", "elevator_qty_contract"}
+_QTY_UNIT_RE = re.compile(r"[台\s]+$")
 
 
 def _format_arabic(num: float) -> str:
@@ -186,8 +189,17 @@ def _tidy_clause(text: str) -> str:
     return text.rstrip(_TRAILING_PUNCT)
 
 
+def _strip_qty_unit(text: str) -> str:
+    """
+    去掉台数末尾的「台」，免得接上模板自带的「台」写成「13台台电梯」（#561）；字段里仍是律师填的原值。
+    只去末尾的字，不用 parse_qty 取数：它会把「13或15」拼成 1315。只填了「台」的去完为空，按缺失写【待补充】。
+    「13台（含1台VGE）」这类末尾不是「台」的照原样写。
+    """
+    return _QTY_UNIT_RE.sub("", text)
+
+
 def _base_display(key: str, value: object) -> str:
-    """按字段类型生成基础显示串：金额取数字（模板自带 ¥/元）、日期规整、条款去尾标点。"""
+    """按字段类型生成基础显示串：金额取数字（模板自带 ¥/元）、日期规整、台数去末尾「台」、条款去尾标点。"""
     if key in _AMOUNT_KEYS | _YUAN_KEYS:
         num = parse_amount(value)
         if num is not None:
@@ -199,6 +211,8 @@ def _base_display(key: str, value: object) -> str:
             return f"{d[0]}年{d[1]}月{d[2]}日"
     elif key in _CLAUSE_TEXT_KEYS:
         return _tidy_clause(str(value))
+    elif key in _QTY_KEYS:
+        return _strip_qty_unit(_one_line(str(value)))
     return _one_line(str(value))
 
 
@@ -342,7 +356,7 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
     else:
         value, src = node, ""
 
-    # 按整理后的文字判缺失，正文不能留空：值里只有空白或看不见的字符；条款摘录另会去掉编号和末尾标点，只剩这些也算
+    # 按整理后的文字判缺失，正文不能留空：值里只有空白或看不见的字符；条款摘录另会去掉编号和末尾标点、台数去掉末尾的「台」，只剩这些也算
     base = "" if value is None else _base_display(key, value)
     if not base:
         if key == "penalty_cap" and value is None:
