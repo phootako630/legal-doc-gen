@@ -2,3 +2,6 @@
 from typing import Literal
 
 DocType = Literal["审批表", "合同", "补充协议", "验收报告", "战略合同", "未知"]
+
+# 律师写的文书，不是案件材料：材料类型归「未知」，另记下是哪一种，上传页据此提醒律师移除（#572）
+PleadingKind = Literal["起诉状", "仲裁申请书"]

@@ -107,7 +107,7 @@ def test_title_ocr_failure_logs_no_filename_or_error_text(monkeypatch, caplog):
     name = f"{_SECRETS['plaintiff_name_final']}.pdf"
     with caplog.at_level(logging.WARNING):
         kind = asyncio.run(file_parser._identify_scanned_by_title(name, b"%PDF"))
-    assert kind == "未知"
+    assert kind.type == "未知"
     assert "RuntimeError" in caplog.text
     assert (
         _SECRETS["plaintiff_name_final"] not in caplog.text

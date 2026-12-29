@@ -6,14 +6,14 @@ import asyncio
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from fastapi import UploadFile
 
 from app import config
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
-from app.services.doc_types import DocType
+from app.services.doc_types import DocType, PleadingKind
 from app.services.error_category import UnsupportedFileError
 from app.services.pdf_segments import suggest_segments
 from app.services.text_layer import PageKind, is_image_page, page_kind
@@ -157,7 +157,7 @@ def _without_watermark_lines(text: str) -> str:
     return "\n".join(kept)
 
 
-def _title_lines(text: str) -> str:
+def _title_lines(text: str) -> list[str]:
     """
     标题区：开头最多 3 个非空短行，遇到「甲方：」这类当事人行或「第一条」就停。补充协议只按标题
     判断——主合同正文写「未尽事宜，双方另行签订补充协议」不能把整份合同当成补充协议（#53 复审）。
@@ -169,46 +169,94 @@ def _title_lines(text: str) -> str:
         if len(title) >= 3 or len(line) > 40 or re.search(r"[:：]|^第[一二三四五六七八九十\d]+[条章]", line):
             break
         title.append(line)
-    return "".join(title)
+    return title
 
 
-def _identify_type(filename: str, text: str = "") -> DocType:
+# 起诉状、仲裁申请书是律师写的文书，不是案件材料（#572）。「上诉状」「反诉状」不是起诉状，不认
+_PLEADING_WORDS: list[tuple[str, PleadingKind]] = [
+    (r"(?<![上反])诉状", "起诉状"),
+    ("仲裁申请书", "仲裁申请书"),
+]
+# 文件名「起诉状附件2-安装合同.pdf」「起诉状证据一.pdf」说的是随诉状提交的材料，不是诉状本身
+_PLEADING_ENCLOSURE = r"(?!的?(?:附件|证据))"
+_APPROVAL_FILENAME = re.compile(r"审批|诉讼流程")
+_TRAILING_NOTE = re.compile(r"[（(][^（）()]*[）)]$")  # 标题后的括注：「民事起诉状（正本）」
+# 标题字距拉得很开时，PDF 文字层一字一行（「民\n事\n起\n诉\n状」）：连着的单字行合成一行再看
+_ONE_CHAR_LINES = re.compile(r"(?m)^[ \t\u3000]*([\u4e00-\u9fff])[ \t\u3000]*\n(?=[ \t\u3000]*[\u4e00-\u9fff][ \t\u3000]*$)")
+
+
+def _pleading_in_filename(filename: str) -> PleadingKind | None:
+    name = re.sub(r"\s+", "", filename)
+    return next((k for word, k in _PLEADING_WORDS if re.search(word + _PLEADING_ENCLOSURE, name)), None)
+
+
+def _pleading_in_title(text: str) -> PleadingKind | None:
     """
-    先按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
+    标题区里有没有整行就是起诉状 / 仲裁申请书的标题（「民事起诉状」「民 事 起 诉 状」，首页 OCR 带的
+    markdown 记号不管）。前面已有别的材料标题的不算：审批表标题下面的表格里会列「起诉状」。
+    「合同纠纷」是案由，不是合同标题。
+    """
+    for line in _title_lines(_ONE_CHAR_LINES.sub(r"\1", text)):
+        title = _TRAILING_NOTE.sub("", re.sub(r"[\s#*]+", "", line))
+        for word, kind in _PLEADING_WORDS:
+            if re.search(word + "$", title):
+                return kind
+        if _names_a_type(title.replace("合同纠纷", "")):
+            return None
+    return None
+
+
+class _Identified(NamedTuple):
+    """认出的材料类型；pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。"""
+
+    type: DocType
+    pleading: PleadingKind | None = None
+
+
+def _identify(filename: str, text: str = "") -> _Identified:
+    """
+    先认起诉状、仲裁申请书（文件名或标题），归「未知」：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，
+    按下面的关键词会认成合同（#572）。文件名写明是审批表的不看这一步。
+    再按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
     写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
     看正文前先去掉签章平台的水印行（`_without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
+    text = _without_watermark_lines(text)
+    pleading = _pleading_in_filename(filename) or _pleading_in_title(text)
+    if pleading and not _APPROVAL_FILENAME.search(filename):
+        return _Identified("未知", pleading)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
-            return doc_type
-    text = _without_watermark_lines(text)
-    title = _title_lines(text)
+            return _Identified(doc_type)
+    title = "".join(_title_lines(text))
     if _STRATEGIC_TITLE.search(title):
-        return "战略合同"
+        return _Identified("战略合同")
     if _SUPPLEMENT_TITLE in title:
-        return "补充协议"
+        return _Identified("补充协议")
     head = re.sub(r"\s+", "", text)[:_CONTENT_HEAD_CHARS]
     for keyword, doc_type in _CONTENT_KEYWORDS:
         if keyword in head:
-            return doc_type
-    return "未知"
+            return _Identified(doc_type)
+    return _Identified("未知")
+
+
+def _identify_type(filename: str, text: str = "") -> DocType:
+    """只要材料类型时用，口径见 `_identify`。"""
+    return _identify(filename, text).type
 
 
 async def parse_file(upload_file: UploadFile) -> dict[str, Any]:
     """解析单个上传文件，返回符合 ParsedFile 结构的字典。"""
     filename = upload_file.filename or "未知文件"
     content = await upload_file.read()
-    identified_type = _identify_type(filename)
 
     if filename.lower().endswith(".pdf"):
-        result = await _parse_pdf(filename, content, identified_type)
+        result = await _parse_pdf(filename, content)
     elif filename.lower().endswith(".doc"):
         raise legacy_word_file(filename)
     elif filename.lower().endswith(".docx"):
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            _PARSE_POOL, _parse_docx, filename, content, identified_type
-        )
+        result = await loop.run_in_executor(_PARSE_POOL, _parse_docx, filename, content)
     else:
         raise UnsupportedFileError(f"不支持的文件格式：{filename}，仅支持 PDF 和 Word（.docx）文件")
     # 线上案件快照（#157）：原件按内容存一份，source_id 随材料交给分析接口；未开启时为 None。
@@ -269,9 +317,9 @@ async def parse_pdf_piece(filename: str, content: bytes, doc_type: DocType) -> d
 
 
 async def _parse_pdf(
-    filename: str, content: bytes, identified_type: str, name_for_type: str | None = None
+    filename: str, content: bytes, doc_type: DocType = "未知", name_for_type: str | None = None
 ) -> dict[str, Any]:
-    """name_for_type：认材料类型时用的文件名，缺省就是 filename。"""
+    """doc_type：已经定下的材料类型，「未知」时由系统认；name_for_type：认类型时用的文件名，缺省就是 filename。"""
     import fitz  # PyMuPDF
 
     name_for_type = filename if name_for_type is None else name_for_type
@@ -320,14 +368,19 @@ async def _parse_pdf(
     file_id = None
     if layout != "text" or config.TEXT_PDF_STAGING_ENABLED:
         file_id = await loop.run_in_executor(_PARSE_POOL, file_store.put, content)
+    if doc_type != "未知":
+        identified = _Identified(doc_type)
+    elif layout == "scanned" and not scan_layer_pages:
+        identified = await _identify_scanned_by_title(name_for_type, content)
+    else:
+        identified = _identify(name_for_type, title_text)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
-        if identified_type == "未知":
-            identified_type = _identify_type(name_for_type, title_text)
         return {
             "filename": filename,
-            "identified_type": identified_type,
+            "identified_type": identified.type,
+            "pleading": identified.pleading,
             "text": text,
             "is_scanned": True,
             "page_count": page_count,
@@ -339,15 +392,10 @@ async def _parse_pdf(
     if layout == "scanned":
         # 扫描件不再在上传时整份 OCR（成本高、且多数条款字段可由审批表/验收报告补全）。
         # 只返回暂存的 file_id，交给 agent 在缺条款字段时按需逐页 OCR。
-        if identified_type == "未知":
-            identified_type = (
-                _identify_type(name_for_type, title_text)
-                if scan_layer_pages
-                else await _identify_scanned_by_title(name_for_type, content)
-            )
         return {
             "filename": filename,
-            "identified_type": identified_type,
+            "identified_type": identified.type,
+            "pleading": identified.pleading,
             "text": "",  # 暂无文本；build_combined_text 会以占位文案呈现
             "is_scanned": True,
             "page_count": page_count,
@@ -361,15 +409,13 @@ async def _parse_pdf(
         raise UnsupportedFileError(
             f"文件《{filename}》内容为空，无法提取有效文本（可能为空白页或图像质量过低）"
         )
-    if identified_type == "未知":
-        identified_type = _identify_type(name_for_type, title_text)
-
     # 文字版材料里零星的扫描文字层 / 乱码文字层页已在 per_page 里清空：和没有文字层的扫描页一样不识别，
     # 上面的值宁缺勿造，不再以「正常」写进起诉状（#202，真实案卷里尚未见到这种文件）。
     # unread_pages / image_pages 交给上传接口提醒律师这几页要对照原件核对（PR #204 评审），不进 ParsedFile
     return {
         "filename": filename,
-        "identified_type": identified_type,
+        "identified_type": identified.type,
+        "pleading": identified.pleading,
         "text": text,
         "is_scanned": False,
         "page_count": page_count,
@@ -384,23 +430,26 @@ async def _parse_pdf(
     }
 
 
-async def _identify_scanned_by_title(filename: str, content: bytes) -> DocType:
+async def _identify_scanned_by_title(filename: str, content: bytes) -> _Identified:
     """
-    扫描件文件名认不出类型（如「001.pdf」）时，只 OCR 第 1 页、按标题再认一次：每份这样的扫描件
-    多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用或失败时仍为「未知」，交给律师在
+    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」）时，只 OCR 第 1 页、按标题再认一次：
+    每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用或失败时仍为「未知」，交给律师在
     材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text 为空是后续节点判断
     「还没读过」的依据）。
     """
+    by_name = _identify(filename)
+    if by_name != _Identified("未知"):
+        return by_name
     try:
         first_page = await ocr_engine.ocr_page(content, 1)
     except (RuntimeError, TimeoutError) as exc:
         # 不记文件名与异常原文：案卷名常含当事人名称（#84 评审）
         logger.warning("扫描件首页识别失败（%s），类型留给律师选择", type(exc).__name__)
-        return "未知"
-    return _identify_type(filename, first_page or "")
+        return by_name
+    return _identify(filename, first_page or "")
 
 
-def _parse_docx(filename: str, content: bytes, identified_type: str) -> dict[str, Any]:
+def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
     import io
     import zipfile
 
@@ -417,12 +466,12 @@ def _parse_docx(filename: str, content: bytes, identified_type: str) -> dict[str
 
     if not text.strip():
         raise UnsupportedFileError(f"文件《{filename}》内容为空，无法提取有效文本")
-    if identified_type == "未知":
-        identified_type = _identify_type(filename, text)
+    identified = _identify(filename, text)
 
     return {
         "filename": filename,
-        "identified_type": identified_type,
+        "identified_type": identified.type,
+        "pleading": identified.pleading,
         "text": text,
         "is_scanned": False,
         "page_count": 1,

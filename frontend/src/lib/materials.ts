@@ -1,4 +1,5 @@
 // 上传材料的类型选项与齐全判断（上传页律师改了文件类型后在前端重算，与后端 /api/upload 口径一致）
+import { splitHint } from './material-split';
 import type { DocType, ParsedFile } from './types';
 
 export interface DocTypeOption {
@@ -35,6 +36,17 @@ export function typeChanged(m: TypeOf): boolean {
 /** 系统没认出类型、要律师选。律师自己改成「其他 / 不确定」的不算 */
 export function typeUnrecognized(m: TypeOf): boolean {
   return m.identified_type === '未知' && !typeChanged(m);
+}
+
+/**
+ * 没认出类型时写在这份材料下面的话；不用提醒时返回 null。起诉状、仲裁申请书建议移除，不叫律师选类型：
+ * 照着选会选成「合同」。里面还合并了别的材料的、从合并文件拆出来的不能建议移除：移除的是整个文件
+ */
+export function unrecognizedNote(m: ParsedFile): string | null {
+  if (!typeUnrecognized(m)) return null;
+  if (!m.pleading || splitHint(m)) return '未能识别材料类型，请选择';
+  const what = `看着像${m.pleading}，不是案件材料`;
+  return m.origin ? `${what}，类型不用改` : `${what}，建议移除`;
 }
 
 /** 必须有的材料：缺了不能直接开始分析（验收报告缺失只提醒） */

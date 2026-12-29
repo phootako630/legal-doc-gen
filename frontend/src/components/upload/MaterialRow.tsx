@@ -5,7 +5,13 @@ import { CircleHelp, FileText, ScanText, Scissors, TriangleAlert, X } from 'luci
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { Button } from '@/components/ui/button';
 import { canSplit, pageList, splitHint } from '@/lib/material-split';
-import { DOC_TYPE_OPTIONS, docTypeLabel, typeChanged, typeUnrecognized } from '@/lib/materials';
+import {
+  DOC_TYPE_OPTIONS,
+  docTypeLabel,
+  typeChanged,
+  typeUnrecognized,
+  unrecognizedNote,
+} from '@/lib/materials';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { formatFileSize } from '@/lib/upload-limits';
 import { rowName, type UploadRow } from '@/lib/upload-rows';
@@ -38,6 +44,7 @@ function Line({ name, notes, children }: { name: string; notes: ReactNode; child
 
 /** 一份材料的情况：扫描件、没认出类型、律师改过类型 */
 function MaterialNotes({ material: m }: { material: ParsedFile }) {
+  const unrecognized = unrecognizedNote(m);
   return (
     <>
       {m.is_scanned && (
@@ -46,10 +53,10 @@ function MaterialNotes({ material: m }: { material: ParsedFile }) {
           扫描件
         </span>
       )}
-      {typeUnrecognized(m) && (
+      {unrecognized && (
         <span className="inline-flex items-center gap-1 text-status-review">
           <CircleHelp className="h-3.5 w-3.5 shrink-0" />
-          未能识别材料类型，请选择
+          {unrecognized}
         </span>
       )}
       {m.detected_type && typeChanged(m) && (
