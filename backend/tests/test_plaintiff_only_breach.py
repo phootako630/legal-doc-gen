@@ -60,6 +60,13 @@ def _assert_not_agreed(fields: dict) -> None:
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金。违约金总额不超过合同总价的5%。", "每逾期一日万分之三"),
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，最高不超过合同总价的5%。", "每逾期一日万分之三，最高不超过合同总价的5%"),
         ("乙方逾期竣工的，按同期贷款利率向甲方支付违约金。", "同期贷款利率"),
+        ("4.2 " + _DAILY, None),
+        ("第八条 违约责任：" + _DAILY, "每日万分之三"),
+        ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金；乙方安装质量不合格的，按合同总价的百分之五（5%）支付违约金。", None),
+        ("乙方逾期交货或安装质量不合格的，应支付违约金5000元。", "违约金5000元"),
+        ("乙方逾期竣工的每逾期一日按合同总价的万分之三支付违约金。", None),
+        ("乙方违约的，应赔偿甲方因此遭受的全部损失。", None),
+        ("乙方应按逾期天数每日按合同总价的万分之三向甲方支付违约金。", None),
         ("乙方逾期竣工的，按同期贷款利率的1.5倍向甲方支付违约金。", None),
         ("乙方未按期竣工的，每逾期一日\n按合同总价的千分之一支付违约金，甲方有权从工程款中扣除；逾期超过30日的，甲方有权解除合同。", None),
     ],
@@ -93,6 +100,49 @@ def test_unsure_clause_is_handled_as_before(clause):
     assert fields["interest_term"]["value"] == "违约金"
     assert fields["breach_clause_sentence"]["value"].startswith("依据合同第4.2条约定，")
     assert not any(_NOTE in str(n.get("src")) for n in fields.values())
+
+
+_LATE = "乙方逾期交货的，每日按万分之三支付违约金，"
+_FIVE = "每日按万分之五支付违约金。"
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        # 逗号后面另起了一种违约，或写到甲方怎么付
+        _LATE + "付款逾期的，" + _FIVE,
+        _LATE + "付款每逾期一日按万分之五。",
+        _LATE + "工程款未按时拨付的，" + _FIVE,
+        _LATE + "进度款未按时到位的，" + _FIVE,
+        _LATE + "委托方逾期的，" + _FIVE,
+        _LATE + "虚构置业有限公司逾期的，" + _FIVE,
+        _LATE + "甲方可延期但每日按万分之五付违约金。",
+        "乙方逾期交货的，应赔偿损失，甲方可缓付但每日按万分之五支付违约金。",
+        _LATE + "安装质量不合格的，按合同总价的5%支付违约金。",  # 没再写「乙方」
+        "乙方逾期交货的，逾期30日以内" + _FIVE[:-1] + "，逾期超过30日的，每日按万分之八支付违约金。",  # 分档
+        # 有「乙方」，但说的不是乙方违约
+        "乙方安装费逾期未到账的，" + _FIVE,
+        "乙方未能按期取得合同价款的，" + _FIVE,
+        "除乙方违约外，" + _FIVE,
+        "乙方无违约的，" + _FIVE,
+        "乙方未违约的，" + _FIVE,
+        "乙方催告后仍逾期的，" + _FIVE,
+        "经乙方催告仍逾期的，" + _FIVE,
+        "乙方开具发票后逾期的，" + _FIVE,
+        "非因乙方原因导致工期延误的，" + _FIVE,
+        "乙方完工后逾期验收的，" + _FIVE,
+        "乙方逾期交货或付款逾期的，" + _FIVE,
+    ],
+)
+def test_second_condition_is_not_taken_as_the_plaintiffs(clause):
+    assert not any(_NOTE in str(n.get("src")) for n in _derived(clause).values())
+
+
+def test_cap_is_still_left_to_the_lawyer_when_both_parties_are_named():
+    fields = _derived(_LATE + "付款逾期的，" + _FIVE[:-1] + "；违约金总额不超过合同总价的5%。", "每日万分之五")
+    assert fields["interest_term"]["value"] == "违约金" and fields["interest_rate_basis"]["value"] == "每日万分之五"
+    assert fields["penalty_cap"]["value"] is None and "请律师填写整句" in fields["penalty_cap"]["src"]
+    assert "上限为【待补充】" in _breach_lines(fields)
 
 
 def test_postponement_only_clause_is_handled_as_before():

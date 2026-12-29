@@ -176,8 +176,9 @@ _MIN_CHARS_PER_INK = 150
 _SPARSE_INK_SHARE = 0.045
 
 
-# 看页面是不是空白时，比纸色深这么多灰度级就算字迹（#570）：比认全与否用的 60 级严，颜色很浅的字、图纸线条也算有内容
+# 看页面是不是空白时，与纸色差这么多灰度级就算字迹（#570）：比认全与否用的 60 级严，颜色很浅的字、图纸线条也算有内容
 _BLANK_INK_DEPTH = 25
+_INVERT = bytes(range(255, -1, -1))
 # 有字迹的像素行不到页高的 1% 就是空白页。真实扫描页 217 页实测：空白页（含有透印的背面）最高 0.4%，有内容的页最低 7%；
 # 合成页实测：印一整行 8 磅的小字就有 1.03%，只印「- 3 -」这样的页码不到 0.7%（按空白页算）
 _BLANK_INK_SHARE = 0.01
@@ -215,11 +216,17 @@ def _ink_share(pdf_bytes: bytes, page_num: int) -> float:
 
 def _is_blank_page(pdf_bytes: bytes, page_num: int) -> bool:
     """
-    这一页看不到字迹（全白，或只有很淡的透印）。渲染失败的判断不了，不算；底色偏深的页（黑底白字、深色封面）字可能比底色浅，
-    也不算。
+    这一页看不到字迹（全白，或只有很淡的透印）。字比底色深、比底色浅（彩色底上印白字）都看，有一种就不是空白页。
+    渲染失败、底色偏深（黑页、深色封面）的判断不了，不算。
     """
     page = _page_rows(pdf_bytes, page_num)
-    return page is not None and page[1] >= 128 and _row_share(page[0], page[1] - _BLANK_INK_DEPTH) < _BLANK_INK_SHARE
+    if page is None or page[1] < 128:
+        return False
+    rows, paper = page
+    inverted = [row.translate(_INVERT) for row in rows]  # 灰度取反后，比底色浅的字就成了比底色深的
+    darker = _row_share(rows, paper - _BLANK_INK_DEPTH)
+    lighter = _row_share(inverted, 255 - paper - _BLANK_INK_DEPTH)
+    return max(darker, lighter) < _BLANK_INK_SHARE
 
 
 async def page_under_read(pdf_bytes: bytes, page_num: int, text: str) -> bool:

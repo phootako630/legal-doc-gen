@@ -22,11 +22,11 @@ _FAKE = (
 _BODY = "第五条 付款：验收合格后30日内，甲方支付合同总价的100%。\n第六条 工期：具备安装条件后60日内完成安装。\n（以下无正文）"
 
 
-def _page(doc: fitz.Document, text: str = "", gray: float = 0.0, paper: float = 1.0) -> None:
-    """一页扫描图：纸的底色 paper、字的颜色 gray（0 黑，1 白），存成图片，没有文字层。"""
+def _page(doc: fitz.Document, text: str = "", gray: float = 0.0, paper: float | tuple = 1.0) -> None:
+    """一页扫描图：纸的底色 paper（灰度或颜色）、字的颜色 gray（0 黑，1 白），存成图片，没有文字层。"""
     drawn = fitz.open()
     page = drawn.new_page()
-    page.draw_rect(page.rect, color=None, fill=(paper,) * 3)
+    page.draw_rect(page.rect, color=None, fill=paper if isinstance(paper, tuple) else (paper,) * 3)
     for i, line in enumerate(text.split("\n") if text else []):
         page.insert_text((80, 120 + i * 20), line, fontsize=10.5, fontname="china-s", color=(gray,) * 3)
     target = doc.new_page()
@@ -43,6 +43,7 @@ def _pdf(*pages: dict) -> bytes:
 _WHITE: dict = {}
 _SHOW_THROUGH = {"text": _BODY * 6, "gray": 0.92, "paper": 0.98}  # 背面透过来的字，比纸色只深一点
 _NORMAL = {"text": _BODY}
+_ORANGE = (0.95, 0.55, 0.15)
 
 
 @pytest.fixture
@@ -72,6 +73,11 @@ def service(monkeypatch):
         ({"text": "（以下无正文）"}, False),  # 只有一行字
         (_NORMAL, False),
         ({"text": _BODY, "gray": 1.0, "paper": 0.0}, False),  # 黑底白字：判断不了
+        # 中等底色上印白字：字比底色浅
+        ({"text": _BODY, "gray": 1.0, "paper": 150 / 255}, False),
+        ({"text": _BODY, "gray": 1.0, "paper": 200 / 255}, False),
+        ({"text": _BODY, "gray": 1.0, "paper": _ORANGE}, False),
+        ({"paper": _ORANGE}, True),
     ],
 )
 def test_blank_page_is_not_sent(service, page, blank):
@@ -92,6 +98,9 @@ def test_blank_first_page_does_not_decide_the_file_type(service):
     # 文件名认不出类型的扫描件按首页标题认：首页空白时不能凭编出来的「电梯安装合同」认成合同
     assert asyncio.run(file_parser._identify_scanned_by_title("001.pdf", _pdf(_WHITE, _NORMAL))) == "未知"
     assert service == []
+
+
+_PENALTY = "甲方逾期付款的，每逾期一日按应付未付款项的万分之八支付违约金"
 
 
 def _contract(pdf: bytes, page_count: int) -> dict:
@@ -117,6 +126,8 @@ def _analyze(monkeypatch, pdf: bytes, page_count: int, texts: dict[int, str]) ->
         if "2001年1月1日" in prompts[-1]:
             out["contract_sign_date"] = {"value": "2001年1月1日", **src}
             out["breach_interest_rate_text"] = {"value": "每逾期一日按合同总价的千分之九支付违约金", **src}
+        if _PENALTY in prompts[-1]:
+            out["breach_clause_text"] = {"value": _PENALTY, **src}
         return out
 
     monkeypatch.setattr(nodes_mod, "chat", chat)
@@ -141,6 +152,19 @@ def test_blank_pages_in_a_contract_count_as_read(service, monkeypatch):
     text = render_complaint(fields)
     assert LPR_INTEREST_BASIS in text and "没有读到" not in text
     assert "2001" not in text and "千分之九" not in text
+
+
+def test_light_text_on_a_coloured_page_is_read(service, monkeypatch):
+    # 第 2 页橙底白字，写着违约和争议条款：照常识别、照常抽取，不写「合同已全文读完，未见……」
+    clauses = f"第六条 {_PENALTY}。\n第七条 争议协商不成的，向工程所在地人民法院提起诉讼。"
+    texts = {1: "电梯安装合同，甲方虚构置业有限公司，乙方虚构电梯安装有限公司，安装电梯两台。", 2: clauses, 3: _BODY}
+    pdf = _pdf(_NORMAL, {"text": clauses, "gray": 1.0, "paper": _ORANGE}, {"text": _BODY + "\n"})
+    fields, file, prompts = _analyze(monkeypatch, pdf, 3, texts)
+    assert service == [] and "blank" not in file["pages"][1] and _PENALTY in prompts[-1]
+    assert fields["breach_clause_text"]["value"] == _PENALTY
+    assert BREACH_ABSENT_NOTE not in str(fields)
+    apply_derived_fields(fields)
+    assert fields["interest_term"]["value"] == "违约金"
 
 
 def test_wholly_blank_contract_proves_nothing(service, monkeypatch):

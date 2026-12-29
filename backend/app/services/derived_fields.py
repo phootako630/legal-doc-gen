@@ -1556,15 +1556,49 @@ _MAYBE_DEFENDANT_PAYS_RE = re.compile(
 )
 # 甲方在句里不付钱：收款方 / 受损方（「向甲方支付」「造成甲方损失」「经甲方催告」）……
 _DEFENDANT_NOT_PAYING_BEFORE_RE = re.compile(rf"(?:[{_PAYEE_MARKS}付偿经按]|造成|致使)$")
-# ……或权利人（「甲方有权解除合同」）、「甲方因此遭受的一切损失」
+# ……或权利人（「甲方有权解除合同」；「甲方可……但每日按万分之五支付违约金」不是）、「甲方因此遭受的一切损失」
 _DEFENDANT_NOT_PAYING_AFTER_RE = re.compile(
-    r"(?:还|亦|也|均|则|并|另)?(?:有权|可|要求)|(?:因此)?(?:遭受|受到|产生)?的?(?:一切|全部|经济|直接|实际)*损失"
+    rf"(?:还|亦|也|均|则|并|另)?(?:(?:有权|可)(?!(?:(?!{_PLAINTIFF_SIDE}|要求|主张|扣|从)[^，,])*?付[^，,]*?(?:违约金|利息|滞纳金))|要求)"
+    r"|(?:因此)?(?:遭受|受到|产生)?的?(?:一切|全部|经济|直接|实际)*损失"
 )
-# 乙方违约（「乙方未按约定期限竣工的」「乙方安装质量不合格的」），或写明由乙方付（「乙方应按……支付违约金」）
-_PLAINTIFF_LIABLE_RE = re.compile(
-    rf"(?:{_PLAINTIFF_SIDE})(?:[^，,]{{0,12}}?(?:{_DELAY_WORDS}|未|不能|不按|不合格|不符|违约(?!责任|金)|违反|拒绝|擅自)"
-    rf"|[^，,不后]*?(?:{_PENALTY_PAY_VERB_RE.pattern}))"
+# 分句开头的条款号、标题（「4.2」「（1）」「第八条违约责任：」）；标题里写着逾期、违约等条件的不去掉
+_CLAUSE_HEAD_RE = re.compile(
+    rf"^(?:第?[\d.零一二三四五六七八九十百]+[条款项章节]|[（(]?[零一二三四五六七八九十]+[)）、.．]|[（(]?[\d.]+[)）、．]?|违约责任"
+    rf"|(?:(?!{_DELAY_WORDS}|未|不|违约(?!责任))[^，,：:]){{0,12}}[：:])*"
 )
+# 分句以乙方开头：前面只许有「如 / 因 / 由于」，「非因乙方」「除乙方……外」「经乙方催告」都不算
+_PLAINTIFF_HEAD = rf"^(?:如果?|若|倘若|凡|但|因|由于)*(?:{_PLAINTIFF_SIDE})"
+# 乙方自己的活：「乙方安装质量不合格的」「乙方所供设备逾期交付的」
+_PLAINTIFF_WORK = r"所供|所|的|安装|施工|交货|交付|供货|供应|提供|产品|设备|货物|电梯|工程|质量|工期|竣工|完工|维修|保养"
+_FAULT = rf"(?:(?:{_DELAY_WORDS})?仍?(?:未|不能|不按|不合格|不符|不履行)|{_DELAY_WORDS}|违约(?!责任|金)|违反|拒绝|擅自)"
+_OWN_FAULT_RE = re.compile(rf"(?:{_PLAINTIFF_SIDE})?(?:{_PLAINTIFF_WORK})*每?{_FAULT}")  # 「或……」后面接着写的违约
+_PLAINTIFF_BREACH_COND_RE = re.compile(
+    rf"{_PLAINTIFF_HEAD}如?(?:的?(?:自身)?原因(?:导致|造成|致使))?(?:{_PLAINTIFF_WORK})*每?{_FAULT}(?P<rest>.*)"
+)
+# 违约那段里有这些就不当成乙方违约：钱（「未收到工程款」「安装费逾期未到账」，「验收」「交付」除外）、等甲方验收、另有原因、不担责
+_NOT_OWN_BREACH_RE = re.compile(
+    r"款|费|价|(?<!验)收|获|得|账|到位|拿|(?<!交)付|(?<!通过)(?<!经)验收|原因|所致|不承担|无需|免"
+)
+# 条件后面不隔逗号就写怎么付的，从这里起是计付标准：「乙方逾期竣工的每逾期一日按……」「乙方逾期竣工按合同总价……」
+_STANDARD_START_RE = re.compile(
+    rf"(?<=的)(?=每|按|应|向|须|需)|(?=每(?:{_DELAY_WORDS}|[日天周月]|{_PERIOD_QTY}))|(?<!供)(?=应|须|支付|承担|赔偿)"
+    r"|(?=按照?(?:(?:合同|工程|安装|设备)?(?:总价|总额|价款|金额)|每|日|同期|[万千百]分|\d))"
+)
+# 写明由乙方付：「乙方应向甲方一次性支付」
+_PLAINTIFF_PAYS_RE = re.compile(
+    rf"{_PLAINTIFF_HEAD}(?=应|须|需|必须|负责|向|按)(?:(?!后|不|要求|主张|请求|收取)[^，,])*?(?:{_PENALTY_PAY_VERB_RE.pattern})"
+)
+# 接着乙方那个条件往下说、不算另起条件的：「每逾期一日」「逾期超过30日的」「造成甲方损失的」
+_DAYS = rf"{_PERIOD_QTY}{_QTY_NOTE}?个?(?:自然|日历|工作)?(?:[日天周月]|星期)"
+_SAME_BREACH_RE = re.compile(
+    r"^(?:但|且|并|如|若)?(?:"
+    rf"每?(?:{_DELAY_WORDS})(?:竣工|完工|交货|交付|供货)?(?:超过|满|达到?)?{_DAYS}(?:以上)?(?:竣工|完工|交货|交付|供货)?"
+    rf"|(?:因此|由此)?(?:给|造成|致使)(?:{_DEFENDANT_SIDE})[^，,逾延迟拖未]{{0,6}}损失)(?:的|时)?"
+)
+# 又起了一个条件（「付款逾期的」「工程款未按时拨付的」「经验收合格后」）
+_NEW_CONDITION_RE = re.compile(rf"{_DELAY_WORDS}|未|不能|不按|不合格|不符|违约(?!责任|金)|违反|拒绝|(?:的|时|者|后)$")
+# 「应按逾期天数每日……」只是计付方法，不是另起条件；「付款逾期天数」不算
+_DELAY_COUNT_RE = re.compile(rf"(?<![款付费账])(?:{_DELAY_WORDS})(?:竣工|完工|交货|交付|供货)?的?[天日]数")
 
 
 def _maybe_defendant_pays(text: str) -> bool:
@@ -1578,24 +1612,69 @@ def _maybe_defendant_pays(text: str) -> bool:
     )
 
 
+def _after_plaintiff_breach(part: str) -> str | None:
+    """
+    分句以乙方自己违约起头（「乙方未按约定期限竣工的」）时返回条件后面的字，不隔逗号的计付标准在里面，没有为空串；
+    不是、或认不准的返回 None。「或 / 、」连着写了几种违约的，每一种都得是乙方的。
+    """
+    m = _PLAINTIFF_BREACH_COND_RE.match(part)
+    if not m:
+        return None
+    cond, after = m["rest"], ""
+    if (_has_mark(part) or _CONSEQUENCE_RE.search(part)) and (start := _STANDARD_START_RE.search(cond)):
+        cond, after = cond[: start.start()], cond[start.start() :]
+    first, *others = re.split(r"或者?|且|以及|、", cond)
+    if _NOT_OWN_BREACH_RE.search(cond) or _NEW_CONDITION_RE.search(first.rstrip("的时")):
+        return None
+    for other in others:
+        if _NEW_CONDITION_RE.search(_OWN_FAULT_RE.sub("", other, count=1).rstrip("的时")) or (
+            re.search(_FAULT, other) and not _OWN_FAULT_RE.match(other)
+        ):
+            return None
+    return after
+
+
+def _standard_count(part: str) -> int:
+    """分句写了几个计付标准（比率、金额、按贷款利率）：上限不算，紧跟着重写一遍的括注（「百分之五（5%）」）不重复算。"""
+    text = re.sub(rf"([\d{_CN_NUM}%％‰元])[（(【\[][^（()）】\]]*[)）】\]]", r"\1", part)
+    text = re.sub(rf"(?:{_LIMIT_HINT_RE.pattern})(?:(?![日天])[^，,])*?(?:{_STANDARD_VALUE_RE.pattern})", "", text)
+    return len(_STANDARD_VALUE_RE.findall(text)) or int(bool(_LOAN_RATE_RE.search(text)))
+
+
 def _only_plaintiff_penalty(clause: str) -> bool:
     """
     违约条款能认出只写了乙方违约时付什么（「乙方未按约定期限竣工的，每逾期一日，按合同总价的万分之三向甲方支付违约金」，#569）。
-    比 `_states_defendant_penalty` 严：那边为假还包括只说顺延、没写谁付什么的；这里要求写了付什么的每个分句，同一句里到它为止
-    已写明乙方违约或由乙方付（_PLAINTIFF_LIABLE_RE），且整条没有一处可能写到甲方要付什么（_maybe_defendant_pays）。省略主语的
-    （「每逾期一日按万分之三支付违约金」「乙方完成安装并经验收合格的，每逾期一日……」）认不准，返回 False。单独成句的上限
+    比 `_states_defendant_penalty` 严：那边为假还包括只说顺延、没写谁付什么的；这里认全了才算，认不准的返回 False、保持现状。
+
+    整条没有一处可能写到甲方要付什么（`_maybe_defendant_pays`），而且每句（句号、分号切）都要：
+    - 写了付什么的分句，同一句前面已有以乙方开头的违约条件（`_after_plaintiff_breach`），或写明由乙方付（_PLAINTIFF_PAYS_RE）；
+    - 没有再起第二个条件，不论写的是谁，只放行「每逾期一日」「逾期超过N日的」「造成甲方损失的」（_SAME_BREACH_RE）；
+    - 同一个乙方条件下最多一个计付标准，上限不算。
+    取舍：逗号连着写的第二种违约没再写「乙方」的（「……违约金，安装质量不合格的，按……」）、分档的、省略主语另起一句的
+    （「每逾期一日按万分之三支付违约金」），多半也是乙方的，但与甲方逾期付款的写法分不开，都不认。单独成句的上限
     （「违约金总额不超过合同总价的5%」）跟着前面走，不另要求写明是谁。
     """
-    text = re.sub(r"\s+", "", clause)
-    if _maybe_defendant_pays(text):
+    if _maybe_defendant_pays(re.sub(r"\s+", "", clause)):
         return False
     found = False
-    for sentence in re.split(r"[；;。]", text):
-        if _WHOLE_LIMIT_RE.fullmatch(sentence):
+    for parts in _sentence_parts(clause):
+        if len(parts) == 1 and _WHOLE_LIMIT_RE.fullmatch(parts[0]):
             continue
-        for m in re.finditer(r"[^，,]+", sentence):
-            if _has_mark(m.group(0)) or _CONSEQUENCE_RE.search(m.group(0)):
-                if not _PLAINTIFF_LIABLE_RE.search(sentence[: m.end()]):
+        liable, standards = False, 0
+        for i, part in enumerate(parts):
+            part = part if i else _CLAUSE_HEAD_RE.sub("", part)
+            rest = _after_plaintiff_breach(part)
+            if rest is not None:
+                liable, standards = True, 0
+            elif _PLAINTIFF_PAYS_RE.match(part):
+                liable, rest = True, _DELAY_COUNT_RE.sub("", part)
+            else:
+                rest = part
+            if _NEW_CONDITION_RE.search(_SAME_BREACH_RE.sub("", rest)):
+                return False
+            if _has_mark(part) or _CONSEQUENCE_RE.search(part):
+                standards += _standard_count(part)
+                if not liable or standards > 1:
                     return False
                 found = True
     return found
