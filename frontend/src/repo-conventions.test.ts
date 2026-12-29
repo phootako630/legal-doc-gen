@@ -100,6 +100,22 @@ const DESIGN_RULES = {
   },
 } satisfies Record<string, { re: RegExp; allowed: (string | RegExp)[] }>;
 
+const parse = (source: string) =>
+  ts.createSourceFile('source.tsx', source, ts.ScriptTarget.Latest, true);
+
+/** 节点自己和里面的所有节点 */
+function nodesIn(node: ts.Node): ts.Node[] {
+  const nodes = [node];
+  ts.forEachChild(node, (child) => void nodes.push(...nodesIn(child)));
+  return nodes;
+}
+
+/** 只在字符串里找（模板字符串按 ${} 分段），变量名、属性名、注释不算 */
+const findInStrings = (source: string, re: RegExp): string[] =>
+  nodesIn(parse(source))
+    .filter((node) => ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node))
+    .flatMap((node) => node.getText().match(re) ?? []);
+
 interface Tag {
   name: string;
   attrs: Record<string, string>;
@@ -111,11 +127,20 @@ interface Tag {
 
 /** 源码里的 JSX 标签 */
 function jsxTags(source: string): Tag[] {
-  const consts = new Map<string, string>();
-  const tags: Omit<Tag, 'classes'>[] = [];
+  const file = parse(source);
+  // 不同组件里的变量可以同名，作用域交给 TypeScript 判断
+  const host = {
+    ...ts.createCompilerHost({}),
+    getSourceFile: (name: string) => (name === file.fileName ? file : undefined),
+  };
+  const options = { noLib: true, noResolve: true, types: [] };
+  const checker = ts.createProgram([file.fileName], options, host).getTypeChecker();
+  const variableText = (node: ts.Node) => {
+    const found = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return (found && ts.isVariableDeclaration(found) && found.initializer?.getText()) || '';
+  };
+  const tags: Tag[] = [];
   const visit = (node: ts.Node, button: string | null) => {
-    if (ts.isVariableDeclaration(node) && node.initializer)
-      consts.set(node.name.getText(), node.initializer.getText());
     const open = ts.isJsxElement(node)
       ? node.openingElement
       : ts.isJsxSelfClosingElement(node)
@@ -124,12 +149,13 @@ function jsxTags(source: string): Tag[] {
     let inside = button;
     if (open) {
       const name = open.tagName.getText();
+      const props = open.attributes.properties.filter(ts.isJsxAttribute);
       const attrs = Object.fromEntries(
-        open.attributes.properties
-          .filter(ts.isJsxAttribute)
-          .map((a) => [a.name.getText(), a.initializer?.getText() ?? '']),
+        props.map((a) => [a.name.getText(), a.initializer?.getText() ?? '']),
       );
-      tags.push({ name, attrs, button });
+      const className = props.find((a) => a.name.getText() === 'className')?.initializer;
+      const used = className ? nodesIn(className).map(variableText) : [];
+      tags.push({ name, attrs, button, classes: [attrs.className, ...used].join(' ') });
       const asButton = [name === 'Button' ? open.getText() : '', attrs.render, attrs.className].find(
         (text) => /<Button\b|buttonVariants\(/.test(text ?? ''),
       );
@@ -137,12 +163,8 @@ function jsxTags(source: string): Tag[] {
     }
     ts.forEachChild(node, (child) => visit(child, inside));
   };
-  visit(ts.createSourceFile('source.tsx', source, ts.ScriptTarget.Latest, true), null);
-  return tags.map((tag) => {
-    const own = tag.attrs.className ?? '';
-    const used = own.replace(/'[^']*'|"[^"]*"/g, '').match(/[A-Za-z_]\w*/g) ?? [];
-    return { ...tag, classes: [own, ...used.map((v) => consts.get(v) ?? '')].join(' ') };
-  });
+  visit(file, null);
+  return tags;
 }
 
 /** lucide 图标里不是 14 / 16 / 24px 的。按钮自带图标尺寸，只有 size-* 压得过它，h-* / w-* 不起作用 */
@@ -164,10 +186,10 @@ function oddIconSizes(source: string): string[] {
     });
 }
 
-/** 没有统一聚焦外圈的 <button> */
+/** 没有统一聚焦外圈的 <button>；buttonVariants() 自带 */
 const buttonsWithoutRing = (source: string) =>
   jsxTags(source)
-    .filter((t) => t.name === 'button' && !t.classes.includes('focus-visible:ring-3'))
+    .filter((t) => t.name === 'button' && !/focus-visible:ring-3|buttonVariants\(/.test(t.classes))
     .map((t) => `<button className=${t.attrs.className ?? '（没写）'}>`);
 
 /** 手写的提醒条：圆角、状态色边框和底色、整块的内边距都有。徽章内边距小，不算 */
@@ -235,7 +257,9 @@ describe('前端编码约定', () => {
       (allowed as (string | RegExp)[]).some((a) =>
         typeof a === 'string' ? hit === a || hit.startsWith(`${a}: `) : a.test(hit),
       );
-    const bad = findInComponents((source) => source.match(re) ?? []).filter((hit) => !exempt(hit));
+    const bad = findInComponents((source) => findInStrings(source, re)).filter(
+      (hit) => !exempt(hit),
+    );
     expect(bad).toEqual([]);
   });
 
@@ -272,6 +296,17 @@ describe('前端编码约定', () => {
     ['<Button><X /></Button>', []],
     ['<X className="h-4 w-4" />', []],
     ['<p className="h-5" />', []],
+    // 两个组件有同名的类名变量
+    [
+      'const A = () => { const c = "size-4"; return <X className={c} />; };' +
+        'const B = () => { const c = "h-9 w-9"; return <div className={c} />; };',
+      [],
+    ],
+    [
+      'const A = () => { const c = "h-9 w-9"; return <X className={c} />; };' +
+        'const B = () => { const c = "size-4"; return <div className={c} />; };',
+      ['X h-9', 'X w-9'],
+    ],
   ])('图标尺寸检查：%s', (jsx, expected) => {
     expect(oddIconSizes(`import { X } from 'lucide-react';\n${jsx}`)).toEqual(expected);
   });
@@ -282,6 +317,7 @@ describe('前端编码约定', () => {
     ['const item = "rounded-md"; <button className={item} />', 1],
     ['const item = "focus-visible:ring-3"; <button className={cn("p-2", item)} />', 0],
     ['<button className="focus-visible:ring-3 focus-visible:ring-ring/50" />', 0],
+    ['<button className={cn(buttonVariants())} />', 0],
   ])('聚焦外圈检查：%s', (source, count) => {
     expect(buttonsWithoutRing(source)).toHaveLength(count);
   });
@@ -303,20 +339,32 @@ describe('前端编码约定', () => {
     ['间距', 'my-1.25', true],
     ['间距', 'gap-1.5 p-4', false],
     ['间距', 'min-w-5 h-3.5', false],
-    ['圆角', `'rounded bg-card'`, true],
-    ['圆角', `'rounded-2xl'`, true],
-    ['圆角', `'rounded-[10px]'`, true],
-    ['圆角', `'rounded-lg'`, false],
-    ['圆角', `'rounded-b-xl'`, false],
+    ['圆角', 'rounded bg-card', true],
+    ['圆角', 'rounded-2xl', true],
+    ['圆角', 'rounded-[10px]', true],
+    ['圆角', 'rounded-lg', false],
+    ['圆角', 'rounded-b-xl', false],
     ['阴影', 'hover:shadow-sm', true],
-    ['阴影', `'shadow'`, true],
+    ['阴影', 'shadow', true],
     ['阴影', 'shadow-lg', false],
     ['颜色', 'bg-amber-50', true],
     ['颜色', 'border-l-red-500', true],
     ['颜色', 'bg-white', true],
     ['颜色', 'bg-status-review-bg', false],
-  ] as const)('%s检查：%s → %s', (rule, source, expected) => {
-    expect(source.search(DESIGN_RULES[rule].re) >= 0).toBe(expected);
+  ] as const)('%s检查：%s → %s', (rule, classes, expected) => {
+    const hits = findInStrings(`<p className="${classes}" />`, DESIGN_RULES[rule].re);
+    expect(hits.length > 0).toBe(expected);
+  });
+
+  it.each([
+    ['圆角', 'const { rounded } = props; <Box rounded className="p-4" />', []],
+    ['阴影', 'const shadow = true; <Box shadow={shadow} />', []],
+    ['间距', `cn('p-4', // 原来是 p-8\n'gap-2')`, []],
+    ['颜色', `cn('bg-card', // 不用 bg-white\n'gap-2')`, []],
+    ['间距', '<p className={`p-5 ${on ? "p-7" : `p-8 ${x}`} p-9 ${y} p-10`} />', ['p-5', 'p-7', 'p-8', 'p-9', 'p-10']],
+    ['圆角', '<p className={`rounded ${x} rounded-${size}`} />', ['rounded', 'rounded-${']],
+  ] as const)('%s只查字符串里的：%s', (rule, source, expected) => {
+    expect(findInStrings(source, DESIGN_RULES[rule].re)).toEqual(expected);
   });
 
   it.each([
