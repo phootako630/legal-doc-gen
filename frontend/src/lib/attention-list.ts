@@ -59,12 +59,23 @@ export const SCANNED_REASON = '这几项从扫描件识别，请对照上传材�
 const UNKNOWN_MATERIAL_RE = /（另有类型不明的材料((?:《[^》]*》、?)+)，请核对[^（）]*）/;
 /** 后端给扫描识别的字段统一标的附注；有时与别的说明写在同一个括号里（「（多份取最晚；OCR识别，请核实）」），只认这一句 */
 const SCANNED_NOTE_RE = /OCR识别，请核实/g;
-/** 出处里写着这些，就是另有疑问或系统动过原文，要让律师看到（原文未找到、AI 归纳、按代码核对改写、合同可能未读完等） */
-const OTHER_DOUBT_RE = /核实|核对|按律师规则|未找到|归纳|改写|可能|原抽取|原条款/;
+/**
+ * 模型在质保期出处里注明的起算点就是验收合格（「自电梯验收合格之日起算」「起算点为验收合格之日」）：正常情形，不用提醒。
+ * 只去掉这一种写法，「自验收合格并移交之日起算」会剩下「并移交之日起算」，仍算另有说明
+ */
+const ACCEPTED_START_RE = /(?:起算点[为是：:]?)?自?(?:电梯)?验收合格(?:之日|日)?(?:起算|起)?/g;
+/**
+ * 出处里写着这些，就是另有疑问、系统动过原文，或取法要让律师知道：原文未找到、AI 归纳、按代码核对改写、合同可能未读完、
+ * 审批表同时列两份合同、报告重复不计数、条款号换成更具体的、质保期不自验收合格起算等
+ */
+const OTHER_DOUBT_RE =
+  /核实|核对|按律师规则|未找到|归纳|改写|可能|原抽取|原条款|同时列|不重复计数|更具体|起算|之日起/;
 
-/** 去掉文件名、类型不明材料的提醒和扫描附注后，出处里还写着别的疑问：不能并进只写一个原因的那几条 */
+/** 去掉文件名、类型不明材料的提醒、扫描附注和正常的起算点后，出处里还写着别的说明：不能并进只写一个原因的那几条 */
 function hasOtherDoubt(src: string): boolean {
-  const rest = stripCitedFilenames(src.replace(UNKNOWN_MATERIAL_RE, '')).replace(SCANNED_NOTE_RE, '');
+  const rest = stripCitedFilenames(src.replace(UNKNOWN_MATERIAL_RE, ''))
+    .replace(SCANNED_NOTE_RE, '')
+    .replace(ACCEPTED_START_RE, '');
   return OTHER_DOUBT_RE.test(rest);
 }
 

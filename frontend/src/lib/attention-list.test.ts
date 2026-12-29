@@ -195,6 +195,37 @@ describe('需处理清单', () => {
       expect(items.at(-1)?.rows).toHaveLength(3);
     });
 
+    it.each([
+      // 分别与后端 extraction.py、nodes.py、derived_fields.py 写的一致
+      ['unpaid_amount', `《虚构审批表.pdf》安装合同栏（审批表同时列买卖、安装两份合同，按本案安装合同取）${tag}`],
+      [
+        'elevator_qty',
+        `按验收报告台数（《虚构验收报告二.pdf》按报告首页计数 6 份（另有 2 页与已计数的报告设备代码 / 报告编号相同，不重复计数），共 6 台${tag}；OCR识别，请核实）`,
+      ],
+      [
+        'payment_clause_location',
+        `《虚构合同.pdf》第4条${tag}（付款条款原文出自第4.2条，比抽取的位置「第4条」更具体）（合同为扫描件，OCR识别，请核实）`,
+      ],
+      // 起算点由模型注明（prompts/prompt-a-clauses.md 的 warranty_period），写法不固定
+      ['warranty_period', `《虚构合同.pdf》第8条（自移交之日起算）${tag}`],
+      ['warranty_period', `《虚构合同.pdf》第8条（起算点为交付使用之日）${tag}`],
+      ['warranty_period', `《虚构合同.pdf》第8条（自电梯验收合格并移交之日起算）${tag}`],
+      ['warranty_period', `《虚构合同.pdf》第8条：质保期自移交之日起24个月${tag}`],
+    ])('系统怎么取的、起算点另有约定，也单列写全：%s %s', (key, src) => {
+      const others = Object.fromEntries(Object.entries(scanned).filter(([k]) => k !== key));
+      const items = verifyOf({ ...others, [key]: src });
+      expect(items.map((i) => i.reason)).toEqual([src, SCANNED_REASON]);
+      expect(keys(items)[0]).toEqual([key]);
+    });
+
+    it.each(['自电梯验收合格之日起算', '自验收合格起算', '起算点为自验收合格之日', '质保期自验收合格之日起24个月'])(
+      '质保期自验收合格起算是正常情形，仍并进来：%s',
+      (start) => {
+        const items = verifyOf({ ...scanned, warranty_period: `《虚构合同.pdf》第8条（${start}）${tag}` });
+        expect(items.map((i) => i.reason)).toEqual([SCANNED_REASON]);
+      },
+    );
+
     it('只有一项带类型不明材料的提醒时单独列出，不被扫描那一条盖住', () => {
       const src = `《虚构合同.pdf》第3页盖章页${tag}${note}`;
       const items = verifyOf({ ...scanned, contract_party_b: src });

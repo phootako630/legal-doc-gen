@@ -47,7 +47,7 @@ def test_conflict_triggers_interrupt_then_resume_clears(monkeypatch):
 
 
 def test_missing_materials_continues_and_reminds(monkeypatch):
-    # 律师在上传页点了「材料不全，仍然分析」：不终止、不暂停，缺材料的提醒进校验面板（#70）；
+    # 律师在上传页点了「材料不全，仍然分析」：不终止、不暂停，缺材料的提醒进「需处理」清单的「请留意」（#70）；
     # 清点由代码按文件类型判定，不调 LLM（#69）：只有抽取这一次调用
     chat = AsyncMock(
         side_effect=[
