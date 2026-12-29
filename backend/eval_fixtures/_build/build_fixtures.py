@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 
 import fitz
 
@@ -3168,6 +3169,22 @@ def case_only_plaintiff_penalty() -> None:
         })
 
 
+def case_blank_page_in_scan() -> None:
+    """扫描合同中间夹一页空白页，只有背面很淡的透印（#570）：材料同虚构扫描未约定管辖案AV（须先生成），只在合同第 1 页后面多这一页。
+    空白页不送识别、算读过 → 合同照样算全文读完，写法同案AV。改成送识别（缓存里没有这一页）或算没读到时，门槛失败。"""
+    case, same_as = "虚构扫描空白页案BP", "虚构扫描未约定管辖案AV"
+    shutil.copytree(os.path.join(ROOT, same_as, "materials"), os.path.join(ROOT, case, "materials"), dirs_exist_ok=True)
+    name = "无锡虚构广场项目电梯安装合同.pdf"
+    with fitz.open(os.path.join(ROOT, same_as, "materials", name)) as doc, fitz.open() as back:
+        page = back.new_page()
+        page.draw_rect(page.rect, color=None, fill=(0.97,) * 3)
+        page.insert_textbox(fitz.Rect(60, 60, 535, 790), "背面透过来的字，比纸色只深一点\n" * 20, fontname=_FONT, fontsize=12, color=(0.91,) * 3)
+        pix = page.get_pixmap(dpi=120, colorspace=fitz.csGRAY)
+        blank = doc.new_page(1, width=page.rect.width, height=page.rect.height)
+        blank.insert_image(blank.rect, stream=pix.tobytes("png"))
+        doc.save(os.path.join(ROOT, case, "materials", name), garbage=4, deflate=True)
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3233,4 +3250,5 @@ if __name__ == "__main__":
     case_credit_code_last_digits()
     case_lawyer_left_qty_blank()
     case_only_plaintiff_penalty()
+    case_blank_page_in_scan()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
