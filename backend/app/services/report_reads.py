@@ -1,5 +1,5 @@
-# 扫描验收报告先读哪些页，读了多少、没读到多少：report_ocr 节点逐份记下没读到的页和原因、数出台数没有，台数断点
-# 据此告诉律师（#597）。
+# 扫描验收报告先读哪些页、怎么分批读、识别服务不可用时什么时候停（#601），以及读了多少、没读到多少：report_ocr 节点
+# 逐份记下没读到的页和原因、数出台数没有，台数断点据此告诉律师（#597）。
 #
 # 律师反馈：60 份报告只数出一部分，断点只问「有无漏传」，律师以为自己漏传，重传后还是一样。所以没读完时
 # 要在问题里直接说，并分清是页数用完、识别失败、没认全、空白页、识别服务暂时不可用还是上传材料取不到。
@@ -21,7 +21,7 @@ OVER_LIMIT = OCR_BUDGET_HINT
 FAILED = "识别失败"
 UNAVAILABLE = "识别服务暂时不可用"  # 一批多页隔几秒重读后仍全部失败：那一批和后面没再去读的页（#601）
 # 写进验收日期 / 台数出处的说法：台数对得上时不停断点，律师只在出处里看得到
-UNAVAILABLE_SRC = f"{UNAVAILABLE}，可稍后重新上传再分析"
+UNAVAILABLE_SRC = f"{UNAVAILABLE}，可稍后新建案件，重新上传全部材料再分析"
 LOST = "上传材料取不到"
 PARTIAL = "没认全"
 BLANK = "空白页"  # 只在整份都是空白页（多半是扫坏了）时记：夹在中间的空白页算读过
@@ -101,6 +101,11 @@ def record_unread(f: dict, pages: dict[int, str]) -> None:
         f[_KEY] = [[n, pages[n]] for n in sorted(pages)]
 
 
+def _reasons(f: dict) -> list[str]:
+    """这份扫描报告没读到的各页的原因，按页码升序；都读到的为空。"""
+    return [why for _, why in f.get(_KEY) or []]
+
+
 def record_lost(f: dict) -> None:
     """上传材料取不到：还没有文字的页都没读到。页数没记的只记第 1 页，说明里不写共几页。"""
     known = known_pages(f)
@@ -123,13 +128,13 @@ def _why(reasons: Iterable[str], unit: str) -> str:
 def unread_reports_note(files: list[dict], counted: bool = True) -> str:
     """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；材料上记着有页因识别服务暂时不可用没读到的，提示稍后重新上传再分析。"""
     note = _unread_note(files, counted)
-    stopped = any(why == UNAVAILABLE for f in files for _, why in f.get(_KEY) or [])
+    stopped = any(UNAVAILABLE in _reasons(f) for f in files)
     return note + _RETRY_HINT if stopped else note
 
 
 def _uncounted_reason(f: dict) -> str:
     """这份报告为什么没数出台数，只写一个原因（怎么选见 _unread_note）。"""
-    reasons = [why for _, why in f.get(_KEY) or []]
+    reasons = _reasons(f)
     if UNAVAILABLE in reasons:
         return UNAVAILABLE
     return reasons[0] if reasons else "读到了但认不出台数"
@@ -146,11 +151,11 @@ def _unread_note(files: list[dict], counted: bool) -> str:
     后面的页因页数上限没读，不是数不出台数的原因。
     """
     reports = [f for f in files if f.get("identified_type") == "验收报告" and f.get("is_scanned")]
-    unread = [why for f in reports for _, why in f.get(_KEY) or []]
+    unread = [why for f in reports for why in _reasons(f)]
     if not unread:
         return ""
     head = "系统没有读完扫描的验收报告："
-    nothing_read = all(len(f.get(_KEY) or []) >= (f.get("page_count") or 1) for f in reports)
+    nothing_read = all(len(_reasons(f)) >= (f.get("page_count") or 1) for f in reports)
 
     if len(reports) == 1 or not counted:
         pages = reports[0].get("page_count")
@@ -162,7 +167,7 @@ def _unread_note(files: list[dict], counted: bool) -> str:
         return note + ("没读到的页里如果还有别的电梯，可能没有算进验收报告台数。" if counted else "")
 
     missed = [f for f in reports if not f.get(_COUNTED)]
-    later = [why for f in reports if f.get(_COUNTED) for _, why in f.get(_KEY) or []]
+    later = [why for f in reports if f.get(_COUNTED) for why in _reasons(f)]
     more = f"还有 {len(later)} 页没读到{_why(later, '页')}。" if later else ""
     done = len(reports) - len(missed)
     if not missed:
