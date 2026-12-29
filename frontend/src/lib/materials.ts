@@ -1,4 +1,5 @@
 // 上传材料的类型选项与齐全判断（上传页律师改了文件类型后在前端重算，与后端 /api/upload 口径一致）
+import { canSplit, splitHint } from './material-split';
 import type { DocType, ParsedFile } from './types';
 
 export interface DocTypeOption {
@@ -37,6 +38,20 @@ export function typeUnrecognized(m: TypeOf): boolean {
   return m.identified_type === '未知' && !typeChanged(m);
 }
 
+/**
+ * 没认出类型时写在这份材料下面的话；不用提醒时返回 null。起诉状、仲裁申请书建议移除，不叫律师选类型：
+ * 照着选会选成「合同」。移除的是整个文件：系统看出合并了别的材料的先叫拆分，拆出来的一份不建议移除；多页 PDF
+ * 看不出有没有合并别的材料（扫描的合同认不出分界），要提醒律师先看里面还有没有
+ */
+export function unrecognizedNote(m: ParsedFile): string | null {
+  if (!typeUnrecognized(m)) return null;
+  if (!m.pleading || splitHint(m)) return '未能识别材料类型，请选择';
+  const what = `看着像${m.pleading}，不是案件材料`;
+  if (m.origin) return `${what}，类型不用改`;
+  const remove = `${what}，建议移除`;
+  return canSplit(m) ? `${remove}；里面如果还有合同等其他材料，请先拆分` : remove;
+}
+
 /** 必须有的材料：缺了不能直接开始分析（验收报告缺失只提醒） */
 const REQUIRED: DocType[] = ['审批表', '合同'];
 const EXPECTED: DocType[] = ['审批表', '合同', '验收报告'];
@@ -62,6 +77,20 @@ export function materialStatus(files: ParsedFile[]): MaterialStatus {
     canProceed: files.length > 0 && REQUIRED.every((t) => present.has(t)),
     unknownCount: files.filter((f) => f.identified_type === '未知').length,
   };
+}
+
+/** 类型为 type 的材料有几份；files 是已识别的材料，拆出来的各算一份 */
+export function materialCount(files: ParsedFile[], type: DocType): number {
+  return files.filter((f) => f.identified_type === type).length;
+}
+
+/**
+ * 「合同」有 2 份及以上时请律师核对类型，返回份数，否则返回 0：战略合同、起诉状认成合同时看不出异常，
+ * 会让系统认不准哪份是本案合同。买卖合同和安装合同各一份是正常情况，所以只提醒核对，不说有错
+ */
+export function contractsToCheck(files: ParsedFile[]): number {
+  const count = materialCount(files, '合同');
+  return count >= 2 ? count : 0;
 }
 
 /** 刚上传完：记下系统识别的类型，之后律师改了也能看出改过 */

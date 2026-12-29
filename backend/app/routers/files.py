@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
 from app.services import run_log, upload_progress
-from app.services.doc_types import DocType
+from app.services.doc_types import DocType, PleadingKind
 from app.services.error_category import UnsupportedFileError
 from app.services.file_names import renamed_notes, unique_filenames
 from app.services.file_parser import parse_file
@@ -39,6 +39,8 @@ class PageText(BaseModel):
 class ParsedFile(BaseModel):
     filename: str
     identified_type: DocType  # 系统识别的类型；上传页律师可改
+    # 看着是律师写的文书、不是案件材料（这时 identified_type 为「未知」）：上传页提醒律师移除（#572）
+    pleading: PleadingKind | None = None
     text: str
     is_scanned: bool
     page_count: int
