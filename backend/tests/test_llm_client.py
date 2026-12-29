@@ -293,15 +293,16 @@ def test_total_deadline_without_fallback_is_timeout_error(monkeypatch):
 
 
 def test_total_deadline_shared_across_retries(monkeypatch):
-    # 首次快到时限才返回坏 JSON、重试又挂起：重试只能用剩余时间，不能再等一整个时限
-    monkeypatch.setattr(llm_client, "LLM_TOTAL_TIMEOUT", 0.2)
+    # 首次用掉一半时限才返回坏 JSON、重试又挂起：重试只能用剩余时间，不能再等一整个时限。
+    # 真实计时，两头都留 0.8 秒以上的余量，CI 机器慢也不误报：首次离时限 1 秒，总耗时应为 2 秒、上限 2.8 秒
+    monkeypatch.setattr(llm_client, "LLM_TOTAL_TIMEOUT", 2.0)
     calls = 0
 
     async def slow_then_hang(**kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(1.0)
             return _resp("不是 JSON")
         await asyncio.sleep(10)
 
@@ -310,4 +311,4 @@ def test_total_deadline_shared_across_retries(monkeypatch):
     started = time.monotonic()
     assert _run_chat(json_mode=True) == {"a": 1}
     assert calls == 2
-    assert time.monotonic() - started < 0.3  # 改前约 0.35 秒（0.15 + 0.2）
+    assert time.monotonic() - started < 2.8  # 重试又等一整个时限的话，至少 3 秒（1 + 2）
