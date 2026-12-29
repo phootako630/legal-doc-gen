@@ -4,6 +4,7 @@ import { buildEditedRows, conflictKeysOf, withValidations } from './build-review
 import { needsAttention } from './field-groups';
 import type { LiveValidations } from './live-validations';
 import { isOcrSource, stripCitedFilenames } from './ocr-source';
+import { sourceText } from './source-text';
 import type { CaseState, ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from './types';
 
 /** 一条：同一个原因的几个字段 */
@@ -33,7 +34,7 @@ export const CLEARED_REASON = '已清空，请填写';
 
 function reasonOf(row: ReviewField): string {
   const cleared = row.editedValue !== undefined && !row.editedValue.trim() && !!row.value?.trim();
-  return cleared ? CLEARED_REASON : row.src.replace(/^按律师规则：/, '').trim();
+  return cleared ? CLEARED_REASON : sourceText(row.src.replace(/^按律师规则：/, '').trim());
 }
 
 /** 原因相同的合成一条，按字段表的顺序 */

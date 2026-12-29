@@ -11,8 +11,7 @@ import type {
 } from './types';
 import { contactsText, parseContacts } from './contacts';
 import { fieldNameMap, optionalSentenceKeys, reviewFieldKeys } from './field-map';
-import { isOcrSource } from './ocr-source';
-import { sourceText } from './source-text';
+import { isUncertainSource } from './ocr-source';
 
 // 用于绕过严格类型，按 key 动态访问 ExtractedFields
 type AnyFields = Record<string, unknown>;
@@ -31,10 +30,8 @@ export function isMissingValue(key: string, value: unknown): boolean {
 
 function inferStatus(key: string, value: string | number | null, src: string): FieldStatus {
   if (isMissingValue(key, value)) return 'missing';
-  const s = src.toLowerCase();
-  if (s.includes('冲突') || s.includes('不一致')) return 'conflict';
-  // OCR/扫描来源（只看《文件名》之外的标记，#205），或后端推定值（管辖法院、合同另有利率约定）标了「待核实」
-  if (isOcrSource(src) || s.includes('待核实')) return 'ocr_uncertain';
+  if (src.includes('冲突') || src.includes('不一致')) return 'conflict';
+  if (isUncertainSource(src)) return 'ocr_uncertain';
   return 'normal';
 }
 
@@ -96,7 +93,7 @@ export function buildReviewFields(
       key,
       label,
       value: value !== null ? String(value) : null,
-      src: sourceText(src ?? ''),
+      src: src ?? '',
       page: page ?? null,
       source_file: source_file ?? null,
       channel,

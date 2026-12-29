@@ -33,6 +33,12 @@ describe('律师改过的文字拆回姓名和电话', () => {
     ['张三', [['张三', '']]],
     ['张三（？）', [['张三', '']]],
     ['？（13800000001）', [['？', '13800000001']]],
+    ['张三（(0512)12345678）', [['张三', '(0512)12345678']]],
+    ['张三 (0512)12345678', [['张三', '(0512)12345678']]],
+    ['张三（１３８００００００００１）', [['张三', '１３８００００００００１']]],
+    ['张三（138\n0000 0001）', [['张三', '138\n0000 0001']]],
+    ['张三（13800000001），李四（13800000002）', [['张三', '13800000001'], ['李四', '13800000002']]],
+    ['张三（？），王五（13800000003）、赵六（）。', [['张三', ''], ['王五', '13800000003'], ['赵六', '']]],
     ['张三（13800000001）；李四 13800000002\n王五', [['张三', '13800000001'], ['李四', '13800000002'], ['王五', '']]],
   ])('%j', (text, expected) => {
     const blankToNull = expected.map((pair) => pair.map((v) => (v === '' || v === '？' ? null : v)));
@@ -40,7 +46,7 @@ describe('律师改过的文字拆回姓名和电话', () => {
   });
 
   it('认不出的写法整段保留，不丢字', () => {
-    for (const text of ['张三（项目经理）', '张三（13800000001），李四（13800000002）', '张三 0512-12345678转801']) {
+    for (const text of ['张三（项目经理）', '张三（项目经理），13800000001', '张三 0512-12345678转801']) {
       expect(pairs(text)).toEqual([[text, null]]);
     }
   });
@@ -57,6 +63,62 @@ describe('联系人写回（applyEditMap）', () => {
     const sent = applyEditMap(fields, { contacts: '张三（13900000009）；李四（13800000002）' });
     expect(sent.contacts).toEqual([contact('张三', '13900000009', LAWYER_EDIT_SRC), LI]);
     expect(fields.contacts).toEqual([ZHANG, LI]); // 原来的字段不变
+  });
+
+  const TEXT = '《虚构审批表.docx》联系人栏';
+  const WANG = contact('王五', '13800000003', LAWYER_EDIT_SRC);
+  const NEW_LI = contact('李四', '13900000009', LAWYER_EDIT_SRC);
+  const BOTH = '0512-12345678；13800000001';
+
+  it.each<[string, ExtractedFields['contacts'], string, ExtractedFields['contacts']]>([
+    ['用「，」加一位', [ZHANG], '张三（13800000001），王五（13800000003）', [ZHANG, WANG]],
+    ['用「、」加一位', [ZHANG], '张三（13800000001）、王五（13800000003）', [ZHANG, WANG]],
+    ['半角逗号加一位', [ZHANG], '张三（13800000001）, 王五(13800000003)', [ZHANG, WANG]],
+    ['加在前面', [ZHANG], '王五（13800000003）、张三（13800000001）', [WANG, ZHANG]],
+    ['没有电话的后面加一位', [contact('张三', null)], '张三（？），王五（13800000003）', [contact('张三', null), WANG]],
+    ['调换顺序并改用「、」', [ZHANG, LI], '李四（13800000002）、张三（13800000001）', [LI, ZHANG]],
+    ['改用「。」隔开', [ZHANG, LI], '张三（13800000001）。李四（13800000002）', [ZHANG, LI]],
+    ['末尾加「。」', [ZHANG], '张三（13800000001）。', [ZHANG]],
+    ['原电话含「；」', [contact('张三', BOTH), LI], `张三（${BOTH}）；李四（13900000009）`, [contact('张三', BOTH), NEW_LI]],
+    ['原电话含「；」，改完又改回原文', [contact('张三', BOTH), LI], `张三（${BOTH}）；李四（13800000002）`, [contact('张三', BOTH), LI]],
+    ['原电话含换行', [contact('张三', '0512-\n12345678'), LI], '张三（0512-\n12345678）；李四（13900000009）', [contact('张三', '0512-\n12345678'), NEW_LI]],
+    ['原姓名含换行', [contact('张\n三', '13800000001'), LI], '张\n三（13800000001）；李四（13900000009）', [contact('张\n三', '13800000001'), NEW_LI]],
+    ['原姓名前有空格', [contact(' 张三', '13800000001'), LI], ' 张三（13800000001）；李四（13900000009）', [contact(' 张三', '13800000001'), NEW_LI]],
+    ['原姓名带正则符号', [contact('张三[a+', '13800000001'), LI], '张三[a+（13800000001）；李四（13900000009）', [contact('张三[a+', '13800000001'), NEW_LI]],
+    ['显示文字相同的两条删掉一条，留要核实的（扫描的在前）', [ZHANG, contact('张三', '13800000001', TEXT)], '张三（13800000001）', [ZHANG]],
+    ['显示文字相同的两条删掉一条，留要核实的（扫描的在后）', [contact('张三', '13800000001', TEXT), ZHANG], '张三（13800000001）', [ZHANG]],
+    [
+      '一位的显示文字是另一位的后半截',
+      [contact('李四', '13800000002', TEXT), contact('张三、李四', '13800000002')],
+      '张三、李四（13800000002）；王五（13800000003）',
+      [contact('张三、李四', '13800000002'), WANG],
+    ],
+  ])('没改动的那位沿用原条目：%s', (_, contacts, text, expected) => {
+    const original = { contacts } as unknown as ExtractedFields;
+    expect(applyEditMap(original, { contacts: text }).contacts).toEqual(expected);
+  });
+
+  it.each<[string, string, [string | null, string][]]>([
+    ['只改姓名', '张叁（13800000001）', [['张叁', LAWYER_EDIT_SRC], ['13800000001', OCR]]],
+    ['姓名前加字，不当成没改动', '小张三（13800000001）', [['小张三', LAWYER_EDIT_SRC], ['13800000001', OCR]]],
+    ['只改括号', '张三(13800000001)', [['张三', LAWYER_EDIT_SRC], ['13800000001', OCR]]],
+    ['号码改成全角、加空格', '张三 １３８ ００００ ０００１', [['张三', LAWYER_EDIT_SRC], ['１３８ ００００ ０００１', OCR]]],
+    ['后面加备注', '张三（13800000001）项目经理', [['张三（13800000001）项目经理', OCR], [null, LAWYER_EDIT_SRC]]],
+    ['改了号码', '张三（13800000012）', [['张三', LAWYER_EDIT_SRC], ['13800000012', LAWYER_EDIT_SRC]]],
+    ['号码后面多了几位', '张三（1380000000123）', [['张三', LAWYER_EDIT_SRC], ['1380000000123', LAWYER_EDIT_SRC]]],
+  ])('改过的那位号码没动时，号码仍写原来的出处：%s', (_, text, [name, phone]) => {
+    // 同一个号码在文字版材料里也有：取要核实的那处
+    const original = { contacts: [contact('李四', '13800000001', TEXT), ZHANG] } as unknown as ExtractedFields;
+    expect(applyEditMap(original, { contacts: text }).contacts).toEqual([
+      { name: { value: name[0], src: name[1] }, phone: { value: phone[0], src: phone[1] } },
+    ]);
+  });
+
+  it('只改姓名、原电话中间有换行或区号换了写法：号码仍写原来的出处', () => {
+    const phoneOf = (phone: string, text: string) =>
+      parseContacts(text, [contact('张三', phone)], LAWYER_EDIT_SRC).map((c) => c.phone);
+    expect(phoneOf('0512-\n12345678', '张叁（0512-\n12345678）')).toEqual([{ value: '0512-\n12345678', src: OCR }]);
+    expect(phoneOf('0512-12345678', '张三（(0512)12345678）')).toEqual([{ value: '(0512)12345678', src: OCR }]);
   });
 
   it('没有改联系人时原样提交', () => {

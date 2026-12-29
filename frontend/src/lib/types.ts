@@ -575,7 +575,7 @@ export interface ReviewField {
   key: string;
   label: string;
   value: string | null;
-  src: string;
+  src: string; // 出处原文，归组、判断都用它；显示时经 sourceText 换掉英文字段名
   page?: number | null; // 值回原文命中的真实页码（供来源列展示，未命中为 null）
   source_file?: string | null; // 命中所在的材料文件名（未命中、几份同等命中时为 null）
   channel?: SourceChannel; // 命中所在文件的来源通道

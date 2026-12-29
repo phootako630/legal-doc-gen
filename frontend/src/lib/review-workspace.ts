@@ -399,7 +399,7 @@ export function panelFieldValue({ caseState, edits, selectedKey }: WorkspaceInpu
 export function panelFieldSource({ caseState, selectedKey }: WorkspaceInput): string | null {
   if (selectedKey === null || !caseState.extracted_fields) return null;
   const row = buildReviewFields(caseState.extracted_fields).find((r) => r.key === selectedKey);
-  return row?.src.trim() || null;
+  return sourceText(row?.src.trim() ?? '') || null;
 }
 
 /**

@@ -36,11 +36,20 @@ export interface MissingNote {
   reason: string;
 }
 
-/** 【待补充】逐条是哪一栏、为什么留空：栏目名与审核页相同，原因照后端写的出处 */
-export function missingNotes(fields: MissingField[] = []): MissingNote[] {
-  return fields.map(({ key, src }) => ({
-    key,
-    label: fieldNameMap[key] ?? '其他内容',
-    reason: src === LAWYER_EDIT_SRC ? EDITED_BUT_MISSING : sourceText(src) || NO_MISSING_REASON,
-  }));
+/**
+ * 【待补充】逐条是哪一栏、为什么留空：栏目名与审核页相同，原因照后端写的出处。
+ * edits 是律师在审核页改过的字段：联系人清空后是空列表，没有地方写出处，要靠它知道是律师改的
+ */
+export function missingNotes(
+  fields: MissingField[] = [],
+  edits: Record<string, string> = {},
+): MissingNote[] {
+  return fields.map(({ key, src }) => {
+    const edited = src === LAWYER_EDIT_SRC || (!src && key in edits);
+    return {
+      key,
+      label: fieldNameMap[key] ?? '其他内容',
+      reason: edited ? EDITED_BUT_MISSING : sourceText(src) || NO_MISSING_REASON,
+    };
+  });
 }

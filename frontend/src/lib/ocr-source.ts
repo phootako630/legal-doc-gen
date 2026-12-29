@@ -17,3 +17,8 @@ export function stripCitedFilenames(src: string): string {
 export function isOcrSource(src: string): boolean {
   return OCR_MARK_RE.test(stripCitedFilenames(src));
 }
+
+/** 出处要标待核实：扫描识别的，或后端写了「待核实」（管辖法院、合同另有利率约定等推定值） */
+export function isUncertainSource(src: string): boolean {
+  return isOcrSource(src) || src.includes('待核实');
+}
