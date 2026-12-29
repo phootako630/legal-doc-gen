@@ -1017,8 +1017,10 @@ def _breach_toc_note(fields: dict) -> str:
 # 合同按「同期（同档次）贷款利率」「贷款市场报价利率 / LPR」计付（确认单（七）第 1 题选 A）：
 # 不论条款叫违约金还是利息，诉请写「逾期付款利息」、利率统一写一年期 LPR、不引用违约条款。
 # 有上浮 / 倍数 / 另加比率的不能直接套 LPR（「按同期贷款利率的1.5倍」），交律师填写
-_LOAN_RATE_RE = re.compile(r"贷款(?:市场报价)?利率|贷款市场报价|LPR|同期同档次贷款|同期贷款")
-_LOAN_RATE_ADJUST_RE = re.compile(r"倍|上浮|上调|加收|加计|加成|[%％‰]|万分之|千分之|百分之")
+_LOAN_RATE_RE = re.compile(r"贷款(?:基[准础]|市场报价)?利率|贷款市场报价|LPR|同期同档次贷款|同期贷款")
+_LOAN_RATE_ADJUST_RE = re.compile(
+    r"倍|[上下]浮|上调|加收|加计|加成|[%％‰]|万分之|千分之|百分之|个(?:百分|基)?点|[BbＢ][PpＰ]"
+)
 LOAN_RATE_PLAIN = "plain"
 LOAN_RATE_ADJUSTED = "adjusted"
 

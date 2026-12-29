@@ -1150,6 +1150,12 @@ _PENALTY_LOAN = "甲方延期支付任何一笔合同价款，均应按照金融
         ("金融机构公布的同期同档次贷款利率的标准", _PENALTY_LOAN),  # 叫违约金，按贷款利率计
         ("中国人民银行同期贷款利率", "甲方逾期付款的，按中国人民银行同期贷款利率支付利息。"),
         (None, _PENALTY_LOAN),  # 利率没单独抽出来，看条款原文
+        # LPR 改革前的叫法：基准利率、基础利率（#404）
+        ("中国人民银行同期同类贷款基准利率", "甲方逾期付款的，按中国人民银行同期同类贷款基准利率支付违约金。"),
+        ("同期贷款基准利率", "甲方逾期付款的，按同期贷款基准利率支付利息。"),
+        (None, "甲方逾期付款的，按全国银行间同业拆借中心公布的贷款基础利率支付违约金。"),
+        # 「节点」「地点」不是加几个点
+        (None, "甲方未按任何一个付款节点付款的，按同期贷款基准利率支付违约金，两个节点均逾期的分别计算，付款地点为乙方所在地。"),
     ],
 )
 def test_loan_rate_clause_becomes_lpr_interest(rate, clause):
@@ -1183,6 +1189,12 @@ def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
         ("同期贷款利率", "甲方逾期付款的，按同期贷款利率的1.5倍向乙方支付违约金。"),
         # 逗号隔开的仍是同一个计算标准（#169 复审）
         (None, "甲方逾期付款的，按同期贷款利率，上浮30%计算违约金。"),
+        # 基准利率的加成、不带百分号的加成（#404）
+        (None, "甲方逾期付款的，按中国人民银行同期同类贷款基准利率上浮30%支付违约金。"),
+        ("同期贷款基准利率", "甲方逾期付款的，按同期贷款基准利率加3个百分点支付违约金。"),
+        (None, "甲方逾期付款的，按同期贷款利率加两个点支付违约金。"),
+        (None, "甲方逾期付款的，按贷款基础利率加50个基点支付违约金。"),
+        (None, "甲方逾期付款的，按同期贷款利率下浮一成支付违约金。"),
         # 比率是乙方违约那句的：系统分不清，照旧交律师（#457）
         ("同期贷款利率", "甲方逾期付款的，按同期贷款利率支付违约金，乙方逾期交货的，每日按合同总价的万分之三支付违约金。"),
         # 比率是甲方自己的费率：提示不能让律师以为该改写利息（PR #470 评审）
@@ -1200,11 +1212,24 @@ def test_adjusted_loan_rate_left_to_lawyer(rate, clause):
     assert not is_lump_sum_penalty(fields)
 
 
-def test_adjusted_loan_rate_in_extracted_rate_is_certain():
-    # 抽出的利率原文自己写着加成：照说合同约定了加成，叫法不标待核实（#457）
-    rate = "同期贷款利率的1.5倍"
-    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=f"甲方逾期付款的，按{rate}支付违约金。"))
-    assert fields["interest_term"]["value"] == "违约金" and "待核实" not in fields["interest_term"]["src"]
+@pytest.mark.parametrize(("word", "term"), [("违约金", "违约金"), ("利息", "逾期付款利息")])
+@pytest.mark.parametrize(
+    "rate",
+    [
+        "同期贷款利率的1.5倍",
+        "中国人民银行同期同类贷款基准利率上浮30%",
+        "同期银行贷款基准利率上浮50%的标准",
+        "同期同类贷款基准利率加30%",
+        "同期同类贷款利率加3个百分点",
+        "一年期LPR+50BP",
+        "一年期LPR加50bp",
+        "贷款市场报价利率加５０ＢＰ",
+    ],
+)
+def test_adjusted_loan_rate_in_extracted_rate_is_certain(rate, word, term):
+    # 抽出的利率原文自己写着加成：照说合同约定了加成，叫法不标待核实（#457）；约定利息的同样留给律师，不照抄费率
+    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=f"甲方逾期付款的，按{rate}支付{word}。"))
+    assert fields["interest_term"]["value"] == term and "待核实" not in fields["interest_term"]["src"]
     assert fields["interest_rate_basis"]["value"] is None
     assert "合同约定按贷款利率加成" in fields["interest_rate_basis"]["src"]
 
@@ -1221,6 +1246,7 @@ def test_non_loan_penalty_rate_unchanged():
     "clause",
     [
         "甲方逾期付款的，按同期贷款利率支付违约金（最高不超过合同总价10%）。",  # 括号里的上限（#169 复审）
+        "甲方逾期付款的，按同期贷款基准利率支付违约金，最高不超过合同总价10%。",
         "甲方逾期付款的，按同期贷款利率支付违约金，违约金总额以拖延付款金额的2%为限。",
         "甲方逾期付款的，按同期贷款利率支付违约金，最高为合同总价的百分之五。",
     ],
