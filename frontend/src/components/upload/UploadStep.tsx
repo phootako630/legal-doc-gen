@@ -2,17 +2,16 @@
 import { Suspense, lazy } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Notice } from '@/components/layout/Notice';
 import { FileDropzone } from './FileDropzone';
-import { FileList } from './FileList';
-import { MaterialReview } from './MaterialReview';
+import { MaterialTable } from './MaterialTable';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
 import type { UploadDraft } from '@/hooks/useUploadDraft';
 import { materialStatus } from '@/lib/materials';
 import { formatMB } from '@/lib/upload-limits';
 import type { DocType } from '@/lib/types';
-import { Loader2, TriangleAlert, ArrowRight } from 'lucide-react';
+import { Loader2, ArrowRight } from 'lucide-react';
 
 // PDF.js 只在律师点「拆分」后才下载
 const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
@@ -24,7 +23,7 @@ interface UploadStepProps {
 
 export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
   const { upload, split, starting, refusal } = draft;
-  const { files, pending, session, loading, updateMaterials } = upload;
+  const { files, pending, sending, session, loading, updateMaterials } = upload;
   const uploadResult = session?.result ?? null;
 
   const changeType = (idx: number, type: DocType) =>
@@ -35,9 +34,9 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
   const submit = uploadResult && pending.length === 0 ? draft.start : upload.submit;
 
   return (
-    <Card className="shadow-sm">
-      <CardHeader className="border-b border-border pb-5">
-        <CardTitle className="text-base font-semibold">上传案件材料</CardTitle>
+    <Card>
+      <CardHeader>
+        <CardTitle>上传案件材料</CardTitle>
         <CardDescription>
           请上传<strong className="font-medium text-foreground/80">审批表</strong>、
           <strong className="font-medium text-foreground/80">安装合同</strong>及
@@ -45,17 +44,18 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
         </CardDescription>
       </CardHeader>
 
-      <CardContent className="flex flex-col gap-5 pt-6">
+      <CardContent className="flex flex-col gap-4">
         <BranchTableNotice onOpen={onOpenBranches} />
         {/* 提交途中不能再动材料：受理后就离开本页，这时的改动进不了这次分析 */}
-        <div className="flex flex-col gap-5 inert:opacity-60" inert={starting}>
+        <div className="flex flex-col gap-4 inert:opacity-60" inert={starting}>
           <FileDropzone onFiles={upload.addFiles} />
 
-          {files.length > 0 && <FileList files={files} onRemove={upload.removeFile} />}
-
-          {uploadResult && (
-            <MaterialReview
-              files={uploadResult.files}
+          {files.length > 0 && (
+            <MaterialTable
+              files={files}
+              session={session}
+              sending={sending}
+              onRemove={upload.removeFile}
               onChangeType={changeType}
               onSplit={split.open}
               onUndoSplit={split.undo}
@@ -78,53 +78,39 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
         {loading && <UploadProgressPanel progress={upload.progress} />}
 
         {/* 错误提示 */}
-        {upload.error && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive/8 px-4 py-3 text-sm text-destructive">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{upload.error}</span>
-          </div>
-        )}
+        {upload.error && <Notice tone="error">{upload.error}</Notice>}
 
         {/* 文件处理失败提示（如 OCR 出错）：必须让律师看到具体原因，而不是只看到"材料缺失" */}
         {uploadResult && uploadResult.warnings.length > 0 && (
-          <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
-            <TriangleAlert className="h-4 w-4 text-red-600" />
-            <AlertDescription>
-              <span className="font-semibold">以下文件处理失败，内容可能未读取：</span>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                {uploadResult.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
+          <Notice tone="error">
+            <p className="font-semibold">以下文件处理失败，内容可能未读取：</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-6">
+              {uploadResult.warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
         )}
 
         {/* 同名材料自动编号（#121）：出处和材料面板按新名称区分 */}
         {uploadResult && (uploadResult.renamed?.length ?? 0) > 0 && (
-          <Alert className="border-amber-300 bg-amber-50 text-amber-900">
-            <TriangleAlert className="h-4 w-4 text-amber-600" />
-            <AlertDescription>
-              <span className="font-semibold">有同名材料，已自动编号区分：</span>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                {uploadResult.renamed?.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
+          <Notice>
+            <p className="font-semibold">有同名材料，已自动编号区分：</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-6">
+              {uploadResult.renamed?.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
         )}
 
         {refusal && (
-          <Alert role="alert" className="border-amber-300 bg-amber-50 text-amber-900">
-            <TriangleAlert className="h-4 w-4 text-amber-600" />
-            <AlertDescription className="text-amber-900">
-              <p className="font-semibold">{refusal.reason}</p>
-              {refusal.canRetry && (
-                <p>材料都还在，稍后直接再点一次「开始分析」即可，不用重新上传。</p>
-              )}
-            </AlertDescription>
-          </Alert>
+          <Notice>
+            <p className="font-semibold">{refusal.reason}</p>
+            {refusal.canRetry && (
+              <p>材料都还在，稍后直接再点一次「开始分析」即可，不用重新上传。</p>
+            )}
+          </Notice>
         )}
 
         {/* 提交 */}
@@ -137,11 +123,11 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
           <Button
             onClick={() => void submit()}
             disabled={loading || starting || files.length === 0}
-            className="min-w-32 gap-2"
+            className="min-w-32"
           >
             {loading || starting ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 {loading ? '上传中…' : '正在提交…'}
               </>
             ) : (
@@ -153,7 +139,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
                     : status?.canProceed
                     ? '确认材料，开始分析'
                     : '材料不全，仍然分析'}
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight />
               </>
             )}
           </Button>

@@ -1,0 +1,29 @@
+{
+  "title": "虚构台数留空案 BM（合同 3 台、验收报告 2 台，差额不是家用电梯 → 律师在台数断点留空，起诉状台数写【待补充】，不按验收报告台数写，#545）",
+  "decisions": {
+    "elevator_qty": ""
+  },
+  "reminders": ["qty_consistency"],
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "连云港虚构置业有限公司",
+    "contract_sign_date": "2024年5月15日",
+    "total_amount": 90000,
+    "paid_amount": 45000,
+    "unpaid_amount": 45000,
+    "elevator_qty_contract": 3,
+    "elevator_qty": {
+      "value": null,
+      "note": "合同 3 台、验收报告 2 台，合同里没有 VGE 家用电梯，台数断点请律师定，律师留空（decisions 写空串）→ 写【待补充】（complaint-rules「台数」：开发口径，律师未明确；维护者决定，#545）。改回按验收报告台数写成 2 台时本字段为错误，门槛失败"
+    },
+    "acceptance_latest_date": "2024年11月22日",
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "penalty_amount": 4500,
+    "court_district": "连云港市海州区",
+    "addressee": {
+      "value": "连云港市海州区人民法院",
+      "match": "contains"
+    }
+  }
+}

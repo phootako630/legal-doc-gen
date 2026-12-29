@@ -16,7 +16,7 @@ export const MIN_SIDEBAR_WIDTH = 360;
 /** 字段表最窄：保证「字段 / 值 / 出处」三列可读 */
 export const MIN_TABLE_WIDTH = 560;
 /** 分隔条本身占的宽度（含两侧间距） */
-export const SPLITTER_WIDTH = 12;
+export const SPLITTER_WIDTH = 16;
 /** 键盘调整分隔条的步长 */
 const NUDGE_STEP = 16;
 

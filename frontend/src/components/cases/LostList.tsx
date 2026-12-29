@@ -5,7 +5,7 @@ import { fieldNameMap } from '@/lib/field-map';
 export function LostList({ notice: { kind, lost } }: { notice: LostNotice }) {
   const blank = kind === 'edits' ? '（清空）' : '（留空）';
   return (
-    <ul className="mt-1 list-disc space-y-0.5 pl-5">
+    <ul className="mt-1 list-disc space-y-0.5 pl-6">
       {Object.entries(lost).map(([key, value]) => (
         <li key={key} className="break-words">
           {fieldNameMap[key] ?? '其他内容'}：{value.trim() || blank}

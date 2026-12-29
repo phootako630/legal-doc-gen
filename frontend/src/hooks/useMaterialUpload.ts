@@ -19,7 +19,9 @@ export function useMaterialUpload() {
   const [files, setFilesState] = useState<File[]>([]);
   // 最新的文件列表：上传要几分钟，结果回来时按它去掉途中移除的文件
   const filesRef = useRef<File[]>([]);
-  const [loading, setLoading] = useState(false);
+  // 这次正在上传的文件；没在上传时为空
+  const [sending, setSending] = useState<File[]>([]);
+  const loading = sending.length > 0;
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<UploadSession | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
@@ -57,8 +59,7 @@ export function useMaterialUpload() {
     [setFiles],
   );
 
-  const removeFile = (idx: number) => {
-    const file = files[idx];
+  const removeFile = (file: File) => {
     setFiles(filesRef.current.filter((f) => f !== file));
     setSession((s) => (s ? dropFile(s, file) : s));
   };
@@ -70,7 +71,7 @@ export function useMaterialUpload() {
     const tooLarge = totalSizeError(pending);
     if (tooLarge) { setError(tooLarge); return; }
     const mine = ++seq.current;
-    setLoading(true);
+    setSending(pending);
     setError(null);
     try {
       const progressId = newRequestKey();
@@ -85,7 +86,7 @@ export function useMaterialUpload() {
     } catch (e) {
       if (mine === seq.current) setError(e instanceof Error ? e.message : '上传失败，请重试');
     } finally {
-      if (mine === seq.current) setLoading(false);
+      if (mine === seq.current) setSending([]);
     }
   };
 
@@ -97,11 +98,11 @@ export function useMaterialUpload() {
     setFiles([]);
     setSession(null);
     setError(null);
-    setLoading(false);
+    setSending([]);
   };
 
   return {
-    files, pending, session, loading, error, progress,
+    files, pending, sending, session, loading, error, progress,
     addFiles, removeFile, submit, updateMaterials, clear,
   };
 }

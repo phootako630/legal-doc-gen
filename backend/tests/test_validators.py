@@ -142,7 +142,39 @@ def test_qty_lawyer_confirmed_other_cases():
     derived = check_elevator_qty(15, 15, 12, final_qty=12, final_src="按验收报告台数；与合同 15 台不一致，待核实")
     assert "律师已确认" not in derived.message and "律师未选定台数" in derived.message
     cleared = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改")
+    # 律师留空 / 清空：起诉状写【待补充】，说明不能再写「按验收报告」（#545）；差额正好是 VGE 的也一样
     assert "律师已确认" not in cleared.message
+    vge = check_elevator_qty(15, 15, 12, final_qty=None, final_src="律师人工确认修改", vge_qty=3)
+    for c in (cleared, vge):
+        assert "起诉状写【待补充】" in c.message and "按验收报告" not in c.message
+        assert c.is_conflict is False and c.needs_review is True
+
+
+@pytest.mark.parametrize("qty", ["十三", "待定", "8.5"])
+def test_qty_lawyer_filled_unreadable_number(qty):
+    # 律师填的台数认不出数字：起诉状照填写的内容写，说明不能写成「未选定」「写【待补充】」（#556 评审）
+    c = check_elevator_qty(None, 15, 13, final_qty=qty, final_src="律师确认")
+    assert "没有认出数字" in c.message
+    assert "【待补充】" not in c.message and "律师未选定" not in c.message
+    assert c.is_conflict is False and c.needs_review is True
+
+
+@pytest.mark.parametrize("qty", [0, "0"])
+def test_qty_lawyer_filled_zero_is_confirmed(qty):
+    # 填 0 是认得出的台数，不能当成留空
+    c = check_elevator_qty(None, 15, 13, final_qty=qty, final_src="律师确认")
+    assert c.message.endswith("律师已确认按 0 台。")
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+def test_qty_lawyer_cleared_asks_about_report_only_when_contract_differs(blank):
+    # 核对报告是否齐全、有无补充协议是针对合同与报告不一致的（补充确认单第 2 题）：
+    # 只有审批表不同、或合同台数没读到时不写（#556 评审）
+    for approval, contract, acceptance, asks in ((15, 14, 14, False), (10, None, 12, False), (None, 15, 13, True)):
+        c = check_elevator_qty(approval, contract, acceptance, final_qty=blank, final_src="律师人工确认修改")
+        assert "律师未选定台数，起诉状写【待补充】" in c.message
+        assert ("验收报告是否齐全" in c.message) is asks
+        assert c.is_conflict is False and c.needs_review is True
 
 
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])

@@ -20,7 +20,7 @@ import {
 } from '@/lib/final-draft';
 import type { FinalDraft } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { Notice } from './Notice';
+import { Notice } from '@/components/layout/Notice';
 
 interface FinalDraftDialogProps {
   runId: string;
@@ -61,7 +61,7 @@ export function FinalDraftDialog(props: FinalDraftDialogProps) {
             role="status"
             className={cn(
               view.tone === 'done' && 'text-status-ok',
-              view.tone === 'warn' && 'text-amber-800',
+              view.tone === 'warn' && 'text-status-review',
             )}
           >
             {view.status}
@@ -87,7 +87,7 @@ export function FinalDraftDialog(props: FinalDraftDialogProps) {
         />
         {doubt ? (
           <>
-            <Notice>
+            <Notice dense>
               <p role="alert">{doubt.reason}</p>
             </Notice>
             <DialogFooter>

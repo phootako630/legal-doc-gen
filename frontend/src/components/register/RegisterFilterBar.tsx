@@ -29,7 +29,7 @@ export function RegisterFilterBar(props: RegisterFilterBarProps) {
           </Button>
         )}
         <div className="relative max-w-60 min-w-40 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchRef}
             type="search"
@@ -37,7 +37,7 @@ export function RegisterFilterBar(props: RegisterFilterBarProps) {
             placeholder="被告、编号、项目、备注"
             value={filters.query}
             onChange={(e) => onChange({ query: e.target.value })}
-            className="h-9 w-full bg-card pl-8"
+            className="bg-card pl-8"
           />
         </div>
         <AssigneeSelect
@@ -46,7 +46,7 @@ export function RegisterFilterBar(props: RegisterFilterBarProps) {
           lawyers={[]}
           others={people}
           onChange={(person) => onChange({ person })}
-          className="h-9 w-36 bg-card"
+          className="w-36"
         />
       </div>
     </div>

@@ -65,6 +65,18 @@
   /* 工作台骨架尺寸：左侧导航宽、顶栏高（顶栏、吸顶面板的 top 偏移都用它，改一处全站跟着变） */
   --spacing-sidebar: 13rem;
   --spacing-header: 3.5rem;
+  /* 审核工作区一屏的高度：减去顶栏、上下页边距（各 1.5rem）、块间距（1rem）和底部操作栏（3.5rem） */
+  --spacing-workspace: calc(100vh - var(--spacing-header) - 7.5rem);
+}
+
+/* shadcn 组件里的字，不改生成代码、在这里统一。不放进 @layer：要压过组件自带的工具类 */
+/* 卡片、弹窗、浮层的标题一样粗 */
+:is([data-slot='card-title'], [data-slot='dialog-title'], [data-slot='popover-title']) {
+  font-weight: 600;
+}
+/* 小按钮、日历的 12.8px 换成正文小字那一档 */
+.text-\[0\.8rem\] {
+  font-size: var(--text-xs);
 }
 
 /* 起诉状里的数字和英文用系统自带的 Times New Roman；限定字符范围，中文引号、省略号和「·」「×」「°」「±」等仍用仿宋，

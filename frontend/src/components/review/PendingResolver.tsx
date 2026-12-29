@@ -1,6 +1,9 @@
 // agent 断点决策 UI：把 interrupt 抛出的 pending（冲突/确认）呈现给律师，
 // 律师逐字段确定取值后提交，经 /api/resume 恢复 agent（可多轮往返直至 pending=null）。
 // 审核工作区（#255）：点某个候选值同时在右侧材料面板显示它的来源（onOptionFocus）；选哪个值仍由律师定。
+import { ChoiceChip } from '@/components/layout/ChoiceChip';
+import { FormField } from '@/components/layout/FormField';
+import { Notice } from '@/components/layout/Notice';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,7 +43,7 @@ export function PendingResolver({
   const title = isConfirm ? '请您确认' : '有内容对不上，请您确定';
   const desc = isConfirm
     ? '确认后系统继续分析'
-    : '请核对各处来源，确定以哪个为准';
+    : '请对照上传材料，确定正确的内容';
 
   const handleSubmit = () => {
     // 提交律师确认的取值；trim 后为空的字段按 null 提交（表示仍缺失）
@@ -52,56 +55,51 @@ export function PendingResolver({
   };
 
   return (
-    <Card className="border-amber-300 bg-amber-50/40 shadow-sm">
-      <CardHeader className="border-b border-amber-200 pb-4">
-        <CardTitle className="flex items-center gap-2 text-base text-amber-900">
-          <TriangleAlert className="h-4 w-4 text-amber-600" />
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <TriangleAlert className="h-4 w-4 text-status-review" />
           {title}
         </CardTitle>
-        <CardDescription className="text-amber-800/80">{desc}</CardDescription>
+        <CardDescription>{desc}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-5 p-6">
+      <CardContent className="space-y-4">
         {/* agent 抛出的中文说明（含各来源具体数值） */}
-        <p className="whitespace-pre-wrap rounded-md border border-amber-200 bg-white px-4 py-3 text-sm text-foreground">
-          {pending.question}
-        </p>
+        <Notice icon={null} role="note">
+          <p className="whitespace-pre-wrap">{pending.question}</p>
+        </Notice>
 
         {/* 逐字段取值 */}
         <div className="space-y-4">
           {pending.field_keys.map((key) => (
             <div key={key} className="space-y-1.5">
               {/* 只显示中文字段名：律师不看英文字段 key（UX 审计 P2-8） */}
-              <label className="text-sm font-medium text-foreground">
-                {fieldNameMap[key] ?? '待确认的内容'}
-              </label>
-              <Input
-                value={values[key] ?? ''}
-                disabled={loading}
-                placeholder="请填写；暂不确定可留空，起诉状会写【待补充】"
-                onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
-              />
+              <FormField label={fieldNameMap[key] ?? '待确认的内容'}>
+                <Input
+                  value={values[key] ?? ''}
+                  disabled={loading}
+                  placeholder="请填写；暂不确定可留空，起诉状会写【待补充】"
+                  onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
+                />
+              </FormField>
               {/* 冲突字段的候选值：各来源的值及推算值，点选即回填，来源写在值下方 */}
               {(pending.field_options?.[key] ?? []).length > 0 && (
                 <>
                   <div className="flex flex-wrap gap-2 pt-0.5">
                     {(pending.field_options?.[key] ?? []).map((opt) => (
-                      <button
+                      <ChoiceChip
                         key={opt.value}
-                        type="button"
+                        selected={values[key] === opt.value}
                         disabled={loading}
                         onClick={() => {
                           setValues((s) => ({ ...s, [key]: opt.value }));
                           onOptionFocus(key, opt);
                         }}
-                        className={`flex max-w-full flex-col items-start rounded border px-2.5 py-1 text-left disabled:opacity-50 ${
-                          values[key] === opt.value
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border bg-white hover:border-primary'
-                        }`}
+                        className="flex flex-col items-start text-left"
                       >
                         <span className="text-sm font-medium text-foreground">{opt.value}</span>
                         <span className="text-xs text-muted-foreground">{opt.source}</span>
-                      </button>
+                      </ChoiceChip>
                     ))}
                   </div>
                   {/* 输入框已预填现值、看不到占位提示：明确告诉律师候选之外可以自己填 */}
@@ -112,17 +110,16 @@ export function PendingResolver({
               )}
               {/* 若 agent 提供候选值，作为快捷填充 */}
               {plainOptions(pending, key).length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                <div className="flex flex-wrap gap-2 pt-0.5">
                   {plainOptions(pending, key).map((opt) => (
-                    <button
+                    <ChoiceChip
                       key={opt}
-                      type="button"
+                      selected={values[key] === opt}
                       disabled={loading}
                       onClick={() => setValues((s) => ({ ...s, [key]: opt }))}
-                      className="rounded border border-border bg-white px-2 py-0.5 text-xs text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-50"
                     >
                       {pending.option_notes?.[opt] ? `${opt}（${pending.option_notes[opt]}）` : opt}
-                    </button>
+                    </ChoiceChip>
                   ))}
                 </div>
               )}
@@ -137,20 +134,20 @@ export function PendingResolver({
           </p>
         )}
 
-        <div className="flex items-center justify-between pt-1">
-          <Button variant="outline" onClick={onBack} disabled={loading} className="gap-2">
-            <FilePlus2 className="h-4 w-4" />
+        <div className="flex items-center justify-between">
+          <Button variant="outline" onClick={onBack} disabled={loading}>
+            <FilePlus2 />
             新建案件
           </Button>
-          <Button onClick={handleSubmit} disabled={loading} className="min-w-40 gap-2 shadow-sm">
+          <Button onClick={handleSubmit} disabled={loading} className="min-w-40">
             {loading ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 提交中…
               </>
             ) : (
               <>
-                <Check className="h-4 w-4" />
+                <Check />
                 提交并继续
               </>
             )}

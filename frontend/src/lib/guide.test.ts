@@ -25,7 +25,7 @@ const QUOTED: Record<string, string> = {
   冲突: 'review/FieldStatusBadge.tsx',
   待核实: 'review/FieldStatusBadge.tsx',
   识别有误: 'review/FieldRow.tsx',
-  拆分: 'upload/MaterialReviewRow.tsx',
+  拆分: 'upload/MaterialRow.tsx',
   我的案件: 'layout/AppSidebar.tsx',
   意见反馈: 'layout/GeneralFeedbackDialog.tsx',
   已收到: 'cases/AssignedEntries.tsx',

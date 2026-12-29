@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { Info, Link2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FormField } from '@/components/layout/FormField';
+import { Notice } from '@/components/layout/Notice';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -43,18 +45,13 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
     if (people && (await submit(people))) setPasted('');
   };
 
-  const icon = submitting ? (
-    <Loader2 className="h-4 w-4 animate-spin" />
-  ) : (
-    <Link2 className="h-4 w-4" />
-  );
+  const icon = submitting ? <Loader2 className="animate-spin" /> : <Link2 />;
 
   return (
     <div className="space-y-4">
-      <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <Notice dense role="note" icon={<Info className="size-4" />}>
         已经有账号的律师不要再发邀请，否则一人两个账号，案件分散在两处；请在下面的「账号」里点「改资料」补上手机号。
-      </p>
+      </Notice>
       <Tabs defaultValue="one">
         <TabsList>
           <TabsTrigger value="one" className="px-3">
@@ -66,19 +63,17 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
         </TabsList>
         <TabsContent value="one" className="pt-2">
           <form onSubmit={submitOne} className="flex flex-wrap items-end gap-3">
-            <label className="w-44 space-y-1.5">
-              <span className="block text-sm font-medium">姓名</span>
+            <FormField label="姓名" className="w-44">
               <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
-            </label>
-            <label className="w-52 space-y-1.5">
-              <span className="block text-sm font-medium">手机号</span>
+            </FormField>
+            <FormField label="手机号" className="w-52">
               <Input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 inputMode="tel"
                 autoComplete="off"
               />
-            </label>
+            </FormField>
             <Button type="submit" disabled={busy || !name.trim() || !phone.trim()}>
               {icon}
               生成邀请链接
@@ -86,16 +81,15 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
           </form>
         </TabsContent>
         <TabsContent value="many" className="pt-2">
-          <form onSubmit={submitMany} className="space-y-3">
-            <label className="block space-y-1.5">
-              <span className="block text-sm font-medium">每行一位：姓名 手机号</span>
+          <form onSubmit={submitMany} className="space-y-4">
+            <FormField label="每行一位：姓名 手机号">
               <Textarea
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
                 placeholder={'张三 13800000000\n李四 13800000001'}
                 className="max-h-72 min-h-28 max-w-lg"
               />
-            </label>
+            </FormField>
             {parsed.length > 0 && <InvitePreview people={parsed} />}
             {tooMany && (
               <p role="alert" className="text-sm text-destructive">

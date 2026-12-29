@@ -6,16 +6,16 @@ import { cn } from '@/lib/utils';
 export function UploadGuide() {
   const options = DOC_TYPE_OPTIONS.filter((o) => o.value !== '未知');
   return (
-    <Card className="shadow-sm">
-      <CardHeader className="border-b border-border pb-3">
-        <CardTitle className="text-sm font-semibold">材料清单</CardTitle>
+    <Card>
+      <CardHeader>
+        <CardTitle>材料清单</CardTitle>
       </CardHeader>
-      <CardContent className="pt-0">
+      <CardContent>
         <ul className="flex flex-col divide-y divide-border">
           {options.map((o) => {
             const req = materialRequirement(o.value);
             return (
-              <li key={o.value} className="flex items-start justify-between gap-3 py-2.5">
+              <li key={o.value} className="flex items-start justify-between gap-3 py-2 first:pt-0">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{o.label}</p>
                   <p className="text-xs text-muted-foreground">{o.hint}</p>
@@ -32,7 +32,7 @@ export function UploadGuide() {
             );
           })}
         </ul>
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
           没有验收报告也可以开始分析。
         </p>
       </CardContent>

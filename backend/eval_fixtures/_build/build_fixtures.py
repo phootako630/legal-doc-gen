@@ -3063,6 +3063,58 @@ def case_hundred_months_warranty() -> None:
     )
 
 
+def case_lawyer_left_qty_blank() -> None:
+    """合同与验收报告台数不一致、律师在台数断点留空（#545，维护者决定；开发口径，律师未明确）：合同、审批表都写 3 台，只有
+    两份文字版验收报告，合同没有 VGE 家用电梯 → 台数断点请律师定，律师留空：起诉状写【待补充】，不按验收报告的 2 台写。"""
+    case = "虚构台数留空案BM"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "连云港虚构置业有限公司", "连云港市海州区虚构路64号虚构澜庭"
+    _approval(case, f"AH9000064{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000164", "title": f"AH9000064{buyer}虚构澜庭项目",
+        "contract_no": "AH9000064", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构辰", "contact_phone": "13800000064",
+        "buyer_address": "连云港市海州区虚构路64号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-05-13", "qty": "3", "qty_actual": "3",
+        "total": "90,000.00", "paid": "45,000.00", "unpaid": "45,000.00",
+        "gov_accept": "2024-11-22", "last_pay_date": "2024-07-15", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "连云港虚构澜庭项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000064
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯3台。
+
+第二条 合同价款
+本合同安装总价为人民币90,000元（大写：玖万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，应向乙方支付合同总价5%的违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年5月15日""",
+    ])
+    for i in (1, 2):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-964{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"3110320702024000064{i}",
+            "inspect_date": "2024年11月18日", "approve_date": f"2024年11月{20 + i}日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3126,4 +3178,5 @@ if __name__ == "__main__":
     case_hundred_months_warranty()
     case_dispute_as_main_contract()
     case_credit_code_last_digits()
+    case_lawyer_left_qty_blank()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

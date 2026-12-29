@@ -2,6 +2,8 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
 from app.services import file_store
@@ -162,18 +164,25 @@ def test_mismatch_pauses_then_lawyer_decides(monkeypatch):
     assert resumed.extracted_fields["elevator_qty"]["src"] == "律师确认"
 
 
-def test_mismatch_unanswered_uses_report_qty_marked_for_review(monkeypatch):
-    # 律师在台数断点留空：先按验收报告的台数写、标待核实，不写【待补充】，也不再停下来问。
+@pytest.mark.parametrize("blank", ["", "  ", None])
+def test_mismatch_left_blank_stays_missing(monkeypatch, blank):
+    # 律师在台数断点留空：写【待补充】，不拿没人确认过的验收报告台数顶上，也不再停下来问（#545）。
     # 「使用说明」页（frontend/src/components/guide/LawyerGuide.tsx「回答提问」）照此告诉律师，改了这里要一起改
     files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
-    state = _run(monkeypatch, _qty(15, 13), files)
+    extracted = _qty(15, 13)
+    extracted["elevator_qty"] = {"value": 13, "src": "《验收报告》"}  # 模型预填的值也不能留下
+    state = _run(monkeypatch, extracted, files)
     assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
+    assert "提交时让输入框空着，该处写【待补充】" in state.pending.question  # 输入框预填 13，不改就提交会记成律师确认
 
-    resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": ""}))
+    resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": blank}))
     assert resumed.pending is None
-    qty = resumed.extracted_fields["elevator_qty"]
-    assert qty["value"] == 13
-    assert "待核实" in qty["src"]
+    assert resumed.extracted_fields["elevator_qty"] == {"value": None, "src": "律师确认：暂不确定，待补充"}
+    text = render_complaint(resumed.extracted_fields)
+    assert "【待补充】台电梯均于" in text and "13台" not in text
+    # 校验面板的说明与起诉状一致
+    msg = _qty_message(resumed)
+    assert "起诉状写【待补充】" in msg and "按验收报告" not in msg
 
 
 # 文字版清单里 VGE 行切出的列数与表头不同：台数数不准（虚构）
@@ -276,6 +285,7 @@ def test_no_acceptance_report_pauses_with_sources(monkeypatch):
     assert "材料中没有验收报告" in p.question
     assert "审批表写 8 台：《审批表.pdf》签约台数" in p.question
     assert "合同写 8 台：《合同.pdf》第二条（OCR识别，请核实）" in p.question
+    assert "提交时让输入框空着，该处写【待补充】" in p.question
     assert not state.extracted_fields.get("elevator_qty", {}).get("value")  # 暂停前不自动填
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": "8"}))

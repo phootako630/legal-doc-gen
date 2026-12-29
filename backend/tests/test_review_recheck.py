@@ -197,7 +197,8 @@ def test_recheck_does_not_change_caller_fields():
 
 
 def test_derived_qty_with_mismatch_src_lawyer_edit_clears_marks():
-    # 台数出处带「与合同 6 台不一致，待核实」（台数断点律师没作答时会留到审核页，derived_fields.elevator_qty_field）：
+    # 台数出处带「与合同 6 台不一致，待核实」（律师在审核页改了 VGE 台数、或 #545 之前在台数断点留空的案件
+    # 会这样，derived_fields.elevator_qty_field）：
     # 律师在审核页改成 5 台后，面板写「律师已确认按 5 台」、不算冲突，起诉状台数不再标待核实
     fields = {
         **_CONFLICTED,

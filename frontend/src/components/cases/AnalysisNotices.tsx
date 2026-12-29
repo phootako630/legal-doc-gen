@@ -66,9 +66,9 @@ function AnalysisNotice({ summary, onOpen, onDismiss }: AnalysisNoticeProps) {
   };
 
   return (
-    <div className="pointer-events-auto rounded-lg border border-border bg-white p-4 shadow-lg">
+    <div className="pointer-events-auto rounded-lg border border-border bg-card p-4 shadow-lg">
       <div className="flex items-start gap-3">
-        <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', className)} />
+        <Icon className={cn('mt-1 h-4 w-4 shrink-0', className)} />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-semibold">{title}</p>
           <p className="break-words text-sm">{name}</p>
@@ -79,7 +79,7 @@ function AnalysisNotice({ summary, onOpen, onDismiss }: AnalysisNoticeProps) {
           type="button"
           aria-label={`关闭提醒：${name}`}
           onClick={onDismiss}
-          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="shrink-0 rounded-md p-0.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <X className="h-4 w-4" />
         </button>
@@ -94,9 +94,9 @@ function AnalysisNotice({ summary, onOpen, onDismiss }: AnalysisNoticeProps) {
         aria-label={`打开分析结束的案件：${name}`}
         onClick={() => void open()}
         disabled={opening}
-        className="mt-3 w-full gap-1.5"
+        className="mt-3 w-full"
       >
-        {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+        {opening && <Loader2 className="animate-spin" />}
         打开案件
       </Button>
     </div>

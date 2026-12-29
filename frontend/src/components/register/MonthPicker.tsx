@@ -128,7 +128,7 @@ export function MonthPicker(props: MonthPickerProps) {
         <PopoverTrigger
           ref={triggerRef}
           aria-label={`选收到月份，现在看的是${periodLabel(period)}`}
-          render={<Button variant="ghost" className="h-9 px-2 text-xl font-semibold" />}
+          render={<Button variant="ghost" className="text-base font-semibold" />}
         >
           {periodLabel(period)}
           <ChevronDown className="text-muted-foreground" />

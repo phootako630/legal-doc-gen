@@ -1,4 +1,5 @@
 // 带标签的密码输入框：修改密码弹窗使用
+import { FormField } from '@/components/layout/FormField';
 import { Input } from '@/components/ui/input';
 
 export function PasswordField({
@@ -13,8 +14,7 @@ export function PasswordField({
   autoComplete: string;
 }) {
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-foreground">{label}</span>
+    <FormField label={label}>
       <Input
         type="password"
         value={value}
@@ -22,6 +22,6 @@ export function PasswordField({
         autoComplete={autoComplete}
         className="h-9"
       />
-    </label>
+    </FormField>
   );
 }

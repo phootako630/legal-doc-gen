@@ -1,5 +1,6 @@
 // 核对「请核对」的登记：左边是登记的内容，下面逐个列出可能是同一件的案件，由管理员确认是不是
 import { useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -76,10 +77,10 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
               ]}
             />
             {c.counted_on && (
-              <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+              <Notice icon={null} role="note" dense>
                 这个案件现在算在 {entryLabel(c.counted_on.received_on, c.counted_on.note)}
                 上。选「是同一件」会改算到这一条，原来那条按没有这个案件重新显示状态；选「不是同一件」，原来那条不变。
-              </p>
+              </Notice>
             )}
             {confirming === c.ref && (
               <p role="alert">

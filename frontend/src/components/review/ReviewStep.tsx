@@ -4,9 +4,10 @@
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { FilePlus2, TriangleAlert } from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { FilePlus2 } from 'lucide-react';
 import { FieldTable } from './FieldTable';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingStep } from './PendingStep';
@@ -27,10 +28,6 @@ import {
   selectField,
 } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
-
-/** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
-const TABLE_CARD =
-  'flex flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10';
 
 interface ReviewStepProps {
   caseState: CaseState;
@@ -114,17 +111,16 @@ export function ReviewStep({
   if (pending && pending.kind === 'missing') {
     return (
       <div className="flex flex-col gap-4">
-        <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
-          <TriangleAlert className="h-4 w-4 text-red-600" />
-          <AlertDescription className="whitespace-pre-wrap">{pending.question}</AlertDescription>
-        </Alert>
-        <div className="flex items-center gap-4 rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
-          <Button variant="outline" onClick={onBack} className="gap-2">
-            <FilePlus2 className="h-4 w-4" />
+        <Notice tone="error">
+          <p className="whitespace-pre-wrap">{pending.question}</p>
+        </Notice>
+        <Card className="flex-row items-center px-4">
+          <Button variant="outline" onClick={onBack}>
+            <FilePlus2 />
             新建案件
           </Button>
           <p className="text-sm text-muted-foreground">补材料需新建案件，重新上传全部材料。</p>
-        </div>
+        </Card>
       </div>
     );
   }
@@ -187,20 +183,18 @@ export function ReviewStep({
     <div className="flex flex-col gap-4">
       {/* 全字段缺失警告 */}
       {allMissing && (
-        <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
-          <TriangleAlert className="h-4 w-4 text-red-600" />
-          <AlertDescription>
-            没有从材料里读到任何有效信息。请检查文件内容是否完整，再新建案件，重新上传全部材料。
-          </AlertDescription>
-        </Alert>
+        <Notice tone="error">
+          没有从材料里读到任何有效信息。请检查文件内容是否完整，再新建案件，重新上传全部材料。
+        </Notice>
       )}
 
       {/* 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉 */}
       <ReviewWorkspaceLayout
         table={
-          <section aria-label="核对案件信息" className={`${TABLE_CARD} min-h-0 flex-1`}>
+          // 固定高度由外层布局给，表格在卡片内滚动
+          <Card role="region" aria-label="核对案件信息" className="min-h-0 flex-1 gap-0 py-0">
             {fieldTable}
-          </section>
+          </Card>
         }
         sidebar={
           <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />

@@ -191,7 +191,7 @@ function PageCanvas({
       {page !== startPage && (
         <p className="text-xs text-muted-foreground">这一项在材料第 {startPage} 页</p>
       )}
-      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2">
+      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-lg border border-border bg-muted/30 p-2">
         {failed && (
           <p className="py-10 text-center text-sm text-status-missing">材料第 {page} 页显示失败</p>
         )}
