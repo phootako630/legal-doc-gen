@@ -1019,7 +1019,7 @@ def _breach_toc_note(fields: dict) -> str:
 # 有上浮 / 倍数 / 另加比率的不能直接套 LPR（「按同期贷款利率的1.5倍」），交律师填写
 _LOAN_RATE_RE = re.compile(r"贷款(?:基[准础]|市场报价)?利率|贷款市场报价|LPR|同期同档次贷款|同期贷款")
 _LOAN_RATE_ADJUST_RE = re.compile(
-    r"倍|[上下]浮|上调|加收|加计|加成|[%％‰]|万分之|千分之|百分之|个?(?:百分|基)点|[个加]点|[BbＢ][PpＰ]"
+    r"倍|[上下]浮|上调|加收|加计|加成|[%％‰]|万分之|千分之|百分之|(?:百分|基本?|个|加)点|[BbＢ][PpＰ]"
     # 没有百分号的只看利率后面几个字：「利率加三成」「利率的一半」「LPR+50」；前面的「逾期支付一半货款的」不算
     rf"|(?:利率|LPR)[^。；;]{{0,6}}(?:[{_CN_NUM}\d][成折分]|[一减]半|翻.?番|[+＋]\d)"
 )
@@ -1782,10 +1782,14 @@ def interest_basis_field(fields: dict) -> dict:
     is_penalty = _breach_is_penalty(fields)
     loan = loan_rate_reference(fields)
     if loan == LOAN_RATE_PLAIN:
+        texts = (_str_value(fields, k) or "" for k in ("breach_interest_rate_text", "breach_clause_text"))
+        if any(re.search(r"贷款基[准础]利率", re.sub(r"\s+", "", t)) for t in texts):
+            # 基准 / 基础利率比照贷款利率写，律师没明确：标待核实，约定的上限照写
+            return _unrecognized_standard_lpr(fields, "合同违约条款写的是贷款基准利率 / 基础利率，比照贷款利率处理（确认单（七）第 1 题）")
         return {"value": LPR_INTEREST_BASIS, "src": _loan_rate_src(fields), "channel": "text"}
     if loan == LOAN_RATE_ADJUSTED:
         # 「同期贷款利率的1.5倍」「上浮30%」：律师规则只说直接按贷款利率的写 LPR，加成的写法交律师
-        src = "合同约定按贷款利率加成（上浮 / 倍数 / 另加比率）计付，请律师按条款填写，不直接套用 LPR"
+        src = "合同约定在贷款利率上另有调整（上浮 / 下浮 / 倍数 / 另加比率），请律师按条款填写，不直接套用 LPR"
         if _loan_adjust_unsure(fields):
             src = (
                 "合同违约条款提到贷款利率，又写有上浮 / 倍数 / 比率，系统判断不了后者是贷款利率的加成、甲方自己的费率，"

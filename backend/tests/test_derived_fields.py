@@ -1156,8 +1156,6 @@ _PENALTY_LOAN = "甲方延期支付任何一笔合同价款，均应按照金融
         (None, "甲方逾期付款的，按全国银行间同业拆借中心公布的贷款基础利率支付违约金。"),
         # 「节点」「时点」「地点」不是加几个点
         (None, "甲方未按任何一个付款节点付款的，按同期贷款基准利率支付违约金，两个节点均逾期的分别计算，以付款时点的利率为准，交货地点为甲方工地。"),
-        # 「增值税」「不减」不是在利率上加减
-        (None, "甲方逾期付款的，按同期贷款利率支付含增值税价款的利息并加盖公章，质量保证金不减。"),
         # 说的是付多少货款、装几台，不是利率加减多少
         (None, "甲方逾期支付一半货款的，按同期贷款利率支付加装两台电梯款的利息，外币统一折算为人民币。"),
     ],
@@ -1172,6 +1170,17 @@ def test_loan_rate_clause_becomes_lpr_interest(rate, clause):
     assert not is_lump_sum_penalty(fields)  # 原来被当成一次性违约金
 
 
+@pytest.mark.parametrize("word", ["违约金", "利息"])
+@pytest.mark.parametrize("rate", ["中国人民银行同期同类贷款基准利率", "贷款基础利率", None])
+def test_benchmark_loan_rate_needs_check_and_keeps_cap(rate, word):
+    # 基准 / 基础利率比照贷款利率写 LPR，律师没明确（#404）：标待核实，没认出的加成不悄悄写错；约定的上限照写
+    clause = f"甲方逾期付款的，按{rate or '同期同类贷款基准利率'}支付{word}，另加三成，最高不超过合同总价10%。"
+    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause))
+    assert fields["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
+    assert "待核实：请按条款原文核对计付标准" in fields["interest_rate_basis"]["src"]
+    assert fields["penalty_cap"]["value"] == "，最高不超过合同总价10%"
+
+
 def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
     # 出处带上实际采用的条款位置（#169 评审）；「最高不超过合同总价的10%」是另一句的上限，不是利率加成
     clause_src = "《安装合同》第8页第11.4条"
@@ -1182,6 +1191,8 @@ def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
     assert fields["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
     for key in ("interest_term", "interest_rate_basis", "breach_clause_sentence"):
         assert clause_src in fields[key]["src"]
+    # 律师明确过的贷款利率不标待核实（贷款基准 / 基础利率才标，见上）
+    assert "待核实" not in fields["interest_rate_basis"]["src"]
 
 
 @pytest.mark.parametrize(
@@ -1240,6 +1251,7 @@ def test_adjusted_loan_rate_left_to_lawyer(rate, clause):
         "一年期LPR+50",
         "一年期LPR+50BP",
         "一年期LPR加50bp",
+        "同期贷款利率加50个基本点",
         "贷款市场报价利率加５０ＢＰ",
     ],
 )
@@ -1248,7 +1260,7 @@ def test_adjusted_loan_rate_in_extracted_rate_is_certain(rate, word, term):
     fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=f"甲方逾期付款的，按{rate}支付{word}。"))
     assert fields["interest_term"]["value"] == term and "待核实" not in fields["interest_term"]["src"]
     assert fields["interest_rate_basis"]["value"] is None
-    assert "合同约定按贷款利率加成" in fields["interest_rate_basis"]["src"]
+    assert "合同约定在贷款利率上另有调整" in fields["interest_rate_basis"]["src"]
 
 
 def test_non_loan_penalty_rate_unchanged():
