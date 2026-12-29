@@ -1020,6 +1020,7 @@ def _breach_toc_note(fields: dict) -> str:
 _LOAN_RATE_RE = re.compile(r"贷款(?:基[准础]|市场报价)?利率|贷款市场报价|LPR|同期同档次贷款|同期贷款")
 _LOAN_RATE_ADJUST_RE = re.compile(
     r"倍|[上下]浮|上调|加收|加计|加成|[%％‰]|万分之|千分之|百分之|个?(?:百分|基)点|个点|[BbＢ][PpＰ]"
+    rf"|(?:利率|LPR)[^，,。；;]{{0,6}}[加减增降]\w?[{_CN_NUM}\d半]"  # 利率后面加减多少：「加三成」「增加一半」「减半」；「加付利息」不算
 )
 LOAN_RATE_PLAIN = "plain"
 LOAN_RATE_ADJUSTED = "adjusted"
