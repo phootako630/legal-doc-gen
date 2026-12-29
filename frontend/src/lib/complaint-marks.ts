@@ -3,6 +3,7 @@
 // 缺失 =【待补充】或旧版【高亮缺失：…】，冲突 =【高亮冲突：…】，待核实 = ⚠️ 待核实：…
 import { LAWYER_EDIT_SRC } from './build-review-fields';
 import { fieldNameMap } from './field-map';
+import { sourceText } from './source-text';
 import type { MissingField } from './types';
 
 export interface ComplaintMarks {
@@ -40,6 +41,6 @@ export function missingNotes(fields: MissingField[] = []): MissingNote[] {
   return fields.map(({ key, src }) => ({
     key,
     label: fieldNameMap[key] ?? '其他内容',
-    reason: src === LAWYER_EDIT_SRC ? EDITED_BUT_MISSING : src || NO_MISSING_REASON,
+    reason: src === LAWYER_EDIT_SRC ? EDITED_BUT_MISSING : sourceText(src) || NO_MISSING_REASON,
   }));
 }

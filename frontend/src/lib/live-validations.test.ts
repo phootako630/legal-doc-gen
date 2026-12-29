@@ -113,7 +113,7 @@ describe('改字段后重算', () => {
     expect(onDone).toHaveBeenCalledWith(fresh(AMOUNT_OK));
   });
 
-  it('原来的样子只带律师在审核页改过、会写回的字段：断点里定过没再改的、联系人都不带', () => {
+  it('原来的样子只带律师在审核页改过的字段：断点里定过没再改的、联系人（没有来源一栏）都不带', () => {
     const fields = {
       ...FIELDS,
       elevator_qty: { value: 5, src: '律师确认' },

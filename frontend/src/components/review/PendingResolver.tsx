@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Check, FilePlus2, Loader2, TriangleAlert } from 'lucide-react';
 import { fieldNameMap } from '@/lib/field-map';
 import { plainOptions } from '@/lib/review-workspace';
+import { sourceText } from '@/lib/source-text';
 import type { FieldOption, PendingDecision } from '@/lib/types';
 
 interface PendingResolverProps {
@@ -66,7 +67,7 @@ export function PendingResolver({
       <CardContent className="space-y-4">
         {/* agent 抛出的中文说明（含各来源具体数值） */}
         <Notice icon={null} role="note">
-          <p className="whitespace-pre-wrap">{pending.question}</p>
+          <p className="whitespace-pre-wrap">{sourceText(pending.question)}</p>
         </Notice>
 
         {/* 逐字段取值 */}
@@ -98,7 +99,7 @@ export function PendingResolver({
                         className="flex flex-col items-start text-left"
                       >
                         <span className="text-sm font-medium text-foreground">{opt.value}</span>
-                        <span className="text-xs text-muted-foreground">{opt.source}</span>
+                        <span className="text-xs text-muted-foreground">{sourceText(opt.source)}</span>
                       </ChoiceChip>
                     ))}
                   </div>

@@ -3,6 +3,7 @@
 import { applyEditMap, buildReviewFields, isMissingValue } from './build-review-fields';
 import { fieldNameMap } from './field-map';
 import type { RefreshedFields } from './live-validations';
+import { sourceText } from './source-text';
 import type {
   CaseState,
   ConflictSource,
@@ -553,7 +554,7 @@ function isUnfilled(caseState: WorkspaceCase, key: string): boolean {
 function fieldSrc(caseState: WorkspaceCase, key: string): string {
   const node = (caseState.extracted_fields as Record<string, unknown> | undefined)?.[key];
   const src = node && typeof node === 'object' ? (node as { src?: unknown }).src : undefined;
-  return typeof src === 'string' && src.trim() ? src.trim() : '来源未注明';
+  return typeof src === 'string' && src.trim() ? sourceText(src.trim()) : '来源未注明';
 }
 
 /** 上传材料名去掉扩展名，小标签短一些 */
@@ -641,7 +642,7 @@ export function candidateSourceView({ caseState, focus }: CandidateInput): Mater
       kind: 'conflict',
       fieldKey,
       message: CANDIDATE_TEXT_ONLY,
-      tabs: [{ sourceField: null, label: '来源说明', text: option.source }],
+      tabs: [{ sourceField: null, label: '来源说明', text: sourceText(option.source) }],
       active: 0,
     };
   }

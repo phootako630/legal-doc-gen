@@ -9,8 +9,10 @@ import type {
   SourceChannel,
   ValidationCheck,
 } from './types';
+import { contactsText, parseContacts } from './contacts';
 import { fieldNameMap, optionalSentenceKeys, reviewFieldKeys } from './field-map';
 import { isOcrSource } from './ocr-source';
+import { sourceText } from './source-text';
 
 // 用于绕过严格类型，按 key 动态访问 ExtractedFields
 type AnyFields = Record<string, unknown>;
@@ -64,22 +66,9 @@ export function buildReviewFields(
   for (const key of reviewFieldKeys) {
     const label = fieldNameMap[key] ?? key;
 
-    // contacts 是数组，特殊处理。
-    // LLM 返回的结构不可信：条目本身、name/phone、其 value 都可能是 null 或缺失，
-    // 必须防御性访问——曾因某条目 name 为 null 直接读 .value 导致审核页整页白屏
+    // contacts 是数组，不是单个字段值，汇总成一行文字
     if (key === 'contacts') {
-      type LooseFieldValue = { value?: string | number | null } | null | undefined;
-      type LooseContact = { name?: LooseFieldValue; phone?: LooseFieldValue } | null | undefined;
-      const list = (fields.contacts ?? []) as LooseContact[];
-      const parts: string[] = [];
-      for (const c of list) {
-        const name = c?.name?.value;
-        const phone = c?.phone?.value;
-        // 姓名电话都拿不到的条目没有展示价值，直接丢弃
-        if (name == null && phone == null) continue;
-        parts.push(`${name ?? '？'}（${phone ?? '？'}）`);
-      }
-      const value = parts.length > 0 ? parts.join('；') : null;
+      const value = contactsText(fields.contacts);
       const status: FieldStatus = conflictKeys.has(key)
         ? 'conflict'
         : value
@@ -107,7 +96,7 @@ export function buildReviewFields(
       key,
       label,
       value: value !== null ? String(value) : null,
-      src: src ?? '',
+      src: sourceText(src ?? ''),
       page: page ?? null,
       source_file: source_file ?? null,
       channel,
@@ -164,7 +153,7 @@ export const LAWYER_EDIT_SRC = '律师人工确认修改';
 
 /**
  * 把律师的修改（字段 key → 值）写回 ExtractedFields（深拷贝）。生成起诉状（/api/generate）与审核页重算校验
- * （/api/validate）都用它组装字段，两边拿到的是同一份。联系人一栏不写回（展示串不是结构化数据）。
+ * （/api/validate）都用它组装字段，两边拿到的是同一份。联系人一栏改的是汇总后的一行文字，拆回列表再写（parseContacts，#276）。
  */
 export function applyEditMap(
   original: ExtractedFields,
@@ -179,11 +168,17 @@ export function applyEditMap(
     // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
     fv.src = LAWYER_EDIT_SRC;
   }
+  if (edits.contacts !== undefined) {
+    result.contacts = parseContacts(edits.contacts, result.contacts, LAWYER_EDIT_SRC);
+  }
 
   return result;
 }
 
-/** 律师改过、会写回的那些字段（见 applyEditMap）在 original 里的原样：重算时带给后端，推它们的来源（#541） */
+/**
+ * 律师改过的那些字段（见 applyEditMap）在 original 里的原样：重算时带给后端，推它们的来源（#541）。
+ * 联系人是列表、没有来源一栏，不带
+ */
 export function editedOriginals(
   original: ExtractedFields,
   edits: Record<string, string>,
