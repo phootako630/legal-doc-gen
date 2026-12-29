@@ -35,7 +35,7 @@ export function PendingResolver({
   onBack,
   onOptionFocus,
 }: PendingResolverProps) {
-  // 每个待决字段的输入值由父组件持有（初值为当前抽取值，见 pendingInputs）：工作区换布局时本组件会重新挂载
+  // 每个待决字段的输入值由父组件持有（初值见 pendingInputs）：工作区换布局时本组件会重新挂载
   const setValues = (update: (s: Record<string, string>) => Record<string, string>) =>
     onValuesChange(update(values));
 
@@ -102,9 +102,9 @@ export function PendingResolver({
                       </ChoiceChip>
                     ))}
                   </div>
-                  {/* 输入框已预填现值、看不到占位提示：明确告诉律师候选之外可以自己填 */}
+                  {/* 输入框预填了现值时看不到占位提示：明确告诉律师候选之外可以自己填 */}
                   <p className="text-xs text-muted-foreground">
-                    如均不正确，可直接在上方输入框中修改。
+                    如均不正确，可直接在上方输入框中填写。
                   </p>
                 </>
               )}

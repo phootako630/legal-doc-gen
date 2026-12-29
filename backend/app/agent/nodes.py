@@ -1561,8 +1561,7 @@ def _qty_without_acceptance_pending(fields: dict, files: list[dict]) -> dict | N
     """
     没有验收报告台数、律师也没确认过起诉状台数，但审批表 / 合同写了台数：暂停请律师确认验收合格的
     台数。签约台数不能证明已验收（宁缺勿造），不自动写进「N 台电梯均于……验收合格」（抽取模型预填的
-    elevator_qty 由 derived_fields.elevator_qty_field 清空；但断点输入框会预填它，律师不改就提交即记为律师确认，
-    所以问题里写明暂不确定的要让输入框空着）。
+    elevator_qty 由 derived_fields.elevator_qty_field 清空，断点输入框也不预填它（前端 pendingInputs，#560））。
     问题里列出各来源台数及原出处，并区分「没有验收报告」与「报告已上传但没数出台数」（保留原因）。
     审批表 / 合同都没写台数时不问，起诉状留【待补充】。来由：#168 评审撤回「无验收报告时用审批表 /
     合同台数兜底」，#168 复审补上清空模型预填值。

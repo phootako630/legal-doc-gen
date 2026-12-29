@@ -634,6 +634,21 @@ describe('pendingInputs：断点输入框的初值', () => {
     expect(pendingInputs(pending, fields)).toEqual({ elevator_qty: '5', contract_no: '' });
   });
 
+  it('台数确认断点不预填抽取的台数，其他确认断点照旧（#560）', () => {
+    const fields = {
+      elevator_qty: { value: 10, src: '《虚构安装合同.pdf》第2页' },
+      payable_ratio: { value: '95%', src: '《虚构安装合同.pdf》第3页' },
+    } as unknown as ExtractedFields;
+    const confirm = (key: string): PendingDecision => ({
+      kind: 'confirm',
+      question: '请确认',
+      options: [],
+      field_keys: [key],
+    });
+    expect(pendingInputs(confirm('elevator_qty'), fields)).toEqual({ elevator_qty: '' });
+    expect(pendingInputs(confirm('payable_ratio'), fields)).toEqual({ payable_ratio: '95%' });
+  });
+
   it('案件状态里没有这个字段 → 空串，不报错', () => {
     expect(pendingInputs(pending, {} as ExtractedFields)).toEqual({
       elevator_qty: '',
