@@ -21,6 +21,7 @@ _CHECKS = (
 )
 _LIMIT = "扫描识别页数已达上限"
 _DOWN = "识别服务暂时不可用"
+_DOWN_SRC = f"{_DOWN}，可稍后重新上传再分析"  # 出处里的说法
 _REUPLOAD = "建议稍后新建案件，重新上传全部材料再分析一次。"
 _HEAD = "系统没有读完扫描的验收报告："
 _NOT_COUNTED = "，没有算进验收报告台数。"
@@ -108,8 +109,8 @@ def _mock_ocr(
     return read
 
 
-def _question(monkeypatch, files: list[dict], contract_qty: int) -> str | None:
-    """整个分析跑到台数断点，返回问题文字；没有暂停返回 None。"""
+def _analyze(monkeypatch, files: list[dict], contract_qty: int):
+    """整个分析跑到台数断点，没有暂停的跑完；返回案件状态。"""
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{
         "elevator_qty_by_contract": {"value": contract_qty, "src": "《合同.docx》"},
         "contract_sign_date": {"value": "2022年2月26日", "src": "《合同.docx》盖章页"},
@@ -119,7 +120,12 @@ def _question(monkeypatch, files: list[dict], contract_qty: int) -> str | None:
         "dispute_clause_text": {"value": "向工程所在地法院起诉", "src": "《合同.docx》"},
     }]))
     contract = {"filename": "合同.docx", "identified_type": "合同", "text": "虚构安装合同，无设备清单"}
-    state = asyncio.run(run_analyze([contract, *files], True))
+    return asyncio.run(run_analyze([contract, *files], True))
+
+
+def _question(monkeypatch, files: list[dict], contract_qty: int) -> str | None:
+    """整个分析跑到台数断点，返回问题文字；没有暂停返回 None。"""
+    state = _analyze(monkeypatch, files, contract_qty)
     return state.pending.question if state.pending else None
 
 
@@ -396,7 +402,7 @@ def test_reports_are_read_together_with_same_result(monkeypatch):
     assert len(running) == 60 and 1 < max(running) <= 5
 
     running.clear()
-    monkeypatch.setattr(nodes_mod, "OCR_MAX_CONCURRENCY", 1)
+    monkeypatch.setattr(report_reads, "OCR_MAX_CONCURRENCY", 1)
     one_by_one = _run(_reports(60))
     assert max(running) == 1
     f = together["extracted_fields"]
@@ -430,20 +436,19 @@ def test_dead_service_stops_after_reading_one_batch_twice(monkeypatch, pages):
     read = _mock_ocr(monkeypatch, down=lambda *_: True)
     with monkeypatch.context() as m:
         m.setattr(asyncio, "sleep", sleep)
-        m.setattr(nodes_mod, "RETRY_WAIT_S", 7, raising=False)
+        m.setattr(report_reads, "RETRY_WAIT_S", 7)
         out = _run(_reports(60, pages))
     assert read == [(k, 1) for k in range(5)] * 2
     assert waits == [7]
     assert out["ocr_pages_used"] == 5  # 重读不另占页数，没去读的不算
-    note = f"扫描验收报告未识别（{_DOWN}，可能不全），待核实"
-    if pages == 3:  # 其余页超过 30 页上限，本来就不读：两个原因都写
-        note = note.replace(_DOWN, f"{_LIMIT}；{_DOWN}")
+    # 其余页超过 30 页上限、本来就不读的，两个原因都写
+    note = f"扫描验收报告未识别（{f'{_LIMIT}；' if pages == 3 else ''}{_DOWN_SRC}，可能不全），待核实"
     assert out["extracted_fields"]["elevator_qty_by_acceptance"]["src"] == note
     assert out["extracted_fields"]["acceptance_latest_date"]["src"] == note
 
     q = _question(monkeypatch, _reports(60), 60)
     assert q.startswith(
-        f"已上传验收报告，但没有数出验收台数（扫描验收报告未识别（{_DOWN}，可能不全），待核实）。\n"
+        f"已上传验收报告，但没有数出验收台数（扫描验收报告未识别（{_DOWN_SRC}，可能不全），待核实）。\n"
         f"{_HEAD}共 60 份，一页也没读到（{_DOWN}）。{_REUPLOAD}\n合同写 60 台："
     )
 
@@ -456,7 +461,7 @@ def test_service_dies_halfway_keeps_what_was_read(monkeypatch):
     assert len(read) == 25 and out["ocr_pages_used"] == 20
     assert (f["elevator_qty_by_acceptance"]["value"], f["acceptance_latest_date"]["value"]) == (15, _approved(14))
     for key in ("elevator_qty_by_acceptance", "acceptance_latest_date"):
-        assert f"部分扫描报告未识别（{_DOWN}），可能不全，待核实" in f[key]["src"]
+        assert f"部分扫描报告未识别（{_DOWN_SRC}），可能不全，待核实" in f[key]["src"]
 
     _mock_ocr(monkeypatch, down=lambda c, *_: c > 15)
     assert _question(monkeypatch, _reports(60), 60) == (
@@ -464,6 +469,41 @@ def test_service_dies_halfway_keeps_what_was_read(monkeypatch):
         f"{_HEAD}共 60 份，15 份数出了台数，还有 45 份没有数出（{_DOWN}）{_NOT_COUNTED}{_REUPLOAD}\n"
         "请核对：\n" + _CHECKS
     )
+
+
+def test_service_dies_inside_a_batch_is_told(monkeypatch):
+    # 服务在一批读到一半时断掉：第 2、3 份的首页在这一批里记识别失败，后面的页服务不可用，断点照样写服务并提示重新上传
+    _mock_ocr(monkeypatch, down=lambda _c, k, n: (k, n) != (0, 1))
+    files = [*_reports(1), *_reports(3, 3)[1:]]
+    assert _question(monkeypatch, files, 3) == (
+        "合同约定 3 台，验收报告 1 台，两者不一致。\n"
+        f"{_HEAD}共 3 份，1 份数出了台数，还有 2 份没有数出（{_DOWN}）{_NOT_COUNTED}{_REUPLOAD}\n"
+        "请核对：\n" + _CHECKS
+    )
+
+
+@pytest.mark.parametrize("kind", ["partial", "blank"])
+def test_unclear_first_page_then_service_down(monkeypatch, kind):
+    # 5 号的首页没认全 / 是空白页，各份其余页服务断了没读到：5 号没数出台数，写服务的原因
+    _mock_ocr(
+        monkeypatch, down=lambda _c, _k, n: n > 1, **{kind: {(4, 1)}},
+        page_text=lambda k, n: "- 1 -" if (k, n) == (4, 1) else None,
+    )
+    q = _question(monkeypatch, _reports(5, 3), 5)
+    assert q.startswith(
+        "合同约定 5 台，验收报告 4 台，两者不一致。\n"
+        f"{_HEAD}共 5 份，4 份数出了台数，还有 1 份没有数出（{_DOWN}）{_NOT_COUNTED}"
+        f"数出台数的 4 份里，还有 8 页没读到（{_DOWN}）。{_REUPLOAD}\n请核对："
+    )
+
+
+def test_service_down_without_question_is_told_in_source(monkeypatch):
+    # 首页都读到、台数与合同一致，不停断点：来源说明里写明原因，并提示可以重新上传
+    _mock_ocr(monkeypatch, down=lambda _c, _k, n: n > 1)
+    state = _analyze(monkeypatch, _reports(5, 3), 5)
+    assert state.pending is None
+    for key in ("elevator_qty_by_acceptance", "acceptance_latest_date"):
+        assert f"部分扫描报告未识别（{_DOWN_SRC}），可能不全，待核实" in state.extracted_fields[key]["src"]
 
 
 def test_batch_read_again_successfully_goes_on(monkeypatch):

@@ -11,7 +11,7 @@ from app import config
 from app.agent import checkpoint, graph, nodes, runner
 from app.agent.graph import reset_graph
 from app.routers import auth, client_errors, general_feedback
-from app.services import auth_store, file_store, run_log
+from app.services import auth_store, file_store, report_reads, run_log
 from app.services.login_guard import guard
 
 
@@ -58,8 +58,8 @@ def isolated_case_storage(tmp_path, monkeypatch):
     # 签署栏专用识别（签约日期被印章遮挡时用）默认不识别：不发外部请求，签约日期保持原值；
     # 测这个功能的用例自行打桩（#171 之后，确认单（七）第 7 题）
     monkeypatch.setattr(nodes, "ocr_signature_page", AsyncMock(return_value=""))
-    # 扫描验收报告整批识别失败后隔几秒重读：测试里不真等（raising=False：这几个用例在没有这个常量的旧代码上照样能跑）
-    monkeypatch.setattr(nodes, "RETRY_WAIT_S", 0, raising=False)
+    # 扫描验收报告整批识别失败后隔几秒重读：测试里不真等
+    monkeypatch.setattr(report_reads, "RETRY_WAIT_S", 0)
     yield
     # 进行中的分析任务属于测试自己的事件循环，跨测试复用会出错，清空
     runner._inflight.clear()

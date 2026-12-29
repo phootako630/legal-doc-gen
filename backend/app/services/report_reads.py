@@ -6,9 +6,11 @@
 # 数量一律由这里的记录算，不从出处文字里解析。
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 
+from app.config import OCR_MAX_CONCURRENCY
 from app.services.derived_fields import OCR_BUDGET_HINT
 from app.services.page_reads import is_fully_read, known_pages
 
@@ -18,6 +20,8 @@ _COUNTED = "report_counted"  # 这份报告数出了台数、已算进验收报�
 OVER_LIMIT = OCR_BUDGET_HINT
 FAILED = "识别失败"
 UNAVAILABLE = "识别服务暂时不可用"  # 一批多页隔几秒重读后仍全部失败：那一批和后面没再去读的页（#601）
+# 写进验收日期 / 台数出处的说法：台数对得上时不停断点，律师只在出处里看得到
+UNAVAILABLE_SRC = f"{UNAVAILABLE}，可稍后重新上传再分析"
 LOST = "上传材料取不到"
 PARTIAL = "没认全"
 BLANK = "空白页"  # 只在整份都是空白页（多半是扫坏了）时记：夹在中间的空白页算读过
@@ -47,6 +51,29 @@ def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> list[tuple[
         if n != 1
     )
     return [*heads, *((i, n) for _, i, n in others[: min(rest_cap, left - len(heads))])]
+
+
+async def read_in_batches(
+    targets: list[tuple[bytes, int]],
+    ocr_pages: Callable[[list[tuple[bytes, int]]], Awaitable[list[dict | None]]],
+) -> tuple[list[dict | None], int]:
+    """
+    按 targets（上传材料，页码）的先后识别各份验收报告的页，不分是哪一份，每批 OCR_MAX_CONCURRENCY 页（#601）。ocr_pages
+    识别一批，返回与这一批逐项对应的结果，超时 / 出错的为 None。一批多页全部超时 / 出错时，隔几秒把这一批再读一次，还是全部
+    失败就停：识别服务多半不可用，逐批等满超时要几个小时。
+    返回与 targets 逐项对应的结果（停下时最后那一批和后面没去读的不在里面）与占用的页数（重读不另占）。
+    """
+    pages: list[dict | None] = []
+    for start in range(0, len(targets), OCR_MAX_CONCURRENCY):
+        batch = targets[start : start + OCR_MAX_CONCURRENCY]
+        got = await ocr_pages(batch)
+        if len(batch) > 1 and not any(got):
+            await asyncio.sleep(RETRY_WAIT_S)
+            got = await ocr_pages(batch)
+            if not any(got):
+                return pages, start + len(batch)
+        pages.extend(got)
+    return pages, len(targets)
 
 
 def unread_reasons(
@@ -94,9 +121,18 @@ def _why(reasons: Iterable[str], unit: str) -> str:
 
 
 def unread_reports_note(files: list[dict], counted: bool = True) -> str:
-    """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；写到识别服务暂时不可用的，提示稍后重新上传再分析。"""
+    """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；材料上记着有页因识别服务暂时不可用没读到的，提示稍后重新上传再分析。"""
     note = _unread_note(files, counted)
-    return note + _RETRY_HINT if UNAVAILABLE in note else note
+    stopped = any(why == UNAVAILABLE for f in files for _, why in f.get(_KEY) or [])
+    return note + _RETRY_HINT if stopped else note
+
+
+def _uncounted_reason(f: dict) -> str:
+    """这份报告为什么没数出台数，只写一个原因（怎么选见 _unread_note）。"""
+    reasons = [why for _, why in f.get(_KEY) or []]
+    if UNAVAILABLE in reasons:
+        return UNAVAILABLE
+    return reasons[0] if reasons else "读到了但认不出台数"
 
 
 def _unread_note(files: list[dict], counted: bool) -> str:
@@ -105,8 +141,9 @@ def _unread_note(files: list[dict], counted: bool) -> str:
 
     只有一份（常是多份报告合并成的一个扫描 PDF）时按页数说，份数说明不了问题。有几份时按「这份数出台数没有」说，不按首页
     读到没有说：首页可能是封面、台数在第 2 页，首页没认全或退回去用扫描文字层的又可能已经数进去了，按首页说会与台数对不上。
-    没数出的份数 + 数出的份数 = 共几份。没数出的每份只写一个原因，取最前面那页没读到的：台数通常在前面的页上，律师要知道的是
-    那一页为什么没读到；后面的页因页数上限没读，不是数不出台数的原因。
+    没数出的份数 + 数出的份数 = 共几份。没数出的每份只写一个原因：有页因识别服务暂时不可用没读到的写这个，服务断掉时同一批里先失败的首页
+    多半也是它造成的，重新上传就可能读到；其余取最前面那页没读到的，台数通常在前面的页上，律师要知道的是那一页为什么没读到，
+    后面的页因页数上限没读，不是数不出台数的原因。
     """
     reports = [f for f in files if f.get("identified_type") == "验收报告" and f.get("is_scanned")]
     unread = [why for f in reports for _, why in f.get(_KEY) or []]
@@ -133,7 +170,7 @@ def _unread_note(files: list[dict], counted: bool) -> str:
             f"{head}共 {len(reports)} 份，每份都数出了台数，{more}"
             "一份只有一台电梯的，台数一般不受影响；几台合在一份里的，没读到的可能没有算进去。"
         )
-    why = _why((f[_KEY][0][1] if f.get(_KEY) else "读到了但认不出台数" for f in missed), "份")
+    why = _why(map(_uncounted_reason, missed), "份")
     result = f"{done} 份数出了台数，还有 {len(missed)} 份没有数出" if done else "都没有数出台数"
     note = f"{head}共 {len(reports)} 份，{result}{why}，没有算进验收报告台数。"
     return note + (f"数出台数的 {done} 份里，{more}" if more else "")
