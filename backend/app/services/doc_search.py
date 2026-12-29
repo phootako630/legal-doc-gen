@@ -122,7 +122,8 @@ def locate_clause_bodies(pages: list[dict]) -> set[str]:
 
 # 主合同只写「争议的解决……按战略合同内相关条款执行」，本身没有约定仲裁 / 法院（律师反馈；#126）
 STRATEGIC_REF_RE = re.compile(r"(?:战略|框架)(?:合同|协议|合作)")
-FORUM_RE = re.compile(r"仲裁|法院|诉讼|管辖")
+# 「诉讼期间」「诉讼费用」这类套话不算主合同自己的约定
+FORUM_RE = re.compile(r"仲裁(?!期间|费)|法院|诉讼(?!期间|费)|管辖")
 # 主合同里把争议解决交给战略合同的那句（常写在「合同的组成及解释」列表里，不在争议解决章节）
 # 文字版 PDF 长句会折行，中间允许换行
 STRATEGIC_DISPUTE_REF_RE = re.compile(r"争议[^。；;\x00]{0,40}?按\s*[“\"「『]?\s*(?:战略|框架)(?:合同|协议)")
