@@ -60,7 +60,7 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
       - uses: actions/setup-node@v7
@@ -90,7 +90,7 @@ jobs:
           pip install pip-audit
           ignores=$(grep -vE '^\s*#|^\s*$' .github/pip-audit-ignore.txt | awk '{print "--ignore-vuln " $1}' | tr '\n' ' ')
           pip-audit -r backend/requirements.txt $ignores
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
       - uses: actions/setup-node@v7
