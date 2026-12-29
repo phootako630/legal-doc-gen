@@ -100,17 +100,43 @@ function takeUnchanged(text: string, original: LooseContact[]): (string | Contac
   return pieces;
 }
 
-/** 文字里的各个号码，只留半角数字，用来比是不是同一个号码；「、」「/」隔开的是两个号码 */
+const textOf = (node: LooseNode) => String(node?.value ?? '').trim();
+
+/**
+ * 文字里的各个号码，只留数字：全部数字满 7 位，或连着几组满 10 位，算一个。中间隔什么不管——空格既可能在一个号码
+ * 中间，也可能隔开两个号码，分不清就都算上；不满 10 位的几组不单独算，免得「138 0000 0001」改了末组还当成没动。
+ * 开头的国家代码 86 不算号码的一部分
+ */
 function phoneNumbers(text: string): string[] {
-  const found = text.normalize('NFKC').match(/(?:\(\d{3,4}\)[\s\-—]*)?\d(?:[\s\-—]*\d){4,}/g) ?? [];
-  return found.map((number) => number.replace(/\D/g, ''));
+  const groups = text.normalize('NFKC').match(/\d+/g) ?? [];
+  const numbers: string[] = [];
+  for (let from = 0; from < groups.length; from++) {
+    for (let to = from + 1; to <= groups.length; to++) {
+      const digits = groups.slice(from, to).join('').replace(/^(?:0086|86(?=\d{10}))/, '');
+      const whole = to - from === groups.length;
+      if (digits.length >= (whole ? 7 : 10)) numbers.push(digits);
+    }
+  }
+  return numbers;
+}
+
+/**
+ * 律师写的文字里还有原来的电话：原文照抄（有遮挡、数字识别成字母、短号，都抽不出号码），或两边有同一个号码。
+ * 照抄的前后不能紧挨着别的数字：漏识别的末位补上了，就是改过号码
+ */
+function keepsPhone(written: string, original: string): boolean {
+  const copied = new RegExp(String.raw`(?:^|\D)${escapeRe(original.normalize('NFKC'))}(?!\d)`);
+  if (copied.test(written.normalize('NFKC'))) return true;
+  const numbers = phoneNumbers(original);
+  return phoneNumbers(written).some((number) => numbers.includes(number));
 }
 
 /**
  * 律师改过的文字拆回联系人列表，出处写 src；几位之间用「；」、换行，或「（电话）」后面的逗号、顿号、句号隔开。
  * 清空了为空列表，起诉状写【待补充】。
  * 没改动的那几位沿用 original 里的原样：电话是扫描识别的，改了别人的电话不等于核对过这一位，起诉状仍要标待核实。
- * 同理，改过的那位号码没动（只改了姓名、括号，或加了备注）时，号码仍写原来的出处；几处都有这个号码时取要核实的。
+ * 同理，改过的那位号码没动（只改了姓名、括号，或加了备注）时，号码仍写原来的出处；没写新号码、姓名也没动的，姓名
+ * 仍写原来的出处。几处都对得上时取要核实的。
  */
 export function parseContacts(
   text: string,
@@ -118,22 +144,27 @@ export function parseContacts(
   src: string,
 ): Contact[] {
   const list = (original ?? []) as LooseContact[];
-  const nodes = list.flatMap((c) => [c?.name, c?.phone]);
-  const sourceOf = (part: string): string => {
-    const written = phoneNumbers(part);
-    const same = nodes.filter((n) =>
-      phoneNumbers(String(n?.value ?? '')).some((number) => written.includes(number)),
-    );
-    const origin = same.find(isUnverified) ?? same[0];
-    return origin ? (origin.src ?? '') : src;
-  };
-  const node = (part: string): FieldValue => ({
-    value: part === '' || part === UNKNOWN || part === '?' ? null : part,
-    src: sourceOf(part),
+  const hasValue = (node: LooseNode) => textOf(node) !== '';
+  const names = list.map((c) => c?.name).filter(hasValue);
+  // 认不出写法的整段在姓名里，号码也在里面
+  const phones = [
+    ...list.map((c) => c?.phone).filter(hasValue),
+    ...names.filter((n) => phoneNumbers(textOf(n)).length > 0),
+  ];
+  const originOf = (same: LooseNode[]): LooseNode => same.find(isUnverified) ?? same[0];
+  const phoneOrigin = (part: string) => originOf(phones.filter((n) => keepsPhone(part, textOf(n))));
+  const isBlank = (part: string) => part === '' || part === UNKNOWN || part === '?';
+  const node = (part: string, origin: LooseNode): FieldValue => ({
+    value: isBlank(part) ? null : part,
+    src: origin ? (origin.src ?? '') : src,
   });
   const parse = (part: string): Contact => {
     const { name, phone } = split(part);
-    return { name: node(name), phone: node(phone) };
+    const phoneFrom = phoneOrigin(phone);
+    // 写了新号码的，整位算律师核对过，姓名没动也写律师修改；不然号码改对了，起诉状也一直标着待核实
+    const renumbered = !isBlank(phone) && !phoneFrom;
+    const sameName = renumbered ? [] : names.filter((n) => textOf(n) === name);
+    return { name: node(name, phoneOrigin(name) ?? originOf(sameName)), phone: node(phone, phoneFrom) };
   };
   return takeUnchanged(text, list)
     .flatMap((piece) => (typeof piece === 'string' ? segments(piece).map(parse) : [piece]))
