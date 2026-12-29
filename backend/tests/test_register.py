@@ -262,7 +262,7 @@ def test_lawyers_are_refused_everywhere(model, api_routes):
         if path.startswith("/api/register")
         for method in route.methods
     }
-    assert len(paths) == 12
+    assert len(paths) == 13
     for method, path in paths:
         url = path.replace("{entry_id}", e["id"])
         assert _client().request(method, url, json={}).status_code == 403, path
@@ -324,6 +324,56 @@ def test_log_never_holds_register_content(model):
 )
 def test_bad_input_is_refused_in_chinese(change, reason):
     assert reason in _add(status=400, **change)["detail"]
+    assert _entries() == []
+
+
+# ── 批量登记 ──────────────────────────────────────────────────────────────────
+
+
+def _add_many(*items: dict, status: int = 200) -> dict:
+    base = {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day()}
+    res = _boss().post("/api/register/entries/batch", json={"items": [base | i for i in items]})
+    assert res.status_code == status, res.text
+    return res.json()
+
+
+def test_batch_adds_all_with_their_own_lawyer_and_day():
+    res = _add_many({"assignee": "jia"}, {"contract_no": OTHER_NO, "received_on": _day(3)})
+    assert res == {"added": 2}
+    got = {e["contract_no"]: (e["received_on"], (e["assignee"] or {}).get("username")) for e in _entries()}
+    assert got == {NO: (_day(), "jia"), OTHER_NO: (_day(3), None)}
+    [assigned] = [e for e in _entries() if e["contract_no"] == NO]
+    assert [a["assignee"] for a in assigned["assignments"]] == ["虚构甲律师"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        ({"defendant": " "}, "第 2 条：请填写被告名称"),
+        ({"received_on": _day(-2)}, "第 2 条：收到邮件日期不能晚于今天"),
+        ({"assignee": "nobody"}, "第 2 条：指派的律师账号已停用或不存在"),
+    ],
+)
+def test_batch_saves_nothing_when_one_is_refused(bad, reason):
+    assert reason in _add_many({}, {"contract_no": OTHER_NO} | bad, status=400)["detail"]
+    assert _entries() == []
+
+
+def test_batch_number_registered_before_or_twice_in_the_batch_needs_confirming():
+    _add(days_ago=5)
+    # 收到日期不同也要问：可能是同一封邮件又登记了一遍
+    body = _add_many({"contract_no": OTHER_NO}, {"contract_no": "ah 9000001"}, status=409)
+    assert body["duplicate"] is True and body["detail"].startswith("第 2 条：") and _day(5) in body["detail"]
+    body = _add_many({"contract_no": OTHER_NO}, {"contract_no": OTHER_NO}, status=409)
+    assert body["detail"].startswith("第 2 条：")
+    assert len(_entries()) == 1
+    _add_many({"allow_duplicate": True}, {"contract_no": OTHER_NO}, {"contract_no": OTHER_NO, "allow_duplicate": True})
+    assert len(_entries()) == 4
+
+
+def test_batch_has_a_limit():
+    _add_many(*[{"contract_no": f"AH91{n:05}"} for n in range(101)], status=422)
+    _add_many(status=422)
     assert _entries() == []
 
 

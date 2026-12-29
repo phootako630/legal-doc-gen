@@ -1,6 +1,7 @@
-// 起诉登记表 API 客户端（仅管理员，后端逐个接口校验角色）：查看、登记的增删改与标记、对应案件、导入导出
+// 起诉登记表 API 客户端（仅管理员，后端逐个接口校验角色）：查看、登记的增删改、批量登记与标记、对应案件、导入导出
 import { downloadBlob } from './download';
 import type { EntryValues, ImportItem, ImportPreview, Register, RegisterEntry } from './register';
+import type { BatchItem } from './register-batch';
 import { jsonBody, request, RequestError, send } from './request';
 
 const BASE = '/api/register';
@@ -25,6 +26,11 @@ export async function addEntry(
 ): Promise<void> {
   const body = { ...values, allow_duplicate: allowDuplicate, case_ref: caseRef ?? null };
   await send(`${BASE}/entries`, jsonBody(body), '保存失败');
+}
+
+/** 批量登记：有一条不能保存就全部不保存，原因里写明第几条 */
+export async function addEntries(items: BatchItem[]): Promise<void> {
+  await send(`${BASE}/entries/batch`, jsonBody({ items }), '保存失败');
 }
 
 export async function updateEntry(

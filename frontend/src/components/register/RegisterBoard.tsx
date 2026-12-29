@@ -107,6 +107,7 @@ export function RegisterBoard({ data, busy, run }: RegisterBoardProps) {
           onPeriod={(period) => view.change({ period })}
           onRefresh={() => void run(async () => {})}
           onAdd={() => setOpened({ kind: 'add' })}
+          onBatch={() => setOpened({ kind: 'batch' })}
           onFile={importFile}
           onExport={() => void run(() => exportEntries(shown, today))}
         />

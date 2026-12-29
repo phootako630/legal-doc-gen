@@ -139,6 +139,14 @@ class ImportItem:
 
 
 @dataclass
+class BatchItem:
+    """批量登记的一条。allow_duplicate：管理员确认过是同一合同再次要求起诉，编号登记过也照样新增。"""
+
+    values: EntryInput
+    allow_duplicate: bool = False
+
+
+@dataclass
 class Assignment:
     """一次指派：before 为空是从没指派改为指派，assignee 为空是取消指派。都是账号。"""
 
@@ -403,6 +411,26 @@ def add_entry(
         if case_ref is not None:
             _link(conn, entry_id, case_ref)
     return entry_id
+
+
+def add_entries(items: list[BatchItem], user: str | None) -> int:
+    """
+    批量登记，返回条数；有一条不能保存就全部不保存，原因前写明是第几条。编号重复与单条新增一样要先确认，同一批里
+    前面几条的编号也算登记过。
+    """
+    active = _active_accounts()
+    with _write() as conn:
+        now = time.time()  # 同一批的算同时登记，见 import_entries
+        for n, item in enumerate(items, start=1):
+            try:
+                v = clean_input(item.values)
+                _require_assignable(v.assignee, active)
+                if not item.allow_duplicate:
+                    _require_new_number(conn, v.contract_no)
+            except RegisterError as exc:
+                raise type(exc)(f"第 {n} 条：{exc}") from exc
+            _insert(conn, v, user, now)
+    return len(items)
 
 
 def update_entry(
