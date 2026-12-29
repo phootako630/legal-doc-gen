@@ -51,26 +51,35 @@ function byReason(rows: ReviewField[]): AttentionItem[] {
 /** 只因扫描识别要核对的一条说明 */
 export const SCANNED_REASON = '这几项从扫描件识别，请对照上传材料核对';
 
-/** 直接从扫描件读出、没有别的疑问：后端统一标了附注，又不是推出来的，也没写其他待核实的原因 */
-function onlyScanned(row: ReviewField): boolean {
-  const src = stripCitedFilenames(row.src);
-  return src.includes('OCR识别，请核实') && !/待核实|按律师规则/.test(src);
-}
-
 /**
  * 后端附在出处里的提醒「（另有类型不明的材料《…》，请核对这一项出自的是不是本案合同，待核实）」，取出其中的材料名。
  * 开头与 backend/app/services/derived_fields.py 的 UNKNOWN_MATERIAL_LEAD 相同，整句由 clause_source.mark_unknown_materials
  * 拼成；那边改了写法，这里要跟着改
  */
 const UNKNOWN_MATERIAL_RE = /（另有类型不明的材料((?:《[^》]*》、?)+)，请核对[^（）]*）/;
-/** 去掉这句提醒和 OCR 附注后还写着这些，就是另有疑问（原文未找到、AI 归纳、按代码核对改写等） */
-const OTHER_DOUBT_RE = /核实|核对|按律师规则|未找到|归纳|改写|可能/;
+/** 后端给扫描识别的字段统一标的附注；有时与别的说明写在同一个括号里（「（多份取最晚；OCR识别，请核实）」），只认这一句 */
+const SCANNED_NOTE_RE = /OCR识别，请核实/g;
+/** 出处里写着这些，就是另有疑问或系统动过原文，要让律师看到（原文未找到、AI 归纳、按代码核对改写、合同可能未读完等） */
+const OTHER_DOUBT_RE = /核实|核对|按律师规则|未找到|归纳|改写|可能|原抽取|原条款/;
 
-/** 只因另有类型不明的材料要核对 */
+/** 去掉文件名、类型不明材料的提醒和扫描附注后，出处里还写着别的疑问：不能并进只写一个原因的那几条 */
+function hasOtherDoubt(src: string): boolean {
+  const rest = stripCitedFilenames(src.replace(UNKNOWN_MATERIAL_RE, '')).replace(SCANNED_NOTE_RE, '');
+  return OTHER_DOUBT_RE.test(rest);
+}
+
+/** 只因另有类型不明的材料要核对（从扫描件识别的也算，合成的那条里一并提醒） */
 function onlyUnknownMaterial(row: ReviewField): boolean {
-  if (!UNKNOWN_MATERIAL_RE.test(row.src)) return false;
-  const rest = row.src.replace(UNKNOWN_MATERIAL_RE, '').replace('（OCR识别，请核实）', '');
-  return !OTHER_DOUBT_RE.test(stripCitedFilenames(rest));
+  return UNKNOWN_MATERIAL_RE.test(row.src) && !hasOtherDoubt(row.src);
+}
+
+/** 只因从扫描件识别要核对；带类型不明材料提醒的不算，否则那句提醒会被盖住 */
+function onlyScanned(row: ReviewField): boolean {
+  return (
+    stripCitedFilenames(row.src).search(SCANNED_NOTE_RE) >= 0 &&
+    !UNKNOWN_MATERIAL_RE.test(row.src) &&
+    !hasOtherDoubt(row.src)
+  );
 }
 
 function unknownMaterialReason(rows: ReviewField[]): string {

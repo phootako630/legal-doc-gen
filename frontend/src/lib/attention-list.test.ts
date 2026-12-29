@@ -156,6 +156,60 @@ describe('需处理清单', () => {
     expect(verifyOf({ contract_title: merged.contract_title })[0].reason).toContain('第1页封面');
   });
 
+  describe('从扫描件识别的合成一条时', () => {
+    const tag = '（OCR识别，请核实）';
+    const note = '（另有类型不明的材料《虚构移交单.pdf》，请核对这一项出自的是不是本案合同，待核实）';
+    /** 几项只因扫描识别的：标题、日期（附注与说明写在一个括号里）、台数（附注嵌套两层） */
+    const scanned = {
+      contract_title: `《虚构合同.pdf》第1页封面${tag}`,
+      acceptance_latest_date: '《虚构验收报告.pdf》第2页批准日期（多份取最晚；OCR识别，请核实）',
+      elevator_qty: `按验收报告台数（《虚构验收报告.pdf》 6 台，共 6 台${tag}；OCR识别，请核实）`,
+    };
+    const verifyOf = (srcs: Record<string, string>) => {
+      const fields = Object.fromEntries(Object.entries(srcs).map(([k, src]) => [k, { value: '虚构内容', src }]));
+      return listOf({}, undefined, {
+        ...CASE,
+        contract_unclear: null,
+        extracted_fields: { contacts: CASE.extracted_fields.contacts, ...fields },
+      } as unknown as CaseState).verify;
+    };
+
+    it('附注写在别的括号里、嵌套两层的也并进来', () => {
+      const items = verifyOf(scanned);
+      expect(items.map((i) => i.reason)).toEqual([SCANNED_REASON]);
+      expect(keys(items)[0].sort()).toEqual(Object.keys(scanned).sort());
+    });
+
+    it('出处另有提醒的各自单列，原因写全', () => {
+      const doubts = {
+        // 分别与后端 nodes.py、clause_location.py、extraction.py 写的一致
+        breach_interest_rate_text: `《虚构合同.pdf》第4页${tag}（抽到的条款只写了乙方的违约责任，费率没写明是甲方逾期付款的，没有采用；扫描识别页数已达上限，合同可能未读完，请查看合同材料）`,
+        dispute_clause_location: `《虚构合同.pdf》第5页${tag}（主合同不止一份写有「争议按战略合同执行」，条款号写法未改，请律师核对）`,
+        payment_clause_location: `《虚构合同.pdf》第3页${tag}（原写作「第三条」，合同用阿拉伯数字编条款，按代码核对改写）`,
+        contract_no: `《虚构合同.pdf》第1页${tag}（原抽取「XX9000001虚构项目」，已去掉编号后的项目名）`,
+        breach_clause_text: `《虚构合同.pdf》第4页${tag}（原条款另含乙方延迟交货等其他违约约定，只取甲方逾期付款部分）`,
+      };
+      const items = verifyOf({ ...scanned, ...doubts });
+      expect(Object.fromEntries(items.slice(0, -1).map((i) => [i.rows.map((r) => r.key).join(), i.reason]))).toEqual(doubts);
+      expect(items.at(-1)?.reason).toBe(SCANNED_REASON);
+      expect(items.at(-1)?.rows).toHaveLength(3);
+    });
+
+    it('只有一项带类型不明材料的提醒时单独列出，不被扫描那一条盖住', () => {
+      const src = `《虚构合同.pdf》第3页盖章页${tag}${note}`;
+      const items = verifyOf({ ...scanned, contract_party_b: src });
+      expect(items.map((i) => i.reason)).toEqual([src, SCANNED_REASON]);
+      expect(keys(items)[0]).toEqual(['contract_party_b']);
+    });
+
+    it('几项带类型不明材料的提醒时，同一字段只出现在一条里', () => {
+      const src = `《虚构合同.pdf》第3页盖章页${tag}${note}`;
+      const items = verifyOf({ ...scanned, contract_party_a: src, contract_party_b: `${src} ` });
+      expect(items).toHaveLength(2);
+      expect(keys(items).flat().sort()).toEqual([...Object.keys(scanned), 'contract_party_a', 'contract_party_b'].sort());
+    });
+  });
+
   it('条款原文这样的长内容只列开头', () => {
     const long = '虚构条款'.repeat(30);
     const fields = { payment_clause_text: { value: long, src: '原文未找到，待核实' } };

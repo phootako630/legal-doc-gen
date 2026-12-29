@@ -302,7 +302,7 @@ async def checklist_node(state: GraphState) -> dict:
     """材料清点：按律师在上传页确认的文件类型用代码判定齐全与否（不调 LLM，#69）。
 
     不终止、不暂停：律师在上传页已看到缺什么，点了「材料不全，仍然分析」就照常继续，
-    缺的字段留【待补充】，缺材料的提醒放进校验面板（#70）。
+    缺的字段留【待补充】，缺材料的提醒放进「需处理」清单的「请留意」（#70）。
     """
     llm_progress.start_stage("材料清点", 1)
     files = state.get("files", [])
@@ -1380,7 +1380,7 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
     只比合同台数：合同台数没读到（约定台数暂取审批表）时，审批表与报告不一致也返回 None——不暂停、
     不核对 VGE，验收台数不标待核实，出处只附审批表台数（derived_fields.elevator_qty_field）。
     律师未明确，待确认单（十一）第 11 题，答复不同时改这里、derived_fields.elevator_qty_field 与
-    validators.check_elevator_qty（校验面板的说明）。
+    validators.check_elevator_qty（「需处理」清单里的说明）。
     """
     if is_lawyer_confirmed(fields.get("elevator_qty")):
         return None

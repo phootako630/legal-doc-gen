@@ -4074,7 +4074,7 @@ def _stage_label(fields: dict, no: str) -> str:
 
 
 def payable_ratio_unmatched_note(fields: dict) -> str | None:
-    """「已付 + 欠款」占比与付款节点都对不上时给律师的提示（校验面板与出处共用）；对得上或无从判断返回 None。"""
+    """「已付 + 欠款」占比与付款节点都对不上时给律师的提示（「需处理」清单与出处共用）；对得上或无从判断返回 None。"""
     progress = _payment_progress(fields)
     if progress is None:
         return None
