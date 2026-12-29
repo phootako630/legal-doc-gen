@@ -10,10 +10,10 @@ import { cn } from '@/lib/utils';
 
 const SEG_CLASS: Record<SegType, string> = {
   normal:    '',
-  filled:    'rounded bg-yellow-100 px-0.5 text-inherit dark:bg-yellow-900/40',
-  missing:   'rounded bg-red-100 px-0.5 text-red-800 ring-1 ring-red-200',
-  conflict:  'rounded bg-orange-100 px-0.5 text-orange-800 ring-1 ring-orange-200',
-  uncertain: 'rounded bg-amber-100 px-0.5 text-amber-800 ring-1 ring-amber-200',
+  filled:    'rounded-sm bg-yellow-100 px-0.5 text-inherit dark:bg-yellow-900/40',
+  missing:   'rounded-sm bg-red-100 px-0.5 text-red-800 ring-1 ring-red-200',
+  conflict:  'rounded-sm bg-orange-100 px-0.5 text-orange-800 ring-1 ring-orange-200',
+  uncertain: 'rounded-sm bg-amber-100 px-0.5 text-amber-800 ring-1 ring-amber-200',
 };
 
 /** 受理机构名称带下划线 */

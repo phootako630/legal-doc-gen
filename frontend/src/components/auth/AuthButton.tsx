@@ -14,7 +14,7 @@ export function AuthButton({ loading = false, disabled, children, ...button }: A
       disabled={disabled || loading}
       className="h-13 w-full gap-2 rounded-none text-base"
     >
-      {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      {loading && <Loader2 className="animate-spin" />}
       {children}
     </Button>
   );

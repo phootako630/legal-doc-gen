@@ -53,13 +53,13 @@ export function SplitPagePreview({
           </Button>
         </div>
         <Button variant="outline" size="sm" disabled={isStart || disabled} onClick={() => onSplit(page)}>
-          <Scissors className="h-3.5 w-3.5" />
+          <Scissors />
           {isStart && page > 1 ? '已从这一页分开' : '从这一页分开'}
         </Button>
       </div>
       <div
         ref={boxRef}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll rounded-md border bg-muted/30 p-2"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll rounded-lg border border-border bg-muted/30 p-2"
       >
         {message && <p className="py-10 text-center text-sm text-muted-foreground">{message}</p>}
         {/* 按 A4 的比例占位 */}

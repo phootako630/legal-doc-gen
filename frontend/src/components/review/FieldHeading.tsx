@@ -55,7 +55,7 @@ function HeadingBar({
     <div
       data-testid="material-field-heading"
       className={cn(
-        'shrink-0 rounded-md border border-primary/40 bg-primary/5 py-2 pl-4 pr-3',
+        'shrink-0 rounded-lg border border-primary/40 bg-primary/5 py-2 pl-4 pr-3',
         'shadow-[inset_3px_0_0_var(--color-primary)]',
       )}
     >
@@ -80,7 +80,7 @@ function HeadingBar({
           role="group"
           aria-label="来源说明"
           tabIndex={0}
-          className="mt-1 max-h-30 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+          className="mt-1 max-h-30 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           来源：{source}
         </p>

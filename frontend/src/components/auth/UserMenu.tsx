@@ -25,11 +25,11 @@ export function UserMenu({ displayName, onLogout, compact }: UserMenuProps) {
   };
 
   const itemClass =
-    'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-50';
+    'flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-sidebar-ring disabled:opacity-50';
 
   if (compact) {
     const iconClass =
-      'flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-50';
+      'flex h-9 w-9 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-sidebar-ring disabled:opacity-50';
     return (
       <div className="flex flex-col items-center gap-1">
         <span

@@ -5,13 +5,13 @@ import { cn } from '@/lib/utils';
 function classifyLine(line: string): string {
   const t = line.toLowerCase();
   if (t.includes('缺失') || t.includes('null') || t.includes('待补充') || t.includes('未找到')) {
-    return 'text-red-700 before:bg-red-500';
+    return 'text-status-missing before:bg-status-missing';
   }
   if (t.includes('冲突') || t.includes('不一致') || t.includes('差异')) {
-    return 'text-orange-700 before:bg-orange-500';
+    return 'text-status-conflict before:bg-status-conflict';
   }
   if (t.includes('ocr') || t.includes('扫描') || t.includes('识别')) {
-    return 'text-yellow-700 before:bg-yellow-500';
+    return 'text-status-review before:bg-status-review';
   }
   if (t.includes('联网') || t.includes('查询')) {
     return 'text-muted-foreground before:bg-muted-foreground/50';

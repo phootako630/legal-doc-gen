@@ -1,5 +1,6 @@
 // 「起诉登记表」页（仅管理员，#392）：登记收到的起诉要求，对照系统里做没做过。看不到别人案件的内容
-import { Loader2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { Notice } from '@/components/layout/Notice';
 import { PageMessages } from '@/components/layout/PageMessages';
 import { TableSkeleton } from '@/components/layout/TableSkeleton';
 import { Button } from '@/components/ui/button';
@@ -17,9 +18,7 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
   return (
     <div className="space-y-6">
       {data && !data.synced && (
-        <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
-          有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
-        </p>
+        <Notice icon={null}>有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。</Notice>
       )}
       {data && <RegisterBoard data={data} busy={busy} run={run} />}
       {/* 第一次没读到，表格上方的「刷新」还没有，先在最上面放一个，原因或骨架在它下面，重试时位置不变。
@@ -36,19 +35,11 @@ export function RegisterPage({ onOverdue }: RegisterPageProps) {
           刷新
         </Button>
       )}
-      {!data && error && (
-        <p
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-status-missing-border bg-status-missing-bg px-4 py-3 text-sm text-status-missing"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          {error}
-        </p>
-      )}
+      {!data && error && <Notice tone="error">{error}</Notice>}
       {!data && !error && (
         <div className="space-y-4">
-          <Skeleton className="h-9 w-72" />
-          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-8 w-72" />
+          <Skeleton className="h-8 w-full" />
           <TableSkeleton label="正在读取起诉登记表" columns={8} rows={8} tall />
         </div>
       )}

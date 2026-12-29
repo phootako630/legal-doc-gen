@@ -1,7 +1,7 @@
 // 载入最新内容后的说明：修改没存上、断点选择没生效（列出内容），或上一次回答还在处理、没处理成功；进度页也显示
 import type { ConflictNotice } from '@/lib/conflict-notice';
 import { LostList } from './LostList';
-import { Notice } from './Notice';
+import { Notice, NoticeLink } from '@/components/layout/Notice';
 
 const TEXT: Record<ConflictNotice['kind'], string> = {
   edits: '这个案件在别处改过，已载入最新内容。',
@@ -18,7 +18,7 @@ interface ConflictNoticesProps {
 
 export function ConflictNotices({ notices, onDismiss }: ConflictNoticesProps) {
   return (
-    <div className="mb-4 flex flex-col gap-3 empty:hidden">
+    <div className="flex flex-col gap-3 empty:hidden">
       {notices.map((n) => {
         const hasLost = 'lost' in n && Object.keys(n.lost).length > 0;
         return (
@@ -33,13 +33,7 @@ export function ConflictNotices({ notices, onDismiss }: ConflictNoticesProps) {
             {hasLost && <LostList notice={n} />}
             {/* 还没有结果：不能关掉，否则结果出来时就没有说明了 */}
             {n.kind !== 'waiting' && (
-              <button
-                type="button"
-                onClick={() => onDismiss(n)}
-                className="mt-1 font-medium underline underline-offset-2 hover:text-amber-950"
-              >
-                知道了
-              </button>
+              <NoticeLink onClick={() => onDismiss(n)} className="mt-1">知道了</NoticeLink>
             )}
           </Notice>
         );

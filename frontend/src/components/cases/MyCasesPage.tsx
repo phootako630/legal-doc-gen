@@ -69,7 +69,7 @@ export function MyCasesPage(props: MyCasesPageProps) {
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <CardTitle className="text-base font-semibold">我的案件</CardTitle>
+            <CardTitle>我的案件</CardTitle>
             {/* 列表没读到时换掉这一行说明，不另占一行，表格不跳动 */}
             {error ? (
               <p role="alert" className="text-sm text-destructive">
@@ -81,11 +81,11 @@ export function MyCasesPage(props: MyCasesPageProps) {
               </CardDescription>
             )}
           </div>
-          <Button variant="outline" size="sm" onClick={refresh} disabled={loading} className="gap-1.5">
+          <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="animate-spin" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw />
             )}
             刷新
           </Button>
@@ -109,8 +109,8 @@ export function MyCasesPage(props: MyCasesPageProps) {
         </CardContent>
       </Card>
 
-      <Button variant="outline" onClick={onBack} className="gap-2">
-        <ArrowLeft className="h-4 w-4" />
+      <Button variant="outline" onClick={onBack}>
+        <ArrowLeft />
         返回起诉状生成
       </Button>
       {/* 放在最后：多数律师没有要补传的，不先占位；读到后才出现，也不会推动上面的内容 */}

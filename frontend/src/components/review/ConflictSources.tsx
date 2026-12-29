@@ -4,7 +4,8 @@
 // 显示哪些标签、各显示什么由视图模型（lib/review-workspace）给出，这里只记律师当前切到哪个标签。
 import { useState, type ReactNode } from 'react';
 import { GitCompareArrows } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { ChoiceChip } from '@/components/layout/ChoiceChip';
+import { Notice } from '@/components/layout/Notice';
 import type { MaterialConflictView, MaterialPageView } from '@/lib/review-workspace';
 
 interface ConflictSourcesProps {
@@ -24,38 +25,29 @@ function SourceTabs({ view, renderPage }: ConflictSourcesProps) {
   const tab = view.tabs[active] ?? view.tabs[0];
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <p
-        role="note"
-        className="flex items-center gap-2 rounded-md border border-status-conflict-border bg-status-conflict-bg px-3 py-2 text-sm text-status-conflict"
-      >
-        <GitCompareArrows className="h-4 w-4 shrink-0" />
+      <Notice tone="conflict" icon={<GitCompareArrows className="size-4" />} dense role="note">
         {view.message}
-      </p>
-      <div role="tablist" aria-label="来源" className="flex flex-wrap gap-1.5">
+      </Notice>
+      <div role="tablist" aria-label="来源" className="flex flex-wrap gap-2">
         {view.tabs.map((t, i) => (
-          <button
+          <ChoiceChip
             key={`${t.sourceField ?? 'text'}:${i}`}
-            type="button"
             role="tab"
+            selected={t === tab}
             aria-selected={t === tab}
             title={t.label}
             onClick={() => setActive(i)}
-            className={cn(
-              'max-w-full truncate rounded-md border px-2.5 py-1 text-xs',
-              t === tab
-                ? 'border-primary bg-primary/5 font-medium text-foreground'
-                : 'border-border bg-white text-muted-foreground hover:border-primary hover:text-foreground',
-            )}
+            className="truncate"
           >
             {t.label}
-          </button>
+          </ChoiceChip>
         ))}
       </div>
       <div role="tabpanel" className="flex-1">
         {tab.page ? (
           renderPage(tab.page, tab.sourceField ?? undefined)
         ) : (
-          <p className="whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-sm text-foreground">
+          <p className="whitespace-pre-wrap rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-foreground">
             {tab.text}
           </p>
         )}

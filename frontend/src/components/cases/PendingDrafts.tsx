@@ -37,7 +37,7 @@ export function PendingDrafts({ data, error, remove, offline }: PendingDraftsPro
       {showsPending(data, error, offline) && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base font-semibold">
+            <CardTitle>
               待补传定稿{rows.length > 0 && `（${rows.length} 件）`}
             </CardTitle>
             {/* 没取到、没列全时换掉这一行说明，不另占一行，表格不跳动 */}

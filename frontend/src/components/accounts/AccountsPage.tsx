@@ -98,7 +98,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base font-semibold">邀请律师</CardTitle>
+          <CardTitle>邀请律师</CardTitle>
           <CardDescription>
             把生成的链接用微信发给本人，对方点开后自己设密码，之后用手机号登录。
           </CardDescription>
@@ -111,7 +111,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
       {data && data.invites.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base font-semibold">待开通的邀请</CardTitle>
+            <CardTitle>待开通的邀请</CardTitle>
             <CardDescription>
               链接只在生成时显示一次；找不到了就重新生成，旧链接随之失效。
             </CardDescription>
@@ -132,7 +132,7 @@ export function AccountsPage({ selfUsername, onSelfChanged }: AccountsPageProps)
             </>
           ) : (
             <>
-              <CardTitle className="text-base font-semibold">账号</CardTitle>
+              <CardTitle>账号</CardTitle>
               <CardDescription>
                 律师忘记密码时，在「⋯」里点「重设密码」，把链接发给本人。管理员打不开其他律师的案件。
               </CardDescription>

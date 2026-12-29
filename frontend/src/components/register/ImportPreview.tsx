@@ -2,7 +2,9 @@
 // 管理员确认后才保存；不删除已有登记
 import { useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
+import { NativeSelect } from '@/components/layout/NativeSelect';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   assigneeUndecided,
   chosenTarget,
@@ -34,9 +36,9 @@ interface ImportPreviewProps {
 const KIND: Record<'add' | 'update' | 'choose' | 'error', { label: string; className: string }> = {
   // 新增是正常情况，只写普通文字；透明边框让它与下面几种对齐
   add: { label: '新增', className: 'border-transparent text-muted-foreground' },
-  update: { label: '内容不同', className: 'bg-amber-50 text-amber-800 border-amber-200' },
-  choose: { label: '编号已登记过', className: 'bg-amber-50 text-amber-800 border-amber-200' },
-  error: { label: '不能导入', className: 'bg-red-50 text-red-700 border-red-200' },
+  update: { label: '内容不同', className: 'bg-status-review-bg text-status-review border-status-review-border' },
+  choose: { label: '编号已登记过', className: 'bg-status-review-bg text-status-review border-status-review-border' },
+  error: { label: '不能导入', className: 'bg-status-missing-bg text-status-missing border-status-missing-border' },
 };
 
 /** 下拉框的选项值：登记编号是 32 位十六进制，不会与 add、skip 相同 */
@@ -55,11 +57,11 @@ function ChoiceSelect({ row, choice, onChange }: {
   onChange: (choice: ImportChoice) => void;
 }) {
   return (
-    <select
+    <NativeSelect
       aria-label={`第 ${row.row} 行怎么处理`}
       value={optionOf(choice)}
       onChange={(e) => onChange(choiceOf(e.target.value))}
-      className="h-8 shrink-0 rounded-lg border border-input bg-background px-2 text-sm"
+      className="shrink-0"
     >
       {row.kind === 'choose' && <option value="">请选择</option>}
       {row.can_add && <option value="add">新增一条</option>}
@@ -69,7 +71,7 @@ function ChoiceSelect({ row, choice, onChange }: {
         </option>
       ))}
       <option value="skip">不导入</option>
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -96,7 +98,6 @@ function AssigneePicker({ row, choice, lawyers, picked, undecided, onPick }: {
         lawyers={lawyers}
         others={undecided ? [{ value: '', label: '请选择' }, ...others] : others}
         onChange={(value) => value && onPick(value)}
-        className="h-8"
       />
     </div>
   );
@@ -146,63 +147,64 @@ export function ImportPreview({ preview, lawyers, saving, onConfirm, onCancel }:
   const updates = items.filter((i) => i.entry_id).length;
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4 text-sm">
-      <p className="font-medium">
-        《{preview.source_file}》：将新增 {items.length - updates} 条、更新 {updates} 条
-        {same > 0 && `，${same} 条与已有登记相同，不用处理`}
-      </p>
-      <p className="text-xs text-muted-foreground">
-        还没有保存。表格里没有的登记不会删除；「状态」「经办律师」等系统填的列不会导入。「指派律师」填姓名，留空的不改动已有的指派。
-      </p>
-      {shown.length > 0 && (
-        <ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
-          {shown.map((row) => {
-            const kind = KIND[row.kind as keyof typeof KIND];
-            const choice = choices.get(row.row) ?? null;
-            return (
-              <li key={row.row} className="flex items-start gap-3 px-3 py-2">
-                <span className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-xs ${kind.className}`}>
-                  {kind.label}
-                </span>
-                <RowDetail row={row} choice={choice} lawyers={lawyers}>
-                  <AssigneePicker
-                    row={row}
-                    choice={choice}
-                    lawyers={lawyers}
-                    picked={assignees.get(row.row)}
-                    undecided={assigneeUndecided(row, choice, assignees)}
-                    onPick={(value) => setAssignees(new Map(assignees).set(row.row, value))}
-                  />
-                </RowDetail>
-                {row.kind !== 'error' && (
-                  <ChoiceSelect
-                    row={row}
-                    choice={choice}
-                    onChange={(c) => setChoices(new Map(choices).set(row.row, c))}
-                  />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="flex items-center justify-end gap-2">
-        {undecided > 0 && (
-          <span className="text-destructive">还有 {undecided} 行请选择</span>
+    <Card>
+      <CardContent className="space-y-3">
+        <p className="font-medium">
+          《{preview.source_file}》：将新增 {items.length - updates} 条、更新 {updates} 条
+          {same > 0 && `，${same} 条与已有登记相同，不用处理`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          还没有保存。表格里没有的登记不会删除；「状态」「经办律师」等系统填的列不会导入。「指派律师」填姓名，留空的不改动已有的指派。
+        </p>
+        {shown.length > 0 && (
+          <ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-card">
+            {shown.map((row) => {
+              const kind = KIND[row.kind as keyof typeof KIND];
+              const choice = choices.get(row.row) ?? null;
+              return (
+                <li key={row.row} className="flex items-start gap-3 px-3 py-2">
+                  <span className={`mt-0.5 shrink-0 rounded-sm border px-1.5 py-0.5 text-xs ${kind.className}`}>
+                    {kind.label}
+                  </span>
+                  <RowDetail row={row} choice={choice} lawyers={lawyers}>
+                    <AssigneePicker
+                      row={row}
+                      choice={choice}
+                      lawyers={lawyers}
+                      picked={assignees.get(row.row)}
+                      undecided={assigneeUndecided(row, choice, assignees)}
+                      onPick={(value) => setAssignees(new Map(assignees).set(row.row, value))}
+                    />
+                  </RowDetail>
+                  {row.kind !== 'error' && (
+                    <ChoiceSelect
+                      row={row}
+                      choice={choice}
+                      onChange={(c) => setChoices(new Map(choices).set(row.row, c))}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         )}
-        <Button variant="outline" onClick={onCancel} disabled={saving} className="gap-1.5">
-          <X className="h-4 w-4" />
-          取消
-        </Button>
-        <Button
-          onClick={() => onConfirm(items)}
-          disabled={saving || undecided > 0 || items.length === 0}
-          className="gap-1.5"
-        >
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          确认导入
-        </Button>
-      </div>
-    </div>
+        <div className="flex items-center justify-end gap-2">
+          {undecided > 0 && (
+            <span className="text-destructive">还有 {undecided} 行请选择</span>
+          )}
+          <Button variant="outline" onClick={onCancel} disabled={saving}>
+            <X />
+            取消
+          </Button>
+          <Button
+            onClick={() => onConfirm(items)}
+            disabled={saving || undecided > 0 || items.length === 0}
+          >
+            {saving ? <Loader2 className="animate-spin" /> : <Check />}
+            确认导入
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
