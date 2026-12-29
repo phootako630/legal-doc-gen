@@ -1185,7 +1185,7 @@ def test_benchmark_loan_rate_needs_check_and_keeps_cap(rate, word):
 @pytest.mark.parametrize("rate", ["同期同类贷款基准利率", "同期贷款利率"])
 @pytest.mark.parametrize("amount", ["50000元", "伍万元"])
 def test_loan_rate_notes_extra_penalty(rate, word, amount):
-    # 按贷款利率写利息，甲方另付的固定金额违约金不写进诉请，出处要提示律师（PR #558 评审）
+    # 按贷款利率写利息，甲方另付的固定金额违约金不写进诉请，出处要提示律师
     clause = f"甲方逾期付款的，按{rate}支付{word}，违约金总额最高不超过80000元；逾期超过90日的，甲方另支付违约金{amount}。"
     fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause))
     for key in ("interest_term", "breach_clause_sentence"):
@@ -1201,7 +1201,7 @@ def test_loan_rate_notes_extra_penalty(rate, word, amount):
     [("每日万分之五", "违约金", "每日万分之五", None), ("5000元", "违约金", None, 5000), ("LPR", "逾期付款利息", LPR_INTEREST_BASIS, None)],
 )
 def test_lawyer_edited_rate_wins_over_loan_rate_in_clause(rate, edited, term, basis, amount):
-    # 律师在审核页改了违约利率：按律师填的写，不被条款里的贷款利率盖掉（PR #558 评审）
+    # 律师在审核页改了违约利率：按律师填的写，不被条款里的贷款利率盖掉
     fields = _f(breach_clause_text=f"甲方逾期付款的，按{rate}支付违约金。")
     fields["breach_interest_rate_text"] = {"value": edited, "src": "律师人工确认修改"}
     apply_derived_fields(fields)
@@ -1212,9 +1212,26 @@ def test_lawyer_edited_rate_wins_over_loan_rate_in_clause(rate, edited, term, ba
         assert fields["penalty_amount"]["value"] == amount
 
 
-@pytest.mark.parametrize("edited", ["同期贷款利率", "同期同类贷款基准利率", "LPR"])
+@pytest.mark.parametrize("edited", ["每日万分之五", "5000元"])
+@pytest.mark.parametrize(
+    "other",
+    ["乙方逾期交货的，支付违约金5000元", "逾期超过90日的，甲方另支付违约金50000元", "逾期超过90日的，甲方另按每日万分之二支付违约金"],
+)
+def test_lawyer_edited_rate_marks_unsure_term(edited, other):
+    # 律师改过的费率在条款里找不到，条款里利息、违约金两种叫法都有：判断不了叫哪个，叫法标待核实
+    def term(clause):
+        fields = _f(breach_clause_text=clause)
+        fields["breach_interest_rate_text"] = {"value": edited, "src": "律师人工确认修改"}
+        return apply_derived_fields(fields)["interest_term"]
+
+    node = term(f"甲方逾期付款的，按同期贷款利率支付利息；{other}。")
+    assert node["value"] == "违约金" and "请按条款原文核对叫法，待核实" in node["src"]
+    assert "待核实" not in term(f"甲方逾期付款的，按同期贷款利率支付违约金；{other}。")["src"]
+
+
+@pytest.mark.parametrize("edited", ["同期贷款利率", "同期同类贷款基准利率", "LPR", "1.5倍", "上浮30%"])
 def test_lawyer_edited_loan_rate_still_checks_clause_adjustment(edited):
-    # 律师填的仍是贷款利率、条款另写着倍数：照旧交律师，不悄悄写成一年期 LPR
+    # 律师填的仍是贷款利率或只写加成、条款另写着倍数：照旧交律师，不悄悄写成一年期 LPR，也不当成一次性违约金
     fields = _f(breach_clause_text="甲方逾期付款的，按同期贷款利率的1.5倍支付违约金。")
     fields["breach_interest_rate_text"] = {"value": edited, "src": "律师人工确认修改"}
     assert apply_derived_fields(fields)["interest_rate_basis"]["value"] is None
