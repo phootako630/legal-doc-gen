@@ -235,6 +235,9 @@ _ELSEWHERE_RE = re.compile(
 _REFERS_RE = re.compile(r"(?:[按照依据见]|适用|执行)[^及，,；;。！!？?]*(?:附录|附件|主合同)")
 _DISPUTE_CONTEXT_RE = re.compile(r"(?:争议|纠纷|争端|协商)(?!期间)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
+# 金额里的千分位逗号（「10,000元」「10，000元」）：前面 1–3 位数字、后面恰好三位一组，不是分句边界
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d)(?<!\d{4})[，,](?=\d{3}(?!\d))")
+_PART_RE = re.compile(rf"(?:[^，,]|{_THOUSANDS_COMMA_RE.pattern})+")  # 逗号隔开的一个分句
 _DELIVERY_RE = re.compile(r"交货地")
 _SIGN_PLACE_RE = re.compile(r"合同签订地|签订地")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -1031,8 +1034,9 @@ LOAN_RATE_ADJUSTED = "adjusted"
 # 这些百分比限定的是违约金总额，不是贷款利率本身的加成。不靠标点切分（「按同期贷款利率，
 # 上浮30%」是同一个计算标准，#169 复审）
 _CAP_PHRASE_RE = re.compile(
-    r"(?:最高|最多|总额|累计)?(?:不得?超过|不应超过|不高于|最高为|最多为|上限为?|封顶)[^，。；;,）)】]*"
-    r"|以[^，。；;,）)】]{0,30}?为限"
+    r"(?:最高|最多|总额|累计)?(?:不得?超过|不应超过|不高于|最高为|最多为|上限为?|封顶)"
+    rf"(?:[^，。；;,）)】]|{_THOUSANDS_COMMA_RE.pattern})*"
+    rf"|以(?:[^，。；;,）)】](?:{_THOUSANDS_COMMA_RE.pattern})?){{0,30}}?为限"
 )
 
 
@@ -1104,7 +1108,8 @@ _AMBIGUOUS: Ambiguous = get_args(Ambiguous)[0]
 _TERM_NAME_RE = re.compile(r"违约金|利息")
 # 叫法作主语 / 宾语：「违约金按……」「违约金为……」「支付违约金」「承担……违约金」；「按……的利息计算」只是描述计算方式
 _TERM_ROLE_RE = re.compile(
-    r"(违约金|利息)(?:按|为|以|应|由)|(?:支付|偿付|承担|计付|赔付|给付)[^，,；;。]{0,12}?(违约金|利息)"
+    r"(违约金|利息)(?:按|为|以|应|由)|(?:支付|偿付|承担|计付|赔付|给付)"
+    rf"(?:[^，,；;。](?:{_THOUSANDS_COMMA_RE.pattern})?){{0,12}}?(违约金|利息)"
 )
 _TERM_PAIR_RE = re.compile(r"(?:违约金|利息)(?:及|和|与|、|或|以及)(?:违约金|利息)")
 _RATE_CORE_RE = re.compile(r"(?:万分之|千分之|百分之)[零〇一二两三四五六七八九十点.．\d]+|\d+(?:\.\d+)?\s*[%％‰]")
@@ -1145,7 +1150,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
     parts = [
         _RatePart(sentence, m.group(0))
         for sentence in re.split(r"[；;。]", clause)
-        for m in re.finditer(r"[^，,]+", sentence)
+        for m in _PART_RE.finditer(sentence)
     ]
     core = _RATE_CORE_RE.search(rate)
     tiers = [
@@ -1213,7 +1218,7 @@ def _penalty_payer(sentence: str, part_start: int, part: str) -> Literal["plaint
     之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的收款方——「乙方有权要求甲方支付」→ 被告侧，
     「甲方另应向乙方支付」→ 被告侧；这一方后面跟着「有权 / 可 / 要求 / 主张 / 收取」的是权利人，判断不了。找不到返回 None。
     """
-    for cond in reversed(re.findall(r"[^，,]+", sentence[:part_start])):
+    for cond in reversed(_PART_RE.findall(sentence[:part_start])):
         if _CONDITION_RE.search(cond):
             if re.search(_PLAINTIFF_SIDE, cond) and not re.search(_DEFENDANT_SIDE, cond):
                 return "plaintiff"
@@ -1241,7 +1246,7 @@ def _extra_penalty_note(fields: dict, term: RateTerm) -> str:
     rate_parts = {hit.part for hit in term.rate_parts}
     unknown = ""
     for sentence in re.split(r"[；;。]", clause):
-        for m in re.finditer(r"[^，,]+", sentence):
+        for m in _PART_RE.finditer(sentence):
             part = m.group(0)
             if "违约金" not in part or part in rate_parts or _NOT_EXTRA_PENALTY_RE.search(part):
                 continue
@@ -1445,9 +1450,7 @@ def _sentence_parts(text: str) -> list[list[str]]:
                 depth += 1
             elif ch in _BRACKET_CLOSE:
                 depth = max(depth - 1, 0)
-            elif ch in ",，" and depth == 0 and not (
-                i and sentence[i - 1].isdigit() and re.match(r"\d{3}(?!\d)", sentence[i + 1 :])
-            ):
+            elif ch in ",，" and depth == 0 and not _THOUSANDS_COMMA_RE.match(sentence, i):
                 parts.append(sentence[start:i])
                 start = i + 1
         parts.append(sentence[start:])
@@ -1550,7 +1553,7 @@ _CONSEQUENCE_RE = re.compile(rf"{_PENALTY_WORD_RE.pattern}|违约责任|赔偿|�
 def _states_defendant_penalty(clause: str) -> bool:
     """违约条款里有没有写逾期付款要付什么；乙方违约或由乙方支付的分句不算，只说工期 / 交货期顺延、停工、解除合同的不算。"""
     for sentence in re.split(r"[；;。]", clause):
-        for m in re.finditer(r"[^，,]+", sentence):
+        for m in _PART_RE.finditer(sentence):
             part = m.group(0)
             if (_has_mark(part) or _CONSEQUENCE_RE.search(part)) and not _plaintiff_side_part(sentence, m.start(), part):
                 return True
