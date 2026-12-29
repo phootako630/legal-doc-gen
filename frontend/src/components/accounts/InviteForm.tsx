@@ -45,11 +45,7 @@ export function InviteForm({ busy, onSubmit }: InviteFormProps) {
     if (people && (await submit(people))) setPasted('');
   };
 
-  const icon = submitting ? (
-    <Loader2 className="h-4 w-4 animate-spin" />
-  ) : (
-    <Link2 className="h-4 w-4" />
-  );
+  const icon = submitting ? <Loader2 className="animate-spin" /> : <Link2 />;
 
   return (
     <div className="space-y-4">

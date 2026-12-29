@@ -135,7 +135,7 @@ export default function MaterialSplitDialog({
           </span>
           <Button variant="outline" disabled={submitting} onClick={onClose}>取消</Button>
           <Button disabled={submitting || count < 2} onClick={onConfirm}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting && <Loader2 className="animate-spin" />}
             {submitting ? '正在拆分…' : '确认拆分'}
           </Button>
         </DialogFooter>

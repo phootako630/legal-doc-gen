@@ -6,6 +6,7 @@
 // 缩放都会丢，材料还要重新下载（#473）。
 import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
+import { Notice } from '@/components/layout/Notice';
 
 interface MaterialNoticeProps {
   notice?: string;
@@ -17,22 +18,14 @@ export default function MaterialNotice({ notice, notes, children }: MaterialNoti
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       {notes?.map((note) => (
-        <p
-          key={note}
-          role="note"
-          className="rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-foreground"
-        >
+        <Notice key={note} tone="info" icon={null} dense role="note" className="text-xs">
           {note}
-        </p>
+        </Notice>
       ))}
       {notice && (
-        <p
-          role="note"
-          className="flex items-center gap-2 rounded-md border border-status-review-border bg-status-review-bg px-3 py-2 text-sm text-status-review"
-        >
-          <Info className="h-4 w-4 shrink-0" />
+        <Notice icon={<Info className="size-4" />} dense role="note">
           {notice}
-        </p>
+        </Notice>
       )}
       <div className="flex-1">{children}</div>
     </div>

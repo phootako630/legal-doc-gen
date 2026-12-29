@@ -50,6 +50,8 @@ const navFor = (props: AppSidebarProps) =>
     ...n,
     reminder: reminderOf(n.key, props),
   }));
+/** 键盘聚焦的外圈：深色底上用侧栏自己的颜色 */
+const FOCUS = 'outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring';
 const COUNT = 'rounded-full bg-destructive text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {
@@ -74,6 +76,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-current={view === key ? 'page' : undefined}
             className={cn(
               'flex items-center gap-2 rounded-md px-2 py-2 text-sm font-medium transition-colors',
+              FOCUS,
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
@@ -123,6 +126,7 @@ function CollapsedSidebar(props: AppSidebarProps) {
             title={[label, reminder?.text].filter(Boolean).join('，')}
             className={cn(
               'relative flex h-9 w-9 items-center justify-center rounded-md transition-colors',
+              FOCUS,
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',

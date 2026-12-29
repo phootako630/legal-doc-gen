@@ -122,7 +122,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
                 取消
               </Button>
               <Button type="submit" disabled={!canSubmit}>
-                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving && <Loader2 className="animate-spin" />}
                 确认修改
               </Button>
             </DialogFooter>

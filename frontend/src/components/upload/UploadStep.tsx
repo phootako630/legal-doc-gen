@@ -23,7 +23,7 @@ interface UploadStepProps {
 
 export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
   const { upload, split, starting, refusal } = draft;
-  const { files, pending, session, loading, updateMaterials } = upload;
+  const { files, pending, sending, session, loading, updateMaterials } = upload;
   const uploadResult = session?.result ?? null;
 
   const changeType = (idx: number, type: DocType) =>
@@ -54,6 +54,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
             <MaterialTable
               files={files}
               session={session}
+              sending={sending}
               onRemove={upload.removeFile}
               onChangeType={changeType}
               onSplit={split.open}
@@ -126,7 +127,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
           >
             {loading || starting ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 {loading ? '上传中…' : '正在提交…'}
               </>
             ) : (
@@ -138,7 +139,7 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
                     : status?.canProceed
                     ? '确认材料，开始分析'
                     : '材料不全，仍然分析'}
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight />
               </>
             )}
           </Button>

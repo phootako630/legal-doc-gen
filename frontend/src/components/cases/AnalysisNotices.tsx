@@ -96,7 +96,7 @@ function AnalysisNotice({ summary, onOpen, onDismiss }: AnalysisNoticeProps) {
         disabled={opening}
         className="mt-3 w-full"
       >
-        {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+        {opening && <Loader2 className="animate-spin" />}
         打开案件
       </Button>
     </div>

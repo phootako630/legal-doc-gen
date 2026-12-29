@@ -38,12 +38,12 @@ export function PreviewStep(props: PreviewStepProps) {
         <Card>
           <CardContent className="flex flex-col gap-2">
             <Button onClick={() => downloadComplaint(complaint)} className="w-full">
-              <Download className="h-4 w-4" />
+              <Download />
               下载 Word 文档
             </Button>
             <div className="grid grid-cols-2 gap-2">
               <Button variant="outline" onClick={onBack}>
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft />
                 返回修改
               </Button>
               <Button
@@ -51,7 +51,7 @@ export function PreviewStep(props: PreviewStepProps) {
                 onClick={onNewCase}
                 className="text-muted-foreground hover:text-foreground"
               >
-                <FilePlus2 className="h-3.5 w-3.5" />
+                <FilePlus2 />
                 新建案件
               </Button>
             </div>

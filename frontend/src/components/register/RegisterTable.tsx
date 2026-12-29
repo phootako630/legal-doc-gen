@@ -41,7 +41,7 @@ function HeadCell({ table, id, label, className }: HeadCellProps) {
         type="button"
         title={`按${label}排序`}
         onClick={() => column?.toggleSorting()}
-        className="flex items-center gap-1 hover:underline"
+        className="flex items-center gap-1 rounded-sm outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         {label}
         {sorted === 'asc' && <ArrowUp className="size-3.5" />}

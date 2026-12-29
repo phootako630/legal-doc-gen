@@ -155,7 +155,7 @@ export function FeedbackDialog({ open, onOpenChange, runId, target }: FeedbackDi
               取消
             </Button>
             <Button onClick={handleSubmit} disabled={!category || sending}>
-              {sending && <Loader2 className="h-4 w-4 animate-spin" />}
+              {sending && <Loader2 className="animate-spin" />}
               提交反馈
             </Button>
           </DialogFooter>

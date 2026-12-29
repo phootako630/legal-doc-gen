@@ -5,7 +5,7 @@ import { CircleHelp, FileText, ScanText, Scissors, TriangleAlert, X } from 'luci
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { Button } from '@/components/ui/button';
 import { canSplit, pageList, splitHint } from '@/lib/material-split';
-import { DOC_TYPE_OPTIONS, docTypeLabel } from '@/lib/materials';
+import { DOC_TYPE_OPTIONS, docTypeLabel, typeChanged, typeUnrecognized } from '@/lib/materials';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { formatFileSize } from '@/lib/upload-limits';
 import { rowName, type UploadRow } from '@/lib/upload-rows';
@@ -20,8 +20,6 @@ interface MaterialRowProps {
   onSplit: (material: ParsedFile) => void;
   onUndoSplit: (material: ParsedFile) => void;
 }
-
-const unknownType = (m: ParsedFile) => m.identified_type === '未知';
 
 /** 名称和说明在左，操作在右；窄屏放不下时操作换到下一行 */
 function Line({ name, notes, children }: { name: string; notes: ReactNode; children: ReactNode }) {
@@ -40,8 +38,6 @@ function Line({ name, notes, children }: { name: string; notes: ReactNode; child
 
 /** 一份材料的情况：扫描件、没认出类型、律师改过类型 */
 function MaterialNotes({ material: m }: { material: ParsedFile }) {
-  const detected = m.detected_type;
-  const changed = detected !== undefined && detected !== m.identified_type;
   return (
     <>
       {m.is_scanned && (
@@ -50,14 +46,14 @@ function MaterialNotes({ material: m }: { material: ParsedFile }) {
           扫描件
         </span>
       )}
-      {unknownType(m) && !changed && (
+      {typeUnrecognized(m) && (
         <span className="inline-flex items-center gap-1 text-status-review">
           <CircleHelp className="h-3.5 w-3.5 shrink-0" />
           未能识别材料类型，请选择
         </span>
       )}
-      {changed && (
-        <span className="text-primary">已改（系统识别为「{docTypeLabel(detected)}」）</span>
+      {m.detected_type && typeChanged(m) && (
+        <span className="text-primary">已改（系统识别为「{docTypeLabel(m.detected_type)}」）</span>
       )}
     </>
   );
@@ -102,7 +98,7 @@ export function MaterialRow(props: MaterialRowProps) {
   const first = parts[0]?.material;
   const isSplit = first?.origin != null;
   const whole = isSplit ? undefined : parts[0];
-  const attention = parts.some(({ material: m }) => unknownType(m) || splitHint(m));
+  const attention = parts.some(({ material: m }) => typeUnrecognized(m) || splitHint(m));
 
   return (
     <li className={cn('flex gap-2 px-3 py-2', attention && 'bg-status-review-bg')}>
@@ -116,6 +112,7 @@ export function MaterialRow(props: MaterialRowProps) {
             <>
               {file && <span>{formatFileSize(file.size)}</span>}
               {uploaded && status === 'waiting' && <span>还没上传</span>}
+              {uploaded && status === 'sending' && <span>正在上传</span>}
               {status === 'unread' && (
                 <span className="text-status-missing">没有读出内容，原因见下方</span>
               )}
@@ -126,7 +123,7 @@ export function MaterialRow(props: MaterialRowProps) {
         >
           {whole && canSplit(whole.material) && (
             <Button variant="outline" size="sm" onClick={() => onSplit(whole.material)}>
-              <Scissors className="h-3.5 w-3.5" />
+              <Scissors />
               拆分
             </Button>
           )}
@@ -150,7 +147,7 @@ export function MaterialRow(props: MaterialRowProps) {
               onClick={() => onRemove(file)}
               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
-              <X className="h-3.5 w-3.5" />
+              <X />
             </Button>
           )}
         </Line>

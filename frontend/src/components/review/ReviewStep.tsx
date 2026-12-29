@@ -116,7 +116,7 @@ export function ReviewStep({
         </Notice>
         <Card className="flex-row items-center px-4">
           <Button variant="outline" onClick={onBack}>
-            <FilePlus2 className="h-4 w-4" />
+            <FilePlus2 />
             新建案件
           </Button>
           <p className="text-sm text-muted-foreground">补材料需新建案件，重新上传全部材料。</p>

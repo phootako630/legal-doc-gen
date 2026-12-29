@@ -70,7 +70,7 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
                   download
                   className={cn(buttonVariants({ variant: 'outline' }))}
                 >
-                  <Download className="h-4 w-4" />
+                  <Download />
                   下载当前 Excel
                 </a>
               )}
@@ -102,7 +102,7 @@ export function BranchTablePage({ isAdmin, onBack }: BranchTablePageProps) {
       {hasTable && <BranchList entries={table.entries} />}
 
       <Button variant="outline" onClick={onBack}>
-        <ArrowLeft className="h-4 w-4" />
+        <ArrowLeft />
         返回起诉状生成
       </Button>
     </div>

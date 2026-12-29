@@ -11,6 +11,8 @@ import { MaterialRow } from './MaterialRow';
 interface MaterialTableProps {
   files: File[];
   session: UploadSession | null;
+  /** 这次正在上传的文件 */
+  sending: File[];
   onRemove: (file: File) => void;
   onChangeType: (index: number, type: DocType) => void;
   /** 拆分这份合并文件，或对拆出来的几份重新拆分 */
@@ -18,7 +20,7 @@ interface MaterialTableProps {
   onUndoSplit: (material: ParsedFile) => void;
 }
 
-export function MaterialTable({ files, session, ...actions }: MaterialTableProps) {
+export function MaterialTable({ files, session, sending, ...actions }: MaterialTableProps) {
   const materials = session?.result.files ?? [];
   const status = session ? materialStatus(materials) : null;
 
@@ -35,7 +37,7 @@ export function MaterialTable({ files, session, ...actions }: MaterialTableProps
       </p>
 
       <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-        {uploadRows(files, session).map((row, i) => (
+        {uploadRows(files, session, sending).map((row, i) => (
           <MaterialRow key={i} row={row} uploaded={session !== null} {...actions} />
         ))}
       </ul>

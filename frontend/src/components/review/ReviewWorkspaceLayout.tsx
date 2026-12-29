@@ -80,7 +80,7 @@ function DrawerLayout({
           type="button"
           onClick={openFromButton}
           aria-label="材料与核对"
-          className="fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-background px-1 py-3 text-xs font-medium leading-tight shadow-lg transition-colors hover:bg-muted"
+          className="fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-background px-1 py-3 text-xs font-medium leading-tight shadow-lg transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <PanelRightOpen className="h-3.5 w-3.5" />
           {[...'材料与核对'].map((ch) => (
@@ -110,7 +110,7 @@ function DrawerLayout({
             onClick={() => onDrawerOpenChange(false)}
             aria-label="收起材料面板"
           >
-            <X className="h-4 w-4" />
+            <X />
             收起
           </Button>
         </div>

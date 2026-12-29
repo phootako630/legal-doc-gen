@@ -75,7 +75,7 @@ export function EditProfileDialog({ account, onSave, onClose }: EditProfileDialo
               取消
             </Button>
             <Button type="submit" disabled={saving || !name.trim()}>
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              {saving && <Loader2 className="animate-spin" />}
               保存
             </Button>
           </DialogFooter>

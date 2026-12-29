@@ -200,7 +200,7 @@ export function FieldRow({
             }}
             title={`「${field.label}」识别有误，提交反馈`}
             aria-label={`「${field.label}」识别有误，提交反馈`}
-            className="text-xs text-muted-foreground/60 transition-colors hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary"
+            className="rounded-sm text-xs text-muted-foreground/60 transition-colors outline-none hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             识别有误
           </button>

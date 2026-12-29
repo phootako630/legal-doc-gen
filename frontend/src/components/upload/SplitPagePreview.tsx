@@ -53,7 +53,7 @@ export function SplitPagePreview({
           </Button>
         </div>
         <Button variant="outline" size="sm" disabled={isStart || disabled} onClick={() => onSplit(page)}>
-          <Scissors className="h-3.5 w-3.5" />
+          <Scissors />
           {isStart && page > 1 ? '已从这一页分开' : '从这一页分开'}
         </Button>
       </div>

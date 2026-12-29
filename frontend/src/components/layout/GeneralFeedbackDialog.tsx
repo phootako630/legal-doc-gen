@@ -111,7 +111,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
         className="shrink-0"
         onClick={() => setOpen(true)}
       >
-        <MessageSquareText className="h-4 w-4" />
+        <MessageSquareText />
         <span className="max-sm:sr-only">意见反馈</span>
       </Button>
       <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -180,7 +180,7 @@ export function GeneralFeedbackDialog({ step, runId }: GeneralFeedbackDialogProp
                 onClick={handleSubmit}
                 disabled={!category || sending || tooLong}
               >
-                {sending && <Loader2 className="h-4 w-4 animate-spin" />}
+                {sending && <Loader2 className="animate-spin" />}
                 提交
               </Button>
             </DialogFooter>

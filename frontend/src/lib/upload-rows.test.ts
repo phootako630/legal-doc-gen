@@ -22,7 +22,7 @@ describe('上传页文件表', () => {
   const [big, report, bad] = [file('案件材料.pdf'), file('验收报告.pdf'), file('坏.pdf')];
 
   it('还没上传时一个文件一行', () => {
-    expect(brief(uploadRows([big, report], null))).toEqual([
+    expect(brief(uploadRows([big, report], null, []))).toEqual([
       ['案件材料.pdf', 'waiting', []],
       ['验收报告.pdf', 'waiting', []],
     ]);
@@ -37,10 +37,19 @@ describe('上传页文件表', () => {
         { filename: '合同.pdf', upload_index: 1, origin },
       ],
     );
-    expect(brief(uploadRows([bad, big, report], s))).toEqual([
+    expect(brief(uploadRows([bad, big, report], s, []))).toEqual([
       ['坏.pdf', 'unread', []],
       ['案件材料.pdf', 'read', [0, 1]],
       ['验收报告.pdf', 'waiting', []],
+    ]);
+  });
+
+  it('补传途中：正在传的写正在上传，途中新选的还没上传', () => {
+    const s = session([big], [{ filename: '案件材料.pdf', upload_index: 0 }]);
+    expect(uploadRows([big, report, bad], s, [report]).map((r) => r.status)).toEqual([
+      'read',
+      'sending',
+      'waiting',
     ]);
   });
 
@@ -50,7 +59,7 @@ describe('上传页文件表', () => {
       { filename: '合同.pdf', upload_index: 0 },
       { filename: '合同(2).pdf', upload_index: 1 },
     ]);
-    expect(brief(uploadRows([a, b], s))).toEqual([
+    expect(brief(uploadRows([a, b], s, []))).toEqual([
       ['合同.pdf', 'read', [0]],
       ['合同(2).pdf', 'read', [1]],
     ]);
@@ -58,7 +67,7 @@ describe('上传页文件表', () => {
 
   it('对不上文件的材料也列出来：它会参与分析，不能看不见', () => {
     const s = session([big], [{ filename: '案件材料.pdf', upload_index: null }]);
-    expect(brief(uploadRows([big], s))).toEqual([
+    expect(brief(uploadRows([big], s, []))).toEqual([
       ['案件材料.pdf', 'unread', []],
       ['案件材料.pdf', 'read', [0]],
     ]);

@@ -46,9 +46,12 @@ export function Notice({
         className,
       )}
     >
-      {/* 高度取一行字：图标、按钮都对着第一行居中，不用各处试 margin */}
-      {icon && <span className={cn('flex h-lh shrink-0 items-center', TONE[tone].icon)}>{icon}</span>}
-      <div className="min-w-0 flex-1 basis-48 break-words">{children}</div>
+      {/* 图标跟着正文，窄屏只有右侧操作换行 */}
+      <div className={cn('flex min-w-0 flex-1 basis-56 items-start', dense ? 'gap-2' : 'gap-3')}>
+        {/* 高度取一行字：图标、按钮都对着第一行居中，不用各处试 margin */}
+        {icon && <span className={cn('flex h-lh shrink-0 items-center', TONE[tone].icon)}>{icon}</span>}
+        <div className="min-w-0 flex-1 break-words">{children}</div>
+      </div>
       {action && <div className="flex h-lh shrink-0 items-center gap-2">{action}</div>}
     </div>
   );
@@ -59,7 +62,11 @@ export function NoticeLink({ className, ...props }: ComponentProps<'button'>) {
   return (
     <button
       type="button"
-      className={cn('shrink-0 font-medium underline underline-offset-2 hover:text-primary', className)}
+      className={cn(
+        'shrink-0 rounded-sm font-medium underline underline-offset-2 outline-none hover:text-primary',
+        'focus-visible:ring-3 focus-visible:ring-ring/50',
+        className,
+      )}
       {...props}
     />
   );

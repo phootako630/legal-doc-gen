@@ -43,9 +43,9 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
           {caseState.can_reanalyze && (
             <Button onClick={() => void reanalyze()} disabled={submitting}>
               {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
               ) : (
-                <RotateCcw className="h-4 w-4" />
+                <RotateCcw />
               )}
               重新分析
             </Button>
@@ -54,7 +54,7 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
             variant={caseState.can_reanalyze ? 'outline' : 'default'}
             onClick={onReupload}
           >
-            <Upload className="h-4 w-4" />
+            <Upload />
             重新上传材料
           </Button>
         </div>

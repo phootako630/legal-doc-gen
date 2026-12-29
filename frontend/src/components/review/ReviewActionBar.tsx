@@ -22,7 +22,7 @@ export function ReviewActionBar({
     <Card className="sticky bottom-0 z-10 flex-row items-center justify-between px-4 py-3">
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={onBack} disabled={generating}>
-          <FilePlus2 className="h-4 w-4" />
+          <FilePlus2 />
           新建案件
         </Button>
         <Button
@@ -30,7 +30,7 @@ export function ReviewActionBar({
           onClick={onFeedback}
           className="text-muted-foreground hover:text-foreground"
         >
-          <MessageSquareWarning className="h-4 w-4" />
+          <MessageSquareWarning />
           识别有误
         </Button>
       </div>
@@ -46,13 +46,13 @@ export function ReviewActionBar({
         <Button onClick={onGenerate} disabled={generating} className="min-w-44">
           {generating ? (
             <>
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="animate-spin" />
               生成中…
             </>
           ) : (
             <>
               确认并生成起诉状
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight />
             </>
           )}
         </Button>

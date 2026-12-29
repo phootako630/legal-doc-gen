@@ -36,7 +36,7 @@ export function BranchImportPreview({
       : ` ${preview.diff.length} 处变更`;
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-4">
+    <div className="space-y-3">
       <p className="text-sm font-medium">
         《{preview.source_file}》共 {preview.entries.length} 家 ·{summary}
       </p>
@@ -85,11 +85,11 @@ export function BranchImportPreview({
 
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onCancel} disabled={saving}>
-          <X className="h-4 w-4" />
+          <X />
           取消
         </Button>
         <Button onClick={onConfirm} disabled={saving || blocked}>
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          {saving ? <Loader2 className="animate-spin" /> : <Check />}
           确认更新
         </Button>
       </div>

@@ -171,7 +171,7 @@ export function EntryDialog(props: EntryDialogProps) {
               取消
             </Button>
             <Button type="submit" disabled={saving || !ready}>
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              {saving && <Loader2 className="animate-spin" />}
               {duplicate ? '仍然保存' : '保存'}
             </Button>
           </DialogFooter>

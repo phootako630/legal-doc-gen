@@ -4,6 +4,7 @@
 // 律师点了页码就显示那一页（怎么显示由 MaterialPanel 经 renderPage 给出；Word 显示系统读出的文字，#247），可返回列表。
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, SearchX } from 'lucide-react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import {
   missingFieldPageView,
@@ -32,7 +33,7 @@ export default function MissingField({
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <Button variant="ghost" size="xs" className="self-start" onClick={() => setPicked(null)}>
-        <ArrowLeft />
+        <ArrowLeft className="size-3.5" />
         返回已读取 / 未读取的页
       </Button>
       <div className="flex-1">
@@ -52,18 +53,19 @@ function MissingFieldMaterials({
   // 列表撑满剩余高度、在自己框里滚动；h-50 只是放不下时的最小高度（见 FieldHeading）
   return (
     <div className="flex h-50 min-h-full flex-col gap-3 overflow-auto text-sm">
-      <div className="flex items-center gap-2 rounded-md border border-status-missing-border bg-status-missing-bg px-3 py-2 text-status-missing">
-        <SearchX className="h-4 w-4 shrink-0" />
-        <span className="font-medium">{view.message}</span>
-      </div>
+      <Notice tone="error" icon={<SearchX className="size-4" />} dense role="note">
+        {view.message}
+      </Notice>
       {view.materials.length === 0 ? (
         <p className="text-muted-foreground">本案没有上传材料的读取记录</p>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">系统已读取和未读取的材料页如下，点击页码查看。</p>
-          {view.materials.map((m, i) => (
-            <MaterialPages key={i} material={m} onPick={onPick} />
-          ))}
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {view.materials.map((m, i) => (
+              <MaterialPages key={i} material={m} onPick={onPick} />
+            ))}
+          </ul>
         </>
       )}
     </div>
@@ -80,7 +82,7 @@ function MaterialPages({
   const { name, materialUrl, read, unread, tag, word = false } = material;
   const pick = (url: string, page: number) => onPick(url, page, word);
   return (
-    <section className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2">
+    <li className="flex flex-col gap-1.5 px-3 py-2">
       <h4 className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
         <span className="break-all">{name}</span>
         {tag && (
@@ -89,7 +91,7 @@ function MaterialPages({
       </h4>
       <PageRow label="未读取" pages={unread} url={materialUrl} onPick={pick} emphasize />
       <PageRow label="已读取" pages={read} url={materialUrl} onPick={pick} />
-    </section>
+    </li>
   );
 }
 

@@ -2,7 +2,7 @@
 
 写、改或评审代码时读本文件。这里只列测试和 lint 查不出、要靠人判断的规则，一条一个判断；律师确认的填写规则等领域事实不在这里，见 [AGENTS.md](AGENTS.md)「按需阅读」与 [docs/agents/complaint-rules.md](docs/agents/complaint-rules.md)。
 
-能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`（彩色左边条和「间距、边框、圆角」除外：测试只查档位，用得对不对仍要评审）、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
+能机器检查的规范已由这些检查守住（CI 见 `.github/workflows/ci.yml`），评审不再对照：`backend/ruff.toml`、`backend/tests/test_repo_rules.py`、`frontend/eslint.config.js`（组件行数按不计空行与注释算）、`frontend/src/repo-conventions.test.ts`（彩色左边条和「间距、边框、圆角」除外：测试只查档位、`<button>` 的聚焦外圈、手写的提醒条，用得对不对仍要评审）、`frontend/tsconfig.json`，以及守住既有行为的 `backend/tests/` 下 `test_llm_client.py`、`test_ocr_concurrency.py`、`test_ocr_budget.py`、`test_contract_toc.py`、`test_file_parser.py`、`test_file_store.py`、`test_log_secrecy.py`。
 
 ## 分层与文件
 
@@ -35,7 +35,7 @@
 - **日期和数字一种写法**：界面上的日期时间用 `frontend/src/lib/short-time.ts` 里的函数，不另写格式；同类金额、数量的写法和单位一致。材料原文和起诉状不受此限。
 - **同类页面同宽**：页面内容放进 `PageBody`，普通页面用它默认的宽度，左右边缘与顶栏对齐。例外：审核页铺满（字段表和材料并排），预览页和起诉登记表放宽到 1600px（纸张带侧栏、表格列多），进度页收窄便于阅读；新增例外先在这里写明理由。
 - **字号只用现成几档**：用 `text-xs`、`text-sm` 等（`index.css` 已为中文调大），不写 `text-[11px]` 这类任意值；分组先用留白，不够再加边框。标题分两级：每页一个的页面标题 20px（顶栏），卡片、弹窗、页内主要一块的标题 16px，都用半粗；`CardTitle`、`DialogTitle` 直接用，不另加字号和粗细。
-- **不加装饰**：不用渐变、光晕、✨、emoji 图标、标题上方的小标签、假在线状态、编造的示意数字或 AI 生成的照片；图标统一用 lucide，只用三档大小：小字旁 14px、按钮和菜单里 16px、空白页 24px；图标用灰色或所在文字的颜色，每行都有的操作只写文字、不配图标。起诉状的「⚠️ 待核实」是给律师的提醒，不算装饰。
+- **不加装饰**：不用渐变、光晕、✨、emoji 图标、标题上方的小标签、假在线状态、编造的示意数字或 AI 生成的照片；图标统一用 lucide，只用三档大小：小字旁和小按钮（`sm`、`xs`）里 14px、按钮和菜单里 16px、空白页 24px；`Button` 自带图标尺寸，只有 `size-*` 改得动，写 `h-*` / `w-*` 不起作用，只有 `xs` 要自己写 `size-3.5`。图标用灰色或所在文字的颜色。每行都有的次要操作（如审核页的「识别有误」）只写文字，不配图标；移除的 X、更多的 ⋯、复制后的勾、拆分的剪刀可以带。增减图标先和用户商量。起诉状的「⚠️ 待核实」是给律师的提醒，不算装饰。
 - **加载不抖动**：异步内容出现前先占好最终尺寸的位置，加载完、出错时周围内容不移位。
 - **骨架屏只有一种**：内容区加载统一用 shadcn 的 `Skeleton`（`components/ui/` 里没有就用 shadcn CLI 添加，不手写），形状照最终内容；按钮和进度提示里的「正在处理」用 `Loader2` 转圈。
 - **参考真实产品**：新页面或大改版定布局和流程前，先看 Stripe、Linear、Notion 同类界面怎么做，不拿 AI 生成的示例当参考；组件沿用本项目已有的（见下文「共用组件」）。
@@ -46,13 +46,13 @@
 
 原则：看得出哪些东西是一组、哪些能点；意思相同的，长得一样。
 
-- **距离表示关系**：越相关靠得越近。`1.5`（6px）标签与它的输入框；`2`（8px）同一组里的按钮、标签；`3`（12px）列表行、提醒条的内边距；`4`（16px）卡片内边距和卡片内各块之间；`6`（24px）卡片之间、页边距。只用 0.5 / 1 / 1.5 / 2 / 3 / 4 / 6，空状态留白可用 8 以上。
+- **距离表示关系**：越相关靠得越近。`1.5`（6px）标签与它的输入框；`2`（8px）同一组里的按钮、标签；`3`（12px）列表行的内边距；`4`（16px）卡片内边距和卡片内各块之间；`6`（24px）卡片之间、页边距。只用 0.5 / 1 / 1.5 / 2 / 3 / 4 / 6，空状态留白可用 8 以上。提醒条左右 16px、上下 12px，`dense` 时左右 12px、上下 8px。
 - **间距由外层给**：块与块的距离写在外层的 `gap-*` / `space-y-*`，组件自己不带外边距，换个地方用才不会多出或少掉一截。
 - **按钮用自带尺寸**：不改 `Button` 的图标间距、内边距和阴影；要小一号用 `size`。
-- **边框只有三种用法**：框住能填能选的控件、框住一整张列表或表格（行间用 `divide-y`）、把操作栏与内容隔开。卡片标题下不加横线；框里不再套框，列表项不各自加框，自带边框的表格不再包一层卡片。
-- **圆角越往里越小**：卡片 `rounded-xl`，卡片里的块、控件、提醒条 `rounded-lg`，小标签和菜单项 `rounded-md`，文字高亮 `rounded-sm`。
+- **边框只有三种用法**：框住能填能选的控件、框住一整张列表或表格（行间用 `divide-y`）、把操作栏与内容隔开。卡片标题下不加横线；框里不再套框，卡片里可以有一层带边框的列表，列表项不各自加框；自带边框的表格不再包一层卡片。
+- **圆角越往里越小**：卡片 `rounded-xl`，卡片里的块、控件、提醒条 `rounded-lg`，小按钮、`ChoiceChip`、小标签和菜单项 `rounded-md`，文字高亮 `rounded-sm`。
 - **阴影只给浮在页面上的东西**：右下角提醒、抽屉（弹窗和菜单由 shadcn 自带）。卡片是平的；不能点的东西悬停时不变样。
-- **能点的看得出来**：可点的元素悬停有变化，键盘聚焦统一用 `focus-visible:ring-3 focus-visible:ring-ring/50`。选中的选项用主色边框加浅底，不用实心主色，免得和主按钮混淆。
+- **能点的看得出来**：可点的元素悬停有变化，键盘聚焦统一用 `focus-visible:ring-3 focus-visible:ring-ring/50`，深色侧栏里换成 `ring-sidebar-ring`；原生复选框例外，用浏览器默认轮廓。选中的选项用主色边框加浅底，不用实心主色，免得和主按钮混淆。
 - **底色用变量**：卡片和控件用 `bg-card`，不写 `bg-white`（纸张、PDF 页面除外）。直接用 `buttonVariants()` 时外面包一层 `cn()`，否则描边会丢。
 
 **共用组件**，新界面先用这些，不另写样式：

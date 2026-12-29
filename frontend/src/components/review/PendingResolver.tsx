@@ -2,6 +2,7 @@
 // 律师逐字段确定取值后提交，经 /api/resume 恢复 agent（可多轮往返直至 pending=null）。
 // 审核工作区（#255）：点某个候选值同时在右侧材料面板显示它的来源（onOptionFocus）；选哪个值仍由律师定。
 import { ChoiceChip } from '@/components/layout/ChoiceChip';
+import { FormField } from '@/components/layout/FormField';
 import { Notice } from '@/components/layout/Notice';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -73,15 +74,14 @@ export function PendingResolver({
           {pending.field_keys.map((key) => (
             <div key={key} className="space-y-1.5">
               {/* 只显示中文字段名：律师不看英文字段 key（UX 审计 P2-8） */}
-              <label className="text-sm font-medium text-foreground">
-                {fieldNameMap[key] ?? '待确认的内容'}
-              </label>
-              <Input
-                value={values[key] ?? ''}
-                disabled={loading}
-                placeholder="请填写；暂不确定可留空，起诉状会写【待补充】"
-                onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
-              />
+              <FormField label={fieldNameMap[key] ?? '待确认的内容'}>
+                <Input
+                  value={values[key] ?? ''}
+                  disabled={loading}
+                  placeholder="请填写；暂不确定可留空，起诉状会写【待补充】"
+                  onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
+                />
+              </FormField>
               {/* 冲突字段的候选值：各来源的值及推算值，点选即回填，来源写在值下方 */}
               {(pending.field_options?.[key] ?? []).length > 0 && (
                 <>
@@ -136,18 +136,18 @@ export function PendingResolver({
 
         <div className="flex items-center justify-between">
           <Button variant="outline" onClick={onBack} disabled={loading}>
-            <FilePlus2 className="h-4 w-4" />
+            <FilePlus2 />
             新建案件
           </Button>
           <Button onClick={handleSubmit} disabled={loading} className="min-w-40">
             {loading ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 提交中…
               </>
             ) : (
               <>
-                <Check className="h-4 w-4" />
+                <Check />
                 提交并继续
               </>
             )}

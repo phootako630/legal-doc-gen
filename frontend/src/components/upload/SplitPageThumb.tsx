@@ -66,7 +66,7 @@ export function SplitPageThumb({
           disabled={disabled}
           onClick={() => onSplit(page)}
           aria-label={`从第 ${page} 页分开`}
-          className="flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
+          className="flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs text-primary outline-none hover:bg-primary/10 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
         >
           <Scissors className="h-3.5 w-3.5" />
           从此页分开

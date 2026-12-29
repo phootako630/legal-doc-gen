@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import { GitCompareArrows } from 'lucide-react';
 import { ChoiceChip } from '@/components/layout/ChoiceChip';
+import { Notice } from '@/components/layout/Notice';
 import type { MaterialConflictView, MaterialPageView } from '@/lib/review-workspace';
 
 interface ConflictSourcesProps {
@@ -24,13 +25,9 @@ function SourceTabs({ view, renderPage }: ConflictSourcesProps) {
   const tab = view.tabs[active] ?? view.tabs[0];
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <p
-        role="note"
-        className="flex items-center gap-2 rounded-md border border-status-conflict-border bg-status-conflict-bg px-3 py-2 text-sm text-status-conflict"
-      >
-        <GitCompareArrows className="h-4 w-4 shrink-0" />
+      <Notice tone="conflict" icon={<GitCompareArrows className="size-4" />} dense role="note">
         {view.message}
-      </p>
+      </Notice>
       <div role="tablist" aria-label="来源" className="flex flex-wrap gap-2">
         {view.tabs.map((t, i) => (
           <ChoiceChip
