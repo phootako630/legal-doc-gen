@@ -8,6 +8,8 @@
 #     none  —— 完全找不到（→ 反幻觉置空）
 #   金额 / 日期等价只给整段值本身是金额、日期的值用：地址里的门牌号不当金额（#231）。
 #   台数是小整数，到处都有同一个数字（日期、条款号），只认前后带「台 / 部 / 数量」的（ValueKind "qty"）。
+#   编号、代码、电话（合同编号、统一社会信用代码等）按字面核对，不当金额比：开头多个 0、末尾差一个 0 就不是同一个
+#   编号了（ValueKind "code"，#474）。
 #   条款位置（「第四条第4.1条」）是系统拼的写法、原文里没有这几个字，按条款号是否以条款编号的形态出现核对
 #   （ValueKind "clause_no"）。
 #   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
@@ -20,6 +22,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from app.services.clause_no import clause_parts, find_clause_parts
@@ -27,15 +30,18 @@ from app.services.validators import DATE_PATTERN, date_from_match, parse_date
 
 AnchorQuality = Literal["exact", "fuzzy", "none"]
 # 值的种类：qty 是台数（字段 key 以 elevator_qty 开头），clause_no 是条款位置（*_clause_location、
-# payment_cite_location），其余都按 text 看，金额 / 日期看值本身的写法
-ValueKind = Literal["text", "qty", "clause_no"]
+# payment_cite_location），code 是编号、代码、电话（见 _CODE_KEYS），其余都按 text 看，金额 / 日期看值本身的写法
+ValueKind = Literal["text", "qty", "clause_no", "code"]
+
+# 逐位都有意义的字段：整段是数字也不是金额，只按字面核对（#474）。phone 是联系人里的电话
+_CODE_KEYS = frozenset({"contract_no", "defendant_credit_code", "plaintiff_credit_code", "phone", "plaintiff_phone"})
 
 
 def field_value_kind(key: str | None) -> ValueKind:
     """
     按字段 key 定值的种类：台数字段（elevator_qty、elevator_qty_by_approval 等）为 qty；条款位置
     （payment_clause_location、breach_interest_clause_location、dispute_clause_location、payment_cite_location）
-    为 clause_no；其余为 text。
+    为 clause_no；合同编号、统一社会信用代码、电话为 code；其余为 text。
     """
     if not key:
         return "text"
@@ -43,6 +49,8 @@ def field_value_kind(key: str | None) -> ValueKind:
         return "qty"
     if key.endswith("_clause_location") or key == "payment_cite_location":
         return "clause_no"
+    if key in _CODE_KEYS:
+        return "code"
     return "text"
 
 
@@ -82,15 +90,18 @@ def _strip_all_ws(text: str) -> str:
 _AMOUNT_TOKEN_RE = re.compile(r"\d[\d,\s]*(?:\.\d+)?")
 
 
-def _to_number(raw: str) -> float | None:
-    """把带千分位/货币符号/单位的字符串转成数值，失败返回 None。"""
+def _to_number(raw: str) -> Decimal | None:
+    """
+    把带千分位/货币符号/单位的字符串转成数值，失败返回 None。用 Decimal 不用 float：十七八位的数字（账号、代码）
+    转成 float 会丢末一两位，末位不同也判相等（#474）。
+    """
     cleaned = re.sub(r"[，,\s]", "", unicodedata.normalize("NFKC", str(raw)))
     cleaned = re.sub(r"[^\d.\-]", "", cleaned)
     if cleaned in ("", "-", ".", "-."):
         return None
     try:
-        return float(cleaned)
-    except ValueError:
+        return Decimal(cleaned)
+    except InvalidOperation:
         return None
 
 
@@ -106,16 +117,10 @@ def _is_amount_value(raw: str) -> bool:
     return bool(_AMOUNT_VALUE_RE.fullmatch(_strip_all_ws(raw)))
 
 
-def _numbers_equal(a: float, b: float) -> bool:
-    """金额按分（0.01）容差比较，规避浮点误差。"""
-    return abs(a - b) <= 0.01
-
-
-def _match_amount(value_num: float, source: str) -> int | None:
-    """在原文里扫描所有数字 token，命中数值相等者返回其位置。"""
+def _match_amount(value_num: Decimal, source: str) -> int | None:
+    """在原文里扫描所有数字 token，命中数值相等者返回其位置；差一分也不算相等。"""
     for m in _AMOUNT_TOKEN_RE.finditer(source):
-        token_num = _to_number(m.group())
-        if token_num is not None and _numbers_equal(token_num, value_num):
+        if _to_number(m.group()) == value_num:
             return m.start()
     return None
 
@@ -280,6 +285,7 @@ def anchor_value(
     见 `_same_but_whitespace`。
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
+    kind="code"（编号、代码、电话）只做第 1、3 步，不做金额 / 日期等价（#474）。
     kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`clause_no.find_clause_parts`）→ exact：
     第一段最细一级的条号要在 source_text 这一页，其余条号在 document_text（同一份文件全文，缺省为这一页）里；
     条号核对不中时再按字面兜底，只做第 1、3 步（精确子串 → exact，去空白后包含 → fuzzy），不做金额 / 日期等价。
@@ -306,6 +312,9 @@ def anchor_value(
         if pos is not None:
             return AnchorResult(True, "exact", raw_value, pos)
         # 条号核对不中时按字面兜底（只做第 1、4 步，不做金额 / 日期等价）：原文就写着这几个字（「第4.1\n条」被断行）
+        return _exact_hit(raw_value, source_text) or _fuzzy_hit(raw_value, source_text) or AnchorResult(False, "none")
+
+    if kind == "code":
         return _exact_hit(raw_value, source_text) or _fuzzy_hit(raw_value, source_text) or AnchorResult(False, "none")
 
     norm_source = _normalize(source_text)

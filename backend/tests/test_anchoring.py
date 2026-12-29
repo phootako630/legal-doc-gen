@@ -121,6 +121,8 @@ def test_field_value_kind():
         assert field_value_kind(key) == "qty"
     for key in ("total_amount", "defendant_address", "qty_consistency", None):
         assert field_value_kind(key) == "text"
+    for key in ("contract_no", "defendant_credit_code", "plaintiff_credit_code", "phone", "plaintiff_phone"):
+        assert field_value_kind(key) == "code"
 
 
 @pytest.mark.parametrize("value", [3, "3", "3台", "3 部", 3.0])
@@ -584,3 +586,73 @@ def test_clause_no_matching_unchanged(value, source):
 def test_clause_literal_fallback_inside_finer_clause_no_is_not_a_hit(value, source):
     r = anchor_value(value, source, "clause_no")
     assert (r.hit, r.quality, r.literal) == (False, "none", False)
+
+
+# ── 编号、代码、电话只按字面核对；金额逐分比（#474）。编号、代码、电话均为虚构 ─────────────────────────
+_FULLWIDTH_CODE = "911100000000000017".translate(str.maketrans("0123456789", "０１２３４５６７８９"))
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 末位不同：18 位信用代码、17 位合同编号
+        ("911100000000000018", "统一社会信用代码：911100000000000017"),
+        ("20240000000000018", "合同编号：20240000000000017"),
+        (911100000000000018, "统一社会信用代码：" + _FULLWIDTH_CODE),
+        # 开头多一个、少一个 0，末尾少一个 0：按金额是相等的，按编号不是同一个
+        ("00123456", "合同编号：0123456"),
+        ("123456", "合同编号：0123456"),
+        ("2024.1", "合同编号：2024.10"),
+        # 编号碰上同样大小的金额、写成日期样子的编号碰上同一天的日期
+        ("90000", "合同总价：90,000.00元"),
+        ("2024-08-15", "签订日期：2024年8月15日"),
+    ],
+)
+def test_code_is_checked_literally_only(value, source):
+    r = anchor_value(value, source, "code")
+    assert (r.hit, r.quality, r.literal) == (False, "none", False)
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "quality"),
+    [
+        ("911100000000000017", "统一社会信用代码：911100000000000017", "exact"),
+        ("911100000000000017", "统一社会信用代码：" + _FULLWIDTH_CODE, "exact"),
+        (911100000000000017, "统一社会信用代码：911100000000000017", "exact"),
+        # 按空格分组、断行：去空白后逐字相同
+        ("911100000000000017", "统一社会信用代码：9111 0000 0000 0000 17", "fuzzy"),
+        ("13800000001", "联系电话：138 0000\n0001", "fuzzy"),
+        ("AH9000012", "合同编号：AH9000012", "exact"),
+    ],
+)
+def test_code_written_in_source_still_hits(value, source, quality):
+    r = anchor_value(value, source, "code")
+    assert (r.hit, r.quality, r.literal) == (True, quality, True)
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("90000.01", "合同总价：90,000.00元"),
+        ("90000", "合同总价：￥90,000.01"),
+        ("0.05", "质保金比例：0.06"),
+        # 浮点数分不出末位的长数字
+        ("911100000000000018", "账号：911100000000000017"),
+    ],
+)
+def test_amount_off_by_a_cent_is_not_a_hit(value, source):
+    assert anchor_value(value, source).hit is False
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        (894934.1, "合同总价：894,934.10元"),
+        ("0.30", "单价 0.3"),
+        ("￥９００００．５０", "合同总价：90,000.5元"),
+        ("1234567890123.45", "合计：1,234,567,890,123.450元"),
+    ],
+)
+def test_equal_amounts_written_differently_still_hit(value, source):
+    r = anchor_value(value, source)
+    assert (r.hit, r.quality) == (True, "exact")
