@@ -9,6 +9,8 @@ import type { ReviewField } from '@/lib/types';
 
 /** 同一条里字段多时先列这么多，其余点「显示全部」 */
 const PREVIEW = 6;
+/** 清单里带的值最多这么长：条款原文整段列出来就看不到重点了，全文点名称看 */
+const VALUE_MAX = 40;
 const LINK =
   'rounded-sm text-left font-medium text-foreground underline decoration-border underline-offset-4 outline-none ' +
   'hover:text-primary hover:decoration-primary focus-visible:ring-3 focus-visible:ring-ring/50';
@@ -88,7 +90,9 @@ function Group({ title, dot, items, onSelect }: GroupProps) {
 function ItemValue({ rows }: { rows: ReviewField[] }) {
   if (rows.length !== 1) return null;
   const value = rows[0].editedValue ?? rows[0].value;
-  return value ? <span className="break-words">：{value}</span> : null;
+  if (!value) return null;
+  const shown = value.length > VALUE_MAX ? `${value.slice(0, VALUE_MAX)}…` : value;
+  return <span className="break-words">：{shown}</span>;
 }
 
 function Unclear({ unclear, onSelect }: { unclear: NonNullable<AttentionList['unclear']>; onSelect: Select }) {

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionPanel } from '@/components/review/AttentionPanel';
 import { ReviewStep } from '@/components/review/ReviewStep';
-import { attentionList, type AttentionItem } from './attention-list';
+import { attentionList, SCANNED_REASON, type AttentionItem } from './attention-list';
 import { liveValidationsView, nextOutcome, RECHECK_FAILED_NOTE } from './live-validations';
 import { refreshedCase } from './review-workspace';
 import type { CaseState, ValidateResponse, ValidationCheck } from './types';
@@ -96,6 +96,33 @@ describe('需处理清单', () => {
     expect(list.unclear?.rows.map((r) => r.key)).toEqual(['contract_title']);
     expect(list.conflicts).toEqual([]);
     expect(list.total).toBe(4);
+  });
+
+  it('只因扫描识别要核对的合成一条放最后；推出来的、另有疑问的仍单独列', () => {
+    const tag = '（OCR识别，请核实）';
+    const list = listOf({}, undefined, {
+      ...CASE,
+      contract_unclear: null,
+      extracted_fields: {
+        contacts: CASE.extracted_fields.contacts,
+        contract_title: { value: '虚构安装合同', src: `《虚构待核实合同.pdf》第1页封面${tag}` },
+        payment_clause_text: { value: '验收后付清', src: `第5页第4.2条${tag}（原文未找到，待核实）` },
+        project_site: { value: '虚构路9号', src: `第2页第1.2条${tag}` },
+        defendant_name: { value: '虚构公司', src: '按律师规则：以合同盖章页为准（合同为扫描件，OCR识别，请核实）' },
+      },
+    } as unknown as CaseState);
+    expect(list.verify.at(-1)?.reason).toBe(SCANNED_REASON);
+    expect(keys(list.verify).at(-1)?.sort()).toEqual(['contract_title', 'project_site']);
+    expect(keys(list.verify)).toHaveLength(3);
+  });
+
+  it('条款原文这样的长内容只列开头', () => {
+    const long = '虚构条款'.repeat(30);
+    const fields = { payment_clause_text: { value: long, src: '原文未找到，待核实' } };
+    const list = listOf({}, undefined, { ...CASE, contract_unclear: null, extracted_fields: fields } as unknown as CaseState);
+    const shown = renderToStaticMarkup(createElement(AttentionPanel, { list, stale: false, onSelect: () => {} }));
+    expect(shown).toContain(`：${'虚构条款'.repeat(10)}…`);
+    expect(shown).not.toContain(long);
   });
 
   it('旧后端没有标记：按各自状态列出，一项不少', () => {

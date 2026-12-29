@@ -3,6 +3,7 @@
 import { buildReviewFields, conflictKeysOf, withValidations } from './build-review-fields';
 import { needsAttention } from './field-groups';
 import type { LiveValidations } from './live-validations';
+import { stripCitedFilenames } from './ocr-source';
 import type { CaseState, ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from './types';
 
 /** 一条：同一个原因的几个字段 */
@@ -39,6 +40,23 @@ function byReason(rows: ReviewField[]): AttentionItem[] {
   return [...items.values()];
 }
 
+/** 只因扫描识别要核对的一条说明 */
+export const SCANNED_REASON = '这几项从扫描件识别，请对照原件核对';
+
+/** 直接从扫描件读出、没有别的疑问：后端统一标了附注，又不是推出来的，也没写其他待核实的原因 */
+function onlyScanned(row: ReviewField): boolean {
+  const src = stripCitedFilenames(row.src);
+  return src.includes('OCR识别，请核实') && !/待核实|按律师规则/.test(src);
+}
+
+/** 扫描合同读出的十几项出处各写各的页码，原因其实一样：合成一条放最后，免得淹没各有疑问的几项 */
+function verifyItems(rows: ReviewField[]): AttentionItem[] {
+  const scanned = rows.filter(onlyScanned);
+  if (scanned.length < 2) return byReason(rows);
+  const others = byReason(rows.filter((r) => !scanned.includes(r)));
+  return [...others, { rows: scanned, reason: SCANNED_REASON }];
+}
+
 /** 每项校验冲突一条，写明哪里对不上；没有校验说明的（来源里写着「不一致」）接在后面 */
 function conflictItems(rows: ReviewField[], checks: ValidationCheck[]): AttentionItem[] {
   const explained = checks
@@ -72,7 +90,7 @@ export function groupAttention(
         : null,
     conflicts: conflictItems(of('conflict'), checks),
     missing: byReason(of('missing')),
-    verify: byReason(of('ocr_uncertain')),
+    verify: verifyItems(of('ocr_uncertain')),
     reminders: messages((c) => c.applicable && c.passed && !!c.needs_review),
     passed: messages((c) => c.applicable && c.passed && !c.needs_review),
     skipped: messages((c) => !c.applicable && !c.passed),
