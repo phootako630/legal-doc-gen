@@ -28,6 +28,7 @@ ARBITRATION = PLEADING.replace("民事起诉状", "仲裁申请书").replace("�
         ("起诉状-虚构置业有限公司.pdf", PLEADING, "起诉状"),
         ("起诉状-安装合同纠纷.pdf", "", "起诉状"),
         ("虚构置业补充协议纠纷 起 诉 状.pdf", "", "起诉状"),
+        ("起诉状-安装协议纠纷.pdf", "", "起诉状"),
         ("虚构置业诉状.docx", "", "起诉状"),
         ("仲裁申请书（安装合同纠纷）.pdf", "", "仲裁申请书"),
         # 文件名认不出，看标题
@@ -69,6 +70,9 @@ def test_pleading_is_not_a_material(filename, text, pleading):
         ("起诉状.pdf", "电梯监督检验报告\n使用单位：虚构置业有限公司", "验收报告"),
         # 文件名还写着别的材料，标题看不出：不说像起诉状
         ("起诉状及安装合同.pdf", "虚构梧桐项目\n甲方：虚构置业有限公司", "未知"),
+        ("起诉状附安装协议.pdf", "电梯安装协议\n甲方：虚构置业有限公司", "未知"),
+        ("起诉状及安装协议.pdf", "", "未知"),
+        ("起诉状及安装协议（安装合同纠纷）.pdf", "", "未知"),
         # 正文、表格里提到起诉状、仲裁申请书
         ("001.pdf", "KA大客户收款不良合同诉讼审批表\n起诉状\n仲裁申请书\n编号", "审批表"),
         ("001.pdf", "电梯安装合同\n起诉状\n甲方：虚构置业有限公司", "合同"),
@@ -85,11 +89,19 @@ def test_other_materials_keep_their_type(filename, text, expected):
     assert file_parser._identify(filename, text).pleading is None
 
 
-def _pdf(*pages: str) -> bytes:
-    """每个字符串一页；空串是空白页（按扫描件处理）。"""
+SCAN = None  # `_pdf` 的一页：没有文字的扫描图
+
+
+def _pdf(*pages: str | None) -> bytes:
+    """每个字符串一页；空串是空白页（按扫描件处理），SCAN 是铺满一页的扫描图。"""
     doc = fitz.open()
     for text in pages:
         page = doc.new_page()
+        if text is SCAN:
+            pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), False)
+            pix.clear_with(200)
+            page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
+            continue
         for i, line in enumerate(text.splitlines()):
             page.insert_text((40, 60 + 20 * i), line, fontname="china-s", fontsize=9)
     return doc.tobytes()
@@ -118,6 +130,62 @@ def test_every_parse_path_reports_the_pleading(monkeypatch, filename, content):
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value="# " + PLEADING))
     parsed = asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(content))))
     assert (parsed["identified_type"], parsed["pleading"]) == ("未知", "起诉状")
+
+
+def _parsed(filename: str, content: bytes) -> tuple[str, str | None]:
+    parsed = asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(content))))
+    return parsed["identified_type"], parsed["pleading"]
+
+
+# 正文开头只提到合同：不凭标题认诉状时，按关键词归「合同」
+PLEADING_ON_CONTRACT = PLEADING.replace("，验收报告已出具", "，被告未按约付款")
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        (SCAN, SCAN, PLEADING_ON_CONTRACT, PLEADING_ON_CONTRACT),
+        (SCAN, PLEADING_ON_CONTRACT, PLEADING_ON_CONTRACT),
+        ("", SCAN, PLEADING_ON_CONTRACT),
+    ],
+    ids=["partial_scan", "text_pdf", "blank_page_first"],
+)
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("虚构安装合同.pdf", ("合同", None)),
+        ("001.pdf", ("合同", None)),
+        # 文件名写着起诉状：不当合同，但看不到首页，也不说像起诉状
+        ("起诉状.pdf", ("未知", None)),
+        ("虚构安装合同-附起诉状.pdf", ("未知", None)),
+    ],
+)
+def test_pleading_after_unread_scan_pages_does_not_name_the_file(filename, expected, pages):
+    """前面的扫描页可能是真正的合同：不能凭后面页的「民事起诉状」劝律师移除整份。"""
+    assert _parsed(filename, _pdf(*pages)) == expected
+
+
+def test_later_title_still_names_a_material_behind_scan_pages():
+    assert _parsed("起诉状.pdf", _pdf(SCAN, CONTRACT + "\n合同总价叁拾万元整，分三期支付" * 5)) == ("合同", None)
+
+
+def test_blank_first_page_does_not_hide_the_pleading_title():
+    assert _parsed("001.pdf", _pdf("", PLEADING, PLEADING)) == ("未知", "起诉状")
+
+
+@pytest.mark.parametrize(
+    ("kind", "first_page", "expected"),
+    [
+        # 扫描文字层看得到标题：是起诉状就认，是合同就以合同为准
+        ("scan_layer", PLEADING, ("未知", "起诉状")),
+        ("scan_layer", CONTRACT, ("合同", None)),
+        # 乱码页的字也占着开头几行，后面页的标题排不进来
+        ("garbled", "\n".join(["\ue000" * 12] * 5), ("合同", None)),
+    ],
+)
+def test_first_page_with_unreliable_text_layer(monkeypatch, kind, first_page, expected):
+    monkeypatch.setattr(file_parser, "_pdf_page_texts", lambda _c: [(first_page, kind), (PLEADING_ON_CONTRACT, "text")])
+    assert _parsed("001.pdf", _pdf(SCAN, PLEADING)) == expected
 
 
 @pytest.mark.parametrize(

@@ -222,14 +222,25 @@ class _Identified(NamedTuple):
     pleading: PleadingKind | None = None
 
 
-def _identify(filename: str, text: str = "") -> _Identified:
+def _names_another_material(filename: str) -> bool:
+    """
+    写着「诉状」的文件名，是不是还写着别的材料。这里「协议」也算（「起诉状附安装协议.pdf」）；`_TYPE_KEYWORDS`
+    不收单独的「协议」，认类型时仍不认。
+    """
+    rest = _CAUSE.sub("", filename)
+    return "协议" in rest or _names_a_type(rest)
+
+
+def _identify(filename: str, text: str = "", *, first_page_unread: bool = False) -> _Identified:
     """
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
     - 文件名写明是审批表的不看这一步；
     - 开头几行里有别的材料标题（整行才算，`pdf_segments.title_type`）时一律不算诉状，文件名写着「诉状」的也以标题
       为准：「安装合同-附起诉状.pdf」里是合同，审批表标题前后的表格里会列「起诉状」；
-    - 文件名除了「诉状」还写着别的材料（「起诉状及安装合同.pdf」），标题又看不出时，只归「未知」，不说像诉状。
+    - 文件名除了「诉状」还写着别的材料（「起诉状及安装合同.pdf」），标题又看不出时，只归「未知」，不说像诉状；
+    - 第一页是没有文字的扫描图（first_page_unread）时，text 开头其实是后面页的，前面的扫描页可能是合同：不凭这个标题
+      认诉状；文件名写着「诉状」的只归「未知」，也不说像诉状。
     再按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
     写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
     看正文前先去掉签章平台的水印行（`_without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
@@ -239,12 +250,13 @@ def _identify(filename: str, text: str = "") -> _Identified:
         head = _head_lines(text)
         material = next((found for line in head if (found := title_type(line))), None)
         named = _pleading_in_filename(filename)
-        if material is None and (titled := _pleading_in_title(head)):
+        if not first_page_unread and material is None and (titled := _pleading_in_title(head)):
             return _Identified("未知", titled)
         if named and material:
             return _Identified(material)
         if named:
-            return _Identified("未知", None if _names_a_type(_CAUSE.sub("", filename)) else named)
+            unsure = first_page_unread or _names_another_material(filename)
+            return _Identified("未知", None if unsure else named)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return _Identified(doc_type)
@@ -393,7 +405,9 @@ async def _parse_pdf(
     elif layout == "scanned" and not scan_layer_pages:
         identified = await _identify_scanned(name_for_type, content)
     else:
-        identified = _identify(name_for_type, title_text)
+        # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
+        first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
+        identified = _identify(name_for_type, title_text, first_page_unread=first in image_pages)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算

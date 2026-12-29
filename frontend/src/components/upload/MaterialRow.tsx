@@ -173,7 +173,7 @@ export function MaterialRow(props: MaterialRowProps) {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`删除 ${name}`}
+              aria-label={`移除 ${name}`}
               onClick={() => onRemove(file)}
               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
@@ -195,7 +195,7 @@ export function MaterialRow(props: MaterialRowProps) {
                 }
               >
                 <TypeSelect material={m} onChange={(type) => onChangeType(index, type)} />
-                {/* 与上面一行的删除按钮同宽，下拉框上下对齐 */}
+                {/* 与上面一行的移除按钮同宽，下拉框上下对齐 */}
                 <span aria-hidden className="size-7 shrink-0" />
               </Line>
               <Hints material={m} />
