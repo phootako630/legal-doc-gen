@@ -29,7 +29,7 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
           未关联登记的案件（{cases.length} 件）
         </CardTitle>
         <CardDescription>
-          没登记过的，点「补登记」；登记过的，点「关联已有登记」。不处理的，这条记录在起诉状生成{' '}
+          没登记过的，点「补登记」；登记过的，点「关联已有登记」。不处理的，这条记录最迟在起诉状生成{' '}
           {REGISTER_RETENTION_DAYS} 天后自动删除。
         </CardDescription>
         {counts.size > 0 && (

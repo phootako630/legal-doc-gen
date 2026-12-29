@@ -112,8 +112,8 @@ export function AdminGuide() {
             <strong>「{STATUS_LABEL.generated}」不代表已经起诉或立案。</strong>
           </li>
           <li>
-            已生成起诉状或已手动标记的登记，从首次生成或标记那天算起，满 {REGISTER_RETENTION_DAYS}{' '}
-            天后自动删除；需要长期保存的，请先导出。
+            已生成起诉状或已手动标记的登记，从首次生成或标记那天算起（两个日期都有的，按较早的算），满{' '}
+            {REGISTER_RETENTION_DAYS} 天后自动删除；需要长期保存的，请先导出。
           </li>
         </GuideList>
       </GuideSection>
