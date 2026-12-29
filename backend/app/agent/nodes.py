@@ -927,7 +927,7 @@ def _mark_clauses_unread(
     （#71；CODING_STANDARDS.md「LLM、OCR 与解析出错」）。不加断点：律师看出处提示自行查原件。
     例外：每份主合同都按目录读完了条款部分（toc_read）、违约条款原文和利率都没读到时，违约条款出处写明这一点、
     不带没读完的原因，派生规则按合同未约定写逾期付款利息 + LPR 并标待核实（开发口径，律师未明确，用户选定 2026-11-16，待律师确认；
-    docs/agents/complaint-rules.md「逾期利息」）。抽到的条款只写了乙方违约责任的不在例外之内，连费率也抽了乙方那句的同样写明原因。
+    docs/agents/complaint-rules.md「逾期利息」）。抽到的条款只写了乙方违约责任的不在例外之内，抽出的费率也不能当成甲方的同样写明原因。
     """
     keys = [_CLAUSE_INDICATOR[c] for c in missing]
     if need_warranty:
@@ -948,10 +948,10 @@ def _mark_clauses_unread(
             node["src"] = f"{why}，合同可能未读完，未读到此条款，请查看合同材料"
         fields[key] = node
     if plaintiff_rate_extracted(fields):
-        # 抽出的费率是乙方违约的（#569），甲方逾期付款的约定可能就在没读到的页上：值照旧给律师看，出处带上原因，
+        # 条款只写了乙方违约责任，抽出的费率也不能当成甲方的（#569），甲方逾期付款的约定可能就在没读到的页上：值照旧给律师看，出处带上原因，
         # 派生规则据此留【待补充】，不按合同未约定写。按目录读完条款部分的也一样：与只抽到乙方条款、没抽到费率的一致
         node = fields[_CLAUSE_INDICATOR["breach"]]
-        node["src"] = f"{node.get('src') or ''}（只写了乙方的违约责任；{why}，合同可能未读完，请查看合同材料）"
+        node["src"] = f"{node.get('src') or ''}（抽到的条款只写了乙方的违约责任，费率没写明是甲方逾期付款的，没有采用；{why}，合同可能未读完，请查看合同材料）"
 
 
 def _acceptance_from_approval(fields: dict) -> bool:

@@ -40,7 +40,7 @@ from app.services.clause_no import (
     single_article_no,
     strip_repeated_clause_no,
 )
-from app.services.cn_numerals import CN_UPPER
+from app.services.cn_numerals import CN_UPPER, cn_number
 from app.services.cn_numerals import cn_int as _cn_int
 
 # 争议条款选项识别在 dispute_choice（#184 拆出）
@@ -1283,13 +1283,13 @@ def _noting_plaintiff_only(derive: Callable[[dict], dict | None]) -> Callable[[d
     def run(fields: dict) -> dict | None:
         fields = _usable_breach(fields)
         result = derive(fields)
-        if result is None or not _node(fields, "breach_clause_text").get("plaintiff_only"):
+        if result is None or not _clause_dropped(fields):
             return result
-        result = {**result, "src": f"{result['src']}（{_PLAINTIFF_ONLY_NOTE}）"}
+        kept_rate = bool(_str_value(fields, "breach_interest_rate_text"))
+        result = {**result, "src": f"{result['src']}（{_OTHER_RATE_NOTE if kept_rate else _PLAINTIFF_ONLY_NOTE}）"}
         if CITE_FIELD in result:
             return result
-        key = "breach_interest_rate_text" if _str_value(fields, "breach_interest_rate_text") else "breach_clause_text"
-        return _with_cite(result, fields, key)
+        return _with_cite(result, fields, "breach_interest_rate_text" if kept_rate else "breach_clause_text")
 
     return run
 
@@ -1315,7 +1315,7 @@ def interest_term_field(fields: dict) -> dict:
     named = "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）"
     src = _not_penalty_src(fields, term, named)
     rate = _str_value(fields, "breach_interest_rate_text")
-    if rate and _node(fields, "breach_clause_text").get("plaintiff_only"):
+    if rate and _clause_dropped(fields):
         # 费率不是乙方那一条的、照用：不能说合同未约定
         src = named if "利息" in rate else "采用的费率没写叫法，请律师核对是违约金还是利息"
     return {"value": "逾期付款利息", "src": src or f"合同未约定甲方逾期付款违约金{_breach_toc_note(fields)}"}
@@ -1334,7 +1334,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     if not _breach_is_penalty(fields, term):
         src = _not_penalty_src(fields, term, "计付费率按条款叫法写逾期付款利息，不引用违约条款")
         unread = (_breach_unread(fields) or {}).get("src")
-        if _node(fields, "breach_clause_text").get("plaintiff_only") and _str_value(fields, "breach_interest_rate_text"):
+        if _clause_dropped(fields) and _str_value(fields, "breach_interest_rate_text"):
             src = "采用的费率没写明是违约金，不引用违约条款"  # 与叫法的出处一致，不说合同未约定
         return {"value": "", "src": unread or src or "合同未约定违约金，不引用违约条款"}
     location = finest_clause_no(_str_value(fields, "breach_interest_clause_location")) or _MISSING
@@ -1349,7 +1349,7 @@ def breach_clause_sentence_field(fields: dict) -> dict:
     parts = (("「违约利率条款位置」", location), ("「违约条款原文」", raw))
     lacking = "、".join(label for label, part in parts if part == _MISSING)
     if lacking:
-        got = "采用" if _node(fields, "breach_clause_text").get("plaintiff_only") else "取到"
+        got = "采用" if _clause_dropped(fields) else "取到"
         src += f"；{lacking}没有{got}，请律师填写"
     return {
         "value": f"依据合同{location}约定，{text.replace('甲方', defendant).replace('乙方', plaintiff)}。",
@@ -1680,27 +1680,30 @@ def _after_plaintiff_breach(part: str) -> str | None:
 
 
 _STANDARD_VALUE_RE = re.compile(
-    rf"([万千百])分之([{_CN_NUM}\d.]+)|(\d+(?:\.\d+)?)([%‰])|([{_CN_NUM}]+|\d+(?:\.\d+)?)(万?)元"
+    rf"([万千百])分之([{_CN_NUM}\d.]+)|(\d+(?:\.\d+)?)([%‰])|([{_CN_NUM}万\d.]+)元"
 )
 # 限额连同它的数：「最高不超过合同总价的5%」「上限为5万元」（不跨分句、不跨「每日」），以及写在数后面的「5%为限」「5%封顶」
 _CAP_BEFORE_VALUE_RE = re.compile(
-    rf"(?:最高|最多|上限|封顶|不[得应]?(?:超过|高于|超出))(?:(?![日天])[^，,；;。])*?(?:{_STANDARD_VALUE_RE.pattern})"
+    rf"(?:最高|最多|上限|封顶|不[得应]?(?:超过|高于|超出|多于))(?:(?![日天])[^，,；;。])*?(?:{_STANDARD_VALUE_RE.pattern})"
 )
 _CAP_AFTER_VALUE_RE = re.compile(rf"(?:{_STANDARD_VALUE_RE.pattern})(?:为限|为上限|封顶|以内)")
 
 
 def _normalized(text: str) -> str:
-    """去空白和千分位逗号，全角、大写数字换成普通写法，用于比较计付标准。"""
-    return re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", text)).translate(CN_UPPER)
+    """去空白和千分位逗号，全角、大写数字和「圆」换成普通写法，用于比较计付标准。"""
+    text = re.sub(r"\s+|(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFKC", text))
+    return text.translate(CN_UPPER).replace("圆", "元")
+
+
+def _without_cap(text: str) -> str:
+    """去掉上限和紧跟着重写一遍的括注（「百分之五（5%）」），只留计付标准；「不超过30日」是期限，不当上限。返回归一后的文字。"""
+    text = re.sub(rf"([\d{_CN_NUM}%‰元])[(【\[][^()】\]]*[)】\]]", r"\1", _normalized(text))
+    return _CAP_AFTER_VALUE_RE.sub("", _CAP_BEFORE_VALUE_RE.sub("", _WITHIN_PERIOD_RE.sub("", text)))
 
 
 def _standard_count(part: str) -> int:
-    """
-    分句写了几个计付标准（比率、金额、按贷款利率）：上限不算，紧跟着重写一遍的括注（「百分之五（5%）」）不重复算；
-    「不超过30日」是期限，不当上限。
-    """
-    text = re.sub(rf"([\d{_CN_NUM}%‰元])[(【\[][^()】\]]*[)】\]]", r"\1", _normalized(part))
-    text = _CAP_AFTER_VALUE_RE.sub("", _CAP_BEFORE_VALUE_RE.sub("", _WITHIN_PERIOD_RE.sub("", text)))
+    """分句写了几个计付标准（比率、金额、按贷款利率），上限和重复的括注不算。"""
+    text = _without_cap(part)
     return len(_STANDARD_VALUE_RE.findall(text)) or int(bool(_LOAN_RATE_RE.search(text)))
 
 
@@ -1746,16 +1749,15 @@ def _only_plaintiff_penalty(clause: str) -> bool:
 # 在贷款利率上调整的幅度（「1.5倍」「加50个基点」），上浮、下浮的百分比由 _STANDARD_VALUE_RE 认
 _LOAN_ADJUST_VALUE_RE = re.compile(rf"([{_CN_NUM}]+|\d+(?:\.\d+)?)个?(倍|基点|BP|百分点)", re.IGNORECASE)
 _LOAN_RATE_VALUE = ("贷款利率", "")
-_CN_DECIMAL = str.maketrans("零〇一二两三四五六七八九点", "001223456789.")  # 「零点零三」→「0.03」
 
 
-def _standard_values(text: str) -> set[tuple[str, float | str]]:
+def _standard_values(text: str) -> set[tuple[str, float | str | None]]:
     """
-    文字里的计付标准和上限，换算成可比较的数：「万分之三」与「0.03%」「0.3‰」相同；认不出的中文数字留原字。按贷款利率计的也算
+    文字里的计付标准和上限，换算成可比较的数：「万分之三」与「0.03%」「0.3‰」相同，换算不出的记 None。按贷款利率计的也算
     一个，连同倍数、基点，以及没法换算的加成写法（「利率上浮三成」「LPR+50」，认法同 `_loan_rate_hits`）的原字。
     """
     text = _normalized(text)
-    values: set[tuple[str, float | str]] = set()
+    values: set[tuple[str, float | str | None]] = set()
     if _LOAN_RATE_RE.search(text):
         values.add(_LOAN_RATE_VALUE)
         # 先去掉比率（下面另认），免得条款另一句的「5%」被当成贷款利率也有加成
@@ -1763,34 +1765,40 @@ def _standard_values(text: str) -> set[tuple[str, float | str]]:
         values |= {("加成", w) for w in _LOAN_RATE_ADJUST_RE.findall(words)}
     found = [
         ("元" if yuan else "比率", ratio or num or yuan,
-         {"万": 1e-4, "千": 1e-3, "百": 1e-2, "%": 1e-2, "‰": 1e-3}.get(base or sign, 1e4 if wan else 1))
-        for base, ratio, num, sign, yuan, wan in _STANDARD_VALUE_RE.findall(text)
+         {"万": 1e-4, "千": 1e-3, "百": 1e-2, "%": 1e-2, "‰": 1e-3}.get(base or sign, 1))
+        for base, ratio, num, sign, yuan in _STANDARD_VALUE_RE.findall(text)
     ]
     found += [(unit.upper(), raw, 1) for raw, unit in _LOAN_ADJUST_VALUE_RE.findall(text)]
     for unit, raw, scale in found:
-        plain = raw.translate(_CN_DECIMAL)
-        number = float(plain) if re.fullmatch(r"\d+(?:\.\d+)?", plain) else _cn_int(raw)
-        values.add((unit, raw if number is None else round(number * scale, 8)))
+        number = cn_number(raw)
+        values.add((unit, None if number is None else round(number * scale, 8)))
     return values
 
 
 def _rate_beyond_clause(rate: str, clause: str) -> bool:
     """
     抽出的费率不是条款里乙方那句的（条款抽的是乙方那句，费率却取自别处）：费率自己写到甲方付款（「甲方逾期付款的，每日万分之三」
-    「按欠款的……」），或写了条款里没有的数（比率、金额、按贷款利率；上限也算）。没写到甲方、又只能算出一笔固定金额的
-    （「合同总价5%的违约金」「5000元」）不算：可能只是乙方那句的上限换了写法，不据此算金额。
+    「按欠款的……」），或写了条款里没有的计付标准（比率、金额、按贷款利率）。没写到甲方的，下面几种都不算：
+    - 只能算出一笔固定金额（「合同总价5%的违约金」「5000元」）：可能只是乙方那句的上限换了写法，不据此算金额；
+    - 只有上限是条款里没有的：单独成句的上限可能没随条款抽出来。条款里的上限仍参与比较，费率可能漏写「不超过」；
+    - 费率或条款里有同一类的数换算不出，判断不了是不是同一个：不冒把乙方的约定写成被告的风险。
     """
     if _maybe_defendant_pays(re.sub(r"\s+", "", rate)):
         return True
-    own, alone = _standard_values(rate), {"breach_interest_rate_text": {"value": rate}}
-    has_amount = any(unit == "元" for unit, _ in own) and _LOAN_RATE_VALUE not in own  # 「同期贷款利率，最高不超过5000元」不是固定金额
+    own, in_clause = _standard_values(_without_cap(rate)), _standard_values(clause)
+    alone = {"breach_interest_rate_text": {"value": rate}}
+    has_amount = any(unit == "元" for unit, _ in own) and _LOAN_RATE_VALUE not in own
     if is_lump_sum_penalty(alone) or (has_amount and _penalty_period(alone) == "无"):
         return False
-    return not own <= _standard_values(clause)
+    unclear = {unit for unit, number in own | in_clause if number is None}
+    return any(unit not in unclear for unit, _ in own - in_clause)
 
 
 def plaintiff_rate_extracted(fields: dict) -> bool:
-    """抽出的费率来自只写了乙方违约责任的条款（见 `_usable_breach`），不能当成甲方逾期付款的费率；没抽出费率、律师改过的不算。"""
+    """
+    抽到的条款只写了乙方违约责任时，抽出的费率不能当成甲方逾期付款的费率：是条款里乙方那句的，或没写明是甲方的固定金额、
+    换算不出而无法判断的（见 `_rate_beyond_clause`），后两种未必是乙方的。没抽出费率、律师改过的不算。
+    """
     clause, rate = _str_value(fields, "breach_clause_text"), _str_value(fields, "breach_interest_rate_text")
     if not clause or not rate or any(
         is_lawyer_confirmed(fields.get(k)) for k in ("breach_clause_text", "breach_interest_rate_text")
@@ -1799,14 +1807,15 @@ def plaintiff_rate_extracted(fields: dict) -> bool:
     return _only_plaintiff_penalty(clause) and not _rate_beyond_clause(rate, clause)
 
 
-# 出处里的说明：抽到的违约条款只写了乙方的违约责任、没有采用（_usable_breach）
+# 出处里的说明：抽到的违约条款只写了乙方的违约责任、没有采用（_usable_breach）；照用费率的另写一句
 _PLAINTIFF_ONLY_NOTE = "抽到的违约条款只写了乙方的违约责任，没有采用，请律师核对合同有没有甲方逾期付款的约定，待核实"
+_OTHER_RATE_NOTE = "抽到的违约条款只写了乙方的违约责任，费率不是取自这一条，请律师核对是不是甲方逾期付款的约定，待核实"
 
 
 def _usable_breach(fields: dict) -> dict:
     """
-    按违约条款派生前先过这一道：抽到的条款能认出只写了乙方违约责任时（`_only_plaintiff_penalty`），把条款、条款位置和取自这一条的
-    费率当作没有，叫法、费率、违约金金额、上限、引用都不会用到乙方的约定，按合同没约定甲方逾期付款利率处理（开发口径，律师未明确，
+    按违约条款派生前先过这一道：抽到的条款能认出只写了乙方违约责任时（`_only_plaintiff_penalty`），把条款、条款位置和不能当成
+    甲方的费率（`plaintiff_rate_extracted`）当作没有，叫法、费率、违约金金额、上限、引用都不会用到乙方的约定，按合同没约定甲方逾期付款利率处理（开发口径，律师未明确，
     用户选定 2026-12-29，#569）。返回改过的浅拷贝，审核页上抽到的原文不动；出处留着，页数用完、识别失败、只有审批表引述等原因照旧
     交给 `_breach_unread`。律师改过的条款不动，律师改过的费率照用；费率取自别处的（`_rate_beyond_clause`）也照用、只是不引用这一条。
     认不准写的是哪一方的原样返回；有页没读到的由 `_clause_beside_unread` 处理，也原样返回。
@@ -1827,10 +1836,15 @@ def _usable_breach(fields: dict) -> dict:
     return usable
 
 
+def _clause_dropped(usable: dict) -> bool:
+    """抽到的违约条款因只写了乙方违约责任而没有采用（usable 是 `_usable_breach` 的结果）。"""
+    return bool(_node(usable, "breach_clause_text").get("plaintiff_only"))
+
+
 def only_plaintiff_breach(fields: dict) -> bool:
     """抽到的违约条款只写了乙方的违约责任，又没有别处来的费率可用：起诉状按合同没约定甲方逾期付款利率写。"""
     usable = _usable_breach(fields)
-    return bool(_node(usable, "breach_clause_text").get("plaintiff_only")) and not _str_value(usable, "breach_interest_rate_text")
+    return _clause_dropped(usable) and not _str_value(usable, "breach_interest_rate_text")
 
 
 def _lead_periods(part: str) -> list[str]:
@@ -2237,7 +2251,8 @@ def penalty_cap_field(fields: dict) -> dict:
     按合同约定费率计付，或写了计付标准、先按 LPR 写的（确认单（九）第 4 题）才写；照写比例，不换算成金额（（八）第 3 题）。
     先看条款原文，没有才看抽出的费率自带的限额；有上限却取不干净、分不清归谁的留给律师。
     """
-    none = {"value": "", "src": _breach_contract_unread(fields) or "合同违约条款未识别到上限，或不按合同费率计算"}
+    absent = "诉请没有另写上限" if _clause_dropped(fields) else "合同违约条款未识别到上限，或不按合同费率计算"
+    none = {"value": "", "src": _breach_contract_unread(fields) or absent}
     unrecognized_standard = bool(_node(fields, "interest_rate_basis").get("unrecognized_standard"))
     keys = ("interest_rate_basis", "breach_interest_rate_text", "breach_clause_text")
     basis, rate, clause = (re.sub(r"\s+", "", _str_value(fields, k) or "") for k in keys)

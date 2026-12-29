@@ -13,7 +13,9 @@ from app.services.derived_fields import (
 
 _SRC = "《虚构安装合同.pdf》第2页"
 _NOTE = "抽到的违约条款只写了乙方的违约责任，没有采用，请律师核对合同有没有甲方逾期付款的约定，待核实"
+_OTHER_RATE_NOTE = "抽到的违约条款只写了乙方的违约责任，费率不是取自这一条，请律师核对是不是甲方逾期付款的约定，待核实"
 _DAILY = "乙方未按约定期限竣工的，每逾期一日，按合同总价的万分之三向甲方支付违约金。"
+_YUAN = "乙方逾期竣工的，每逾期一日向甲方支付违约金%s元。"
 _CAPPED = _DAILY[:-1] + "，最高不超过合同总价的5%。"
 
 
@@ -77,6 +79,19 @@ def _assert_not_agreed(fields: dict) -> None:
         (_DAILY[:-1] + "，最高不超过合同总价的二十分之一。", "合同总价5%的违约金"),
         (_DAILY[:-1] + "，最高不超过伍仟元。", "违约金5000元"),
         (_DAILY[:-1] + "，最高不超过伍仟元。", "5000元"),
+        # 每日固定金额，条款与费率的数字写法不同
+        (_YUAN % "壹仟", "每日1000元违约金"),
+        (_YUAN % "两千", "每日2000元违约金"),
+        (_YUAN % "伍仟伍佰", "每日5500元违约金"),
+        (_YUAN % "壹万伍仟", "每日15000元违约金"),
+        (_YUAN % "1万5千", "每日15000元违约金"),
+        ((_YUAN % "壹仟").replace("元", "圆整"), "每日1000元违约金"),
+        (_YUAN % "一千五", "每日1500元违约金"),  # 分不清是一千五百还是一千零五：判断不了，不采用
+        # 费率带着条款里没有的上限（上限单独成句，没随条款抽出来）
+        (_DAILY, "每日万分之三，最高不超过合同总价的5%"),
+        (_DAILY, "每日万分之三的违约金，总额不超过合同总价的5%"),
+        (_DAILY, "最高不超过合同总价的5%"),
+        (_YUAN % "壹仟", "每日1000元违约金，总额不多于合同总价的5%"),
         (_DAILY, "伍仟元"),  # 条款里没有这个数，也不据此写
         (_CAPPED, "每日万分之三，总额不多于合同总价的5%"),
         (_DAILY.replace("万分之三", "百分之零点零三"), "每日0.03%"),
@@ -170,6 +185,7 @@ def test_unused_cap_is_told():
     # 条款里的上限随乙方那一条没有采用：出处写明，不说「未识别到上限」
     fields = _derived("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，最高不超过合同总价的5%。")
     assert fields["penalty_cap"]["value"] == "" and _NOTE in fields["penalty_cap"]["src"]
+    assert "未识别到上限" not in fields["penalty_cap"]["src"]
 
 
 def test_postponement_only_clause_is_handled_as_before():
@@ -209,7 +225,7 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
     fields = _derived(_DAILY, breach_interest_rate_text={"value": "每日万分之五", "src": rate_src})
     assert fields["interest_rate_basis"]["value"] == "每日万分之五" and fields["interest_term"]["value"] == "逾期付款利息"
     src = fields["interest_term"]["src"]
-    assert "未约定" not in src and "请律师核对是违约金还是利息" in src and _NOTE in src
+    assert "未约定" not in src and "请律师核对是违约金还是利息" in src and _OTHER_RATE_NOTE in src
     assert "未约定" not in fields["breach_clause_sentence"]["src"]
 
 
@@ -236,6 +252,9 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
         (_DAILY, "同期贷款基准利率"),
         (_DAILY, "同期贷款利率的1.5倍，最高不超过5000元"),  # 带金额上限，但不是一笔固定金额
         (_DAILY, "每日壹佰元"),
+        (_YUAN % "壹仟", "每日2000元违约金"),
+        (_YUAN % "一千五", "每日万分之五"),  # 换算不出的是金额，不妨碍判断比率
+        (_YUAN % "一千五", "甲方逾期付款的，每日1500元违约金"),
         (_DAILY, "每日按逾期金额的万分之三"),  # 数与乙方那句相同，但写到了甲方付款
     ],
 )
@@ -282,8 +301,9 @@ def test_every_breach_field_is_marked_whatever_the_rate(clause, rate):
     # 条款只写了乙方的：不论费率走到哪个分支，每一项出处都写明、标待核实
     fields = _derived(clause, rate)
     keys = ("interest_term", "interest_rate_basis", "breach_clause_sentence", "penalty_cap", "penalty_amount", "penalty_daily_text")
+    note = _NOTE if rate in (None, "合同总价5%的违约金") else _OTHER_RATE_NOTE  # 照用费率的，不说没有采用
     for key in keys:
-        assert key not in fields or _NOTE in fields[key]["src"], key
+        assert key not in fields or note in fields[key]["src"], key
     assert "⚠️ 待核实" in _breach_lines(fields)
     assert "没有取到" not in fields["breach_clause_sentence"]["src"]
     assert ("penalty_daily_text" in fields) == (rate == "每日100元违约金")

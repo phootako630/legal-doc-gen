@@ -29,3 +29,24 @@ def cn_int(text: str) -> int | None:
         o = CN_DIGITS.get(ones, None) if ones else 0
         return None if t is None or o is None else t * 10 + o
     return CN_DIGITS.get(text) if len(text) == 1 else None
+
+
+_CN_DECIMAL = str.maketrans("零〇一二两三四五六七八九点", "001223456789.")  # 「零点零三」→「0.03」
+
+
+def cn_number(text: str) -> float | None:
+    """
+    金额、比率里的数，比 cn_int 多认小数和千、万：「零点零三」「壹仟」「五千五百」「一千零五十」「一万五千」「1.5万」「1万5千」。
+    「一千五」「一万五」分不清，不认；认不出返回 None。
+    """
+    text = text.translate(CN_UPPER)
+    if re.fullmatch(r"\d+(?:\.\d+)?", plain := text.translate(_CN_DECIMAL)):
+        return float(plain)
+    for unit, scale in (("万", 10000), ("千", 1000)):
+        head, found, tail = text.partition(unit)
+        if found:
+            if tail and not re.search(r"^零|[千百十]|^\d{4}$", tail):
+                return None
+            high, low = cn_number(head), cn_number(tail.removeprefix("零")) if tail else 0
+            return None if high is None or low is None else high * scale + low
+    return cn_int(text)

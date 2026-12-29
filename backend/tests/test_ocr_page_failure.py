@@ -310,6 +310,7 @@ def test_plaintiff_rate_is_left_to_the_lawyer_when_only_the_toc_clauses_were_rea
         fields = _run(monkeypatch, _ocr(set()), [_contract(9)], got)["extracted_fields"]
         assert fields["breach_interest_rate_text"]["value"] == (rate["breach_interest_rate_text"]["value"] if len(got) > 1 else None)
         assert OCR_BUDGET_HINT in fields["breach_interest_rate_text"]["src"]
+        assert ("费率没写明是甲方逾期付款的，没有采用" in fields["breach_interest_rate_text"]["src"]) == (len(got) > 1)  # 不断言是乙方的
         line = _breach_line(fields)
         assert f"【待补充】（{OCR_BUDGET_HINT}" in line and "0.05%" not in line and "利率" not in line
         for key in ("interest_term", "interest_rate_basis"):
