@@ -640,6 +640,7 @@ def test_export_has_the_chosen_rows_and_can_be_imported_again(model):
         datetime.fromtimestamp(entry[k], CN_TZ).strftime("%Y-%m-%d %H:%M") for k in ("started_at", "generated_at")
     )
     assert (rows[0][3], rows[2][3]) == ("指派律师", None)
+    assert rows[0][6:8] == ("开始时间", "起诉状生成时间")
     assert rows[2][:3] + rows[2][4:] == (DEFENDANT, NO, _day(), "已生成起诉状", "虚构甲律师", started, generated, "=1+1")
     assert [c or "" for c in rows[1][3:]] == ["", "未开始", "", "", "", ""]
     assert sheet["I3"].data_type == "s"  # 不当公式
@@ -685,6 +686,27 @@ def test_finished_entries_go_after_180_days_and_the_rest_stay(model):
     _later(181)
     left = {e.contract_no for e in register_store.list_entries()}
     assert left == {"AH9000004", "AH9000005"}
+
+
+def test_entry_added_long_after_generation_counts_from_the_generation(model):
+    """生成 100 天后才补登记的，仍从首次生成那天算 180 天，不从补登记那天算。"""
+    case = _case(model, generate=True)
+    _age(case["run_id"], 8)
+    _purge()  # 案件已到期清除，登记库里只剩它的几项信息
+    _sql(
+        config.REGISTER_DB_PATH,
+        "UPDATE case_briefs SET started_at = started_at - ?1, expires_at = expires_at - ?1, "
+        "generated_at = generated_at - ?1",
+        100 * 86400,
+    )
+    [c] = _register()["unregistered"]
+    _add(case_ref=c["ref"])
+    assert _entries()[0]["status"] == "generated"
+    _later(79)
+    assert len(register_store.list_entries()) == 1
+    _later(81)
+    view = register_store.load_view()
+    assert (view.entries, view.unmatched) == ([], [])
 
 
 def test_unmatched_cases_go_with_the_case_or_after_180_days(model):

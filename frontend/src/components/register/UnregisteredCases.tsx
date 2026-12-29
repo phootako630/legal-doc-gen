@@ -34,7 +34,7 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
         </CardDescription>
         {counts.size > 0 && (
           <CardDescription>
-            同一合同有多个案件的，如果是同一件事，只补登记一次；另一个还在列表里的，点「关联已有登记」。
+            同一合同有多个案件的，如果是同一件事，只补登记一次；其余还在列表里的，点「关联已有登记」。
           </CardDescription>
         )}
       </CardHeader>

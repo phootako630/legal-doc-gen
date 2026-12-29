@@ -30,10 +30,17 @@ interface RowActionsProps {
   footer?: string;
 }
 
-export function RowActions({ name, primary, second, more = [], disabled, footer }: RowActionsProps) {
+export function RowActions({
+  name,
+  primary,
+  second,
+  more = [],
+  disabled,
+  footer,
+}: RowActionsProps) {
   const footerId = useId();
   return (
-    <div className="flex justify-end gap-1">
+    <div className="flex justify-end gap-2">
       {[primary, ...(second ? [second] : [])].map((a) => (
         <Button
           key={a.label}
