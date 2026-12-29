@@ -257,7 +257,8 @@ def _contacts_display(contacts: object) -> str:
 
 
 # 随合同类型切换的模板措辞（安装/供货、安装价格/产品价格、违约金/逾期付款利息）：
-# 写出措辞时不是填空，不高亮、不计入就绪度；认不出、留成【待补充】时才算填空（#409，见 _is_fill）
+# 写出措辞时不是填空，不计入就绪度，带待核实 / 冲突标注的才标黄（#571，见 _is_highlighted）；认不出、留成【待补充】时才算填空
+# （#409，见 _is_fill）
 _WORDING_KEYS = {"contract_action", "price_term", "plaintiff_rep_label", "interest_term", "debt_term"}
 # 可有可无的句子 / 括注（违约条款引用、已付与欠款的比例或算式）：规则判定不需要时为空，
 # 渲染为空串，不算【待补充】，也不计入就绪度（上限值为 None 是认不全、不是不需要，见 _annotate）
@@ -372,8 +373,19 @@ def _annotate(key: str, fields: dict, conflict_keys: set[str]) -> str:
 
 
 def _is_fill(key: str, text: str) -> bool:
-    """占位符写出来的字（_annotate 的结果）算不算填空：标黄与就绪度都按这里。可选句不写时不算，措辞类只有留空才算。"""
+    """
+    占位符写出来的字（_annotate 的结果）算不算填空：就绪度（fill_status）按这里，标黄见 _is_highlighted。
+    可选句不写时不算，措辞类只有留空才算。
+    """
     return _MISSING_MARK in text if key in _WORDING_KEYS else bool(text)
+
+
+def _is_highlighted(key: str, text: str) -> bool:
+    """
+    占位符写出来的字要不要标黄：填空都标；措辞类写了出来、但带待核实或冲突标注的也标（#571）——下载的 Word 会去掉标注，
+    不标黄律师就看不出这处要核对。它不是填空，就绪度的填空数与缺项不算它，两者口径由此不同。
+    """
+    return _is_fill(key, text) or text.startswith((UNCERTAIN_MARK, CONFLICT_OPEN))
 
 
 def _is_blank(node: object) -> bool:
@@ -433,7 +445,7 @@ def fill_status(
     """返回 (模板中的填空字段，去重保序；其中会渲染成【待补充】的字段)。
 
     供「起诉状就绪度」使用：与预览页统计的【待补充】口径一致。措辞类占位符（安装/供货等）
-    写出措辞时不计入，留成【待补充】时计入填空与缺项。
+    写出措辞时不计入（带待核实 / 冲突标注、正文标黄的也不计入，见 _is_highlighted），留成【待补充】时计入填空与缺项。
     """
     fields, template = _prepare(fields, template)
     texts = {k: _annotate(k, fields, set()) for k in _PLACEHOLDER_RE.findall(template)}
@@ -464,7 +476,7 @@ def render_complaint(
     """
     将律师确认的字段渲染为起诉状全文（确定性填槽 + 代码贴标注）。
     模板中未知/缺失的占位符一律填 【待补充】（落款日期由律师手写，模板留空）。
-    mark_fills=True 时每个填空值包在 ⟦…⟧ 里，供前端预览与 Word 导出标黄；哪些算填空见 _is_fill。
+    mark_fills=True 时每个填空值包在 ⟦…⟧ 里，供前端预览与 Word 导出标黄；措辞类带待核实 / 冲突标注的也包，见 _is_highlighted。
     """
     fields, template = _prepare(fields, template)
     conflict_keys = _conflict_field_keys(fields)
@@ -472,7 +484,7 @@ def render_complaint(
     def _repl(m: re.Match[str]) -> str:
         key = m.group(1)
         text = _annotate(key, fields, conflict_keys)
-        if mark_fills and _is_fill(key, text):
+        if mark_fills and _is_highlighted(key, text):
             return f"{FILL_OPEN}{text}{FILL_CLOSE}"
         return text
 
