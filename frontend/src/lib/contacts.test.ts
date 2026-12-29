@@ -144,8 +144,83 @@ describe('联系人写回（applyEditMap）', () => {
     '张三（13800000001）/（13900000009）',
     '张三（13800000001）和（13900000009）',
     '张三（13800000001） 和 （13900000009）',
+    '张三（13800000001）&（13900000009）',
+    '张三（13800000001）（2）号楼',
   ])('后面不是另一位的「姓名（电话）」，不拆，仍是改过的一位：%s', (text) => {
     expect(applyEditMap(fields, { contacts: text }).contacts).toEqual([edited(text, null)]);
+  });
+
+  it.each([
+    '0512-12345678转801',
+    '手机：13900000009',
+    '139****0009',
+    '13900000009，13700000007',
+    '项目经理，13900000009',
+    '13900000009 微信同号',
+    '项目经理）（13900000009',
+  ])('新加的那位括号里不是纯号码，没改动的那位仍沿用原条目：王五（%s）', (inner) => {
+    const [zhang, wang] = ['张三（13800000001）', `王五（${inner}）`];
+    const li = '李四（13800000002）';
+    const after = (text: string) => applyEditMap(fields, { contacts: text }).contacts;
+    for (const gap of ['', ' ', '和', '，']) {
+      expect(after(zhang + gap + wang)).toEqual([ZHANG, edited(wang, null)]);
+      expect(after(wang + gap + zhang)).toEqual([edited(wang, null), ZHANG]);
+      expect(after(zhang + gap + wang + gap + li)).toEqual([ZHANG, edited(wang, null), LI]);
+    }
+  });
+
+  it('改过的那位换成分机号，空格后面没改动的那位仍沿用原条目', () => {
+    const text = '张三（0512-12345678转801） 李四（13800000002）';
+    expect(applyEditMap(fields, { contacts: text }).contacts).toEqual([
+      edited('张三（0512-12345678转801）', null),
+      LI,
+    ]);
+  });
+
+  it.each(['，以及', '；以及', ' 以及', '、及', '，与', '或', '，或', ' & ', ' | ', '！', '，/'])(
+    '两位之间写的是 %j，没改动的仍沿用原条目',
+    (gap) => {
+      const after = (text: string) => applyEditMap(fields, { contacts: text }).contacts;
+      expect(after(`张三（13800000001）${gap}李四（13800000002）`)).toEqual([ZHANG, LI]);
+      expect(after(`张三（13900000009）${gap}李四（13800000002）`)).toEqual([edited('张三', '13900000009'), LI]);
+    },
+  );
+
+  it.each<[string, string, ExtractedFields['contacts']]>([
+    ['整段加引号', '“张三（13800000001）；李四（13800000002）”', [ZHANG, LI]],
+    ['每位各加引号', '“张三（13800000001）”“李四（13800000002）”', [ZHANG, LI]],
+    ['新加的那位前面是「，以及」', '张三（13800000001），以及王五（13800000003）', [ZHANG, WANG]],
+    ['新加的那位在前面、没写电话', '王五，以及张三（13800000001）', [edited('王五', null), ZHANG]],
+    ['「和」是姓，前面加了算改过', '张三（13800000001）；和李四（13800000002）', [ZHANG, edited('和李四', '13800000002')]],
+    ['新加的那位姓名加了括号', '张三（13800000001） 【王五】（13800000003）', [ZHANG, edited('【王五】', '13800000003')]],
+  ])('旁边的标点、符号、连接词：%s', (_, text, expected) => {
+    expect(applyEditMap(fields, { contacts: text }).contacts).toEqual(expected);
+  });
+
+  it.each<[string, string, string]>([
+    ['1、', '；', '2、'],
+    ['1. ', '\n', '2. '],
+    ['1. ', ' ', '2. '],
+    ['１．', '；', '２．'],
+    ['（1）', '；', '（2）'],
+    ['1）', '；', '2）'],
+    ['①', '', '②'],
+    ['一、', '；', '二、'],
+    ['1、', '，', '2、'],
+  ])('段首的序号去掉：%j', (first, gap, second) => {
+    const after = (zhang: string, li: string) =>
+      applyEditMap(fields, { contacts: first + zhang + gap + second + li }).contacts;
+    expect(after('张三（13800000001）', '李四（13800000002）')).toEqual([ZHANG, LI]);
+    expect(after('张三（13900000009）', '李四（13800000002）')).toEqual([edited('张三', '13900000009'), LI]);
+    expect(after('张三（13800000001）', '王五（13800000003）')).toEqual([ZHANG, WANG]);
+  });
+
+  it('像序号的号码不误删', () => {
+    expect(pairs('12.34567890')).toEqual([['12.34567890', null]]);
+    expect(pairs('王五（0512-12345678、79）；赵六（0512-12345678；79）')).toEqual([
+      ['王五', '0512-12345678、79'],
+      ['赵六（0512-12345678；79）', null],
+    ]);
   });
 
   it.each<[string, string, string, string | null]>([
