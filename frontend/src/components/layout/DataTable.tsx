@@ -43,8 +43,11 @@ export function ActionHead({ className }: { className?: string }) {
   return <TableHead className={cn('sticky right-0 bg-muted text-right', className)}>操作</TableHead>;
 }
 
-export function ActionCell({ children }: { children: React.ReactNode }) {
-  return <TableCell className="sticky right-0 bg-inherit">{children}</TableCell>;
+export function ActionCell({ className, children }: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return <TableCell className={cn('sticky right-0 bg-inherit', className)}>{children}</TableCell>;
 }
 
 /** 没有内容的格子 */

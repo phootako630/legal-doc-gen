@@ -1,6 +1,6 @@
 # /api/register：「起诉登记表」页的接口（#392），全部只给管理员用（路由级 require_admin）。
 #
-# 查看整张表、待提醒件数；登记的增删改与手动标记；案件与登记的人工对应；Excel 导入（先比对、后保存）与导出。
+# 查看整张表、待提醒件数；登记的增删改、批量登记与手动标记；案件与登记的人工对应；Excel 导入（先比对、后保存）与导出。
 # 每个案件只返回律所同意的几项（合同编号、被告、工程地点、经办律师、开始与生成时间，见 docs/adr/0002）和一个
 # 对外编号 ref；不返回案件编号，管理员拿不到打开别人案件的线索。
 import asyncio
@@ -29,11 +29,13 @@ from app.services.register_match import (
     unregistered,
 )
 from app.services.register_people import Lawyers
-from app.services.register_store import Assignment, EntryInput, ImportItem
+from app.services.register_store import Assignment, BatchItem, EntryInput, ImportItem
 
 router = APIRouter(prefix="/register", dependencies=[Depends(require_admin)])
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
+# 批量登记一次最多几条；= 前端 lib/register-batch.ts 的 BATCH_MAX
+_BATCH_MAX = 100
 User = Annotated[str | None, Depends(current_user)]
 
 
@@ -136,6 +138,15 @@ class AddRequest(EntryValues):
     case_ref: str | None = Field(default=None, max_length=64)
 
 
+class BatchAddItem(EntryValues):
+    # 确认「再次要求起诉」时看到的同编号登记；没确认过为空，见 register_store.BatchItem
+    confirmed_duplicates: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=1000)
+
+
+class BatchAddRequest(BaseModel):
+    items: list[BatchAddItem] = Field(min_length=1, max_length=_BATCH_MAX)
+
+
 class VersionedRequest(BaseModel):
     version: int
 
@@ -234,7 +245,7 @@ def _refusals() -> Iterator[None]:
 
 
 def _duplicate(exc: register_store.DuplicateEntry) -> JSONResponse:
-    """编号已登记过：前端凭 duplicate 区分，让管理员确认后带 allow_duplicate 再提交。"""
+    """编号已登记过：前端凭 duplicate 区分，让管理员确认后再提交。"""
     return JSONResponse({"detail": str(exc), "duplicate": True}, status_code=409)
 
 
@@ -339,6 +350,18 @@ def add_entry(req: AddRequest, user: User) -> Response:
     with _refusals():
         try:
             register_store.add_entry(req.to_input(), user, req.allow_duplicate, req.case_ref)
+        except register_store.DuplicateEntry as exc:
+            return _duplicate(exc)
+    return Response(status_code=204)
+
+
+@router.post("/entries/batch", status_code=204, response_model=None)
+def add_entries(req: BatchAddRequest, user: User) -> Response:
+    """批量登记：全部能保存才保存。"""
+    items = [BatchItem(i.to_input(), i.confirmed_duplicates) for i in req.items]
+    with _refusals():
+        try:
+            register_store.add_entries(items, user)
         except register_store.DuplicateEntry as exc:
             return _duplicate(exc)
     return Response(status_code=204)

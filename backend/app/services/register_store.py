@@ -12,7 +12,7 @@ import sqlite3
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
@@ -136,6 +136,17 @@ class ImportItem:
     values: EntryInput
     entry_id: str | None = None
     version: int | None = None
+
+
+@dataclass
+class BatchItem:
+    """
+    批量登记的一条。confirmed_duplicates：管理员确认是同一合同再次要求起诉时，看到的同编号登记的 id，只与同一批前面的
+    重复时是空列表；没确认过为 None。确认只对当时看到的登记有效：之后别人又登记了同一编号，仍要拦下再问。
+    """
+
+    values: EntryInput
+    confirmed_duplicates: list[str] | None = None
 
 
 @dataclass
@@ -338,12 +349,12 @@ def _require(conn: sqlite3.Connection, entry_id: str, version: int | None = None
     return entry
 
 
-def _require_new_number(conn: sqlite3.Connection, contract_no: str, except_id: str | None = None) -> None:
+def _require_new_number(conn: sqlite3.Connection, contract_no: str, except_ids: Collection[str] = ()) -> None:
     key = normalize_key(contract_no)
     dates = sorted(
         e.received_on.isoformat()
         for e in _entries(conn)
-        if e.id != except_id and normalize_key(e.contract_no) == key
+        if e.id not in except_ids and normalize_key(e.contract_no) == key
     )
     if dates:
         raise DuplicateEntry(f"合同编号「{contract_no}」已登记过（收到日期 {'、'.join(dates)}）")
@@ -390,19 +401,49 @@ def _update_values(
     _record_assignment(conn, before.id, before.assignee, assignee, user)
 
 
+def _add(
+    conn: sqlite3.Connection, values: EntryInput, user: str | None, active: set[str],
+    allow_duplicate: bool = False, except_ids: Collection[str] = (), now: float | None = None,
+) -> str:
+    """
+    检查后新增一条，返回编号：单条新增与批量登记的规则在这里保持一致。allow_duplicate 完全不查编号重复，except_ids
+    只是查重时不算这几条。导入的查重口径不同，见 import_entries。
+    """
+    v = clean_input(values)
+    _require_assignable(v.assignee, active)
+    if not allow_duplicate:
+        _require_new_number(conn, v.contract_no, except_ids)
+    return _insert(conn, v, user, now)
+
+
 def add_entry(
     values: EntryInput, user: str | None, allow_duplicate: bool = False, case_ref: str | None = None
 ) -> str:
     """新增一条登记，返回编号。case_ref：给没找到登记的案件补登时，同时把那个案件对到这一条。"""
-    v = clean_input(values)
-    _require_assignable(v.assignee, _active_accounts())
+    active = _active_accounts()
     with _write() as conn:
-        if not allow_duplicate:
-            _require_new_number(conn, v.contract_no)
-        entry_id = _insert(conn, v, user)
+        entry_id = _add(conn, values, user, active, allow_duplicate)
         if case_ref is not None:
             _link(conn, entry_id, case_ref)
     return entry_id
+
+
+def add_entries(items: list[BatchItem], user: str | None) -> None:
+    """
+    批量登记；有一条不能保存就全部不保存，原因前写明是第几条。编号重复与单条新增一样要先确认，同一批里
+    前面几条的编号也算登记过。
+    """
+    active = _active_accounts()
+    with _write() as conn:
+        now = time.time()  # 同一批的算同时登记，见 import_entries
+        added: list[str] = []
+        for n, item in enumerate(items, start=1):
+            confirmed = item.confirmed_duplicates
+            except_ids = [] if confirmed is None else [*confirmed, *added]
+            try:
+                added.append(_add(conn, item.values, user, active, except_ids=except_ids, now=now))
+            except RegisterError as exc:
+                raise type(exc)(f"第 {n} 条：{exc}") from exc
 
 
 def update_entry(
@@ -412,7 +453,7 @@ def update_entry(
     with _write() as conn:
         before = _require(conn, entry_id, version)
         if not allow_duplicate and normalize_key(before.contract_no) != normalize_key(v.contract_no):
-            _require_new_number(conn, v.contract_no, except_id=entry_id)
+            _require_new_number(conn, v.contract_no, except_ids=[entry_id])
         _update_values(conn, before, v, user, active)
 
 

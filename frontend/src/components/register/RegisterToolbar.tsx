@@ -1,4 +1,4 @@
-// 起诉登记表最上方一行：左边选收到月份，右边是登记表使用说明、刷新、导入、导出、新增
+// 起诉登记表最上方一行：左边选收到月份，右边是登记表使用说明、刷新、导入、导出、批量登记、新增
 import { useRef } from 'react';
 import { Download, Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ interface RegisterToolbarProps {
   onPeriod: (period: Period) => void;
   onRefresh: () => void;
   onAdd: () => void;
+  onBatch: () => void;
   onFile: (file: File) => void;
   onExport: () => void;
 }
@@ -60,6 +61,9 @@ export function RegisterToolbar(props: RegisterToolbarProps) {
         <Button variant="outline" onClick={props.onExport} disabled={busy || shown === 0}>
           <Download />
           导出 {shown} 条
+        </Button>
+        <Button variant="outline" onClick={props.onBatch} disabled={busy}>
+          批量登记
         </Button>
         <Button onClick={props.onAdd} disabled={busy}>
           <Plus />

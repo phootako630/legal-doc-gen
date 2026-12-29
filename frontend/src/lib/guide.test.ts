@@ -35,6 +35,7 @@ const QUOTED: Record<string, string> = {
   '更新原告信息表（Excel）': 'branches/BranchAdminPanel.tsx',
   确认更新: 'branches/BranchImportPreview.tsx',
   历史版本: 'branches/BranchHistory.tsx',
+  批量登记: 'register/RegisterToolbar.tsx',
   新增登记: 'register/RegisterToolbar.tsx',
   '导入 Excel': 'register/RegisterToolbar.tsx',
   补登记: 'register/UnregisteredCases.tsx',

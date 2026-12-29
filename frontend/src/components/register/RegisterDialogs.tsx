@@ -1,4 +1,4 @@
-// 起诉登记表的弹窗：新增、补登记、编辑、核对案件、指派记录、同一被告的登记、把案件关联到已有登记，以及它们保存时的处理
+// 起诉登记表的弹窗：新增、批量登记、补登记、编辑、核对案件、指派记录、同一被告的登记、把案件关联到已有登记，以及它们保存时的处理
 import { useEffect } from 'react';
 import {
   assigneeChoices,
@@ -9,9 +9,11 @@ import {
   type RegisterEntry,
 } from '@/lib/register';
 import type { DefendantIndex } from '@/lib/same-defendant';
-import { addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
+import { addEntries, addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
+import { savedText, type BatchItem } from '@/lib/register-batch';
 import { shortDay } from '@/lib/short-time';
 import { AssignmentDialog } from './AssignmentDialog';
+import { BatchDialog } from './BatchDialog';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
 import { LinkDialog } from './LinkDialog';
@@ -20,6 +22,7 @@ import { SameDefendantDialog } from './SameDefendantDialog';
 export type Opened =
   | { kind: 'add'; from?: RegisterCase }
   | { kind: 'edit' | 'check' | 'history'; entry: RegisterEntry }
+  | { kind: 'batch' }
   | { kind: 'same'; id: string }
   | { kind: 'link'; target: RegisterCase };
 
@@ -58,6 +61,18 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
     );
   };
 
+  const saveBatch = async (items: BatchItem[]) => {
+    try {
+      await addEntries(items);
+    } catch (err) {
+      // 多半是别人刚登记过或停用了账号：刷新后，弹窗里就能看出是哪几条
+      void run(async () => {});
+      throw err;
+    }
+    const elsewhere = items.filter((i) => !isShown(i.received_on)).length;
+    await run(async () => savedText(items.length, elsewhere));
+  };
+
   const finish = (action: () => Promise<void>) => void run(action).then(onClose);
 
   return (
@@ -82,6 +97,16 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
           unfinishedOf={(defendant) => defendants.unfinishedOf(defendant)}
           today={today}
           onSave={save}
+          onClose={onClose}
+        />
+      )}
+      {opened.kind === 'batch' && (
+        <BatchDialog
+          entries={entries}
+          lawyers={lawyers}
+          unfinishedOf={(defendant) => defendants.unfinishedOf(defendant)}
+          today={today}
+          onSave={saveBatch}
           onClose={onClose}
         />
       )}
