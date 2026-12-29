@@ -65,10 +65,21 @@ def _assert_not_agreed(fields: dict) -> None:
         ("乙方逾期竣工的，按同期贷款基准利率向甲方支付违约金。", "同期贷款基准利率"),
         ("乙方逾期竣工的，按贷款基准利率下浮10%向甲方支付违约金。", "贷款基准利率下浮10%"),
         ("乙方逾期竣工的，按贷款基准利率加50个基点向甲方支付违约金。", "贷款基准利率加50个基点"),
+        ("乙方逾期竣工的，按LPR上浮10%向甲方支付违约金。", "LPR上浮百分之十"),
         ("乙方逾期竣工的，按贷款基准利率的1.5倍向甲方支付违约金。", "贷款基准利率"),  # 摘录漏了倍数
         (_CAPPED, "每逾期一日，按合同总价的万分之三，最高不超过合同总价的5%"),
         (_CAPPED, "每日0.03%，以合同总价的百分之五为限"),
-        (_CAPPED, "最高不超过合同总价的5%"),  # 只抽到上限
+        # 只抽到上限，没写「不超过」、或换了写法：不算成一次性违约金
+        (_CAPPED, "最高不超过合同总价的5%"),
+        (_CAPPED, "合同总价的5%"),
+        (_CAPPED, "合同总价5%的违约金"),
+        (_CAPPED, "违约金总额为合同总价的5%"),
+        (_DAILY[:-1] + "，最高不超过合同总价的二十分之一。", "合同总价5%的违约金"),
+        (_DAILY[:-1] + "，最高不超过伍仟元。", "违约金5000元"),
+        (_DAILY[:-1] + "，最高不超过伍仟元。", "5000元"),
+        (_DAILY, "伍仟元"),  # 条款里没有这个数，也不据此写
+        (_CAPPED, "每日万分之三，总额不多于合同总价的5%"),
+        (_DAILY.replace("万分之三", "百分之零点零三"), "每日0.03%"),
         ("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，以合同总价的5%为限。", "每日万分之三，以合同总价的5%为限"),
         ("4.2 " + _DAILY, None),
         ("第八条 违约责任：" + _DAILY, "每日万分之三"),
@@ -158,8 +169,7 @@ def test_cap_is_still_left_to_the_lawyer_when_both_parties_are_named():
 def test_unused_cap_is_told():
     # 条款里的上限随乙方那一条没有采用：出处写明，不说「未识别到上限」
     fields = _derived("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，最高不超过合同总价的5%。")
-    assert fields["penalty_cap"]["value"] == "" and "条款里的上限随它没有采用" in fields["penalty_cap"]["src"]
-    assert "未识别到上限" in _derived(_DAILY)["penalty_cap"]["src"]
+    assert fields["penalty_cap"]["value"] == "" and _NOTE in fields["penalty_cap"]["src"]
 
 
 def test_postponement_only_clause_is_handled_as_before():
@@ -200,6 +210,7 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
     assert fields["interest_rate_basis"]["value"] == "每日万分之五" and fields["interest_term"]["value"] == "逾期付款利息"
     src = fields["interest_term"]["src"]
     assert "未约定" not in src and "请律师核对是违约金还是利息" in src and _NOTE in src
+    assert "未约定" not in fields["breach_clause_sentence"]["src"]
 
 
 @pytest.mark.parametrize(
@@ -208,7 +219,6 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
         (_CAPPED, "每日万分之五，最高不超过合同总价的5%"),  # 只有上限相同
         (_CAPPED, "每日万分之五，以合同总价的5%为限"),
         (_CAPPED, "每日万分之五（最高不超过合同总价的百分之五）"),
-        (_CAPPED, "合同总价的5%"),  # 条款里的 5% 是上限，不是计付标准
         (_CAPPED, "逾期不超过30日的每日万分之五，最高不超过合同总价的5%"),  # 「不超过30日」不是上限
         # 几个标准只对得上一个
         (_DAILY, "逾期30日内每日万分之三，超过30日的每日万分之五"),
@@ -218,7 +228,15 @@ def test_term_source_agrees_with_the_kept_rate(rate_src):
         ("乙方逾期竣工的，按贷款基准利率下浮10%向甲方支付违约金。", "贷款基准利率上浮30%"),
         ("乙方逾期竣工的，按贷款基准利率向甲方支付违约金。", "贷款基准利率的1.5倍"),
         ("乙方逾期竣工的，按贷款基准利率向甲方支付违约金。", "贷款基准利率加50个基点"),
+        ("乙方逾期竣工的，按同期贷款利率向甲方支付违约金。", "同期贷款利率上浮三成"),
+        ("乙方逾期竣工的，按LPR向甲方支付违约金，最高不超过合同总价的5%。", "LPR+50"),
+        ("乙方逾期竣工的，按LPR上浮10%向甲方支付违约金。", "LPR下浮10%"),
+        # 条款另一句写了比率，不算贷款利率有加成
+        ("乙方逾期竣工的，按同期贷款利率支付违约金；乙方安装质量不合格的，按合同总价的5%支付违约金。", "同期贷款利率上浮三成"),
         (_DAILY, "同期贷款基准利率"),
+        (_DAILY, "同期贷款利率的1.5倍，最高不超过5000元"),  # 带金额上限，但不是一笔固定金额
+        (_DAILY, "每日壹佰元"),
+        (_DAILY, "每日按逾期金额的万分之三"),  # 数与乙方那句相同，但写到了甲方付款
     ],
 )
 def test_rate_sharing_only_part_of_the_clause_is_not_the_plaintiffs(clause, rate):
@@ -243,3 +261,38 @@ def test_quoted_breach_is_still_left_to_the_lawyer():
     quoted = {"value": None, "src": f"《虚构审批表.pdf》引述「每日万分之五」（{CLAUSE_QUOTED_HINT}）"}
     fields = _derived(_DAILY, breach_interest_rate_text=quoted)
     assert fields["interest_term"]["value"] is None and fields["interest_rate_basis"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        (_DAILY, None),
+        (_DAILY, "同期贷款利率"),
+        (_DAILY, "LPR"),
+        (_DAILY, "同期贷款利率的1.5倍"),
+        (_DAILY, "同期贷款基准利率"),
+        (_DAILY, "按每日万分之五支付违约金"),
+        (_DAILY, "每日万分之五"),
+        (_DAILY, "每日100元违约金"),
+        (_DAILY, "甲方逾期付款的，一次性支付合同总价5%的违约金"),
+        (_CAPPED, "合同总价5%的违约金"),
+    ],
+)
+def test_every_breach_field_is_marked_whatever_the_rate(clause, rate):
+    # 条款只写了乙方的：不论费率走到哪个分支，每一项出处都写明、标待核实
+    fields = _derived(clause, rate)
+    keys = ("interest_term", "interest_rate_basis", "breach_clause_sentence", "penalty_cap", "penalty_amount", "penalty_daily_text")
+    for key in keys:
+        assert key not in fields or _NOTE in fields[key]["src"], key
+    assert "⚠️ 待核实" in _breach_lines(fields)
+    assert "没有取到" not in fields["breach_clause_sentence"]["src"]
+    assert ("penalty_daily_text" in fields) == (rate == "每日100元违约金")
+    assert ("penalty_amount" in fields) == (rate in ("每日100元违约金", "甲方逾期付款的，一次性支付合同总价5%的违约金"))
+
+
+@pytest.mark.parametrize(("rate", "page"), [("每日万分之五", 7), ("LPR", 7), ("每日万分之三", 2)])
+def test_source_page_is_where_the_value_comes_from(rate, page):
+    # 照用别处费率的，出处写费率所在页；费率是乙方那条的，写条款所在页
+    fields = _derived(_DAILY, breach_interest_rate_text={"value": rate, "src": "《虚构安装合同.pdf》第7页", "page": 7})
+    for key in ("interest_term", "interest_rate_basis", "breach_clause_sentence", "penalty_cap"):
+        assert fields[key]["src"].startswith(f"《虚构安装合同.pdf》第{page}页；") and fields[key]["page"] == page, key
