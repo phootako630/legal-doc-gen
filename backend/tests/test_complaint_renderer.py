@@ -1,11 +1,16 @@
 # complaint_renderer 单测：人民币大写 + 模板填槽 + 代码按状态贴标注
+import copy
+import re
+
 import pytest
 
 from app.services.complaint_renderer import (
     amount_to_chinese_rmb,
     fill_status,
+    missing_fields,
     render_complaint,
 )
+from app.services.prompt_loader import load_prompt
 
 TEMPLATE = (
     "款{{unpaid_amount}}；签订{{contract_sign_date}}；"
@@ -421,3 +426,85 @@ def test_render_sale_contract_hq_legal_rep_label():
     assert "\n法定代表人：张三，总经理\n" in out
     assert "约定原告负责供货14台电梯" in out
     assert "双方对产品价格、付款方式" in out
+
+
+# ── 台数带「台」字（#561）：模板自带「台」，写进正文时去掉末尾的「台」，字段保留原值 ─────────────
+_QTY_SENTENCES = {
+    "elevator_qty": "案涉合同项下{}台电梯均于",
+    "elevator_qty_contract": "约定原告负责安装{}台电梯，",
+}
+
+
+def test_every_template_slot_before_tai_is_covered():
+    # 模板以后再有「{{…}}台」的填空，也要去掉末尾的「台」：加进 complaint_renderer._QTY_KEYS 和这里
+    slots = re.findall(r"\{\{(\w+)\}\}\s*台", load_prompt("complaint-template.md"))
+    assert set(slots) == set(_QTY_SENTENCES)
+
+
+@pytest.mark.parametrize("key", _QTY_SENTENCES)
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("13台", "13"),
+        (" 13 台 ", "13"),
+        ("13\u3000台\n", "13"),
+        ("十三台", "十三"),
+        ("13台台", "13"),
+        (13, "13"),
+        ("13", "13"),
+        # 不解析数字：parse_qty 会拼成 1315
+        ("13或15", "13或15"),
+        ("13或15台", "13或15"),
+        # 末尾不是「台」的照原样
+        ("13台（含1台VGE）", "13台（含1台VGE）"),
+    ],
+)
+def test_render_qty_drops_trailing_tai_and_keeps_field_value(key, value, shown):
+    fields = {**_SAMPLE, key: {"value": value, "src": "律师人工确认修改"}}
+    before = copy.deepcopy(fields)
+    out = render_complaint(fields, mark_fills=True)
+    assert _QTY_SENTENCES[key].format(f"⟦{shown}⟧") in out
+    assert key not in fill_status(fields)[1]
+    assert fields == before
+
+
+@pytest.mark.parametrize("key", _QTY_SENTENCES)
+@pytest.mark.parametrize("value", ["台", " 台 "])
+def test_render_qty_with_only_tai_is_missing(key, value):
+    fields = {**_SAMPLE, key: {"value": value, "src": "律师人工确认修改"}}
+    before = copy.deepcopy(fields)
+    out = render_complaint(fields, mark_fills=True)
+    assert _QTY_SENTENCES[key].format("⟦【待补充】⟧") in out
+    # 就绪度与预览页的【待补充】清单同样算缺失
+    assert key in fill_status(fields)[1] and key in missing_fields(fields)
+    assert fields == before
+
+
+@pytest.mark.parametrize("key", _QTY_SENTENCES)
+def test_render_qty_uncertain_mark_stays_before_number(key):
+    fields = {**_SAMPLE, key: {"value": "13台", "src": "律师人工确认修改，待核实"}}
+    assert _QTY_SENTENCES[key].format("⚠️ 待核实：13") in render_complaint(fields)
+
+
+def test_render_qty_conflict_mark_wraps_number_only():
+    # 中文数字校验认不出，审批表与合同台数又不一致：仍标冲突，标记里不带「台」
+    fields = {
+        **_SAMPLE,
+        "elevator_qty_by_approval": {"value": 6, "src": "《审批表》"},
+        "elevator_qty_by_contract": {"value": 5, "src": "《合同》"},
+        "elevator_qty_by_acceptance": {"value": None, "src": ""},
+        "elevator_qty": {"value": "十三台", "src": "律师确认"},
+    }
+    assert "案涉合同项下【高亮冲突：十三】台电梯均于" in render_complaint(fields)
+
+
+def test_render_arbitration_qty_drops_trailing_tai():
+    fields = {
+        **_SAMPLE,
+        "dispute_clause_text": {"value": "提交南京仲裁委员会仲裁", "src": "《合同》"},
+        "elevator_qty": {"value": "13台", "src": "律师确认"},
+        "elevator_qty_contract": {"value": "十三台", "src": "律师人工确认修改"},
+    }
+    out = render_complaint(fields)
+    assert out.startswith("仲 裁 申 请 书")
+    assert "约定申请人负责安装十三台电梯，" in out and "案涉合同项下13台电梯均于" in out
