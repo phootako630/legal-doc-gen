@@ -51,7 +51,7 @@ def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list
 
 
 def recheck(
-    fields: dict, files: list[dict] | None = None, checklist: dict | None = None
+    fields: dict, files: list[dict] | None = None, checklist: dict | None = None, edited_key: str | None = None
 ) -> tuple[list[ValidationCheck], dict[str, dict], dict]:
     """
     审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算，不改调用方数据，返回
@@ -61,8 +61,9 @@ def recheck(
     第三项给材料定位用：派生字段的定位要看它沿用的上游字段（material_location.locate_noted_fields）。
     files 为 None（会话已过期等，拿不到材料原文）时只算字段级校验，即起诉状渲染判冲突的那一组；
     其余提醒由前端保留分析时的结论。
+    edited_key 只由 recheck_edited 给：这次要看来源的、律师改过的那一栏。
     """
-    prepared = prepare_fields(fields)
+    prepared = prepare_fields(fields, edited_key)
     refreshed = {
         key: node
         for key, node in prepared.items()
@@ -84,11 +85,11 @@ def recheck_edited(
     fields 同 recheck；originals 是律师在审核页改过的字段在分析结果里的原样。逐项还原成原样各重算一次，其他修改都留着；
     不能只把这一项去掉：抽取的字段会被当成缺失，派生的字段也可能推得不一样。
     每个推出来与分析时不同的字段返回一次 recheck 的结果，第二项只留这个字段；没变的、断点里律师定过的不返回，
-    它们的来源仍是分析时的。
+    它们的来源仍是分析时的。推不出的，来源只写原因，不说「值已清除，待补充」。
     """
     results = []
     for key, original in originals.items():
-        checks, refreshed, prepared = recheck({**fields, key: original}, files, checklist)
+        checks, refreshed, prepared = recheck({**fields, key: original}, files, checklist, edited_key=key)
         if key in refreshed:
             results.append((checks, {key: refreshed[key]}, prepared))
     return results

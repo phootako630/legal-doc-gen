@@ -237,6 +237,31 @@ def test_answer_at_the_pause_keeps_its_own_source(src):
         assert "elevator_qty" not in body["refreshed_fields"] | body["edited_refreshed_fields"]
 
 
+@pytest.mark.parametrize(("upstream", "key", "cleared", "reason"), [
+    ("unpaid_amount", "claim_amount", "", "缺「未付金额」，推不出这一项"),
+    ("unpaid_amount", "claim_amount", "四万元", "「未付金额」的写法认不出，请填阿拉伯数字"),
+    ("contract_party_a", "defendant_name", "", "缺「合同甲方（盖章页）」，推不出这一项"),
+])
+def test_edited_row_is_not_called_cleared(upstream, key, cleared, reason):
+    # 依据没了、推不出：律师没改的这一行，自动填写的值确实清掉了；律师改过的，值还是律师填的，来源只写原因
+    analyzed = prepare_fields({"unpaid_amount": _node("40000", "《虚构审批表.pdf》"),
+                               "contract_party_a": _node("虚构置业有限公司")})
+    unedited = _validate_edited(analyzed, {upstream: cleared})["refreshed_fields"][key]
+    assert unedited == {"value": None, "src": f"{reason}，原自动填写的值已清除，待补充", "derived": True}
+    for value in ("律师填的虚构内容", ""):
+        edited = _validate_edited(analyzed, {upstream: cleared, key: value})["edited_refreshed_fields"]
+        assert edited == {key: {"value": None, "src": reason, "derived": True}}
+
+
+def test_edited_row_is_not_called_cleared_when_analysis_cleared_it():
+    # 分析时依据就已经没了（如律师在暂停时把未付金额留空）：律师补填后，来源同样只写原因
+    cleared = _node(None, "缺「未付金额」，推不出这一项，原自动填写的值已清除，待补充") | {"derived": True}
+    analyzed = {"unpaid_amount": _node(None, "律师确认修改：冲突确认时留空，待补充"), "claim_amount": cleared}
+    assert "claim_amount" not in _validate_edited(analyzed, {})["refreshed_fields"]
+    edited = _validate_edited(analyzed, {"claim_amount": "80000"})["edited_refreshed_fields"]
+    assert edited["claim_amount"]["src"] == "缺「未付金额」，推不出这一项"
+
+
 def test_edited_row_lists_upstream_candidates(monkeypatch):
     # 上游同等命中两份合同（#354）：律师改过的原告名称照样列出两份候选，与没改它时一样
     files, fields = _same_hit_case()

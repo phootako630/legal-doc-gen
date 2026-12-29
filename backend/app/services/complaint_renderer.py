@@ -401,12 +401,13 @@ _DAILY_CALC = (
 )
 
 
-def prepare_fields(fields: dict) -> dict:
+def prepare_fields(fields: dict, edited_key: str | None = None) -> dict:
     """
     渲染与审核页重算校验共用的字段预处理：在副本上按律师规则补推派生字段（原告、台数、利息、管辖、付款比例等），
     不改调用方数据。起诉状判冲突与审核页面板用同一份字段，两边结论才一致（#216）；审核页显示的重推结果也取自这里（#422）。
+    edited_key 只在审核页看律师改过的字段的来源时给，见 apply_derived_fields。
     """
-    return apply_derived_fields({key: without_old_location(node) for key, node in fields.items()})
+    return apply_derived_fields({key: without_old_location(node) for key, node in fields.items()}, edited_key)
 
 
 def _prepare(fields: dict, template: str | None) -> tuple[dict, str]:
