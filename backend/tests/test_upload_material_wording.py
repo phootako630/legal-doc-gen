@@ -70,8 +70,8 @@ def test_reworded_src_keeps_review_status():
         derived_fields._appendix_unresolved_note(""): "ocr_uncertain",  # 待核实
         derived_fields.STRATEGIC_UNRESOLVED_NOTE: "ocr_uncertain",  # 待核实
         "合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院": "normal",
-        "《合同.pdf》第3页（签署栏未复核：合同材料不可用，日期是否被印章遮挡请核对原件），待核实": "ocr_uncertain",
-        "《审批表.pdf》第1页；部分扫描报告未识别（《丢失报告.pdf》材料不可用），可能不全，待核实": "ocr_uncertain",
+        "《合同.pdf》第3页（签署栏未复核：合同上传材料取不到，日期是否被印章遮挡请核对原件），待核实": "ocr_uncertain",
+        "《审批表.pdf》第1页；部分扫描报告未识别（《丢失报告.pdf》上传材料取不到），可能不全，待核实": "ocr_uncertain",
     }
     for src, status in cases.items():
         assert review_status({"value": "x", "src": src}, set(), "k") == status, src
@@ -88,6 +88,6 @@ def test_paper_original_hints_keep_original():
     check = check_sign_date_ocr("2020年3月3日", "《虚构合同.pdf》第13页（OCR识别，请核实）", "2020-08-03")
     assert "签章页原件" in check.message
     node = nodes_mod._note_unreviewed(
-        {"contract_sign_date": {"value": "2021年10月15日", "src": "《合同.pdf》第3页"}}, "合同材料不可用"
+        {"contract_sign_date": {"value": "2021年10月15日", "src": "《合同.pdf》第3页"}}, "合同上传材料取不到"
     )["contract_sign_date"]
     assert "日期是否被印章遮挡请核对原件" in node["src"]

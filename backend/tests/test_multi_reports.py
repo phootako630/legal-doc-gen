@@ -244,7 +244,7 @@ def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
     from app.services.complaint_renderer import OCR_BUDGET_HINT
 
     cases = (
-        ({"lost": True}, "《8号梯报告照片.pdf》材料不可用"),
+        ({"lost": True}, "《8号梯报告照片.pdf》上传材料取不到"),
         ({"ocr": AsyncMock(side_effect=RuntimeError("OCR 不可用"))}, ""),
         ({"used": nodes_mod.AGENT_MAX_TOTAL_OCR_PAGES}, OCR_BUDGET_HINT),
     )
@@ -260,7 +260,7 @@ def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
 
 
 def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
-    # 扫描报告读了一部分就碰到页数上限：扫描报告没数出（保留模型的 2 台）或数出 1 份首页，
+    # 扫描报告只读了首页就碰到页数上限（首页以外的页上限为 0，#597）：扫描报告没数出（保留模型的 2 台）或数出 1 份首页，
     # 「部分扫描报告未识别（页数上限）」与「有报告数不出台数」并成一句，只有一个「待核实」
     from app.services.complaint_renderer import OCR_BUDGET_HINT
 
@@ -269,7 +269,7 @@ def test_uncountable_hint_merged_when_scanned_partly_read(monkeypatch):
         ("拍照模糊，只认出：检验结论 合格", 2, "《7号梯监检报告.pdf》（扫描报告未数出台数；"),
         (_SCANNED_HEAD, 1, "《8号梯报告照片.pdf》按报告首页计数 1 份，共 1 台（OCR识别，请核实；"),
     ):
-        node = _uncountable_then_report_ocr(monkeypatch, AsyncMock(return_value=ocr_text), pages=2, report_cap=1)
+        node = _uncountable_then_report_ocr(monkeypatch, AsyncMock(return_value=ocr_text), pages=2, report_cap=0)
         assert node["value"] == value
         assert node["src"] == head + tail
         assert node["src"].count("待核实") == 1

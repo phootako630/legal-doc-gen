@@ -148,7 +148,7 @@ def test_budget_exhausted_marks_incomplete(monkeypatch):
     monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
     state = {"extracted_fields": {}, "files": [_scanned_report(5)]}
     f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
-    assert f["elevator_qty_by_acceptance"]["value"] == 2
+    assert f["elevator_qty_by_acceptance"]["value"] == 3  # 首页不占上限 + 其余页 2 页（#597）
     assert "可能不全" in f["elevator_qty_by_acceptance"]["src"]
     assert "可能不全" in f["acceptance_latest_date"]["src"]
 
@@ -220,7 +220,7 @@ def test_budget_hit_after_partial_read_names_limit(monkeypatch):
     f = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": [_scanned_report(5)]}))[
         "extracted_fields"
     ]
-    assert f["elevator_qty_by_acceptance"]["value"] == 2  # 值照旧，只补原因
+    assert f["elevator_qty_by_acceptance"]["value"] == 3  # 首页不占上限 + 其余页 2 页（#597）；值照旧，只补原因
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
         assert f"部分扫描报告未识别（{OCR_BUDGET_HINT}），可能不全，待核实" in f[key]["src"]
 
@@ -245,7 +245,7 @@ def test_lost_report_original_marks_incomplete(monkeypatch):
     assert f["elevator_qty_by_acceptance"]["value"] == 3
     assert f["acceptance_latest_date"]["value"] == "2022年12月23日"
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert "部分扫描报告未识别（《丢失报告.pdf》材料不可用），可能不全，待核实" in f[key]["src"]
+        assert "部分扫描报告未识别（《丢失报告.pdf》上传材料取不到），可能不全，待核实" in f[key]["src"]
 
 
 def test_all_report_originals_lost_still_marks(monkeypatch):
@@ -263,7 +263,7 @@ def test_all_report_originals_lost_still_marks(monkeypatch):
     ocr.assert_not_called()
     f = out["extracted_fields"]
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert f[key]["src"].endswith("扫描验收报告未识别（《丢失报告.pdf》材料不可用，可能不全），待核实")
+        assert f[key]["src"].endswith("扫描验收报告未识别（《丢失报告.pdf》上传材料取不到，可能不全），待核实")
     assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
     assert f["elevator_qty_by_acceptance"]["value"] == 1
     assert "⚠️ 待核实：2024年1月1日" in render_complaint(f)
@@ -342,8 +342,8 @@ def test_count_first_pages_survives_cropped_report_number_and_html():
 
 
 def test_existing_text_date_flagged_when_scan_incomplete_and_no_date(monkeypatch):
-    # 扫描报告 2 页、预算只够 1 页，读到的首页又没有批准日期：文本日期保留但标待核实（#44 复审）
-    monkeypatch.setattr(nodes_mod, "AGENT_MAX_REPORT_OCR_PAGES", 1)
+    # 扫描报告 2 页、只读得到首页（首页以外的页上限为 0，#597），首页又没有批准日期：文本日期保留但标待核实（#44 复审）
+    monkeypatch.setattr(nodes_mod, "AGENT_MAX_REPORT_OCR_PAGES", 0)
 
     async def fake(_pdf, n):
         return "| 设备品种 | 曳引驱动乘客电梯 |\n| 检验结论 | 合格 |"
@@ -487,8 +487,8 @@ def test_report_ids_quoted_as_json_counted_once():
 
 @pytest.mark.parametrize(("reports", "must_read"), [(8, (1, 2)), (16, (1,))])
 def test_breadth_first_reads_every_report_head_before_rest(monkeypatch, reports, must_read):
-    # 7 页的扫描报告、预算 30 页：先读各份第 1 页、再读各份第 2 页，最后才是其余页。
-    # 8 份时每份前 2 页都读到；16 份（超过预算一半）时每份首页都读到（#168 评审）。
+    # 7 页的扫描报告、首页以外最多 30 页（#597）：先读各份第 1 页、再读各份第 2 页，最后才是其余页。
+    # 8 份时每份前 2 页都读到；16 份时每份首页都读到（#168 评审）。
     # 逐份读到底的话，8 份只能读到前 5 份
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_REPORT_OCR_PAGES", 30)
     files = []
@@ -509,7 +509,7 @@ def test_breadth_first_reads_every_report_head_before_rest(monkeypatch, reports,
 
     monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=fake))
     f = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": {}, "files": files}))["extracted_fields"]
-    assert len(read) == 30
+    assert len(read) == reports + 30
     assert {(k, n) for k in range(reports) for n in must_read} <= set(read)
     assert f["elevator_qty_by_acceptance"]["value"] == reports
     assert f["acceptance_latest_date"]["value"] == f"2022年12月{10 + reports - 1}日"
