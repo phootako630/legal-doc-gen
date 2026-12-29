@@ -173,7 +173,7 @@ def test_mismatch_left_blank_stays_missing(monkeypatch, blank):
     extracted["elevator_qty"] = {"value": 13, "src": "《验收报告》"}  # 模型预填的值也不能留下
     state = _run(monkeypatch, extracted, files)
     assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
-    assert "暂不确定可留空" in state.pending.question
+    assert "提交时让输入框空着，该处写【待补充】" in state.pending.question  # 输入框预填 13，不改就提交会记成律师确认
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": blank}))
     assert resumed.pending is None
@@ -285,6 +285,7 @@ def test_no_acceptance_report_pauses_with_sources(monkeypatch):
     assert "材料中没有验收报告" in p.question
     assert "审批表写 8 台：《审批表.pdf》签约台数" in p.question
     assert "合同写 8 台：《合同.pdf》第二条（OCR识别，请核实）" in p.question
+    assert "提交时让输入框空着，该处写【待补充】" in p.question
     assert not state.extracted_fields.get("elevator_qty", {}).get("value")  # 暂停前不自动填
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": "8"}))
