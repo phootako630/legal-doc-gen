@@ -88,7 +88,7 @@ def _client(monkeypatch, user: str) -> TestClient:
 
 
 def _start_case(monkeypatch, **fields: dict) -> str:
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{**_FIELDS, **fields}, "虚构说明"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[{**_FIELDS, **fields}]))
     return asyncio.run(runner.run_analyze(_files(), True, owner="lawyer01")).run_id
 
 

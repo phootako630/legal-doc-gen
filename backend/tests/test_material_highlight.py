@@ -101,8 +101,7 @@ def _start_case(
     text_page 改写第 2 页交给 agent 的逐页文字（默认就是文字层原文），用来模拟锚定所用文字与文字层不一致。
     """
     # 第一次是抽取，第二次（没有断点时）是校验报告
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     pdf = _material_pdf()
     files = [
         {

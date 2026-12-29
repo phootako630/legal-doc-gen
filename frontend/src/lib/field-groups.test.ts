@@ -154,8 +154,6 @@ describe('审核页重新挂载', () => {
       run_id: 'a'.repeat(32),
       extracted_fields: FIELDS,
       validations: base,
-      validation_report: '',
-      highlight_list: '',
     } as unknown as CaseState;
     renderToStaticMarkup(
       createElement(ReviewStep, {

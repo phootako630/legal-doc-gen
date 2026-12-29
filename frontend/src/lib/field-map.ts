@@ -108,6 +108,7 @@ export const reviewFieldKeys: string[] = [
   'elevator_qty',
   'elevator_qty_vge',
   'total_amount',
+  'amount_currency',
   'supplement_agreement',
   'contract_total_in_contract',
   'contract_equipment_amount',

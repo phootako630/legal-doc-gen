@@ -236,6 +236,9 @@ _ELSEWHERE_RE = re.compile(
 _REFERS_RE = re.compile(r"(?:[按照依据见]|适用|执行)[^及，,；;。！!？?]*(?:附录|附件|主合同)")
 _DISPUTE_CONTEXT_RE = re.compile(r"(?:争议|纠纷|争端|协商)(?!期间)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
+# 金额里的千分位逗号（「10,000元」「10，000元」）：前面 1–3 位数字、后面恰好三位一组，不是分句边界
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d)(?<!\d{4})[，,](?=\d{3}(?!\d))")
+_PART_RE = re.compile(rf"(?:[^，,]|{_THOUSANDS_COMMA_RE.pattern})+")  # 逗号隔开的一个分句
 _DELIVERY_RE = re.compile(r"交货地")
 _SIGN_PLACE_RE = re.compile(r"合同签订地|签订地")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -529,9 +532,10 @@ def plaintiff_name_field(fields: dict) -> dict | None:
     if kind == "买卖":
         src = "按律师规则：买卖合同原告为总公司"
     elif _is_branch(name):
-        src = f"按律师规则：合同乙方未识别，暂按审批表「合同分公司」（{branch_raw}）推出，待核实"
+        src = f"按律师规则：{_not_taken(fields, 'contract_party_b', '合同乙方')}，暂按审批表「合同分公司」（{branch_raw}）推出，待核实"
     else:
-        src = f"按律师规则：合同乙方未识别，审批表「合同分公司」（{branch_raw}）为独立公司，写该公司全称，待核实"
+        absent = _not_taken(fields, "contract_party_b", "合同乙方")
+        src = f"按律师规则：{absent}，审批表「合同分公司」（{branch_raw}）为独立公司，写该公司全称，待核实"
     if kind == "安装" and uncertain:
         src += "；路径中有多个分公司 / 信息表中未找到"
     if party_b_rejected:
@@ -772,7 +776,8 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
     # 合同台数读不到时暂取审批表签约台数、标待核实：律师未明确（待确认单（十一）第 10 题），答复不同时改这里
     approval = parse_qty(_str_value(fields, "elevator_qty_by_approval"))
     if approval is not None:
-        return {"value": approval, "src": "合同台数未识别，暂取审批表签约台数，待核实"}
+        absent = _not_taken(fields, "elevator_qty_by_contract", "合同台数")
+        return {"value": approval, "src": f"{absent}，暂取审批表签约台数，待核实"}
     return None
 
 
@@ -877,15 +882,19 @@ def handover_text_field(fields: dict) -> dict:
     to_property = any(_handover_to_property(t) for t in (handover, clause))
     target = "物业" if to_property else _party_terms(fields)[0]
     read = (handover or clause) and not _empty_with(fields, CONTRACT_UNCLEAR_HINT, "handover_clause_text")
+    absent = _not_taken(fields, "handover_clause_text", "移交条款", "未识别到移交条款")
     basis = "合同约定移交物业" if to_property else (
-        "合同未约定移交物业" if read else f"未识别到移交条款，按移交{target}写，待核实"
+        "合同未约定移交物业" if read else f"{absent}，按移交{target}写，待核实"
     )
     basis += _unverified_note(fields, "handover_clause_text", "移交条款")
     basis += _unverified_note(fields, "payment_clause_text", "付款条款")
     if not clause:
+        absent = _not_taken(fields, "payment_clause_text", "付款条款", "未识别到付款条款")
+        if CONTRACT_UNCLEAR_HINT in basis and CONTRACT_UNCLEAR_HINT in absent:
+            absent = "付款条款也未取"  # 原因前面已写，不重复
         return {
             "value": f"已全部移交{target}",
-            "src": f"{basis}；未识别到付款条款，是否写「并办理结算」待核实",
+            "src": f"{basis}；{absent}，是否写「并办理结算」待核实",
         }
     if "结算" in clause:
         return {"value": f"已全部移交{target}并办理结算", "src": f"{basis}；合同付款条件含「结算」"}
@@ -923,6 +932,12 @@ def _contract_unclear(fields: dict, *keys: str) -> str:
     if not _empty_with(fields, CONTRACT_UNCLEAR_HINT, *keys):
         return ""
     return f"{CONTRACT_UNCLEAR_HINT}（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else CONTRACT_UNCLEAR_HINT
+
+
+def _not_taken(fields: dict, key: str, label: str, unread: str = "") -> str:
+    """派生字段的出处里，合同字段（key）没有值怎么写：分不清本案合同的写明原因和「未取」，其余写 unread（缺省「……未识别」）。"""
+    why = _contract_unclear(fields, key)
+    return f"{why}，{label}未取" if why else unread or f"{label}未识别"
 
 
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
@@ -1031,10 +1046,12 @@ LOAN_RATE_ADJUSTED = "adjusted"
 
 # 上限说法（「最高不超过合同总价10%」「违约金总额以拖延金额的2%为限」「封顶」）先去掉，再找加成：
 # 这些百分比限定的是违约金总额，不是贷款利率本身的加成。不靠标点切分（「按同期贷款利率，
-# 上浮30%」是同一个计算标准，#169 复审）
+# 上浮30%」是同一个计算标准，#169 复审）。「金额不超过10,000元的按……1.5倍」是分档条件，不是上限：后面紧跟着
+# 「的 / 部分 + 按 / 以」，或「元」后面不是标点、括号就停，倍数留着。「以贷款利率的1.5倍支付……为限」也不当上限
 _CAP_PHRASE_RE = re.compile(
-    r"(?:最高|最多|总额|累计)?(?:不得?超过|不应超过|不高于|最高为|最多为|上限为?|封顶)[^，。；;,）)】]*"
-    r"|以[^，。；;,）)】]{0,30}?为限"
+    r"(?:最高|最多|总额|累计)?(?:不得?超过|不应超过|不高于|最高为|最多为|上限为?|封顶)"
+    rf"(?:(?!(?:的|部分)[按以]|元(?!整?(?:[，。；;,）)】（(]|$)))[^，。；;,）)】]|{_THOUSANDS_COMMA_RE.pattern})*"
+    rf"|以(?:(?!{_LOAN_RATE_RE.pattern})[^以，。；;,）)】](?:{_THOUSANDS_COMMA_RE.pattern})?){{0,30}}?为限"
 )
 
 
@@ -1107,7 +1124,8 @@ _AMBIGUOUS: Ambiguous = get_args(Ambiguous)[0]
 _TERM_NAME_RE = re.compile(r"违约金|利息")
 # 叫法作主语 / 宾语：「违约金按……」「违约金为……」「支付违约金」「承担……违约金」；「按……的利息计算」只是描述计算方式
 _TERM_ROLE_RE = re.compile(
-    r"(违约金|利息)(?:按|为|以|应|由)|(?:支付|偿付|承担|计付|赔付|给付)[^，,；;。]{0,12}?(违约金|利息)"
+    r"(违约金|利息)(?:按|为|以|应|由)|(?:支付|偿付|承担|计付|赔付|给付)"
+    rf"(?:[^，,；;。](?:{_THOUSANDS_COMMA_RE.pattern})?){{0,12}}?(违约金|利息)"
 )
 _TERM_PAIR_RE = re.compile(r"(?:违约金|利息)(?:及|和|与|、|或|以及)(?:违约金|利息)")
 _RATE_CORE_RE = re.compile(r"(?:万分之|千分之|百分之)[零〇一二两三四五六七八九十点.．\d]+|\d+(?:\.\d+)?\s*[%％‰]")
@@ -1148,7 +1166,7 @@ def _rate_parts(clause: str, rate: str) -> list[_RatePart]:
     parts = [
         _RatePart(sentence, m.group(0))
         for sentence in re.split(r"[；;。]", clause)
-        for m in re.finditer(r"[^，,]+", sentence)
+        for m in _PART_RE.finditer(sentence)
     ]
     core = _RATE_CORE_RE.search(rate)
     tiers = [
@@ -1212,11 +1230,12 @@ _PAYEE_MARKS = "向给予对"  # 「向乙方支付」「给乙方」：后面�
 def _penalty_payer(sentence: str, part_start: int, part: str) -> Literal["plaintiff", "defendant"] | None:
     """
     违约金由哪一方（原告侧 / 被告侧称谓，见 _PLAINTIFF_SIDE / _DEFENDANT_SIDE）支付：
-    分句前面最近的条件分句（「乙方逾期交货的」）是原告侧违约的 → 原告侧；否则取付款动词（支付 / 承担 / 赔偿……）
-    之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的收款方——「乙方有权要求甲方支付」→ 被告侧，
-    「甲方另应向乙方支付」→ 被告侧；这一方后面跟着「有权 / 可 / 要求 / 主张 / 收取」的是权利人，判断不了。找不到返回 None。
+    分句前面最近的条件分句只提到原告侧的（「乙方逾期交货的」）→ 原告侧；「拖欠乙方货款的」也算：与「拖欠乙方工人工资的」
+    分不清，宁可不提示。否则取付款动词（支付 / 承担 / 赔偿……）之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的
+    收款方——「乙方有权要求甲方支付」→ 被告侧，「甲方另应向乙方支付」→ 被告侧；这一方后面跟着「有权 / 可 / 要求 / 主张 /
+    收取」的是权利人，判断不了。找不到返回 None。
     """
-    for cond in reversed(re.findall(r"[^，,]+", sentence[:part_start])):
+    for cond in reversed(_PART_RE.findall(sentence[:part_start])):
         if _CONDITION_RE.search(cond):
             if re.search(_PLAINTIFF_SIDE, cond) and not re.search(_DEFENDANT_SIDE, cond):
                 return "plaintiff"
@@ -1244,7 +1263,7 @@ def _extra_penalty_note(fields: dict, term: RateTerm) -> str:
     rate_parts = {hit.part for hit in term.rate_parts}
     unknown = ""
     for sentence in re.split(r"[；;。]", clause):
-        for m in re.finditer(r"[^，,]+", sentence):
+        for m in _PART_RE.finditer(sentence):
             part = m.group(0)
             if "违约金" not in part or part in rate_parts or _NOT_EXTRA_PENALTY_RE.search(part):
                 continue
@@ -1479,9 +1498,7 @@ def _sentence_parts(text: str) -> list[list[str]]:
                 depth += 1
             elif ch in _BRACKET_CLOSE:
                 depth = max(depth - 1, 0)
-            elif ch in ",，" and depth == 0 and not (
-                i and sentence[i - 1].isdigit() and re.match(r"\d{3}(?!\d)", sentence[i + 1 :])
-            ):
+            elif ch in ",，" and depth == 0 and not _THOUSANDS_COMMA_RE.match(sentence, i):
                 parts.append(sentence[start:i])
                 start = i + 1
         parts.append(sentence[start:])
@@ -1584,7 +1601,7 @@ _CONSEQUENCE_RE = re.compile(rf"{_PENALTY_WORD_RE.pattern}|违约责任|赔偿|�
 def _states_defendant_penalty(clause: str) -> bool:
     """违约条款里有没有写逾期付款要付什么；乙方违约或由乙方支付的分句不算，只说工期 / 交货期顺延、停工、解除合同的不算。"""
     for sentence in re.split(r"[；;。]", clause):
-        for m in re.finditer(r"[^，,]+", sentence):
+        for m in _PART_RE.finditer(sentence):
             part = m.group(0)
             if (_has_mark(part) or _CONSEQUENCE_RE.search(part)) and not _plaintiff_side_part(sentence, m.start(), part):
                 return True
@@ -2188,8 +2205,8 @@ def interest_basis_field(fields: dict) -> dict:
 
 # 「不超过30日」「不超过30（三十）日」「不超过一年」是期限，不是限额
 _WITHIN_PERIOD_RE = re.compile(rf"不得?超过{_PERIOD_QTY}{_QTY_NOTE}?个?(?:自然|日历|工作)?{_PERIOD_UNIT}")
-# 提到上限的说法，比 _CAP_PHRASE_RE 宽（「最高限额为」「不得高于」「控制在5%以内」）：认出来但取不了的留给律师，不悄悄漏
-_LIMIT_HINT_RE = re.compile(rf"{_CAP_PHRASE_RE.pattern}|最高|不[得应]?(?:高于|超出)|以内")
+# 提到上限的说法，比 _CAP_PHRASE_RE 宽（「最高限额为」「不得高于」「以LPR的4倍为限」）：认出来但取不了的留给律师，不悄悄漏
+_LIMIT_HINT_RE = re.compile(rf"{_CAP_PHRASE_RE.pattern}|为限|最高|不[得应]?(?:高于|超出)|以内")
 # 限额里的数：一个比率或金额（可用中文大写）+ [为限 / 整] + [只有数字的括注：「（5%）」「（大写：伍万元整）」]
 _LIMIT_NUM = rf"(?:{_STANDARD_RE.pattern}|[{_CN_NUM}万]+元)(?:为限|整)?(?:[（(][\d,，.%％‰¥￥:：即大写人民币分之{_CN_NUM}万元圆整]+[）)])?"
 # 一个限额：[每日 / 累计 / 总额] + 最高不超过 / 以 + 「合同总价的」等 + 数，原样照写
@@ -3347,7 +3364,8 @@ def contract_total_stated_field(fields: dict) -> dict | None:
         return node
     original = _node(fields, "contract_total_in_contract")
     if parse_amount(original.get("value")) is None:
-        return {"value": None, "src": "有补充协议：合同正文的原合同总价未识别，请律师填写"}
+        absent = _not_taken(fields, "contract_total_in_contract", "合同正文的原合同总价")
+        return {"value": None, "src": f"有补充协议：{absent}，请律师填写"}
     return {
         "value": _plain_number(parse_amount(original.get("value"))),
         "src": f"有补充协议：合同正文约定的原合同总价（{original.get('src') or '合同'}），待核实",
@@ -3748,7 +3766,8 @@ def document_kind_field(fields: dict) -> dict:
             CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.DOTALL) for src in srcs
         )
         hint = "；没有采用的争议条款或仲裁机构提到仲裁，可能应为仲裁申请书，请查看合同" if dropped else ""
-        return {"value": "民事起诉状", "src": f"争议条款未识别，暂按民事起诉状{hint}，待核实"}
+        absent = _not_taken(fields, "dispute_clause_text", "争议条款")
+        return {"value": "民事起诉状", "src": f"{absent}，暂按民事起诉状{hint}，待核实"}
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
         return {"value": "民事起诉状", "src": f"{note_text}，待核实"}
@@ -4060,7 +4079,7 @@ def _stage_label(fields: dict, no: str) -> str:
 
 
 def payable_ratio_unmatched_note(fields: dict) -> str | None:
-    """「已付 + 欠款」占比与付款节点都对不上时给律师的提示（校验面板与出处共用）；对得上或无从判断返回 None。"""
+    """「已付 + 欠款」占比与付款节点都对不上时给律师的提示（「需处理」清单与出处共用）；对得上或无从判断返回 None。"""
     progress = _payment_progress(fields)
     if progress is None:
         return None
@@ -4106,7 +4125,7 @@ def payable_ratio_field(fields: dict) -> dict | None:
     if ratio == 0:
         return {"value": "100%", "src": "合同无质保金" + _unverified_note(fields, "retention_ratio", "质保金约定")}
     if ratio is None:
-        return {"value": "100%", "src": "未识别到质保金约定，待核实"}
+        return {"value": "100%", "src": f"{_not_taken(fields, 'retention_ratio', '质保金约定', '未识别到质保金约定')}，待核实"}
     return {"value": "100%", "src": f"合同质保金 {ratio:g}%，请确认支付比例，待核实"}
 
 
@@ -4436,3 +4455,132 @@ def apply_derived_fields(fields: dict, edited_key: str | None = None) -> dict:
                 note += "，原自动填写的值已清除，待补充"
             fields[key] = {"value": None, "src": note, "derived": True}
     return fields
+
+
+# ── 受「分不清本案合同」影响的字段（#586）────────────────────────────────────
+# 派生字段此刻靠哪些字段推出：各组分别看，一组里有值的看有值的，都没有值才看为什么没有
+_BasisGroups = tuple[tuple[str, ...], ...]
+_BREACH_BASIS: _BasisGroups = (("breach_interest_rate_text", "breach_clause_text"),)
+# 约定的管辖方式 → 推定法院要看的地点（被告所在地、点名的法院与合同里写的地点无关）
+_PLACE_BASIS: dict[str, tuple[str, ...]] = {
+    "site": ("project_site",),
+    "delivery": ("delivery_place",),
+    "sign_place": ("contract_sign_place", "contract_sign_place_cover"),
+    "plaintiff": ("plaintiff_address",),
+    "appendix": ("arbitration_institution",),
+}
+
+
+def _court_groups(fields: dict) -> _BasisGroups:
+    """管辖法院：争议条款与它指向的地点；律师改过文书类型的，系统不再按合同推，等的是律师填写。"""
+    if _kind_changed_note(fields):
+        return ()
+    place = _PLACE_BASIS.get(_jurisdiction_core(fields)[0])
+    return (("dispute_clause_text",), place) if place else (("dispute_clause_text",),)
+
+
+def _addressee_groups(fields: dict) -> _BasisGroups:
+    """管辖句、致送：约定仲裁的还要看仲裁机构（机构名是从争议条款里截出来的不看）。"""
+    groups = _court_groups(fields)
+    if not groups or _jurisdiction_core(fields)[0] != "arbitration":
+        return groups
+    body, extracted = arbitration_institution(fields), _compact(_str_value(fields, "arbitration_institution"))
+    from_clause = body and not (extracted and body.startswith(extracted))
+    return groups if from_clause else (*groups, ("arbitration_institution",))
+
+
+def _registry_groups(fields: dict) -> _BasisGroups:
+    """原告信息表三栏：原告名称定了，查不到就是表里没有，与分不清合同无关。"""
+    return () if _str_value(fields, "plaintiff_name_final") else (("contract_party_b",),)
+
+
+def _payable_ratio_groups(fields: dict) -> _BasisGroups:
+    """支付至比例：先按付款节点，算不出付款进度的才看质保金。"""
+    payment = ("payment_clause_text",)
+    return (payment,) if _payment_progress(fields) else (payment, ("retention_ratio",), ("retention_clause_text",))
+
+
+def _penalty_start_groups(fields: dict) -> _BasisGroups:
+    """按日违约金的起算日：欠款是质保金的看质保期与返还条件，其余看付款期限；没有验收日期时推不出，与合同无关。"""
+    if not _str_value(fields, "acceptance_latest_date"):
+        return _BREACH_BASIS
+    due = (("warranty_period",), ("retention_clause_text",)) if _debt_is_retention(fields) else (("payment_clause_text",),)
+    return (*_BREACH_BASIS, *due)
+
+
+def _penalty_amount_groups(fields: dict) -> _BasisGroups:
+    """违约金金额：按日计付的由每日金额与起算日算出，其余直接看违约条款。"""
+    return (("penalty_daily_text",), ("penalty_start_date",)) if is_daily_amount_penalty(fields) else _BREACH_BASIS
+
+
+def _payment_location_groups(fields: dict) -> _BasisGroups:
+    """引用的条款号：付款节点自带完整编号（「7.6」）的，不看抽取的条款位置。"""
+    numbers = [stage.no for stage in _owed_payment_stages(fields) or [] if stage.no]
+    whole = bool(numbers) and all(re.search(r"[.．]", no) for no in numbers)
+    return (("payment_clause_text",),) if whole else (("payment_clause_text",), ("payment_clause_location",))
+
+
+def _payment_text_groups(fields: dict) -> _BasisGroups:
+    """引用的付款条款：对得上付款节点的照抄原文，否则用归纳，没有归纳才用原文。"""
+    if _owed_payment_stages(fields):
+        return (("payment_clause_text",),)
+    if _str_value(fields, "payment_clause_summary"):
+        return (("payment_clause_summary",),)
+    return (("payment_clause_summary", "payment_clause_text"),)
+
+
+# 派生字段 → 推出它的合同字段（或前面的派生字段）。按当前写法看哪几栏会变的用函数取。空的是出处照抄上游的，上游的标记
+# 随出处带来，不用另列。新加派生字段时在这里归类；与合同无关的列在 tests/test_several_contracts.py 的名单里
+_CONTRACT_BASIS: dict[str, _BasisGroups | Callable[[dict], _BasisGroups]] = {
+    "plaintiff_name_final": (("contract_party_b",),),
+    "defendant_name": (("contract_party_a",),),
+    "plaintiff_credit_code": _registry_groups,
+    "plaintiff_person_in_charge": _registry_groups,
+    "plaintiff_address": _registry_groups,
+    "elevator_qty_contract": (("elevator_qty_by_contract",),),
+    "document_kind": (("dispute_clause_text",),),
+    "handover_text": (("handover_clause_text",), ("payment_clause_text",)),
+    "payable_ratio": _payable_ratio_groups,
+    "claim_amount": (),
+    "interest_term": _BREACH_BASIS,
+    "breach_clause_sentence": (*_BREACH_BASIS, ("breach_interest_clause_location",)),
+    "interest_rate_basis": _BREACH_BASIS,
+    "penalty_cap": _BREACH_BASIS,
+    "penalty_daily_text": _BREACH_BASIS,
+    "penalty_start_date": _penalty_start_groups,
+    "penalty_amount": _penalty_amount_groups,
+    "warranty_expiry_sentence": (),
+    "contract_total_stated": lambda fields: (
+        (("contract_total_in_contract",),) if _str_value(fields, "supplement_agreement") else ()
+    ),
+    "contract_total_breakdown": (),
+    "court_district": _court_groups,
+    "jurisdiction_text": _addressee_groups,
+    "addressee": _addressee_groups,
+    "payment_cite_location": _payment_location_groups,
+    "payment_cite_text": _payment_text_groups,
+}
+
+
+def contract_unclear_fields(fields: dict) -> list[str]:
+    """
+    受「分不清本案合同」影响的字段，审核页把它们合成一件事（#586）：先是出处带标记的（没取的、要核对是不是取自本案合同的，
+    clause_source.mark_contract_unclear 写入，照抄上游出处的派生字段也带着），再按 _CONTRACT_BASIS 往下找由它们推出的派生字段，
+    后者的出处不一定写着原因。律师改过的、不是系统推出的值不算。状态正常的也可能在内，页面只列要处理的。
+    """
+    hit = {
+        key for key, node in fields.items()
+        if isinstance(node, dict) and CONTRACT_UNCLEAR_HINT in str(node.get("src") or "")
+    }
+
+    def affected(group: tuple[str, ...]) -> bool:
+        filled = [key for key in group if not _is_empty(fields.get(key))]
+        return not hit.isdisjoint(filled or group)
+
+    for key, _derive, _override in _DERIVERS:
+        node, basis = fields.get(key), _CONTRACT_BASIS.get(key, ())
+        if not isinstance(node, dict) or is_lawyer_confirmed(node) or not (node.get("derived") or _is_empty(node)):
+            continue
+        if any(affected(group) for group in (basis(fields) if callable(basis) else basis)):
+            hit.add(key)
+    return [key for key in fields if key in hit]

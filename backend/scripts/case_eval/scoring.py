@@ -61,7 +61,7 @@ REVIEW_FIELD_KEYS = (
     "defendant_legal_rep", "defendant_address", "defendant_address_ref", "contacts",
     "contract_no", "contract_title", "document_kind", "contract_type", "contract_party_b",
     "contract_party_a", "contract_sign_date", "elevator_qty_contract", "elevator_qty",
-    "elevator_qty_vge", "total_amount", "supplement_agreement", "contract_total_in_contract",
+    "elevator_qty_vge", "total_amount", "amount_currency", "supplement_agreement", "contract_total_in_contract",
     "contract_equipment_amount", "contract_install_amount",
     "contract_total_stated", "supplement_sentence", "paid_amount", "unpaid_amount", "claim_amount", "paid_note",
     "unpaid_note", "debt_term", "payable_amount", "acceptance_latest_date", "retention_ratio",

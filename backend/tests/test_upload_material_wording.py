@@ -39,7 +39,7 @@ def _upload_wording_messages() -> dict[str, str]:
         "上传页同名改称": renamed_notes([("安装合同.pdf", "安装合同(2).pdf")])[0],
         "材料面板：会话过期": material.NOT_FOUND,
         "战略合同未读到（出处）": derived_fields.STRATEGIC_UNRESOLVED_NOTE,
-        "战略合同未读到（校验面板）": check_strategic_dispute("", True).message,
+        "战略合同未读到（需处理清单）": check_strategic_dispute("", True).message,
     }
 
 
@@ -58,7 +58,7 @@ def test_upload_file_hints_say_material_not_original():
     assert material.NOT_FOUND.startswith("材料不存在")
     # 维护者决定（PR #288）：战略合同可能根本没上传，改说「查看战略合同」
     assert "请上传战略合同，或查看战略合同后确定文书类型与管辖，待核实" in msgs["战略合同未读到（出处）"]
-    assert "请上传战略合同，或查看战略合同后确定文书类型" in msgs["战略合同未读到（校验面板）"]
+    assert "请上传战略合同，或查看战略合同后确定文书类型" in msgs["战略合同未读到（需处理清单）"]
 
 
 def test_reworded_src_keeps_review_status():

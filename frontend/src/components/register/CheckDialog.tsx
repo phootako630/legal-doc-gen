@@ -26,7 +26,7 @@ interface CheckDialogProps {
 
 function Facts({ items }: { items: [string, string][] }) {
   return (
-    <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
+    <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1">
       {items.map(([label, text]) => (
         <div key={label} className="contents">
           <dt className="text-muted-foreground">{label}</dt>
@@ -73,7 +73,7 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
                 ['合同编号', c.contract_no],
                 ['项目', c.project_site],
                 ['开始时间', shortTime(c.started_at)],
-                ['生成时间', c.generated_at ? shortTime(c.generated_at) : '还没生成起诉状'],
+                ['起诉状生成时间', c.generated_at ? shortTime(c.generated_at) : '还没生成起诉状'],
               ]}
             />
             {c.counted_on && (

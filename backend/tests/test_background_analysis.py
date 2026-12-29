@@ -14,10 +14,9 @@ from app.agent import checkpoint, runner
 from app.agent import nodes as nodes_mod
 from app.agent.graph import reset_graph
 from app.services import case_snapshot, file_store, run_log
-from tests.conftest import Model
+from tests.conftest import CHECKED, Model
 from tests.test_my_cases import (
     _BODY,
-    _PROSE,
     DEFENDANT,
     FILE,
     _age,
@@ -43,7 +42,7 @@ _FAULT = RuntimeError(f"虚构的模型故障，材料里写着{DEFENDANT}")
 
 def _by_kind(*_a, json_mode: bool = False, **_k):
     """几个分析同时要回复：按请求类型给，不按先后。"""
-    return _fields() if json_mode else _PROSE
+    return _fields() if json_mode else CHECKED
 
 
 def _key(name: str) -> dict:
@@ -107,7 +106,7 @@ def _events() -> list[dict]:
 
 def test_start_returns_the_case_at_once_and_another_case_can_be_edited_meanwhile(model):
     ready = _analyze(_client(), model, _fields())["run_id"]
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         model.hold()
@@ -140,7 +139,7 @@ def test_start_requires_a_request_key(model):
 
 
 def test_repeated_start_joins_the_same_case(model):
-    model.replies = [_fields(), _PROSE]  # 只够一次
+    model.replies = [_fields(), CHECKED]  # 只够一次
 
     async def scenario():
         model.hold()
@@ -176,7 +175,7 @@ def _slow_registration(monkeypatch, fault: Exception | None = None) -> asyncio.E
 
 def test_joining_waits_until_the_case_is_registered(model, monkeypatch):
     """编号先交出去的话，页面马上查进度会得到 404，以为案件已清除。"""
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         gate = _slow_registration(monkeypatch)
@@ -237,7 +236,7 @@ def test_half_written_registration_leaves_only_one_case_after_a_retry(model, mon
         async with _async_client() as c:
             return run_id, await _finished(c, run_id)
 
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
     run_id, case = _play(scenario())
     assert (case["run_id"], case["status"]) == (run_id, "review")
     assert [row["run_id"] for row in _listed(_client())] == [run_id]
@@ -245,7 +244,7 @@ def test_half_written_registration_leaves_only_one_case_after_a_retry(model, mon
 
 def test_draining_lets_an_accepted_analysis_finish(model, monkeypatch):
     monkeypatch.setattr(runner, "_draining", False)
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         model.hold()
@@ -387,13 +386,13 @@ def test_reanalysis_continues_the_same_case_without_repeating_finished_steps(mod
     monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
     body, ocr = _scan(monkeypatch)
     c = _client()
-    run_id = _failed(c, model, [_fields(), _FAULT], body)  # 识别、抽取完，校验说明时出错
+    run_id = _failed(c, model, [_fields(), _FAULT], body)  # 识别、抽取完，校验时出错
     [before] = _listed(c)
     snapshot = case_snapshot.load(run_id)
     pages = ocr.await_count
     assert pages == 2 and (before["status"], before["can_reanalyze"]) == ("failed", True)
 
-    model.replies = [_PROSE]  # 只够剩下的一步：抽取再调一次模型就会取到它、随后不够用
+    model.replies = [CHECKED]  # 只够剩下的一步：抽取再调一次模型就会取到它、随后不够用
     case = _play(_reanalyzed(run_id))
     assert (case["status"], case["can_reanalyze"], model.replies) == ("review", False, [])
     assert case["extracted_fields"]["defendant_name"]["value"] == DEFENDANT
@@ -409,7 +408,7 @@ def test_reanalysis_continues_the_same_case_without_repeating_finished_steps(mod
 def test_progress_and_logs_of_a_reanalysis_belong_to_the_case(model):
     c = _client()
     run_id = _failed(c, model, [_FAULT])
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         model.hold()
@@ -438,7 +437,7 @@ def test_failed_again_can_be_tried_again(model):
     case = _play(_reanalyzed(run_id))
     expected = ("failed", True, "模型响应超时")
     assert (case["status"], case["can_reanalyze"], case["failure"]) == expected
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
     case = _play(_reanalyzed(run_id))
     assert (case["status"], case["failure"]) == ("review", None)
     assert len(_listed(c)) == 1
@@ -457,7 +456,7 @@ def test_analysis_cut_short_by_a_restart_can_be_reanalyzed(model):
     [row] = _listed(_client())
     assert (row["status"], row["can_reanalyze"]) == ("failed", True)
     assert _client().get(f"/api/case/{row['run_id']}").json()["failure"] is None
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
     assert _play(_reanalyzed(row["run_id"]))["status"] == "review"
 
 
@@ -466,14 +465,14 @@ def test_killed_between_a_result_and_its_checkpoint_can_be_reanalyzed(model, mon
     """一步的结果已写下、下一份 checkpoint 还没写：退掉 8 份就是停在抽取、结果已写下，不重新抽取。"""
     body, ocr = _scan(monkeypatch)
     c = _client()
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
     run_id = c.post("/api/analyze", json=body).json()["run_id"]
     pages = ocr.await_count
     for _ in range(dropped):
         _drop_last_checkpoint()
     [row] = _listed(c)
     assert (row["status"], row["can_reanalyze"]) == ("failed", True)
-    model.replies = [_PROSE] if dropped == 8 else []  # 差最后一份的：校验说明也已经写下
+    model.replies = [CHECKED] if dropped == 8 else []  # 差最后一份的：校验也已经写下
     case = _play(_reanalyzed(run_id))
     assert (case["status"], model.replies, ocr.await_count) == ("review", [], pages)
     assert case["extracted_fields"]["defendant_name"]["value"] == DEFENDANT
@@ -490,7 +489,7 @@ def test_reanalysis_may_stop_at_a_breakpoint_and_the_answer_may_fail(model):
     [row] = _listed(c)
     assert (row["status"], row["can_reanalyze"]) == ("pending", False)  # 退回断点重新选，不是分析失败
     assert _reanalyze(c, run_id).status_code == 409
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, _ratio("100%"), version=0).json()
     assert (done["status"], done["extracted_fields"]["payable_ratio"]["value"]) == ("review", "100%")
 
@@ -519,7 +518,7 @@ def test_joining_a_continuation_that_was_already_done_elsewhere(model, monkeypat
 def test_only_one_of_two_simultaneous_reanalyses_runs(model):
     c = _client()
     run_id = _failed(c, model, [_FAULT])
-    model.replies = [_fields(), _PROSE]  # 只够一处
+    model.replies = [_fields(), CHECKED]  # 只够一处
 
     async def scenario():
         model.hold()
@@ -588,7 +587,7 @@ def test_missing_scans_are_reported_not_skipped(model, monkeypatch):
     for refused in (_reanalyze(c, halfway), _start(c, "1", body)):
         assert refused.status_code == 422 and "扫描件已到期清除" in refused.json()["detail"]
     assert ocr.await_count == pages
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     assert _play(_reanalyzed(almost))["status"] == "review"
 
 
@@ -599,7 +598,7 @@ def test_missing_scans_are_reported_not_skipped(model, monkeypatch):
 def test_retry_after_a_failure_continues_the_same_case(model, path):
     c = _client()
     run_id = _failed(c, model, [_fields(), _FAULT])
-    model.replies = [_PROSE]  # 不重新抽取
+    model.replies = [CHECKED]  # 不重新抽取
 
     async def retry():
         async with _async_client() as c:
@@ -621,7 +620,7 @@ def test_retry_brings_back_materials_that_were_never_saved(model, monkeypatch):
     c = _client()
     [row] = _listed(c)
     assert (row["status"], row["can_reanalyze"]) == ("failed", False)
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def retry():
         async with _async_client() as c:
@@ -650,7 +649,7 @@ def test_failure_outside_the_nodes_is_logged_with_its_types(model, monkeypatch):
         async with _async_client() as c:
             return await _finished(c, (await _start(c)).json()["run_id"])
 
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
     assert _play(scenario())["status"] == "failed"
     [failed] = [e for e in _events() if e["event"] == "analyze_failed"]
     types = (failed["error"], failed["error_category"], failed["cause"])

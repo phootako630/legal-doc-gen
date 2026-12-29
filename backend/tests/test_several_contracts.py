@@ -6,14 +6,22 @@ import json
 from collections import Counter
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
+from app.main import app
 from app.services import file_store
 from app.services.complaint_renderer import render_complaint
-from app.services.derived_fields import apply_derived_fields
+from app.services.derived_fields import (
+    _CONTRACT_BASIS,
+    _DERIVERS,
+    apply_derived_fields,
+    contract_unclear_fields,
+)
 from app.services.extraction import build_combined_text
 from app.services.page_reads import read_and_unread
+from app.services.review_checks import recheck, recheck_edited, still_unclear_fields
 
 APPROVAL, INSTALL, SALE, STRATEGIC = "虚构审批表.pdf", "虚构安装合同.pdf", "虚构买卖合同.pdf", "虚构战略合同.pdf"
 APPROVAL_TEXT = "诉讼审批表\n合同号\nXX9000050\n合同总额 200000 已付 150000 未付 50000"
@@ -127,8 +135,6 @@ class _Run:
             return _read(nodes.get(file["filename"], {}), "".join(p["text"] for p in file["pages"]))
 
         async def chat(_messages, json_mode: bool = False):
-            if not json_mode:
-                return "说明"
             hidden = {f["filename"] for f in files} - {n for n, t in self.shown.items() if t}
             found = {k: dict(n) for k, n in given.items() if not any(f"《{n_}》" in n["src"] for n_ in hidden)}
             for name in sorted((n for n in self.shown if n in nodes and n != STRATEGIC), key=lambda n: n != prefer):
@@ -424,7 +430,7 @@ def test_case_contract_is_kept_across_a_breakpoint(monkeypatch):
         return _read(_nodes(file["filename"]), file["text"])
 
     async def chat(_messages, json_mode: bool = False):
-        return {"total_amount": _from(200000), "elevator_qty_by_acceptance": _from(5)} if json_mode else "说明"
+        return {"total_amount": _from(200000), "elevator_qty_by_acceptance": _from(5)}
 
     for name, stub in (("ocr_page", ocr), ("_extract_clauses", extract), ("chat", chat)):
         monkeypatch.setattr(nodes_mod, name, stub)
@@ -455,6 +461,184 @@ def test_unclear_contracts_leave_the_fields_blank(monkeypatch, sale_no, install_
     assert run.extracted == [] and run.signed == []
     if "对得上" not in why:  # 审批表的编号不是恰好一个：看了合同也认不准，不识别
         assert run.ocred == [] and run.used == 0
+
+
+def _analyzed(monkeypatch, install_no: str):
+    """走真实的图分析两份文字版合同；返回案件与重算接口（edits 为律师在审核页改的字段）。"""
+    files = _case(_contract(SALE), _contract(INSTALL, number=install_no), approval=APPROVAL_TEXT)
+
+    async def ocr(pdf: bytes, page: int) -> str:
+        return json.loads(pdf)[page - 1]
+
+    async def chat(_messages, json_mode: bool = False):
+        return {"total_amount": _from(200000)}
+
+    async def extract(file: dict) -> dict:
+        return _read(_nodes(file["filename"]), file["text"])
+
+    for name, stub in (("ocr_page", ocr), ("_extract_clauses", extract), ("chat", chat)):
+        monkeypatch.setattr(nodes_mod, name, stub)
+    case = asyncio.run(run_analyze(files, False))
+
+    def validate(**edits: str) -> list[str]:
+        fields = case.extracted_fields | {k: {"value": v, "src": "律师确认修改"} for k, v in edits.items()}
+        body = {"validated_json": fields, "run_id": case.run_id, "edited_originals": {k: case.extracted_fields[k] for k in edits}}
+        return TestClient(app).post("/api/validate", json=body).json()["contract_unclear_fields"]
+
+    return case, validate
+
+
+def test_the_page_is_told_which_fields_wait_for_the_case_contract(monkeypatch):
+    """审核页把它们合成一件事（#586）：哪几份、为什么、哪些字段；律师填了争议条款，由它推的管辖法院不再等。"""
+    case, validate = _analyzed(monkeypatch, "XX9000053")
+    unclear = case.contract_unclear
+    assert unclear is not None and unclear.contracts == [SALE, INSTALL]
+    assert "没有一份的合同编号与审批表对得上" in unclear.reason
+    assert {"payment_clause_text", "dispute_clause_text", "court_district"} <= set(unclear.fields)
+    assert "total_amount" not in unclear.fields and set(validate()) == set(unclear.fields)
+    after = validate(dispute_clause_text="争议由江苏省南京市秦淮区人民法院管辖")
+    assert not {"document_kind", *_COURT} & set(after) and "payment_clause_text" in after
+    # 律师改过的仍在内：填好的审核页本来就不列，又清空了的要归在这件事里
+    assert "dispute_clause_text" in after
+
+
+def test_nothing_waits_when_the_case_contract_is_known(monkeypatch):
+    case, validate = _analyzed(monkeypatch, "XX9000050")
+    assert case.contract_unclear is None and validate() == []
+
+
+# 审批表另写了合同分公司、台数、质保金和补充协议；乙方换成像原告的分公司（原告名称才会取它）
+_BRANCH = "日立电梯（中国）有限公司虚构分公司"
+_MORE_APPROVAL = f"{APPROVAL_TEXT}\n合同分公司 集团/营销网络/虚构分公司\n质保金 10000\n台数 6\n验收日期 2024-06-01"
+_MORE_FIELDS = {
+    "plaintiff_branch_raw": _from("集团/营销网络/虚构分公司"), "contract_type": _from("安装合同"), "supplement_agreement": _from("虚构补充协议"),
+    "retention_unpaid_amount": _from(10000), "acceptance_latest_date": _from("2024-06-01"),
+    "elevator_qty_by_approval": _from(6), "elevator_qty_by_acceptance": _from(6), "defendant_name": _from("虚构安装甲方有限公司"),
+}
+_COURT = {"court_district", "jurisdiction_text", "addressee"}
+_REGISTRY = {"plaintiff_credit_code", "plaintiff_person_in_charge", "plaintiff_address"}
+_BREACH_TERMS = {"interest_term", "interest_rate_basis"}
+
+
+def _two_scans(monkeypatch, fields: dict | None = None) -> _Run:
+    """两份扫描合同都对不上编号：合同字段一概没取。"""
+    given = _MORE_FIELDS if fields is None else fields
+    return _Run(monkeypatch, _case(_contract(SALE), _contract(INSTALL, number="XX9000053"), approval=_MORE_APPROVAL), given)
+
+
+def _text_and_scan(monkeypatch) -> _Run:
+    """安装合同是文字版、买卖合同是扫描件，都对不上编号：取自文字版的保留、待核实。"""
+    pages = [t.replace("虚构电梯有限公司", _BRANCH) for t in _pages("XX9000053", *_OF[INSTALL][1:])]
+    nodes = _nodes(INSTALL) | {"contract_party_b": _from(_BRANCH, INSTALL)}
+    files = _case(_contract(INSTALL, scanned=False, pages=pages), _contract(SALE), approval=_MORE_APPROVAL)
+    return _Run(monkeypatch, files, _MORE_FIELDS, extracted={INSTALL: nodes})
+
+
+def test_fields_derived_from_an_unclear_contract_wait_with_it(monkeypatch):
+    """两份扫描：由没取的合同字段推出的派生字段，出处没写这个原因的也在内；与合同无关的、信息表里没有的不在内。"""
+    waiting = set(contract_unclear_fields(_two_scans(monkeypatch).fields))
+    assert {
+        "plaintiff_name_final", "elevator_qty_contract", "document_kind", "handover_text", "payable_ratio",
+        "contract_total_stated", "payment_cite_location", "payment_cite_text", *_BREACH_TERMS, *_COURT,
+    } <= waiting
+    assert not {"elevator_qty", "supplement_sentence", "total_amount", "plaintiff_phone", *_REGISTRY} & waiting
+
+
+def test_plaintiff_left_blank_waits_with_the_contract(monkeypatch):
+    """审批表没写合同分公司、原告名称空着没有出处：原告三栏查不了信息表，也是因为合同没取。"""
+    fields = {k: v for k, v in _MORE_FIELDS.items() if k != "plaintiff_branch_raw"} | {"plaintiff_name_final": {"value": None, "src": ""}}
+    run = _two_scans(monkeypatch, fields)
+    assert run.value("plaintiff_name_final") is None and run.src("plaintiff_name_final") == ""
+    assert {"plaintiff_name_final", *_REGISTRY} <= set(contract_unclear_fields(run.fields))
+
+
+def test_fields_derived_from_the_text_contract_wait_with_it(monkeypatch):
+    """一份文字版、一份扫描：由文字版合同推出的值也要等认准了再核对。"""
+    run = _text_and_scan(monkeypatch)
+    assert run.value("plaintiff_name_final") == _BRANCH and UNCLEAR not in run.src("plaintiff_name_final")
+    waiting = set(contract_unclear_fields(run.fields))
+    assert {
+        "plaintiff_name_final", "defendant_name", "contract_total_stated", "payable_ratio", "handover_text",
+        "payment_cite_text", "interest_rate_basis", "breach_clause_sentence", "court_district", "jurisdiction_text",
+    } <= waiting
+    assert not {"elevator_qty", "supplement_sentence", "total_amount", *_REGISTRY} & waiting
+
+
+def _after(fields: dict, **edits: str) -> set[str]:
+    """律师在审核页改了这些字段、重算之后仍在等的。"""
+    edited = fields | {k: {**(fields.get(k) or {}), "value": v, "src": "律师人工确认修改"} for k, v in edits.items()}
+    originals = {k: fields[k] for k in edits}
+    fresh = {k: node for result in recheck_edited(edited, originals) for k, node in result.refreshed.items()}
+    return set(still_unclear_fields(recheck(edited).fields, originals | fresh))
+
+
+@pytest.mark.parametrize("edits, released, still", [
+    ({"dispute_clause_text": "争议由江苏省南京市秦淮区人民法院管辖"}, {"document_kind", *_COURT}, {"dispute_clause_text"}),
+    # 工程地点也没取，但条款写的是被告所在地，与它无关
+    ({"dispute_clause_text": "由被告所在地人民法院管辖"}, {"document_kind", *_COURT}, {"project_site"}),
+    ({"dispute_clause_text": "由工程所在地人民法院管辖"}, {"document_kind"}, _COURT),
+    ({"dispute_clause_text": "由工程所在地人民法院管辖", "project_site": "江苏省南京市秦淮区虚构路1号"}, _COURT, set()),
+    ({"dispute_clause_text": "由合同签订地人民法院管辖"}, {"document_kind"}, _COURT),
+    ({"dispute_clause_text": "提交虚构仲裁委员会仲裁"}, {"document_kind", *_COURT}, {"arbitration_institution"}),
+    ({"dispute_clause_text": "申请仲裁"}, {"document_kind", "court_district"}, {"jurisdiction_text", "addressee"}),
+    ({"dispute_clause_text": ""}, set(), {"dispute_clause_text", "document_kind", *_COURT}),
+    ({"document_kind": "仲裁申请书"}, _COURT, {"dispute_clause_text"}),  # 律师定了文书类型，机构请律师填，不等合同
+    ({"contract_party_b": _BRANCH}, {"plaintiff_name_final"}, {"payment_clause_text"}),
+    ({"breach_interest_rate_text": "每日万分之三"}, _BREACH_TERMS, {"breach_clause_text"}),
+    ({"payment_clause_text": "安装完成后甲方支付合同总价的100%"}, {"payment_cite_text", "payable_ratio"}, {"payment_cite_location", "handover_text"}),
+    ({"payment_clause_text": "1.1 安装完成后甲方支付合同总价的100%"}, {"payment_cite_text", "payment_cite_location"}, {"payment_clause_location"}),
+    ({"contract_total_in_contract": "180000"}, {"contract_total_stated"}, set()),
+], ids=["点名法院", "被告所在地", "工程所在地没取", "工程所在地已填", "签订地没取", "写了仲裁机构", "没写仲裁机构", "清空", "定为仲裁",
+        "合同乙方", "违约利率", "付款条款", "付款条款带编号", "原合同总价"])
+def test_filling_a_contract_field_releases_what_it_settles(monkeypatch, edits, released, still):
+    fields = _two_scans(monkeypatch).fields
+    before = set(contract_unclear_fields(fields))
+    after = _after(fields, **edits)
+    assert released <= before and not released & after
+    assert still <= after
+
+
+@pytest.mark.parametrize("key", ["court_district", "elevator_qty_contract", "plaintiff_name_final"])
+def test_editing_a_derived_field_releases_nothing_else(monkeypatch, key):
+    fields = _two_scans(monkeypatch).fields
+    assert _after(fields, **{key: "虚构填写"}) == set(contract_unclear_fields(fields))
+
+
+def test_daily_penalty_waits_for_the_payment_term(monkeypatch):
+    """律师填了按日计付的违约金：每日金额定了，起算日还要看没取的付款条款，暂计金额跟着等。"""
+    run = _two_scans(monkeypatch)
+    rate = {"breach_interest_rate_text": "每逾期一日支付违约金200元"}
+    after = _after(run.fields, **rate)
+    assert "penalty_daily_text" not in after and {"penalty_start_date", "penalty_amount"} <= after
+    paid = _after(run.fields, **rate, payment_clause_text="验收合格后30日内支付合同总价的100%")
+    assert not {"penalty_start_date", "penalty_amount"} & paid
+
+
+# 不由合同字段推出，或合同字段只影响附注、措辞，不因分不清合同而等的派生字段
+_NOT_FROM_CONTRACT = {
+    "plaintiff_rep_label", "plaintiff_phone", "contract_action", "price_term", "elevator_qty", "penalty_until_date", "debt_term",
+    "supplement_sentence", "paid_note", "unpaid_note", "payable_amount",
+}
+
+
+def test_every_derived_field_says_whether_it_depends_on_the_contract():
+    """新加派生字段必须归类：漏了的话，分不清合同时它会散在「需处理」清单的外面。"""
+    assert set(_CONTRACT_BASIS).isdisjoint(_NOT_FROM_CONTRACT)
+    assert set(_CONTRACT_BASIS) | _NOT_FROM_CONTRACT == {key for key, _, _ in _DERIVERS}
+
+
+def test_sources_say_the_contract_is_unclear_not_unread(monkeypatch):
+    """不是没读到，是分不清哪一份、没有取：出处写明，仍标待核实，不被当成冲突；取值照旧。"""
+    run = _two_scans(monkeypatch)
+    for key, value in {
+        "plaintiff_name_final": _BRANCH, "elevator_qty_contract": 6, "document_kind": "民事起诉状", "handover_text": "已全部移交被告",
+        "payable_ratio": "100%", "contract_total_stated": None,
+    }.items():
+        src = run.src(key)
+        assert run.value(key) == value, key
+        assert src.count(UNCLEAR) == 1 and "未取" in src and ("待核实" in src or value is None), src
+        assert not any(word in src for word in ("未识别", "冲突", "不一致")), src
+    assert f"合同总价为¥【待补充】（材料里有多份合同，{UNCLEAR}，请核对）" in run.text
 
 
 @pytest.mark.parametrize("error", [RuntimeError("OCR 不可用"), TimeoutError("超时")])
@@ -519,6 +703,16 @@ def test_no_more_pages_are_read_for_the_quantity_check(monkeypatch):
     given = {"elevator_qty_by_contract": _from(9, SALE), "elevator_qty_by_acceptance": _from(6)}
     run = _Run(monkeypatch, _case(_contract(SALE, scanned=False, number="XX9000052"), _contract(INSTALL, number="XX9000053")), given)
     assert run.ocred == [(INSTALL, n) for n in (1, 2, 3)]
+
+
+def test_vge_units_of_an_unclear_contract_are_not_counted(monkeypatch):
+    """分不清合同时出现过 VGE 只提醒核对：台数是没有取，不是没认出来。"""
+    pages = _pages("XX9000052", *_OF[SALE][1:])
+    pages[1] += _VGE
+    given = {"elevator_qty_by_contract": _from(9, SALE), "elevator_qty_by_acceptance": _from(6)}
+    run = _Run(monkeypatch, _case(_contract(SALE, scanned=False, pages=pages), _contract(INSTALL, number="XX9000053")), given)
+    assert run.value("elevator_qty_vge") is None and "elevator_qty_vge" in contract_unclear_fields(run.fields)
+    assert UNCLEAR in run.src("elevator_qty_vge") and "未能自动识别" not in run.src("elevator_qty_vge")
 
 
 def test_price_table_of_an_unclear_contract_is_not_used(monkeypatch):

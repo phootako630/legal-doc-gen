@@ -271,7 +271,7 @@ def test_end_to_end_from_live_flow(snap, monkeypatch):
         "paid_amount": {"value": 600.0, "src": "《审批表.pdf》"},
         "unpaid_amount": {"value": 300.0, "src": "《审批表.pdf》"},  # 不勾稽 → 冲突断点
     }
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
 
     async def go():
         run_log.set_user("lawyer-a")
@@ -471,7 +471,7 @@ def test_review_log_from_live_flow(snap, monkeypatch):
         "paid_amount": {"value": 600.0, "src": "《审批表.pdf》"},
         "unpaid_amount": {"value": 300.0, "src": "《审批表.pdf》"},  # 不勾稽 → 冲突断点
     }
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     doc = fitz.open()
     doc.new_page(width=200, height=200)
     scan = {"filename": "虚构合同扫描件.pdf", "identified_type": "未知", "text": "", "is_scanned": True,

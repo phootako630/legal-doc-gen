@@ -35,7 +35,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  /* 字段状态色（审核页徽章、行底色、汇总、校验面板共用）：缺失=红、冲突=橙、待核实=黄、正常=绿 */
+  /* 字段状态色（审核页徽章、行底色、汇总、「需处理」清单共用）：缺失=红、冲突=橙、待核实=黄、正常=绿 */
   --color-status-missing: var(--status-missing);
   --color-status-missing-bg: var(--status-missing-bg);
   --color-status-missing-border: var(--status-missing-border);

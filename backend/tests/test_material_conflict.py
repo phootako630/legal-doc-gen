@@ -92,9 +92,8 @@ def _qty_conflict_case(monkeypatch, approval_staged: bool = True) -> tuple[str, 
     校验节点按确定性比对判冲突，再暂停请律师核实冲突（冲突断点，带候选值）。
     """
     # 第一次是抽取；律师在冲突断点作答后，校验节点再调一次写校验报告
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
     monkeypatch.setattr(
-        nodes_mod, "chat", AsyncMock(side_effect=[dict(_QTY_FIELDS), report])
+        nodes_mod, "chat", AsyncMock(side_effect=[dict(_QTY_FIELDS)])
     )
     files = [_approval(approval_staged), _contract()]
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
@@ -190,8 +189,7 @@ def test_conflict_source_on_text_page_is_boxed_like_a_single_location(monkeypatc
             "src": f"《{_CONTRACT}》第2页（与审批表记载不一致）",
         },
     }
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     run_id = asyncio.run(runner.run_analyze([_contract()], True, owner="lawyer01")).run_id
     body = _client(monkeypatch).get(f"/api/case/{run_id}").json()
     assert "不一致" in body["extracted_fields"]["contract_no"]["src"]
@@ -242,8 +240,7 @@ def _acceptance() -> dict:
 
 def _confirm_case(monkeypatch, fields: dict, files: list[dict]) -> tuple[str, TestClient, dict]:
     """抽取后停在台数确认断点（系统暂停问律师起诉状写几台），返回会话、客户端与取回的案件。"""
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[dict(fields), report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[dict(fields)]))
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     client = _client(monkeypatch)
     body = client.get(f"/api/case/{run_id}").json()

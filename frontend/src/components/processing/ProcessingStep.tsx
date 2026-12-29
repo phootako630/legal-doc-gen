@@ -18,7 +18,7 @@ interface ProcessingStepProps {
   onOpenCases: () => void;
 }
 
-/** 后端三个 LLM 阶段（与进度接口返回的 stage 名一一对应） */
+/** 后端三个阶段（与进度接口返回的 stage 名一一对应） */
 type StageKey = 'checklist' | 'extract' | 'validate';
 
 const STAGE_ORDER: StageKey[] = ['checklist', 'extract', 'validate'];
@@ -45,7 +45,7 @@ const STAGE_SUMMARIES: Record<StageKey, string> = {
 const STAGE_HINTS: Record<StageKey, string> = {
   checklist: '扫描版审批表要先识别文字，稍慢一些',
   extract: '逐项读取并注明来源，这一步最慢，通常需要 1–2 分钟',
-  validate: '比对各份材料的金额、台数、日期，通常需要 30–60 秒',
+  validate: '比对各份材料的金额、台数、日期，很快就好',
 };
 
 type Phase = 'running' | 'done' | 'error';

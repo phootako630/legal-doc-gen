@@ -1,10 +1,9 @@
 // 审核页改字段后重算校验（#216）：防抖调接口、更新面板与冲突标记、旧响应不覆盖新响应、失败保留原结论并提示、
-// 没有修改不调接口；改过字段后「说明」与高亮列表上方加提示。数据全部虚构
+// 没有修改不调接口；断点页的核对结果列哪些。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HighlightList } from '@/components/review/HighlightList';
-import { ValidationReport } from '@/components/review/ValidationReport';
+import { SystemChecks } from '@/components/review/SystemChecks';
 import { recheckValidations } from './api';
 import {
   applyEditMap,
@@ -13,10 +12,7 @@ import {
   withValidations,
 } from './build-review-fields';
 import {
-  HIGHLIGHT_OUTDATED_NOTE,
   RECHECK_DELAY_MS,
-  RECHECK_FAILED_NOTE,
-  REPORT_OUTDATED_NOTE,
   liveValidationsView,
   mergeValidations,
   nextOutcome,
@@ -135,7 +131,6 @@ describe('改字段后重算', () => {
     const live = liveValidationsView(BASE, edits, outcome);
     expect(live).toEqual({
       validations: [AMOUNT_OK, QTY_CONFIRMED, MATERIALS],
-      edited: true,
       stale: false,
       refreshed: {}, // 旧后端没有重新推出的字段
     });
@@ -147,20 +142,6 @@ describe('改字段后重算', () => {
     expect(statusOf(live.validations, 'total_amount', edits)).toBe('normal');
     expect(statusOf(BASE, 'elevator_qty')).toBe('conflict');
     expect(statusOf(live.validations, 'elevator_qty')).toBe('normal');
-
-    const html = renderToStaticMarkup(
-      createElement(ValidationReport, {
-        report: '模型写的说明',
-        validations: live.validations,
-        edited: true,
-      }),
-    );
-    expect(html).toContain('金额对得上');
-    expect(html).toContain('律师已确认按 5 台');
-    expect(html).not.toContain('金额对不上');
-    expect(html).toContain('模型写的说明'); // 说明不重写
-    expect(html.indexOf(REPORT_OUTDATED_NOTE)).toBeLessThan(html.indexOf('模型写的说明'));
-    expect(html).not.toContain(RECHECK_FAILED_NOTE);
   });
 
   it('改出新冲突时标上；别的分析结论上的重算结果作废', () => {
@@ -296,27 +277,16 @@ describe('接口失败', () => {
     const edits = { total_amount: '894934' };
     // 从没成功过：保留分析时的结论
     const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null));
-    expect(never).toEqual({ validations: BASE, edited: true, stale: true });
+    expect(never).toEqual({ validations: BASE, stale: true });
     // 上一次成功过：保留那一次的结论
     const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK));
     const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null));
     expect(later.validations).toEqual(ok.validations);
     expect(later.stale).toBe(true);
-
-    const html = renderToStaticMarkup(
-      createElement(ValidationReport, {
-        report: '说明',
-        validations: never.validations,
-        edited: true,
-        stale: true,
-      }),
-    );
-    expect(html).toContain(RECHECK_FAILED_NOTE);
-    expect(html).toContain('金额对不上');
   });
 });
 
-describe('核对结果列哪些', () => {
+describe('断点页的核对结果列哪些', () => {
   it('本案没有的情况不列；该核对却没读到的照样列出', () => {
     const skipped = (key: string, passed: boolean, message: string): ValidationCheck => ({
       ...AMOUNT_OK,
@@ -326,8 +296,7 @@ describe('核对结果列哪些', () => {
       message,
     });
     const html = renderToStaticMarkup(
-      createElement(ValidationReport, {
-        report: '',
+      createElement(SystemChecks, {
         validations: [
           skipped('strategic_dispute', true, '争议条款未转引战略合同。'),
           skipped('amount_reconcile', false, '金额没有读全，未核对。'),
@@ -340,21 +309,15 @@ describe('核对结果列哪些', () => {
 });
 
 describe('没有修改', () => {
-  it('不调接口，显示分析时的结论，不加提示', async () => {
+  it('不调接口，显示分析时的结论', async () => {
     const recheck = vi.fn(async () => fresh(AMOUNT_OK));
     scheduleRecheck({ original: FIELDS, edits: {}, recheck, onDone: vi.fn(), onFail: vi.fn() });
     await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS * 4);
     expect(recheck).not.toHaveBeenCalled();
     expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK)))).toEqual({
       validations: BASE,
-      edited: false,
       stale: false,
     });
-    const html = renderToStaticMarkup(
-      createElement(ValidationReport, { report: '说明', validations: BASE }),
-    );
-    expect(html).not.toContain(REPORT_OUTDATED_NOTE);
-    expect(html).not.toContain(RECHECK_FAILED_NOTE);
   });
 });
 
@@ -382,20 +345,5 @@ describe('recheckValidations', () => {
       vi.fn(async () => new Response(JSON.stringify({ detail: '请先登录' }), { status: 401 })),
     );
     await expect(recheckValidations(FIELDS, {}, undefined)).rejects.toThrow('请先登录');
-  });
-});
-
-describe('重点提示', () => {
-  it('律师改过字段后上方加提示，列表内容不重写；没改时不加', () => {
-    const edited = renderToStaticMarkup(
-      createElement(HighlightList, { highlightList: '- 金额不一致', edited: true }),
-    );
-    expect(edited).toContain(HIGHLIGHT_OUTDATED_NOTE);
-    expect(edited.indexOf(HIGHLIGHT_OUTDATED_NOTE)).toBeLessThan(edited.indexOf('金额不一致'));
-    const plain = renderToStaticMarkup(
-      createElement(HighlightList, { highlightList: '- 金额不一致' }),
-    );
-    expect(plain).toContain('金额不一致');
-    expect(plain).not.toContain(HIGHLIGHT_OUTDATED_NOTE);
   });
 });

@@ -98,14 +98,14 @@ def test_llm_call_has_node_duration_and_prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(llm_client, "_get_client", lambda: client)
 
     async def node(_state):
-        prompt = load_prompt("prompt-a-validate.md", {"extracted_json": "虚构机密取值"})
+        prompt = load_prompt("prompt-a-extract.md", {"files_text": "虚构机密取值"})
         await llm_client.chat([{"role": "user", "content": prompt}])
         return {}
 
-    asyncio.run(run_log.traced_node("validate", node)({}))
+    asyncio.run(run_log.traced_node("extract", node)({}))
     (call,) = _events(path, "llm_call")
-    assert call["node"] == "validate" and isinstance(call["duration_ms"], int)
-    assert call["prompt"].startswith("prompt-a-validate.md@") and len(call["prompt"].split("@")[1]) == 8
+    assert call["node"] == "extract" and isinstance(call["duration_ms"], int)
+    assert call["prompt"].startswith("prompt-a-extract.md@") and len(call["prompt"].split("@")[1]) == 8
     assert "虚构机密取值" not in path.read_text(encoding="utf-8")
 
 
@@ -196,7 +196,7 @@ _CONFLICT = {
 
 def test_resume_records_wait_and_purge_records_abandoned(monkeypatch, tmp_path):
     path = _use_log(monkeypatch, tmp_path)
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[dict(_CONFLICT), "说明\n---HIGHLIGHT---\n", dict(_CONFLICT)]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[dict(_CONFLICT), dict(_CONFLICT)]))
     files = [{"filename": "虚构审批表.pdf", "text": "x"}]
     resumed = asyncio.run(run_analyze(files, True))
     asyncio.run(run_resume(resumed.run_id, {"total_amount": 894934}))

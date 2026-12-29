@@ -165,8 +165,6 @@ _FIELDS = {
 
 
 async def _fake_chat(messages, json_mode=False):
-    if not json_mode:
-        return "校验说明\n---HIGHLIGHT---\n- 无"
     return json.loads(json.dumps(_FIELDS))
 
 
@@ -203,7 +201,7 @@ def test_run_case_live_then_strict_replay(tmp_path, monkeypatch):
     first = asyncio.run(run_case(case, mode="replay"))
     assert first["error"] is None, first["error"]
     assert first["summary"] == {CORRECT: 4, WRONG: 0, MISSING: 0, PENDING: 1}
-    # 只有抽取一次（清点由代码判定）；校验说明在 eval 里不生成（只供展示，且会让规则改动后回放未命中）
+    # 只有抽取一次（清点由代码判定）
     assert first["stats"]["llm_calls"] == 1 and "【待补充】" in first["complaint"]
     asyncio.run(reset_graph())  # 下一次 asyncio.run 是新的事件循环
 

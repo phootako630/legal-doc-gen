@@ -36,18 +36,16 @@ function inferStatus(key: string, value: string | number | null, src: string): F
   return 'normal';
 }
 
-/**
- * 从确定性校验结论中收集"处于冲突"的字段 key（权威冲突来源，②）。
- * 台数三源不一致对应展示字段 elevator_qty（表格不单列三个来源口径）。
- */
+/** 一项校验牵涉的字段 key。台数三源不一致对应展示字段 elevator_qty（表格不单列三个来源口径） */
+export function conflictKeysOf(check: ValidationCheck): string[] {
+  return check.key === 'qty_consistency'
+    ? [...check.related_fields, 'elevator_qty']
+    : check.related_fields;
+}
+
+/** 从确定性校验结论中收集"处于冲突"的字段 key（权威冲突来源，②） */
 function collectConflictKeys(validations: ValidationCheck[]): Set<string> {
-  const keys = new Set<string>();
-  for (const v of validations) {
-    if (!v.is_conflict) continue;
-    for (const k of v.related_fields) keys.add(k);
-    if (v.key === 'qty_consistency') keys.add('elevator_qty');
-  }
-  return keys;
+  return new Set(validations.filter((v) => v.is_conflict).flatMap(conflictKeysOf));
 }
 
 /**
@@ -119,6 +117,17 @@ export function buildReviewFields(
   }
 
   return rows;
+}
+
+/** 建行后套上律师的修改（字段 key → 值）；状态仍是分析时的，由 withValidations 刷新 */
+export function buildEditedRows(
+  fields: ExtractedFields,
+  validations: ValidationCheck[],
+  edits: Record<string, string>,
+): ReviewField[] {
+  return buildReviewFields(fields, validations).map((r) =>
+    r.key in edits ? { ...r, editedValue: edits[r.key] } : r,
+  );
 }
 
 /** 检查是否所有可审核字段均为缺失状态（材料完全无法识别时使用） */

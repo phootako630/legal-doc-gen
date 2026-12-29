@@ -2,12 +2,17 @@
 // 断点也放进审核工作区布局（#255）：律师点某个候选值，右侧材料面板显示它的来源（各来源分小标签），
 // 选之前能先核对；选哪个值仍由律师定，系统不替律师选。
 import { useState } from 'react';
-import type { LiveValidations } from '@/lib/live-validations';
-import { candidateSourceView, pendingInputs, type CandidateFocus } from '@/lib/review-workspace';
+import {
+  candidateSourceView,
+  pendingInputs,
+  type CandidateFocus,
+  type SidebarTab,
+} from '@/lib/review-workspace';
 import type { CaseState, FieldOption, PendingDecision } from '@/lib/types';
 import { PendingResolver } from './PendingResolver';
-import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
+import { ReviewSidebar } from './ReviewSidebar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
+import { SystemChecks } from './SystemChecks';
 
 /** 工作区状态（与审核页共用：侧栏标签、抽屉开合） */
 export interface PendingWorkspace {
@@ -17,7 +22,6 @@ export interface PendingWorkspace {
 
 interface PendingStepProps {
   caseState: CaseState & { pending: PendingDecision };
-  live: LiveValidations;
   loading: boolean;
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
@@ -29,7 +33,6 @@ interface PendingStepProps {
 
 export function PendingStep({
   caseState,
-  live,
   workspace,
   onTabChange,
   onDrawerOpenChange,
@@ -70,7 +73,10 @@ export function PendingStep({
       sidebar={
         <ReviewSidebar
           caseState={caseState}
-          live={live}
+          overview={{
+            label: '核对结果',
+            content: <SystemChecks validations={caseState.validations} />,
+          }}
           workspace={{
             tab: workspace.tab,
             onTabChange,

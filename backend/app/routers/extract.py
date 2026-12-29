@@ -1,5 +1,5 @@
-# POST /api/extract（v1 遗留）：代码清点材料，再调用 LLM 抽取、生成校验说明
-# GET /api/extract/progress：三步 LLM 处理的实时阶段，供前端轮询渲染进度
+# POST /api/extract（v1 遗留）：代码清点材料，再调用 LLM 抽取，最后由代码核对
+# GET /api/extract/progress：三步处理的实时阶段，供前端轮询渲染进度
 import json
 
 from fastapi import APIRouter, HTTPException, Query
@@ -9,8 +9,6 @@ from app.services import llm_progress
 from app.services.extraction import (
     build_combined_text,
     enrich_provenance,
-    fields_json_for_llm,
-    format_checks_for_llm,
     mark_ocr_fields,
 )
 from app.services.llm_client import chat
@@ -52,10 +50,7 @@ class ExtractRequest(BaseModel):
 class ExtractResponse(BaseModel):
     extracted_fields: dict  # type: ignore[type-arg]
     # 确定性代码校验结论（金额勾稽/台数三源/信用代码/日期），是冲突判断的权威来源。
-    # LLM 不再做一致性判断，validation_report/highlight_list 仅为据此生成的说明文本。
     validations: list[dict]  # type: ignore[type-arg]
-    validation_report: str
-    highlight_list: str
 
 
 class LlmProgress(BaseModel):
@@ -68,7 +63,7 @@ class LlmProgress(BaseModel):
 
 @router.post("/extract", response_model=ExtractResponse)
 async def extract(req: ExtractRequest) -> ExtractResponse:
-    """三步 LLM 调用入口：包一层进度记录，保证异常时进度态也能复位。"""
+    """抽取入口：包一层进度记录，保证异常时进度态也能复位。"""
     with llm_progress.track(req.progress_id, total_stages=3):
         return await _extract_impl(req)
 
@@ -122,35 +117,15 @@ async def _extract_impl(req: ExtractRequest) -> ExtractResponse:
     # 值回原文逐页锚定：补充已验证页码 + 命中片段 + 通道 + confidence（出处可追溯）
     enrich_provenance(extracted_fields, files)
 
-    # ── Step 3a：确定性交叉校验（代码，非 LLM）────────────────────────────
+    # ── Step 3：确定性交叉校验（代码，非 LLM）─────────────────────────────
+    llm_progress.start_stage("校验高亮", 3)
     # 金额勾稽/台数三源/信用代码/日期一律由 validators.py 判定，是冲突结论的权威来源。
     checks = run_all_checks(extracted_fields)
     # 缺材料只提醒、不算冲突（与 agent 校验节点一致）
     checks.append(check_materials(status.missing, material_lawyer_note(status)))
     validations = [check_to_dict(c) for c in checks]
 
-    # ── Step 3b：LLM 仅据确定性结论生成给律师看的说明文本（不做一致性判断）──
-    llm_progress.start_stage("校验高亮", 3)
-    validate_prompt = load_prompt(
-        "prompt-a-validate.md",
-        {
-            "extracted_json": fields_json_for_llm(extracted_fields),
-            "deterministic_checks": format_checks_for_llm(checks),
-        },
-    )
-    try:
-        validate_raw: str = await chat([{"role": "user", "content": validate_prompt}])
-    except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=f"校验失败：{e}") from e
-
-    # 约定：校验报告和高亮列表以 "---HIGHLIGHT---" 分隔
-    parts = validate_raw.split("---HIGHLIGHT---", 1)
-    validation_report = parts[0].strip()
-    highlight_list = parts[1].strip() if len(parts) > 1 else ""
-
     return ExtractResponse(
         extracted_fields=extracted_fields,
         validations=validations,
-        validation_report=validation_report,
-        highlight_list=highlight_list,
     )

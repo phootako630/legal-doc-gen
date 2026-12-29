@@ -85,7 +85,7 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
         await asyncio.sleep(0)  # 让两个分析交错执行
         if prompt == "prompt-a-extract.md":
             return {"defendant_name": {"value": "某公司", "src": "《审批表.pdf》"}}
-        return {} if json_mode else "说明\n---HIGHLIGHT---\n"
+        return {}
 
     monkeypatch.setattr(nodes_mod, "load_prompt", fake_load_prompt)
     monkeypatch.setattr(nodes_mod, "chat", fake_chat)
@@ -102,8 +102,8 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
     by_task: dict[str | None, list[str]] = {}
     for tid, stage in seen:
         by_task.setdefault(tid, []).append(stage)
-    # 材料清点由代码判定、不调 LLM（#69），LLM 调用只发生在后两个阶段
-    expected = ["字段抽取", "校验高亮"]
+    # 材料清点由代码判定、不调 LLM（#69），校验也不调（#586），LLM 调用只发生在抽取阶段
+    expected = ["字段抽取"]
     # 每个分析的 LLM 调用都记在自己名下，且没有落到“未绑定”(None) 名下
     assert by_task["key-lawyer-0001"] == expected
     assert by_task["key-developer-02"] == expected
@@ -111,3 +111,23 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
     # 结束后两个任务都复位为非活跃
     assert llm_progress.snapshot("key-lawyer-0001")["active"] is False
     assert llm_progress.snapshot("key-developer-02")["active"] is False
+
+
+def test_analysis_reaches_the_check_stage(monkeypatch):
+    """进度页的第三步「校验高亮」：跑真实的图，校验节点执行时进度已走到这一步（它不调 LLM，上面那条看不到）。"""
+    seen = []
+    real_checks = nodes_mod._all_checks
+
+    def checks(state, fields):
+        snap = llm_progress.snapshot("key-lawyer-0003")
+        seen.append((snap["stage"], snap["stage_index"], snap["total_stages"]))
+        return real_checks(state, fields)
+
+    async def chat(_messages, json_mode=False):
+        return {}
+
+    monkeypatch.setattr(nodes_mod, "chat", chat)
+    monkeypatch.setattr(nodes_mod, "_all_checks", checks)
+    files = [{"filename": "审批表.pdf", "identified_type": "审批表", "text": "某公司"}]
+    asyncio.run(run_analyze_once("key-lawyer-0003", files, True))
+    assert seen == [("校验高亮", 3, 3)]

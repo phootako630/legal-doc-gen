@@ -565,7 +565,7 @@ def test_retention_pauses_then_sets_ratio(monkeypatch):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[extracted, "无\n---HIGHLIGHT---\n"]),
+        AsyncMock(side_effect=[extracted]),
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is not None
@@ -585,7 +585,7 @@ def test_no_retention_no_pause(monkeypatch):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[extracted, "无\n---HIGHLIGHT---\n"]),
+        AsyncMock(side_effect=[extracted]),
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is None

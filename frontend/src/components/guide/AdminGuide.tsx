@@ -26,9 +26,9 @@ const FOLLOW_UPS: { see: string; meaning: string; action: string }[] = [
     action: '请律师重新上传材料',
   },
   {
-    see: '未匹配到登记的案件',
-    meaning: '已生成起诉状，但没匹配到登记：没登记过，或合同编号不一致',
-    action: '没登记过的补登记，登记过的关联已有登记',
+    see: '未关联登记的案件',
+    meaning: '已生成起诉状，但没匹配到登记：可能没登记过，也可能合同编号或收到日期对不上',
+    action: '没登记过的点「补登记」，登记过的点「关联已有登记」',
   },
 ];
 
@@ -112,7 +112,8 @@ export function AdminGuide() {
             <strong>「{STATUS_LABEL.generated}」不代表已经起诉或立案。</strong>
           </li>
           <li>
-            登记完成 {REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存的请导出。
+            已生成起诉状或已手动标记的登记，从首次生成或标记那天算起，满 {REGISTER_RETENTION_DAYS}{' '}
+            天后自动删除；需要长期保存的，请先导出。
           </li>
         </GuideList>
       </GuideSection>

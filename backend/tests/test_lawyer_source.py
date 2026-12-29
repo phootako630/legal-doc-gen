@@ -93,7 +93,7 @@ def test_old_location_dropped_only_from_lawyer_nodes():
 
 
 def test_qty_check_needs_value_beyond_src():
-    # 校验面板要「律师已确认按 N 台」，值由 check_elevator_qty 自己再看：清空按未确认，仍判冲突
+    # 「需处理」清单的「请留意」要写「律师已确认按 N 台」，值由 check_elevator_qty 自己再看：清空按未确认，仍判冲突
     cleared = check_elevator_qty(6, 5, None, final_qty="", final_src="律师人工确认修改")
     assert not cleared.passed and "律师已确认" not in cleared.message
     confirmed = check_elevator_qty(

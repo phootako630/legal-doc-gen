@@ -1,6 +1,6 @@
 // 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
-// 律师改字段后重算「系统核对」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
+// 律师改字段后重算校验（#216，useLiveValidations），右侧「需处理」清单（#586）与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
@@ -8,24 +8,24 @@ import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { FilePlus2 } from 'lucide-react';
+import { AttentionPanel } from './AttentionPanel';
 import { FieldTable } from './FieldTable';
-import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
+import { ReviewSidebar } from './ReviewSidebar';
 import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
+import { useFieldSelection } from '@/hooks/useFieldSelection';
 import { useLiveValidations } from '@/hooks/useLiveValidations';
-import { useMaterialViewReporter } from '@/hooks/useMaterialViewReporter';
+import { attentionList } from '@/lib/attention-list';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { mergedPageOfField } from '@/lib/merged-page';
-import type { SelectVia } from '@/lib/material-view-report';
 import {
   materialPanelView,
   panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   refreshedCase,
-  selectField,
 } from '@/lib/review-workspace';
 import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
 import type { CaseState } from '@/lib/types';
@@ -55,7 +55,7 @@ export function ReviewStep({
   onGenerate,
   onBack,
 }: ReviewStepProps) {
-  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 核对结果均从这里渲染
+  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 需处理清单均从这里渲染
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [resumeLoading, setResumeLoading] = useState(false);
@@ -68,19 +68,8 @@ export function ReviewStep({
     setFeedbackOpen(true);
   };
 
-  // 审核工作区：选中的字段与右侧当前标签
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('report');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  // 「查看字段材料」：点击立即报，键盘切换停留约 1 秒才报（#258）
-  const viewReporter = useMaterialViewReporter(current.run_id);
-  const handleSelect = (key: string, via: SelectVia = 'click') => {
-    const next = selectField(selectedKey, key);
-    setSelectedKey(next.selectedKey);
-    setSidebarTab('material');
-    setDrawerOpen(true); // 抽屉档（<1280）点字段时滑出；并排档无效果，进入抽屉档时会先收起
-    viewReporter.selected(key, next.reportField, via);
-  };
+  const selection = useFieldSelection(current.run_id);
+  const { selectedKey } = selection;
 
   const pending = current.pending;
   // 律师改字段后重算的校验结论；没有修改时就是分析时的
@@ -136,13 +125,13 @@ export function ReviewStep({
     return (
       <PendingStep
         caseState={{ ...current, pending }}
-        live={live}
         loading={resumeLoading}
         error={resumeError}
         onResume={handleResume}
         onBack={onBack}
-        workspace={{ tab: sidebarTab, drawerOpen }}
-        onTabChange={setSidebarTab} onDrawerOpenChange={setDrawerOpen}
+        workspace={{ tab: selection.tab, drawerOpen: selection.drawerOpen }}
+        onTabChange={selection.setTab}
+        onDrawerOpenChange={selection.setDrawerOpen}
       />
     );
   }
@@ -150,6 +139,7 @@ export function ReviewStep({
   // ── 无待决：常规字段审核 + 生成 ────────────────────────────────────────────
   const allMissing = isAllFieldsMissing(current.extracted_fields);
   const shown = refreshedCase(current, live.refreshed);
+  const todo = attentionList(current, shown.extracted_fields, edits, live);
   const fieldTable = (
     <FieldTable
       extractedFields={current.extracted_fields}
@@ -160,7 +150,8 @@ export function ReviewStep({
       initialEdits={edits}
       onEditsChange={onEditsChange}
       selectedKey={selectedKey}
-      onSelect={handleSelect}
+      jump={selection.jump}
+      onSelect={selection.select}
       pageNote={(f) => mergedPageOfField(current, f)}
       onFeedback={(f) =>
         openFeedback({
@@ -172,8 +163,8 @@ export function ReviewStep({
     />
   );
   const workspace = {
-    tab: sidebarTab,
-    onTabChange: setSidebarTab,
+    tab: selection.tab,
+    onTabChange: selection.setTab,
     material: materialPanelView({ caseState: shown, edits, selectedKey }),
     fieldValue: panelFieldValue({ caseState: shown, edits, selectedKey }),
     fieldSource: panelFieldSource({ caseState: shown, edits, selectedKey }),
@@ -204,10 +195,18 @@ export function ReviewStep({
           </Card>
         }
         sidebar={
-          <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />
+          <ReviewSidebar
+            caseState={current}
+            overview={{
+              label: `需处理（${todo.total}）`,
+              content: <AttentionPanel list={todo} stale={live.stale} onSelect={selection.jumpTo} />,
+            }}
+            workspace={workspace}
+            className="flex-1"
+          />
         }
-        drawerOpen={drawerOpen}
-        onDrawerOpenChange={setDrawerOpen}
+        drawerOpen={selection.drawerOpen}
+        onDrawerOpenChange={selection.setDrawerOpen}
       />
 
       <ReviewActionBar

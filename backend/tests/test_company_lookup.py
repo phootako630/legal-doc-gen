@@ -17,7 +17,7 @@ def _run(monkeypatch, extracted):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[extracted, "无\n---HIGHLIGHT---\n"]),
+        AsyncMock(side_effect=[extracted]),
     )
     return asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
 

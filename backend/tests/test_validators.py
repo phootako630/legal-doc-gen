@@ -369,21 +369,3 @@ def test_run_all_checks_amount_gap_uses_payment_stage_ratio():
     # 付款条款没读到：拆不出节点，维持冲突
     fields["payment_clause_text"] = {"value": None, "src": ""}
     assert next(c for c in run_all_checks(fields) if c.key == "amount_reconcile").is_conflict is True
-
-
-def test_irrelevant_checks_are_not_told_to_the_model():
-    """本案没有的情况不写进给模型的清单，免得说明里复述；没读到、没核对的要写。"""
-    from app.services.extraction import format_checks_for_llm
-
-    listed = format_checks_for_llm(run_all_checks({}))
-    assert "战略" not in listed and "未核对" in listed
-
-
-def test_lookup_status_is_not_told_to_the_model():
-    """联网查询没有接入：说明里不能写「未启用联网查询」，律师没有地方启用。原字段表不动。"""
-    from app.services.extraction import fields_json_for_llm
-
-    fields = {"defendant_name": {"value": "虚构公司"}, "internet_lookup_status": {"value": "未启用联网查询"}}
-    told = fields_json_for_llm(fields)
-    assert "虚构公司" in told and "联网" not in told
-    assert "internet_lookup_status" in fields

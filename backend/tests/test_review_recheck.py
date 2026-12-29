@@ -218,10 +218,10 @@ def test_derived_qty_with_mismatch_src_lawyer_edit_clears_marks():
 
 
 def _stub_chat(monkeypatch, extracted: dict) -> None:
-    """抽取（json_mode）返回 extracted，校验说明文本返回空说明。"""
+    """抽取返回 extracted。"""
 
     async def chat(messages, json_mode=False, **_kw):
-        return copy.deepcopy(extracted) if json_mode else "无\n---HIGHLIGHT---\n"
+        return copy.deepcopy(extracted)
 
     monkeypatch.setattr(nodes_mod, "chat", chat)
 

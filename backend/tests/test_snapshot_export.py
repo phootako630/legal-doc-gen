@@ -35,10 +35,7 @@ _FIELDS = {
 
 
 def _fake_llm(**kwargs):
-    if kwargs.get("response_format"):
-        content = json.dumps(_FIELDS, ensure_ascii=False)
-    else:
-        content = "说明\n---HIGHLIGHT---\n- 1"
+    content = json.dumps(_FIELDS, ensure_ascii=False)
     choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")
     return SimpleNamespace(choices=[choice], usage=None)
 
