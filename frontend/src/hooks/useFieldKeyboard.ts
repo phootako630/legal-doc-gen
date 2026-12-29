@@ -26,7 +26,7 @@ function keyTarget(el: EventTarget): FieldKeyTarget {
 
 /**
  * order：审核页显示的字段 key（按显示顺序）。
- * 返回 rowRef(key) 给每个字段行登记操作，onKeyDown 挂在字段表的滚动容器上——只在焦点落在字段表里时生效，
+ * 返回 focusRow(key) 供别处跳到某一行；rowRef(key) 给每个字段行登记操作，onKeyDown 挂在字段表的滚动容器上——只在焦点落在字段表里时生效，
  * 不抢材料面板、分隔条等处的方向键。
  */
 export function useFieldKeyboard(
@@ -58,5 +58,8 @@ export function useFieldKeyboard(
     }
   };
 
-  return { rowRef, onKeyDown };
+  /** 从别处（「需处理」清单）选中字段：滚到这一行并把焦点交给它，可接着用方向键 */
+  const focusRow = useCallback((key: string) => rows.current.get(key)?.focus(), []);
+
+  return { rowRef, onKeyDown, focusRow };
 }

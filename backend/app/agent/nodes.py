@@ -58,6 +58,7 @@ from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
 from app.services.contract_toc import toc_priority_pages
 from app.services.derived_fields import (
+    CONTRACT_UNCLEAR_HINT,
     OCR_BUDGET_HINT,
     PAYABLE_FROM_STAGES,
     TOC_CLAUSES_READ_NOTE,
@@ -87,8 +88,6 @@ from app.services.extraction import (
     build_combined_text,
     count_acceptance_units,
     enrich_provenance,
-    fields_json_for_llm,
-    format_checks_for_llm,
     incomplete_tail,
     is_strategic_supplement,
     mark_ocr_fields,
@@ -212,24 +211,6 @@ def _apply_decisions(fields: dict, decisions: dict) -> dict:
     return fields
 
 
-async def _validate_prose(
-    fields: dict, checks: list[ValidationCheck]
-) -> tuple[str, str]:
-    """据确定性结论调用降级版 validate prompt，仅生成给律师看的说明文本。"""
-    prompt = load_prompt(
-        "prompt-a-validate.md",
-        {
-            "extracted_json": fields_json_for_llm(fields),
-            "deterministic_checks": format_checks_for_llm(checks),
-        },
-    )
-    raw: str = await chat([{"role": "user", "content": prompt}])
-    parts = raw.split("---HIGHLIGHT---", 1)
-    report = parts[0].strip()
-    highlight = parts[1].strip() if len(parts) > 1 else ""
-    return report, highlight
-
-
 # ── 节点 ──────────────────────────────────────────────────────────────────────
 async def approval_ocr_node(state: GraphState) -> dict:
     """
@@ -321,7 +302,7 @@ async def checklist_node(state: GraphState) -> dict:
     """材料清点：按律师在上传页确认的文件类型用代码判定齐全与否（不调 LLM，#69）。
 
     不终止、不暂停：律师在上传页已看到缺什么，点了「材料不全，仍然分析」就照常继续，
-    缺的字段留【待补充】，缺材料的提醒放进校验面板（#70）。
+    缺的字段留【待补充】，缺材料的提醒放进「需处理」清单的「请留意」（#70）。
     """
     llm_progress.start_stage("材料清点", 1)
     files = state.get("files", [])
@@ -421,6 +402,7 @@ def _all_checks(state: GraphState, fields: dict) -> list[ValidationCheck]:
 
 async def validate_node(state: GraphState) -> dict:
     """确定性校验：有冲突则 interrupt 问律师，resume 后应用决定并复核。有几份合同时只看本案那一份（#369）。"""
+    llm_progress.start_stage("校验高亮", 3)
     fields = copy.deepcopy(state["extracted_fields"])
     files = case_files(state.get("files", []))
     # 条款号写法兜底：「第十二条」→ 原文前子项「第12.1条」、合同用阿拉伯数字时「第六条」→「第6条」（#142）
@@ -450,14 +432,9 @@ async def validate_node(state: GraphState) -> dict:
         apply_derived_fields(fields)  # 律师改了工程地点等依赖字段时刷新推定
         checks = _all_checks(state, fields)
 
-    # 冲突消解（若有）之后才进入 LLM 说明文本生成，进度对齐"校验高亮"阶段
-    llm_progress.start_stage("校验高亮", 3)
-    report, highlight = await _validate_prose(fields, checks)
     return {
         "extracted_fields": fields,
         "validations": [check_to_dict(c) for c in checks],
-        "validation_report": report,
-        "highlight_list": highlight,
         "readiness": readiness(fields, checks),
         "pending": None,
     }
@@ -1403,7 +1380,7 @@ def _qty_mismatch(fields: dict) -> tuple[int, int] | None:
     只比合同台数：合同台数没读到（约定台数暂取审批表）时，审批表与报告不一致也返回 None——不暂停、
     不核对 VGE，验收台数不标待核实，出处只附审批表台数（derived_fields.elevator_qty_field）。
     律师未明确，待确认单（十一）第 11 题，答复不同时改这里、derived_fields.elevator_qty_field 与
-    validators.check_elevator_qty（校验面板的说明）。
+    validators.check_elevator_qty（「需处理」清单里的说明）。
     """
     if is_lawyer_confirmed(fields.get("elevator_qty")):
         return None
@@ -1486,11 +1463,12 @@ async def contract_scan_node(state: GraphState) -> dict:
         vge = 0
     fields = copy.deepcopy(fields)
     if seen:
+        why = f"{CONTRACT_UNCLEAR_HINT}，设备清单台数未取" if unclear else "设备清单台数未能自动识别"
         fields["elevator_qty_vge"] = {
             "value": vge or None,
             "src": f"合同设备清单中 VGE 型号（家用电梯）台数{CODE_COUNT_MARK}"
             if vge
-            else "合同中出现 VGE 型号，但设备清单台数未能自动识别，待核实",
+            else f"合同中出现 VGE 型号，但{why}，待核实",
         }
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used + spent}
     if did_ocr:

@@ -140,7 +140,7 @@ _QTY = {
 async def _fake_chat(_messages, json_mode: bool = False):
     # 条款、签约日期都抽不到、台数又不一致：按需 OCR 的各条路径
     # （审批表、验收报告、合同补读、签署栏复核、台数核对补读）都会去找可读的材料
-    return dict(_QTY) if json_mode else "无冲突\n---HIGHLIGHT---\n"
+    return dict(_QTY)
 
 
 def _forbid_ocr(monkeypatch) -> list[AsyncMock]:

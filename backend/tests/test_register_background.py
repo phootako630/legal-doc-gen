@@ -5,6 +5,7 @@ import pytest
 from app import config
 from app.agent import checkpoint, runner
 from app.services import register_store
+from tests.conftest import CHECKED
 from tests.test_background_analysis import (
     _FAULT,
     _by_kind,
@@ -15,7 +16,6 @@ from tests.test_background_analysis import (
     _start,
 )
 from tests.test_my_cases import (
-    _PROSE,
     _age,
     _async_client,
     _client,
@@ -58,7 +58,7 @@ def test_entry_follows_an_analysis_running_in_the_background(model):
         """抽取完字段就再停住：停在后面一步时，编号已经读得出。"""
         if json_mode:
             model.hold()
-        return _fields(contract_no=NO) if json_mode else _PROSE
+        return _fields(contract_no=NO) if json_mode else CHECKED
 
     model.reply = reply
 
@@ -69,7 +69,7 @@ def test_entry_follows_an_analysis_running_in_the_background(model):
             await _until(lambda: model.waiting)
             unread = await _row(boss)
             model.release()
-            # 抽取放行后停在校验说明：旧的那次等待结束、新的开始
+            # 抽取放行后停在校验：旧的那次等待结束、新的开始
             await _until(lambda: model._gate and not model._gate.is_set() and model.waiting)
             running = await _row(boss)
             [listed] = (await c.get("/api/cases")).json()
@@ -89,8 +89,8 @@ def test_entry_follows_an_analysis_running_in_the_background(model):
 @pytest.mark.parametrize(
     ("before", "failed_as", "after"),
     [
-        ([_FAULT], "not_started", [_fields(contract_no=NO), _PROSE]),  # 抽取时失败：编号还没读出来
-        ([_fields(contract_no=NO), _FAULT], "in_progress", [_PROSE]),  # 抽取完才失败
+        ([_FAULT], "not_started", [_fields(contract_no=NO), CHECKED]),  # 抽取时失败：编号还没读出来
+        ([_fields(contract_no=NO), _FAULT], "in_progress", [CHECKED]),  # 抽取完才失败
     ],
 )
 def test_reanalyzed_case_keeps_its_start_and_expiry(model, before, failed_as, after):
@@ -149,7 +149,7 @@ def test_refused_analysis_leaves_no_trace_until_it_is_accepted(model):
     _add()
     texts = iter([OTHER_NO, OTHER_NO, NO])
     model.reply = lambda *_a, json_mode=False, **_k: (
-        _fields(contract_no=next(texts)) if json_mode else _PROSE
+        _fields(contract_no=next(texts)) if json_mode else CHECKED
     )
 
     async def scenario():

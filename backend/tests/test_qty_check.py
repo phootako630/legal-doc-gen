@@ -85,7 +85,7 @@ def _run(monkeypatch, extracted, files, ocr=None):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[extracted, "无\n---HIGHLIGHT---\n"]),
+        AsyncMock(side_effect=[extracted]),
     )
     if ocr is not None:
         monkeypatch.setattr(nodes_mod, "ocr_page", ocr)
@@ -117,7 +117,7 @@ def test_vge_explains_difference_no_pause(monkeypatch):
     assert f["elevator_qty"]["value"] == 14
     assert "家用电梯" in f["elevator_qty"]["src"]
     assert f["elevator_qty_contract"]["value"] == 15
-    # 校验面板写明差额是家用电梯（#208）
+    # 「需处理」清单的「请留意」写明差额是家用电梯（#208）
     qty = next(v for v in state.validations if v["key"] == "qty_consistency")
     assert "VGE 家用电梯 1 台" in qty["message"] and "以验收报告" not in qty["message"]
 
@@ -128,7 +128,7 @@ def _qty_message(state) -> str:
 
 def test_lawyer_picks_contract_qty_panel_follows(monkeypatch):
     # 合同 15、报告 12、没有 VGE：律师在台数断点选 15 后，起诉状写 15 台，
-    # 校验面板写「律师已确认按 15 台」，不再写「以验收报告 12 台为准」（#208）
+    # 「需处理」清单的「请留意」写「律师已确认按 15 台」，不再写「以验收报告 12 台为准」（#208）
     files = [{"filename": "合同.docx", "identified_type": "合同", "text": "无设备清单"}]
     state = _run(monkeypatch, _qty(15, 12), files)
     assert state.pending is not None and state.pending.field_keys == ["elevator_qty"]
@@ -180,7 +180,7 @@ def test_mismatch_left_blank_stays_missing(monkeypatch, blank):
     assert resumed.extracted_fields["elevator_qty"] == {"value": None, "src": "律师确认：暂不确定，待补充"}
     text = render_complaint(resumed.extracted_fields)
     assert "【待补充】台电梯均于" in text and "13台" not in text
-    # 校验面板的说明与起诉状一致
+    # 「需处理」清单里的说明与起诉状一致
     msg = _qty_message(resumed)
     assert "起诉状写【待补充】" in msg and "按验收报告" not in msg
 

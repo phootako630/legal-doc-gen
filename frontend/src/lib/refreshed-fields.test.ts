@@ -176,7 +176,7 @@ describe('重新推出的字段换进字段表', () => {
       );
     expect(table(true)).toContain(`role="status"`);
     expect(table(true)).toContain(RECHECK_FAILED_NOTE);
-    expect(RECHECK_FAILED_NOTE).toContain('核对结果和系统推出的内容可能不是最新');
+    expect(RECHECK_FAILED_NOTE).toContain('需处理的事项和系统推出的内容可能不是最新');
     expect(table(false)).not.toContain(RECHECK_FAILED_NOTE);
   });
 
@@ -325,7 +325,7 @@ describe('律师改了重新推出的字段：来源是按其他修改推出的'
       vi.stubGlobal('window', { innerWidth: 1440 }); // 布局分档要读窗口宽度
       return renderToStaticMarkup(
         createElement(ReviewStep, {
-          caseState: { ...CASE, validation_report: '', highlight_list: '' },
+          caseState: CASE,
           edits: BOTH,
           onEditsChange: () => {},
           recheckOutcome,

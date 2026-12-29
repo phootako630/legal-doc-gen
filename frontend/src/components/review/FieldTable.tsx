@@ -1,8 +1,8 @@
 // 字段审核表格：管理 ReviewField[] 状态，按组渲染 FieldRow；工具栏（计数、分组跳转、「只看需处理的」）+ 卡片内滚动、表头与分组标题吸顶
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { FieldRow } from './FieldRow';
 import { FieldTableToolbar } from './FieldTableToolbar';
-import { buildReviewFields, collectEdits, withValidations } from '@/lib/build-review-fields';
+import { buildEditedRows, collectEdits, withValidations } from '@/lib/build-review-fields';
 import { attentionView, groupReviewFields, keepAttention, needsAttention } from '@/lib/field-groups';
 import { useFieldKeyboard } from '@/hooks/useFieldKeyboard';
 import type { SelectVia } from '@/lib/material-view-report';
@@ -27,6 +27,8 @@ interface FieldTableProps {
   onEditsChange?: (edits: Record<string, string>) => void;
   /** 审核工作区（#246）：当前选中的字段 */
   selectedKey: string | null;
+  /** 从「需处理」清单点来的字段：滚到这一行。每点一次给一个新对象，同一字段再点一次也照样滚 */
+  jump?: { key: string } | null;
   /** 审核工作区（#246）：律师点某行（via 省略）或用 ↑ / ↓ 切换（via 为 keyboard，#258）时选中该字段 */
   onSelect: (key: string, via?: SelectVia) => void;
   /** 来源页码下的补充说明：拆分过的合并文件注明原页码（lib/merged-page）；没有时返回 null */
@@ -43,13 +45,12 @@ export function FieldTable({
   initialEdits,
   onEditsChange,
   selectedKey,
+  jump = null,
   onSelect,
   pageNote,
 }: FieldTableProps) {
   const [rows, setRows] = useState<ReviewField[]>(() =>
-    buildReviewFields(extractedFields, analyzedValidations).map((r) =>
-      initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
-    ),
+    buildEditedRows(extractedFields, analyzedValidations, initialEdits ?? {}),
   );
   // 「只看需处理的」据此保留行（见 keepAttention）
   const [keptStatus, setKeptStatus] = useState<ReadonlyMap<string, FieldStatus>>(
@@ -84,6 +85,11 @@ export function FieldTable({
     selectedKey,
     onSelect,
   );
+
+  const { focusRow } = keyboard;
+  useEffect(() => {
+    if (jump) focusRow(jump.key);
+  }, [jump, focusRow]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const theadRef = useRef<HTMLTableSectionElement>(null);

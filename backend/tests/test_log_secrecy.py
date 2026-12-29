@@ -52,7 +52,7 @@ def test_full_flow_logs_no_field_values(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[fields]),
     )
     text = "审批表\n" + "\n".join(
         str(v) for v in (*_SECRETS.values(), *_AMOUNTS.values())
@@ -134,7 +134,7 @@ def test_phone_number_stays_in_the_account_database(monkeypatch, tmp_path, caplo
     monkeypatch.setattr(ds, "check_keys", list)
     fields = {k: {"value": v, "src": "《审批表.pdf》"} for k, v in _AMOUNTS.items()}
     monkeypatch.setattr(
-        nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"])
+        nodes_mod, "chat", AsyncMock(side_effect=[fields])
     )
     auth_store.create_user("boss", "correct-horse-1")
     auth_store.set_role("boss", "admin")

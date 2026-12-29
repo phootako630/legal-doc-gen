@@ -13,7 +13,7 @@ import { PanelSplitter } from './PanelSplitter';
 interface ReviewWorkspaceLayoutProps {
   /** 字段表（自带卡片外框） */
   table: ReactNode;
-  /** 右侧侧栏（材料 / 核对结果 / 重点提示） */
+  /** 右侧侧栏（材料与需处理清单；断点页为材料与核对结果） */
   sidebar: ReactNode;
   /** 抽屉档（<1280）下侧栏是否展开；点字段时由审核页打开 */
   drawerOpen: boolean;

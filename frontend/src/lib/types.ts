@@ -61,7 +61,7 @@ export interface UploadResponse {
   renamed_indexes?: number[];
 }
 
-/** GET /api/case/{run_id}/progress 的响应：三步 LLM 处理的实时阶段。升级前发起的按请求编号查 /api/analyze/progress */
+/** GET /api/case/{run_id}/progress 的响应：分析的实时阶段。升级前发起的按请求编号查 /api/analyze/progress */
 export interface LlmProgress {
   active: boolean;
   stage: '材料清点' | '字段抽取' | '校验高亮' | '';
@@ -193,14 +193,6 @@ export interface ValidationCheck {
   related_fields: string[];
 }
 
-/** POST /api/extract 的响应 */
-export interface ExtractResponse {
-  extracted_fields: ExtractedFields;
-  validations: ValidationCheck[]; // 确定性校验结论，冲突态的权威来源
-  validation_report: string;
-  highlight_list: string;
-}
-
 /** agent 命中的待决断点（interrupt）——审核页据此渲染让律师决定 */
 export interface PendingDecision {
   kind: 'missing' | 'conflict' | 'confirm';
@@ -271,7 +263,7 @@ export interface CaseSummary {
 
 /**
  * agent 会话状态：GET /api/case/{run_id}、POST /api/resume 的响应体；升级前发起的由 /api/analyze/result 取回。
- * 是 ExtractResponse 的超集，额外携带 run_id（供 resume 定位会话）、
+ * run_id 供 resume 定位会话、
  * readiness（起诉状就绪度 0–100）、pending（断点，null 表示无待决）。
  */
 export interface CaseState {
@@ -291,8 +283,8 @@ export interface CaseState {
   failure: string | null;
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
-  validation_report: string;
-  highlight_list: string;
+  /** 分不清本案合同：是哪几份、为什么、影响哪些字段（字段 key）；认准了、只有一份合同的为 null。旧后端不返回 */
+  contract_unclear?: { contracts: string[]; reason: string; fields: string[] } | null;
   readiness: number;
   pending: PendingDecision | null;
   /**
@@ -571,6 +563,8 @@ export interface ValidateResponse {
   edited_refreshed_fields?: Record<string, FieldValue>;
   /** 上面这些字段的材料定位；判为冲突的不给。旧后端不返回 */
   edited_refreshed_locations?: CaseState['material_locations'];
+  /** 仍受「分不清本案合同」影响的字段，换掉 CaseState.contract_unclear.fields。旧后端不返回 */
+  contract_unclear_fields?: string[];
 }
 
 /** 字段在审核表格中的状态 */

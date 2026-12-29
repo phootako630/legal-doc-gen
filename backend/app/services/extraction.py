@@ -3,7 +3,6 @@
 # 供 v1 的 routers/extract.py 与 v2 的 agent/nodes.py 共用，避免重复实现。
 from __future__ import annotations
 
-import json
 import os
 import re
 import unicodedata
@@ -27,7 +26,6 @@ from app.services.provenance import (
 )
 from app.services.validators import (
     DATE_PATTERN,
-    ValidationCheck,
     date_from_match,
     parse_amount,
     parse_date,
@@ -1591,24 +1589,3 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
     elif isinstance(data, list):
         for item in data:
             enrich_provenance(item, files, key)
-
-
-def fields_json_for_llm(fields: dict) -> str:
-    """给写说明的模型看的字段。联网查询没有接入，状态说明不给，免得说明里提到律师打不开的功能。"""
-    return json.dumps({k: v for k, v in fields.items() if k != "internet_lookup_status"}, ensure_ascii=False)
-
-
-def format_checks_for_llm(checks: list[ValidationCheck]) -> str:
-    """把确定性校验结论渲染成给 LLM 的只读事实清单——LLM 据此措辞，不得重新判断。"""
-    lines: list[str] = []
-    for c in checks:
-        if not c.relevant:
-            continue
-        if not c.applicable:
-            verdict = "未校验（信息不足）"
-        elif c.passed:
-            verdict = "通过"
-        else:
-            verdict = "冲突/不通过"
-        lines.append(f"- [{verdict}] {c.message}")
-    return "\n".join(lines)
