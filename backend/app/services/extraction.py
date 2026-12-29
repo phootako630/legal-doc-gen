@@ -1370,8 +1370,15 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 # （模型照抄）不跳过核对，否则会连带绕过回原文核对与工商材料判定
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
-# 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE, _OLD_UNCLEAR_PIECE_NOTE)
+# 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值；
+# 合同编号格式不对说的是值本身，与在哪份材料命中无关，换了出处照样要留
+_KEPT_ON_RELOCATE = (
+    INVALID_DATE_NOTE,
+    UNCOUNTED_REPORT_HINT,
+    UNCLEAR_PIECE_NOTE,
+    _OLD_UNCLEAR_PIECE_NOTE,
+    _CONTRACT_NO_ODD_NOTE,
+)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
@@ -1435,7 +1442,8 @@ def _with_verified_source(src: str, prov) -> str:
         src = f"《{prov.filename}》"
         if prov.channel == "ocr":
             src += "（OCR识别，请核实）"
-        src += "".join(f"；{note}" for note in kept)
+        # 自带括号的说明直接接在文件名后面，不再加分号
+        src += "".join(note if note.startswith("（") else f"；{note}" for note in kept)
     elif cited is None:
         # 模型没写文件名（如「合同签订页」）：补上实际命中的文件，出处可追溯，
         # 战略合同把关等按文件判断的规则也能认出来源（#56 复审）

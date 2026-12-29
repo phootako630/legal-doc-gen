@@ -589,6 +589,11 @@
         "source_ok": null,
         "verdict": "正确"
       },
+      "contract_no": {
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
       "contract_sign_date": {
         "silent": false,
         "source_ok": null,

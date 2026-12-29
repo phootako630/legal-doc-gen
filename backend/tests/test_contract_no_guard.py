@@ -1,7 +1,9 @@
 # 合同编号把关（#125）：审批表标题紧挨合同号栏时，模型会把「AH……-项目名」整段当合同号。
 # 只保留「字母 + 数字」的编号本身（位数不限），原抽取串留在 raw_value、出处写明删了什么；
 # 不是「字母 + 数字」格式又切不出编号的原样保留、标待核实，不猜。虚构编号。
-from app.services.extraction import apply_rule_guards
+import pytest
+
+from app.services.extraction import apply_rule_guards, enrich_provenance
 
 _SRC = "《虚构诉讼审批流程.pdf》合同号栏"
 
@@ -56,3 +58,53 @@ def test_missing_contract_no_untouched():
     fields = {"contract_no": {"value": None, "src": ""}}
     apply_rule_guards(fields, [])
     assert fields["contract_no"] == {"value": None, "src": ""}
+
+
+# ── 回原文核对把出处换到别的材料时，格式标记照样留着（#474）─────────────────────────────────────────
+_ODD_MARK = "（合同编号不是「字母 + 数字」格式，待核实）"
+_OCR_MARK = "（OCR识别，请核实）"
+
+
+def _file(name, kind, text, is_scanned=False):
+    return {
+        "filename": name, "identified_type": kind, "text": text, "is_scanned": is_scanned,
+        "pages": [{"page": 1, "text": text}],
+    }
+
+
+def _guard_then_anchor(value, approval_no, contract_no, scanned=False):
+    """按抽取节点的顺序先把关、再回原文核对；模型写的出处是审批表。再跑一轮，结果应不变。"""
+    files = [
+        _file("审批表.pdf", "审批表", f"合同编号：{approval_no}"),
+        _file("合同.pdf", "合同", f"合同编号：{contract_no}", scanned),
+    ]
+    fields = {"contract_no": {"value": value, "src": "《审批表.pdf》合同编号"}}
+    apply_rule_guards(fields, files)
+    enrich_provenance(fields, files)
+    once = dict(fields["contract_no"])
+    apply_rule_guards(fields, files)
+    enrich_provenance(fields, files)
+    assert fields["contract_no"] == once
+    return once
+
+
+@pytest.mark.parametrize(
+    ("value", "approval_no", "contract_no"),
+    [
+        ("20240000000000018", "20240000000000017", "20240000000000018"),  # 末位不同
+        ("123456", "0123456", "123456"),  # 开头差一个 0
+        ("20240001", "2024 0001", "20240001"),  # 审批表里带空格
+        ("AH-2024-001", "AH-2024-007", "AH-2024-001"),  # 分段编号，只在合同里
+    ],
+)
+def test_odd_format_mark_survives_source_change(value, approval_no, contract_no):
+    node = _guard_then_anchor(value, approval_no, contract_no)
+    assert node["value"] == value
+    assert node["source_file"] == "合同.pdf"
+    assert node["src"] == f"《合同.pdf》{_ODD_MARK}"  # 标记恰好一次，前面不多出分号
+
+
+def test_odd_format_mark_and_ocr_mark_each_once_on_scanned_contract():
+    node = _guard_then_anchor("20240000000000018", "20240000000000017", "20240000000000018", scanned=True)
+    assert node["source_file"] == "合同.pdf"
+    assert node["src"] == f"《合同.pdf》{_OCR_MARK}{_ODD_MARK}"

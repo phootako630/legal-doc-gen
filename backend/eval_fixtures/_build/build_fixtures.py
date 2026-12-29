@@ -1526,6 +1526,7 @@ def _sales_case(
     breach: str, dispute: str, extra_pages: list[str] | None = None,
     contract_name: str | None = None, watermark: list[str] | None = None, seal_page: bool = False,
     approve_dates: tuple[str, str] | None = None, report_remark: str | None = None,
+    approval_no: str | None = None, contract_no: str | None = None,
 ) -> None:
     """
     文字版买卖合同 + 审批表 + 两份验收报告；违约条款、争议条款由调用方给（#183 评审的几件争议 / 叫法案件共用）。
@@ -1535,12 +1536,13 @@ def _sales_case(
     默认整份合同一页。
     approve_dates：两份验收报告各自的批准日期（默认都用 dates["accept_cn"]；虚构断行日期案BB）。
     report_remark：两份验收报告首页表格末尾的一行（虚构代码末位案BL）。
+    approval_no、contract_no：审批表合同号栏、合同封面各自写的合同编号（默认都是「AH90000{n}」；虚构代码末位案BL）。
     """
     os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
     site = f"{city}{district}虚构路{n}号{proj}"
     _approval(case, f"AH90000{n}{buyer}诉讼审批表.pdf", {
         "serial": f"SS2099-0001{n}", "title": f"AH90000{n}{buyer}{proj}项目",
-        "contract_no": f"AH90000{n}", "branch_path": "集团/营销网络/梧桐分公司",
+        "contract_no": approval_no or f"AH90000{n}", "branch_path": "集团/营销网络/梧桐分公司",
         "buyer": buyer, "contact": contact, "contact_phone": f"138000000{n}",
         "buyer_address": dates["buyer_address"], "site": site,
         "contract_type": "买卖合同", "amount_label": "买卖", "sign_date": dates["sign_iso"], "qty": "2", "qty_actual": "2",
@@ -1550,7 +1552,7 @@ def _sales_case(
     contract_name = contract_name or f"{city[:2]}{proj}项目电梯采购合同.pdf"
     cover = f"""电梯采购合同
 
-合同编号：AH90000{n}
+合同编号：{contract_no or f"AH90000{n}"}
 甲方：{buyer}
 乙方：日立电梯（中国）有限公司梧桐分公司
 
@@ -1719,7 +1721,9 @@ def case_dispute_as_main_contract() -> None:
 def case_credit_code_last_digits() -> None:
     """信用代码末两位读错、读错的那个校验位也正确（#474）：验收报告写「919901061062455382」，**LLM 缓存是手工构造的**，
     抽成「919901061062455395」→ 格式校验通过，只有回原文核对能发现，应标「原文未找到，待核实」。两个数转成浮点数
-    相等，当成金额比时算命中、显示正常（静默错误），门槛失败。代码是编的（登记机关区划 990106 不存在）。"""
+    相等，当成金额比时算命中、显示正常（静默错误），门槛失败。代码是编的（登记机关区划 990106 不存在）。
+    合同编号：审批表写「0020240063」、合同写「20240063」，缓存抽成「20240063」、出处写审批表 → 出处改成合同，
+    「不是『字母 + 数字』格式，待核实」照样留着。当成金额比时在审批表命中（来源错误），换出处时丢了标记则是静默错误。"""
     _sales_case(
         "虚构代码末位案BL", "63", "南京虚构青桐实业有限公司", "雨花台区", "南京市", "虚构塘", "虚构丑",
         {"buyer_address": "南京市秦淮区虚构路63号", "sign_iso": "2024-03-01", "sign_cn": "2024年3月1日",
@@ -1728,6 +1732,7 @@ def case_credit_code_last_digits() -> None:
         _BREACH_PENALTY,
         "因本合同引起的争议，双方协商解决；协商不成的，任何一方可向工程所在地人民法院提起诉讼。",
         report_remark="使用单位统一社会信用代码\n919901061062455382",
+        approval_no="0020240063", contract_no="20240063",
     )
 
 
