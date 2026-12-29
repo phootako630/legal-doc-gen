@@ -49,13 +49,31 @@ function split(text: string): { name: string; phone: string } {
 /** 一位联系人的前后可能出现的标点，写在正则的 [] 里用；换行也算 */
 const EDGE = String.raw`；;，,、。.\n`;
 const EDGES_RE = new RegExp(String.raw`^[\s${EDGE}]+|[\s${EDGE}]+$`, 'g');
-/** 「（电话）」后面的逗号、顿号、句号才是两位之间的分隔：「张三（项目经理），13800000001」是一位 */
-const AFTER_PHONE_RE = new RegExp(String.raw`(${BRACKET})\s*[，,、。.]`, 'g');
+/**
+ * 拆之前，原联系人的显示文字先换成记号（takeUnchanged）。记号是一个私用区字符加「（00000）」，材料里不会有；样子还是
+ * 「姓名（电话）」，照样能拆，又不会被原文里的「；」、换行拆坏
+ */
+const MARK_BASE = 0xe000;
+const markOf = (index: number) => `${String.fromCharCode(MARK_BASE + index)}（00000）`;
+const MARK = '[\uE000-\uF8FF]（00000）';
+const AND = '(?:以及|和|及|与)';
+/** 「（电话）」与下一位之间：空格、「/」、连接词或什么都没有。「和」也是姓，紧贴「）」或前后都有空格才当连接词 */
+const GAP = String.raw`(?:${AND}\s*|\s+${AND}\s+|\s*[/／]\s*|\s*)`;
+/** 下一位完整的「姓名（电话）」：只有连接词的不算姓名，「张三（号码）和（号码）」是一位有两个号码 */
+const NEXT = String.raw`(?!${AND}\s*[（(])[^\s/／（）()${EDGE}][^（）()${EDGE}]*${BRACKET}`;
+/**
+ * 「；」和换行以外，几位之间的分隔，只在「（电话）」后面才算：逗号、顿号、句号；或后面紧跟着下一位完整的「姓名（电话）」。
+ * 「张三（项目经理），13800000001」「张三（13800000001）项目经理」都是一位
+ */
+const BETWEEN_RE = new RegExp(String.raw`(${BRACKET})(?:\s*[，,、。.]|${GAP}(?=${NEXT}))`, 'g');
+/** 没改动的联系人前面有逗号、顿号、句号就隔开，前面那位没写电话也算：「王五、张三（13800000001）」 */
+const BEFORE_MARK_RE = new RegExp(String.raw`[，,、。.]\s*(?=${MARK})`, 'g');
 /** 用「；」或换行隔开的一段；同一对括号里的不隔开，电话中间换行的还是一位 */
 const SEGMENT_RE = /(?:[（(][^（）()]*[）)]|[^；;\n])+/g;
 
 function segments(text: string): string[] {
-  return (text.replace(AFTER_PHONE_RE, '$1；').match(SEGMENT_RE) ?? [])
+  const separated = text.replace(BEFORE_MARK_RE, '；').replace(BETWEEN_RE, '$1；');
+  return (separated.match(SEGMENT_RE) ?? [])
     .map((part) => part.replace(EDGES_RE, ''))
     .filter((part) => part !== '');
 }
@@ -69,39 +87,33 @@ function isUnverifiedContact(contact: LooseContact): boolean {
   return isUnverified(contact?.name) || isUnverified(contact?.phone);
 }
 
-const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
- * 从律师改过的文字里找出没改动的原联系人，换成原条目；剩下的文字留给后面拆。先找再拆：原姓名、原电话里本来就可能有
- * 「；」或换行，先拆就对不上了。显示文字长的先找，免得「李四（…）」占了「张三、李四（…）」的后半截；几条显示文字相同时
- * 先用要核实的那条。前后要有标点或到头才算，「小张三（…）」里的「张三（…）」是改过的。
+ * 把律师改过的文字拆成一位一段，没改动的原联系人换成原条目。先认再拆：原姓名、原电话里本来就可能有「；」、换行或
+ * 另一个「（电话）」，先拆就对不上了。原联系人都换成记号后再拆，记号正好单独成一段才算没改动；「小张三（…）」里的
+ * 「张三（…）」是改过的，换回原来的文字。显示文字长的先换，免得「李四（…）」占了「张三、李四（…）」的后半截；几条显示
+ * 文字相同时先用要核实的那条，每条只用一次。
  */
 function takeUnchanged(text: string, original: LooseContact[]): (string | Contact)[] {
-  const known = original
-    .map((contact) => ({ contact, shown: contactText(contact)?.trim() ?? '' }))
-    .filter(({ shown }) => shown !== '')
-    .sort(
-      (a, b) =>
-        b.shown.length - a.shown.length ||
-        Number(isUnverifiedContact(b.contact)) - Number(isUnverifiedContact(a.contact)),
-    );
-  const pieces: (string | Contact)[] = [text];
-  for (const { contact, shown } of known) {
-    // 不用后行断言 (?<=)，原因见 account-links.ts
-    const re = new RegExp(String.raw`((?:^|[${EDGE}])\s*)${escapeRe(shown)}(?=\s*(?:$|[${EDGE}]))`);
-    for (const [i, piece] of pieces.entries()) {
-      const m = typeof piece === 'string' ? re.exec(piece) : null;
-      if (!m) continue;
-      const before = m.input.slice(0, m.index + m[1].length);
-      pieces.splice(i, 1, before, contact as Contact, m.input.slice(m.index + m[0].length));
-      break;
-    }
+  const byText = new Map<string, LooseContact[]>();
+  for (const contact of original) {
+    const shown = contactText(contact)?.trim();
+    if (shown) byText.set(shown, [...(byText.get(shown) ?? []), contact]);
   }
-  return pieces;
+  const known = [...byText.keys()].sort((a, b) => b.length - a.length);
+  const marked = known.reduce((rest, shown, i) => rest.split(shown).join(markOf(i)), text);
+  return segments(marked).map((part) => {
+    const index = known.findIndex((_, i) => markOf(i) === part);
+    const same = byText.get(known[index]) ?? [];
+    if (same.length > 0) {
+      const [contact] = same.splice(Math.max(same.findIndex(isUnverifiedContact), 0), 1);
+      return contact as Contact;
+    }
+    return part.replace(new RegExp(MARK, 'g'), (mark) => known[mark.charCodeAt(0) - MARK_BASE] ?? mark);
+  });
 }
 
 /**
- * 律师改过的文字拆回联系人列表，出处写 src；几位之间用「；」、换行，或「（电话）」后面的逗号、顿号、句号隔开。
+ * 律师改过的文字拆回联系人列表，出处写 src；几位之间用「；」或换行隔开，别的隔法见 BETWEEN_RE。
  * 清空了为空列表，起诉状写【待补充】。
  * 改过的那一位，不管改了哪里，整位算律师核对过，姓名和电话的出处都写 src，不再标待核实：与审核页其他栏一样，
  * 改过就算核对过（见 applyEditMap）。
@@ -121,6 +133,6 @@ export function parseContacts(
     return { name: node(name), phone: node(phone) };
   };
   return takeUnchanged(text, original ?? [])
-    .flatMap((piece) => (typeof piece === 'string' ? segments(piece).map(parse) : [piece]))
+    .map((part) => (typeof part === 'string' ? parse(part) : part))
     .filter((c) => contactText(c) !== null);
 }

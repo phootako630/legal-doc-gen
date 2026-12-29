@@ -66,8 +66,9 @@ describe('联系人写回（applyEditMap）', () => {
   });
 
   const TEXT = '《虚构审批表.docx》联系人栏';
-  const WANG = contact('王五', '13800000003', LAWYER_EDIT_SRC);
-  const NEW_LI = contact('李四', '13900000009', LAWYER_EDIT_SRC);
+  const edited = (name: string, phone: string | null) => contact(name, phone, LAWYER_EDIT_SRC);
+  const WANG = edited('王五', '13800000003');
+  const NEW_LI = edited('李四', '13900000009');
   const BOTH = '0512-12345678；13800000001';
 
   it.each<[string, ExtractedFields['contacts'], string, ExtractedFields['contacts']]>([
@@ -96,6 +97,55 @@ describe('联系人写回（applyEditMap）', () => {
   ])('没改动的那位沿用原条目：%s', (_, contacts, text, expected) => {
     const original = { contacts } as unknown as ExtractedFields;
     expect(applyEditMap(original, { contacts: text }).contacts).toEqual(expected);
+  });
+
+  it.each([' ', '', '/', ' / ', '和', ' 和 ', '以及', '及', '与'])('没改动的那位旁边加一位，中间写的是 %j', (gap) => {
+    const added = (contacts: ExtractedFields['contacts'], text: string) =>
+      applyEditMap({ contacts } as unknown as ExtractedFields, { contacts: text }).contacts;
+    const [zhang, wang] = ['张三（13800000001）', '王五（13800000003）'];
+    expect(added([ZHANG], zhang + gap + wang)).toEqual([ZHANG, WANG]);
+    expect(added([ZHANG], wang + gap + zhang)).toEqual([WANG, ZHANG]);
+    expect(added([ZHANG], `${zhang}${gap}${wang}${gap}李四（13900000009）`)).toEqual([ZHANG, WANG, NEW_LI]);
+    expect(added([ZHANG], `${wang}${gap}${zhang}${gap}李四（13900000009）`)).toEqual([WANG, ZHANG, NEW_LI]);
+    expect(added([ZHANG, LI], `${zhang}${gap}李四（13800000002）`)).toEqual([ZHANG, LI]);
+  });
+
+  it.each<[string, ExtractedFields['contacts'], string, ExtractedFields['contacts']]>([
+    ['「和」前面有空格、后面没有，是姓', [ZHANG], '张三（13800000001） 和小明（13800000003）', [ZHANG, edited('和小明', '13800000003')]],
+    ['原来就姓「和」的没改动，不当成连接词', [ZHANG, contact('和小明', '13800000003')], '张三（13800000001）和小明（13800000003）', [ZHANG, contact('和小明', '13800000003')]],
+    ['原姓名前加了「和」是改过的', [contact('小明', '13800000003'), ZHANG], '张三（13800000001） 和小明（13800000003）', [ZHANG, edited('和小明', '13800000003')]],
+    ['加字的那位跟在别人后面，仍是改过的', [ZHANG], '王五（13800000003） 小张三（13800000001）', [WANG, edited('小张三', '13800000001')]],
+    ['新加的那位没有电话', [ZHANG], '张三（13800000001） 王五（？）', [ZHANG, edited('王五', null)]],
+    ['新加的那位后面有备注', [ZHANG], '张三（13800000001） 王五（13800000003）项目经理', [ZHANG, edited('王五（13800000003）项目经理', null)]],
+    ['只写姓名的加在前面', [ZHANG], '王五、张三（13800000001）', [edited('王五', null), ZHANG]],
+    [
+      '没改动的几位号码有遮挡',
+      [contact('张三', '138****0001'), contact('李四', '139****0002')],
+      '张三（138****0001） 李四（139****0002）王五（13800000003）',
+      [contact('张三', '138****0001'), contact('李四', '139****0002'), WANG],
+    ],
+    [
+      '原姓名里就有几位的姓名和电话，整条没改动',
+      [contact('张三（13800000001） 李四（13800000002）', null)],
+      '张三（13800000001） 李四（13800000002）（？） 王五（13800000003）',
+      [contact('张三（13800000001） 李四（13800000002）', null), WANG],
+    ],
+  ])('没用标点隔开的几位：%s', (_, contacts, text, expected) => {
+    const original = { contacts } as unknown as ExtractedFields;
+    expect(applyEditMap(original, { contacts: text }).contacts).toEqual(expected);
+  });
+
+  it.each([
+    '张三（13800000001） 项目经理',
+    '张三（13800000001）/项目经理',
+    '张三（13800000001）（项目经理）',
+    '张三（13800000001） 项目经理，王五（13800000003）',
+    '张三（13800000001）（13900000009）',
+    '张三（13800000001）/（13900000009）',
+    '张三（13800000001）和（13900000009）',
+    '张三（13800000001） 和 （13900000009）',
+  ])('后面不是另一位的「姓名（电话）」，不拆，仍是改过的一位：%s', (text) => {
+    expect(applyEditMap(fields, { contacts: text }).contacts).toEqual([edited(text, null)]);
   });
 
   it.each<[string, string, string, string | null]>([
