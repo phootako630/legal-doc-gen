@@ -3070,6 +3070,11 @@ def _both_spellings(clause: str, rate: str, amount: str):
         # 另约定的违约金：引用不截断，按贷款利率计付的认得出金额
         (f"{_LATE_INTEREST}；逾期超过90日的，另应支付违约金{{}}。", "每日万分之三", "interest_term", "src", "「另应支付违约金{}」"),
         (f"{_LATE_LOAN_RATE}；逾期超过90日的，甲方另支付{{}}违约金。", "同期贷款利率", "interest_term", "src", "「甲方另支付{}违约金」"),
+        # 条件分句只提到乙方、后面写明甲方支付
+        (f"{_LATE_INTEREST}；拖欠乙方货款达到{{}}的，甲方应另支付违约金5000元。", "每日万分之三", "interest_term", "src", "「甲方应另支付违约金5000元」"),
+        (f"{_LATE_INTEREST}；拖欠乙方货款达到{{}}的，甲方按合同总价的5%支付违约金。", "每日万分之三", "interest_term", "src", "合同另约定了违约金"),
+        # 「不超过……元的」是条件，不是上限：后面的金额照样提示
+        (f"{_LATE_LOAN_RATE}；逾期金额不超过{{}}的另付违约金500元。", "同期贷款利率", "interest_term", "src", "另有违约金的写法"),
         # 上限照写进诉请
         (f"{_LATE_INTEREST}；违约金总额以{{}}为限。", "每日万分之三", "penalty_cap", "value", "，总额以{}为限"),
         # 同一分句里违约金、利息两种叫法
@@ -3090,6 +3095,11 @@ def test_thousands_comma_reads_as_plain_amount(clause, rate, key, part, text, am
         (f"{_LATE_LOAN_RATE}，违约金总额以{{}}为限。", "同期贷款利率"),
         # 违约条件写着金额，违约金是乙方付的
         (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方有权要求支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方因可归责于自身的原因造成损失{{}}以上的，应向甲方支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方还有权要求支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方应扣除违约金后支付余款。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方应支付的违约金由乙方承担。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，导致甲方支付违约金的由乙方赔偿。", "每日万分之三"),
         # 费率与「违约金」在同一分句，叫法分得清
         ("甲方逾期付款的，每日违约金按{}的万分之三计算，不另支付利息。", "万分之三"),
     ],
@@ -3097,6 +3107,15 @@ def test_thousands_comma_reads_as_plain_amount(clause, rate, key, part, text, am
 def test_thousands_comma_adds_no_note(clause, rate, amount):
     for _, fields in _both_spellings(clause, rate, amount):
         assert "待核实" not in fields["interest_term"]["src"]
+
+
+# 「金额不超过……元的」是分档条件，不是上限：后面的倍数不能一起去掉、直接写 LPR
+@pytest.mark.parametrize("amount", ["100,000元", "100，000元"])
+@pytest.mark.parametrize("tail", ["的", "的部分", "部分", "时", "则", "以内的", "者", ""])
+def test_tier_condition_is_not_a_cap(tail, amount):
+    clause = f"甲方逾期付款金额不超过{{}}{tail}按同期贷款利率的1.5倍支付利息。"
+    for _, fields in _both_spellings(clause, "同期贷款利率", amount):
+        assert fields["interest_rate_basis"]["value"] is None
 
 
 @pytest.mark.parametrize(

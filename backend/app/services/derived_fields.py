@@ -1032,10 +1032,10 @@ LOAN_RATE_ADJUSTED = "adjusted"
 
 # 上限说法（「最高不超过合同总价10%」「违约金总额以拖延金额的2%为限」「封顶」）先去掉，再找加成：
 # 这些百分比限定的是违约金总额，不是贷款利率本身的加成。不靠标点切分（「按同期贷款利率，
-# 上浮30%」是同一个计算标准，#169 复审）
+# 上浮30%」是同一个计算标准，#169 复审）。「金额不超过10,000元的按……1.5倍」是分档条件，到「元」为止，倍数留着
 _CAP_PHRASE_RE = re.compile(
     r"(?:最高|最多|总额|累计)?(?:不得?超过|不应超过|不高于|最高为|最多为|上限为?|封顶)"
-    rf"(?:[^，。；;,）)】]|{_THOUSANDS_COMMA_RE.pattern})*"
+    rf"(?:(?!元[的时部按则以者])[^，。；;,）)】]|{_THOUSANDS_COMMA_RE.pattern})*"
     rf"|以(?:[^，。；;,）)】](?:{_THOUSANDS_COMMA_RE.pattern})?){{0,30}}?为限"
 )
 
@@ -1209,16 +1209,24 @@ _RIGHT_HOLDER_RE = re.compile(r"有权|可以?|要求|主张|收取")
 # 「乙方逾期交货的，……」：条件分句说的是乙方违约，后面的违约金不是甲方的
 _CONDITION_RE = re.compile(r"的$")
 _PAYEE_MARKS = "向给予对"  # 「向乙方支付」「给乙方」：后面的一方是收款方
+# 分句自己写明甲方支付：「甲方应另支付」「甲方按合同总价的5%支付」。「甲方有权要求支付」「导致甲方支付」
+# 「甲方应扣除违约金后支付余款」「甲方应支付的违约金由乙方承担」不算
+_DEFENDANT_PAYS_RE = re.compile(
+    rf"(?<![{_PAYEE_MARKS}致使成])(?:{_DEFENDANT_SIDE})(?:[应当须需另还按][^扣由权可]*?)?"
+    rf"(?:{_PENALTY_PAY_VERB_RE.pattern})(?!的)"
+)
 
 
 def _penalty_payer(sentence: str, part_start: int, part: str) -> Literal["plaintiff", "defendant"] | None:
     """
     违约金由哪一方（原告侧 / 被告侧称谓，见 _PLAINTIFF_SIDE / _DEFENDANT_SIDE）支付：
-    分句前面最近的条件分句（「乙方逾期交货的」）是原告侧违约的 → 原告侧；否则取付款动词（支付 / 承担 / 赔偿……）
+    分句前面最近的条件分句（「乙方逾期交货的」）是原告侧违约的 → 原告侧，分句自己写明被告侧支付的除外
+    （「拖欠乙方货款满……的，甲方应支付违约金」，见 _DEFENDANT_PAYS_RE）；否则取付款动词（支付 / 承担 / 赔偿……）
     之前、同一句里最近的一方，跳过「向 / 给 / 予 / 对」后面的收款方——「乙方有权要求甲方支付」→ 被告侧，
     「甲方另应向乙方支付」→ 被告侧；这一方后面跟着「有权 / 可 / 要求 / 主张 / 收取」的是权利人，判断不了。找不到返回 None。
     """
-    for cond in reversed(_PART_RE.findall(sentence[:part_start])):
+    conds = [] if _DEFENDANT_PAYS_RE.search(part) else _PART_RE.findall(sentence[:part_start])
+    for cond in reversed(conds):
         if _CONDITION_RE.search(cond):
             if re.search(_PLAINTIFF_SIDE, cond) and not re.search(_DEFENDANT_SIDE, cond):
                 return "plaintiff"
