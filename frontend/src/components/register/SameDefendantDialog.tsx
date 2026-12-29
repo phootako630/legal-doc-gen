@@ -1,5 +1,6 @@
 // 同一被告的几条登记（#439），只给管理员看：没完成的、已完成的分开列，归不同律师的写明，可以跳到其中一条
 import { useRef } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -56,7 +57,7 @@ function EntryList({ title, entries, current, today, onShow }: EntryListProps) {
                   size="sm"
                   variant="outline"
                   onClick={() => onShow(e)}
-                  aria-label={`查看：${e.contract_no}，${e.received_on} 收到`}
+                  aria-label={`查看：${e.contract_no}，${shortDay(e.received_on, today)}收到`}
                 >
                   查看
                 </Button>
@@ -94,9 +95,7 @@ export function SameDefendantDialog(props: SameDefendantDialogProps) {
           <DialogDescription>{groupHint(group)}</DialogDescription>
         </DialogHeader>
         {lawyers.length > 0 && (
-          <p className="rounded-lg border border-status-review-border bg-status-review-bg p-3">
-            没完成的几条归不同的律师：{lawyers.join('、')}。
-          </p>
+          <Notice icon={null} role="note" dense>没完成的几条归不同的律师：{lawyers.join('、')}。</Notice>
         )}
         <EntryList title="没完成的" entries={unfinished} {...list} />
         {finished.length > 0 && <EntryList title="已完成的" entries={finished} {...list} />}

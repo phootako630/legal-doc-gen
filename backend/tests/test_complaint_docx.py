@@ -2,7 +2,7 @@
 import io
 import re
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import docx
 import pytest
@@ -12,8 +12,9 @@ from docx.oxml.ns import qn
 from app.services.complaint_docx import build_complaint_docx
 from app.services.complaint_layout import split_paragraphs
 from app.services.complaint_renderer import render_complaint
+from app.services.derived_fields import CONTRACT_UNCLEAR_HINT, OCR_BUDGET_HINT
 
-_NOW = datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
 
 
 def _fields(**overrides) -> dict:
@@ -293,6 +294,52 @@ def test_docx_addressee_empty_after_cleanup_keeps_signature():
     assert _highlighted(document.paragraphs[i + 1]) == "【待补充】"
 
 
+_FAILED_PAGE = "《虚构合同.pdf》第3页因识别失败没有读到"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "blank"),
+    [
+        (
+            {"breach_interest_rate_text": {"value": None, "src": CONTRACT_UNCLEAR_HINT}},
+            f"【待补充】（{CONTRACT_UNCLEAR_HINT}，请核对）",
+        ),
+        (
+            {"breach_interest_rate_text": {"value": None, "src": OCR_BUDGET_HINT}},
+            f"【待补充】（{OCR_BUDGET_HINT}，可能未读到，请查看上传材料）",
+        ),
+        (
+            {"breach_interest_rate_text": {"value": None, "src": _FAILED_PAGE}},
+            f"【待补充】（{_FAILED_PAGE}，请查看上传材料）",
+        ),
+        ({"interest_term": {"value": "", "src": "律师人工确认修改"}}, "【待补充】"),
+    ],
+    ids=["分不清本案合同", "识别页数用完", "有页识别失败", "律师清空"],
+)
+@pytest.mark.parametrize("make_fields", [_fields, _arbitration_fields], ids=["起诉状", "仲裁申请书"])
+def test_docx_highlights_interest_term_left_blank(make_fields, overrides, blank):
+    # 「违约金 / 逾期付款利息」认不出、留空的两处（请求第 2 项、违约段）与其他【待补充】一样标黄，连同后面的原因（#409）
+    fields = make_fields() | overrides
+    assert render_complaint(fields, mark_fills=True).count(f"支付⟦{blank}⟧（以¥") == 2
+    document, _ = _build(fields)
+    paras = [p for p in document.paragraphs if f"支付{blank}（以¥" in p.text]
+    assert len(paras) == 2 and paras[0].text.startswith("2、") and "逾期支付合同款已构成违约" in paras[1].text
+    for p in paras:
+        assert blank in [r.text for r in p.runs if r.font.highlight_color == WD_COLOR_INDEX.YELLOW]
+    # 全文每一处【待补充】都有黄底
+    for p in document.paragraphs:
+        assert _highlighted(p).count("【待补充】") == p.text.count("【待补充】")
+
+
+@pytest.mark.parametrize("term", ["违约金", "逾期付款利息"])
+def test_docx_does_not_highlight_interest_term_written_out(term):
+    fields = _fields(interest_term={"value": term, "src": "律师人工确认修改"})
+    assert render_complaint(fields, mark_fills=True).count(f"支付{term}（以¥⟦") == 2
+    document, _ = _build(fields)
+    paras = [p for p in document.paragraphs if f"支付{term}（以¥" in p.text]
+    assert len(paras) == 2 and not any(term in _highlighted(p) for p in paras)
+
+
 def test_docx_drops_stray_fill_marks_in_values():
     document, _ = _build(_fields(defendant_name={"value": "南京⟧虚构⟦置业", "src": "律师填写"}))
     p = _para(document, "被告：")
@@ -311,7 +358,7 @@ def test_docx_properties_do_not_leak_tool_name(fields, title):
     document, data = _build(fields)
     core = document.core_properties
     assert core.title == title and core.author == "" and core.comments == ""
-    assert core.created.replace(tzinfo=timezone.utc) == _NOW
+    assert core.created.replace(tzinfo=UTC) == _NOW
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         assert not any("thumbnail" in n for n in z.namelist())
         assert "docProps/app.xml" not in z.namelist()  # 库自带的软件名、模板名、字数

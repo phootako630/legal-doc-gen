@@ -25,6 +25,18 @@ export function docTypeLabel(type: DocType): string {
   return DOC_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
 }
 
+type TypeOf = Pick<ParsedFile, 'identified_type' | 'detected_type'>;
+
+/** 律师改过类型。没记下系统识别结果的，看不出改没改，按没改算 */
+export function typeChanged(m: TypeOf): boolean {
+  return m.detected_type != null && m.detected_type !== m.identified_type;
+}
+
+/** 系统没认出类型、要律师选。律师自己改成「其他 / 不确定」的不算 */
+export function typeUnrecognized(m: TypeOf): boolean {
+  return m.identified_type === '未知' && !typeChanged(m);
+}
+
 /** 必须有的材料：缺了不能直接开始分析（验收报告缺失只提醒） */
 const REQUIRED: DocType[] = ['审批表', '合同'];
 const EXPECTED: DocType[] = ['审批表', '合同', '验收报告'];

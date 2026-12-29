@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fetchMaterialText } from '@/lib/api';
 import { materialLoadErrorMessage } from '@/lib/review-workspace';
+import { revealScroll } from '@/lib/material-reveal';
 import { splitAtMark, type WordTextView } from '@/lib/word-material';
 import { MaterialLoadError, MaterialLoading } from './MaterialLoadStatus';
 
@@ -13,7 +14,14 @@ type TextLoad =
   | { kind: 'ok'; text: string }
   | { kind: 'error'; message: string };
 
-export default function WordText({ url, word }: { url: string; word: WordTextView }) {
+interface WordTextProps {
+  url: string;
+  word: WordTextView;
+  /** 正在看哪个字段（冲突时含来源）：换了就重新滚到标记处，没有标记的回到开头 */
+  target: string;
+}
+
+export default function WordText({ url, word, target }: WordTextProps) {
   const [load, setLoad] = useState<TextLoad>({ kind: 'loading' });
   const boxRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLElement>(null);
@@ -46,14 +54,14 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
       return;
     }
     revealMark(box, mark);
-  }, [text, markStart, markEnd]);
+  }, [text, markStart, markEnd, target]);
 
   if (load.kind === 'loading') return <MaterialLoading />;
   if (load.kind === 'error') return <MaterialLoadError message={load.message} />;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <p className="text-xs text-muted-foreground">{word.note}</p>
-      <div ref={boxRef} className="min-h-0 flex-1 overflow-auto rounded-md border bg-white p-3">
+      <div ref={boxRef} className="min-h-50 flex-1 basis-0 overflow-auto rounded-lg border border-border bg-card p-3">
         <p
           aria-label="Word 材料的文字"
           className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"
@@ -79,11 +87,15 @@ export default function WordText({ url, word }: { url: string; word: WordTextVie
   );
 }
 
-/** 标出的文字不在可见区域里时，只滚动文字框（不滚动整页）把它移到可见处 */
+/** 标出的文字看不见时滚到可见处，不滚动整页；怎样算看得见、滚多少见 lib/material-reveal */
 function revealMark(box: HTMLElement, mark: HTMLElement) {
-  const view = box.getBoundingClientRect();
-  const rect = mark.getBoundingClientRect();
-  if (rect.top < view.top || rect.bottom > view.bottom) {
-    box.scrollTop += rect.top - view.top - view.height / 3;
-  }
+  const panel = box.closest('[data-material-scroller]') ?? box;
+  const move = revealScroll({
+    box: box.getBoundingClientRect(),
+    panel: panel.getBoundingClientRect(),
+    mark: mark.getBoundingClientRect(),
+    boxRoom: box.scrollHeight - box.clientHeight - box.scrollTop,
+  });
+  box.scrollTop += move.box;
+  panel.scrollTop += move.panel;
 }

@@ -12,11 +12,11 @@ import contextlib
 import json
 import logging
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from functools import partial
-from typing import Callable
 
 from app import config
 from app.services import cost_summary, feedback_digest, run_log

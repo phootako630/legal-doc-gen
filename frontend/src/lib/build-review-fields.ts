@@ -126,21 +126,25 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
 
 /**
  * 字段表各行按当前字段（fields：系统重新推出的已换进来，见 refreshedCase，#422）与当前校验结论（律师改字段后重算的，
- * #216）刷新。律师没改过的行，值、出处、页码、状态整行换掉，不留旧值的页码与来源文件；律师改过的行只刷新状态。
- * 状态用提交的字段推（applyEditMap，与生成起诉状同一份），规则同初次建表（buildReviewFields）：律师改过的行出处已是
- * 「律师人工确认修改」，原出处里的「不一致」「OCR」等提示不再算，补填的缺失行显示正常、改成空白显示缺失，与起诉状的
- * 标注一致。律师的修改（editedValue）原样保留。rows 里没有的字段不新增行。
+ * #216）刷新。值、出处、页码、状态整行换掉，不留旧值的页码与来源文件；律师改过的行也换，与材料面板显示同一个来源
+ * （#480），律师的修改（editedValue）原样保留。状态用提交的字段推（applyEditMap，与生成起诉状同一份），规则同初次建表
+ * （buildReviewFields）：律师改过的行出处已是「律师人工确认修改」，原出处里的「不一致」「OCR」等提示不再算，补填的
+ * 缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。rows 里没有的字段不新增行。
  */
 export function withValidations(
   rows: ReviewField[],
   fields: ExtractedFields,
   validations: ValidationCheck[],
 ): ReviewField[] {
-  const submitted = applyEditMap(fields, collectEdits(rows));
-  const current = new Map(buildReviewFields(submitted, validations).map((r) => [r.key, r]));
+  const byKey = (f: ExtractedFields) =>
+    new Map(buildReviewFields(f, validations).map((r) => [r.key, r]));
+  const current = byKey(fields);
+  const submitted = byKey(applyEditMap(fields, collectEdits(rows)));
   return rows.map((r) => {
     const next = current.get(r.key) ?? r;
-    return r.editedValue === undefined ? next : { ...r, status: next.status };
+    if (r.editedValue === undefined) return next;
+    const status = submitted.get(r.key)?.status ?? r.status;
+    return { ...next, editedValue: r.editedValue, status };
   });
 }
 

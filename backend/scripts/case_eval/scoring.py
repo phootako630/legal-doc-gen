@@ -167,7 +167,8 @@ def parse_spec(spec: Any, key: str | None = None) -> dict[str, Any]:
         raise ValueError("page 应为预期页码（从 1 起的整数），即审核页「材料第 N 页」")
     allow_placeholder = spec.get("allow_placeholder", False)
     if not isinstance(allow_placeholder, bool):
-        raise ValueError("allow_placeholder 只能写 true / false")
+        # spec 字段校验（含类型）统一抛 ValueError，与本函数其余校验及其测试一致，不单独抛 TypeError
+        raise ValueError("allow_placeholder 只能写 true / false")  # noqa: TRY004
     if allow_placeholder and spec.get("match") != "contains":
         raise ValueError("allow_placeholder 只用于 match: contains")
     extra = {"source": source, "review": review, "page": page, "criteria": None, "warning": "",

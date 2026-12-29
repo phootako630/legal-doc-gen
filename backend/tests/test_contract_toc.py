@@ -277,7 +277,11 @@ def test_unfinished_strategic_contract_keeps_budget_hint(monkeypatch):
 def test_breach_clause_with_fixed_amount_gets_lpr_for_review():
     # 违约条款原文写「每日支付100元利息」、利率字段空着且带页数上限提示：不当「未约定」；先按 LPR 写、标待核实，
     # 出处提醒按原文核对（#175 复审；确认单（九）第 4 题）
-    from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, interest_basis_field
+    from app.services.derived_fields import (
+        LPR_INTEREST_BASIS,
+        OCR_BUDGET_HINT,
+        interest_basis_field,
+    )
 
     for clause in ("甲方逾期付款的，每日支付100元利息", "甲方逾期付款的，每日支付壹佰元利息"):
         f = {
@@ -315,7 +319,11 @@ def test_strategic_contract_must_be_fully_read_even_with_toc(monkeypatch):
 def test_breach_clause_without_standard_gets_lpr_marked_for_review():
     # 原文没有计付标准（「具体标准另行协商」「逾期超过30天」只有天数 / 条款号）：按 LPR 常规话术、标待核实，
     # 不虚称「写有计付标准」（#175 复审）
-    from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, interest_basis_field
+    from app.services.derived_fields import (
+        LPR_INTEREST_BASIS,
+        OCR_BUDGET_HINT,
+        interest_basis_field,
+    )
 
     for clause in ("甲方逾期付款应支付利息，具体标准另行协商", "第11条 甲方逾期超过30天付款的，应支付利息"):
         f = {
@@ -331,7 +339,11 @@ def test_breach_clause_standard_detected_by_concrete_values():
     # 只认具体计付数值：中文分数、百分比、按期计付金额 → 写有具体标准但没识别出，也先按 LPR 写、标待核实，出处说明
     # 原文另有标准、请律师核对（确认单（九）第 4 题）；本金金额、只提「利率」、条款号 / 天数 → 未写标准，LPR 待核实。
     # 出处都带原文所在文件页码（#175 评审第四轮）
-    from app.services.derived_fields import LPR_INTEREST_BASIS, OCR_BUDGET_HINT, interest_basis_field
+    from app.services.derived_fields import (
+        LPR_INTEREST_BASIS,
+        OCR_BUDGET_HINT,
+        interest_basis_field,
+    )
 
     def basis(clause: str) -> dict:
         return interest_basis_field({

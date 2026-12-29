@@ -65,7 +65,8 @@ export function PendingStep({
   const focus = candidate?.of === pending ? candidate.focus : null;
   return (
     <ReviewWorkspaceLayout
-      table={<div className="min-h-0 flex-1 overflow-y-auto">{resolver}</div>}
+      // -m-px p-px：卡片的边线画在盒子外 1px，留出位置，不被滚动容器裁掉
+      table={<div className="-m-px min-h-0 flex-1 overflow-y-auto p-px">{resolver}</div>}
       sidebar={
         <ReviewSidebar
           caseState={caseState}

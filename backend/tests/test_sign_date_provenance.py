@@ -1,7 +1,11 @@
 # 签约日期试点结构化出处（#60）：规则按锚定得到的实际来源文件判断，不从模型写的 src 猜。虚构材料。
 from app.agent.nodes import _needs_signature_page
 from app.services.complaint_renderer import render_complaint
-from app.services.extraction import apply_strategic_guards, enrich_provenance, field_source_file
+from app.services.extraction import (
+    apply_strategic_guards,
+    enrich_provenance,
+    field_source_file,
+)
 
 MAIN = {"filename": "虚构安装合同.pdf", "identified_type": "合同", "is_scanned": False,
         "text": "电梯安装合同\n签订日期：2024年3月8日", "pages": [{"page": 2, "text": "签订日期：2024年3月8日"}]}

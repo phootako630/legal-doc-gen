@@ -1,4 +1,4 @@
-// 新增、编辑、补登一条登记的弹窗。新增时可以粘贴附件文件名，拆出合同编号和被告名称，管理员核对后保存
+// 新增、编辑、补登记的弹窗。新增时可以粘贴附件文件名，拆出合同编号和被告名称，管理员核对后保存
 import { useState } from 'react';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { FormField } from '@/components/layout/FormField';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { fillFromAttachment, type AttachmentName } from '@/lib/attachment-name';
@@ -93,55 +94,59 @@ export function EntryDialog(props: EntryDialogProps) {
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-3">
+        <form onSubmit={submit} className="flex flex-col gap-4">
           {canPaste && (
-            <label className="block space-y-1.5 rounded-lg bg-muted/50 p-3">
-              <span className="text-sm font-medium">粘贴附件文件名（可以不填）</span>
+            <FormField
+              label="粘贴附件文件名（可以不填）"
+              hint={hint}
+              className="rounded-lg bg-muted/50 p-3"
+            >
               <Input
                 value={pasted}
                 onChange={(e) => paste(e.target.value)}
                 placeholder="如 AH9000001南京虚构置业有限公司诉讼审批表.pdf"
                 className="h-9 bg-background"
               />
-              {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
-            </label>
+            </FormField>
           )}
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">被告名称</span>
-            <Input
-              value={values.defendant}
-              onChange={(e) => set({ defendant: e.target.value })}
-              className="h-9"
-            />
-          </label>
-          {/* 一直在页面上，内容变了读屏才会念 */}
-          <p
-            role="status"
-            className={sameDefendantHint ? 'text-xs text-status-review' : 'sr-only'}
-          >
-            {sameDefendantHint}
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium">合同编号</span>
+          <div className="flex flex-col gap-1.5">
+            <FormField label="被告名称">
+              <Input
+                value={values.defendant}
+                onChange={(e) => set({ defendant: e.target.value })}
+                className="h-9"
+              />
+            </FormField>
+            {/* 一直在页面上，内容变了读屏才会念 */}
+            <p
+              role="status"
+              className={sameDefendantHint ? 'text-xs text-status-review' : 'sr-only'}
+            >
+              {sameDefendantHint}
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="合同编号">
               <Input
                 value={values.contract_no}
                 onChange={(e) => set({ contract_no: e.target.value })}
                 className="h-9"
               />
-            </label>
-            <div className="space-y-1.5">
-              <span id="received-on" className="text-sm font-medium">收到邮件日期</span>
+            </FormField>
+            <FormField label="收到邮件日期" labelId="received-on">
               <DatePicker
                 labelledBy="received-on"
                 value={values.received_on}
                 today={today}
                 onChange={(received_on) => set({ received_on })}
               />
-            </div>
+            </FormField>
           </div>
-          <div className="space-y-1.5">
-            <span className="block text-sm font-medium">指派律师（可以不选）</span>
+          <FormField
+            label="指派律师（可以不选）"
+            labelId="assignee"
+            hint="选了以后，这位律师在「我的案件」里能看到这条登记，看不到备注。"
+          >
             <AssigneeSelect
               label="指派律师"
               value={values.assignee ?? ''}
@@ -150,14 +155,10 @@ export function EntryDialog(props: EntryDialogProps) {
               onChange={(username) => set({ assignee: username || null })}
               className="h-9 w-full"
             />
-            <p className="text-xs text-muted-foreground">
-              选了以后，这位律师在「我的案件」里能看到这条登记，看不到备注。
-            </p>
-          </div>
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium">备注（可以不填）</span>
+          </FormField>
+          <FormField label="备注（可以不填）">
             <Textarea value={values.note} onChange={(e) => set({ note: e.target.value })} />
-          </label>
+          </FormField>
           {error && (
             <p role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -169,8 +170,8 @@ export function EntryDialog(props: EntryDialogProps) {
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
               取消
             </Button>
-            <Button type="submit" disabled={saving || !ready} className="gap-2">
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            <Button type="submit" disabled={saving || !ready}>
+              {saving && <Loader2 className="animate-spin" />}
               {duplicate ? '仍然保存' : '保存'}
             </Button>
           </DialogFooter>

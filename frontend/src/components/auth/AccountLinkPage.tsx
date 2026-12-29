@@ -50,7 +50,7 @@ export function AccountLinkPage(props: AccountLinkPageProps) {
     return (
       <AuthLayout title={failure.unusable ? '这个链接不能使用' : '暂时打不开这个链接'}>
         <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed">
-          <TriangleAlert className="mt-1 h-4 w-4 shrink-0 text-amber-600" />
+          <TriangleAlert className="mt-1 h-4 w-4 shrink-0 text-status-review" />
           {failure.message}
         </p>
         <div className="space-y-2">

@@ -169,6 +169,6 @@ export function noticeText(c: CaseSummary): NoticeText {
     case 'unreadable':
       return { title: '分析已结束', detail: '打开看看结果', tone: 'done' };
     default:
-      return { title: '分析完成', detail: '可以审核了', tone: 'done' };
+      return { title: '分析完成', detail: '可以核对了', tone: 'done' };
   }
 }

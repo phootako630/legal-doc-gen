@@ -164,6 +164,16 @@ class SyncedCase:
     settled: bool
 
 
+@dataclass
+class ExpiredCase:
+    """到期案件给发起律师本人看的几项（范围见 docs/adr/0003），补传定稿时认得出是哪一件。没识别出来的名称为空串。"""
+
+    run_id: str
+    defendant: str
+    project_site: str
+    generated_at: float | None  # 第一次生成起诉状的时间；没记上的为空
+
+
 def _connect() -> sqlite3.Connection:
     path = config.REGISTER_DB_PATH
     if not os.path.exists(path):
@@ -252,6 +262,17 @@ def load_view(now: float | None = None) -> RegisterView:
 def list_entries() -> list[Entry]:
     with _read() as conn:
         return _entries(conn)
+
+
+def expired_cases(owner: str | None, now: float | None = None) -> list[ExpiredCase]:
+    """这个账号发起、已经到期的案件，按第一次生成的时间排，晚的在前；到期的界线与「我的案件」（checkpoint.list_runs）相接，不重不漏。"""
+    with _read() as conn:
+        rows = conn.execute(
+            "SELECT run_id, defendant, project_site, generated_at FROM case_briefs "
+            "WHERE owner IS ? AND expires_at < ? ORDER BY COALESCE(generated_at, started_at) DESC",
+            (owner, time.time() if now is None else now),
+        )
+        return [ExpiredCase(*r) for r in rows]
 
 
 def assignment_history() -> dict[str, list[Assignment]]:
@@ -372,7 +393,7 @@ def _update_values(
 def add_entry(
     values: EntryInput, user: str | None, allow_duplicate: bool = False, case_ref: str | None = None
 ) -> str:
-    """新增一条登记，返回编号。case_ref：从「系统里有、表里没有」补登时，同时把那个案件对到这一条。"""
+    """新增一条登记，返回编号。case_ref：给没找到登记的案件补登时，同时把那个案件对到这一条。"""
     v = clean_input(values)
     _require_assignable(v.assignee, _active_accounts())
     with _write() as conn:
@@ -396,7 +417,7 @@ def update_entry(
 
 
 def set_mark(entry_id: str, version: int, mark: Mark | None, user: str | None) -> None:
-    """标为「系统外完成」/「不用处理」；mark 为 None 是撤销，状态重新按案件推出。"""
+    """标为「未用系统，已完成」/「不用处理」；mark 为 None 是撤销，状态重新按案件推出。"""
     with _write() as conn:
         _require(conn, entry_id, version)
         _update(conn, entry_id, user, "mark = ?, marked_at = ?", mark, time.time() if mark else None)
@@ -529,7 +550,7 @@ def save_cases(cases: list[SyncedCase]) -> None:
 def purge(now: float | None = None) -> tuple[int, int]:
     """
     清除到期的记录，返回 (登记, 案件信息) 条数：
-    - 登记：完成（生成、系统外完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
+    - 登记：完成（生成、未用系统，已完成、不用处理）满 REGISTER_RETENTION_DAYS 天的，连同对上的、以及因为这一条才没自动
       对上的案件信息：留下后一种，登记没了它们会自己算到别的登记上，让没人做过的显示已生成。这些案件里还有没到期的
       （最近几天又重做过），等都到期了再一起清，最多晚 CASE_RETENTION_DAYS 天：案件还在时清掉，下次同步又会抄回来。
       没完成的一直留着；

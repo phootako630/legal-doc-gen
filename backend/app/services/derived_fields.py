@@ -34,13 +34,28 @@ from typing import Literal, get_args
 from app.config import PLAINTIFF_HQ_NAME, PLAINTIFF_HQ_REP_TITLE, PLAINTIFF_PHONE
 from app.services.branch_registry import lookup_plaintiff, resolve_plaintiff_name
 from app.services.branch_table import normalize_name
-from app.services.clause_no import finest_clause_no, single_article_no, strip_repeated_clause_no
+from app.services.clause_no import (
+    finest_clause_no,
+    single_article_no,
+    strip_repeated_clause_no,
+)
 from app.services.cn_numerals import CN_UPPER
 from app.services.cn_numerals import cn_int as _cn_int
+
 # 争议条款选项识别在 dispute_choice（#184 拆出）
-from app.services.dispute_choice import DisputeChoice, choice_note, classify_choice, compact
+from app.services.dispute_choice import (
+    DisputeChoice,
+    choice_note,
+    classify_choice,
+    compact,
+)
 from app.services.doc_search import refers_to_strategic
-from app.services.extraction import PARTY_UNCONFIRMED_NOTE, RATE_MARK_RE, SELLER_RATE_DROPPED_NOTE, UNANCHORED_NOTE
+from app.services.extraction import (
+    PARTY_UNCONFIRMED_NOTE,
+    RATE_MARK_RE,
+    SELLER_RATE_DROPPED_NOTE,
+    UNANCHORED_NOTE,
+)
 from app.services.lawyer_source import is_lawyer_confirmed, without_old_location
 from app.services.ocr_source import has_ocr_mark, is_ocr_src
 from app.services.page_reads import page_failures
@@ -49,9 +64,9 @@ from app.services.payment_nodes import (
     case_payment_section,
     item_numbers,
     match_cumulative,
-    split_payment_sections,
     owed_stages,
     parse_payment_stages,
+    split_payment_sections,
 )
 from app.services.register_match import strip_invisible
 from app.services.validators import parse_amount, parse_date, parse_qty
@@ -206,21 +221,19 @@ _ARB_BODY_SUFFIX_RE = re.compile(f"{_ARB_BODY_SUFFIX}$")
 # 仲裁机构名（合同附录里写「仲裁机构：上海国际经济贸易仲裁委员会」，正文争议条款只写「按附录」）；
 # 分会只认挂在仲裁委员会 / 仲裁院 / 仲裁中心之后的，「××协会分会」「××仲裁协会分会」不算
 _ARBITRATION_BODY_NAME_RE = re.compile(f"{_ARB_BODY_SUFFIX}(?:{_ARB_BRANCH_NAME})?$")
-# 争议条款把争议解决方式 / 机构交给合同附录、附件。只认关于争议解决本身的写法（_refers_dispute_to_appendix）：
-# ①「争议（的）解决方式 / 机构 见 / 按……附录」；②「按……附录……约定的争议解决方式」；
-# ③「按……附录……所列机构 / 约定解决 / 管辖」，且同一分句或前一分句里有「争议 / 纠纷 / 协商不成」等。
-# 「付款按附件一约定的方式办理」「验收按附件二规定的方式处理」「因本合同及其附件发生的争议」都不算
-_APPENDIX_HEAD = r"(?:本合同|合同)?(?:专用条件|通用条件)?的?(?:附录|附件)[一二三四五六七八九十\d]*"
-_APPENDIX_LEAD = r"(?:按照|依照|根据|详见|参见|参照|按|依|见)"
-_APPENDIX_VIA = r"(?:所列|所载|所示|约定|规定|确定|载明|列明|指定|中)*的?"
-_DISPUTE_WORD = r"(?:争议|纠纷|争端)"
-_APPENDIX_DISPUTE_REF_RE = re.compile(
-    rf"(?:{_DISPUTE_WORD}的?解决|解决{_DISPUTE_WORD})的?(?:方式|机构|办法|途径)?(?:为|是)?[:：]?"
-    rf"(?:{_APPENDIX_LEAD}|适用|执行){_APPENDIX_HEAD}"
-    rf"|{_APPENDIX_LEAD}{_APPENDIX_HEAD}{_APPENDIX_VIA}{_DISPUTE_WORD}的?解决"
+# 争议条款写了走法院的字样（「由工程所在地管辖」也是，「公司法定代表人」不是），才能说「约定诉讼」（#311）；
+# 「诉讼期间」「诉讼费用」是套话，不算约定诉讼
+_LITIGATION_RE = re.compile(r"法院|诉讼(?!期间|费)|起诉|诉诸|(?<!公)司法|地管辖")
+# 分句提到主合同、附录等别处的约定（_dispute_elsewhere 用）；「因主合同产生的纠纷」「附件为合同组成部分」不算。
+# 「按……约定」这一支有意从宽，可能把别的约定也留给律师。「见附件……」是明确转引，后面写什么都算；括号里的「（见附件一）」除外
+_ELSEWHERE_RE = re.compile(
+    r"^[^（(]*见[^及]*(?:附录|附件)"
+    r"|(?:主合同|(?:业主|总承?包)[^商]*(?:合同|方式|约定)|附录|附件|[专通]用条|招标文件|[按照].*(?<!本合同)约定)"
+    r"(?![^决理]*(?:产生|引起|发生|有关的)|[^决理管（(]*组成)"
 )
-_APPENDIX_BODY_REF_RE = re.compile(rf"{_APPENDIX_LEAD}{_APPENDIX_HEAD}{_APPENDIX_VIA}(?:机构|解决|管辖)")
-_DISPUTE_CONTEXT_RE = re.compile(rf"{_DISPUTE_WORD}|协商不成|协商未果|协商无果|协商不能")
+# 写明按 / 见附录、主合同（document_kind_field 用）；「因本合同及其附件引起的争议」「附件与本合同具有同等效力」不算
+_REFERS_RE = re.compile(r"(?:[按照依据见]|适用|执行)[^及，,；;。！!？?]*(?:附录|附件|主合同)")
+_DISPUTE_CONTEXT_RE = re.compile(r"(?:争议|纠纷|争端|协商)(?!期间)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?]")
 _DELIVERY_RE = re.compile(r"交货地")
 _SIGN_PLACE_RE = re.compile(r"合同签订地|签订地")
@@ -1051,6 +1064,12 @@ def loan_rate_reference(fields: dict) -> str | None:
     return None if _clause_beside_unread(fields) else _loan_rate_hits(fields)[0]
 
 
+def _loan_adjust_unsure(fields: dict) -> bool:
+    """算作加成、但抽出的利率没有同时写着贷款利率和加成：条款里的比率也可能是甲方自己的费率或乙方违约的标准（#457）。"""
+    rate_only = {"breach_interest_rate_text": fields.get("breach_interest_rate_text")}
+    return loan_rate_reference(fields) == LOAN_RATE_ADJUSTED != loan_rate_reference(rate_only)
+
+
 def _loan_rate_src(fields: dict) -> str:
     """规则说明 + 实际采用的条款出处（出处可追溯）。"""
     srcs = _loan_rate_hits(fields)[1]
@@ -1241,8 +1260,12 @@ def interest_term_field(fields: dict) -> dict:
     """
     term = _rate_term(fields)
     if _breach_is_penalty(fields, term):
-        ambiguous = _TERM_AMBIGUOUS_NOTE if term.ambiguous else ""
-        return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{ambiguous}"}
+        notes = _TERM_AMBIGUOUS_NOTE if term.ambiguous else ""
+        if _loan_adjust_unsure(fields):
+            notes += (
+                "；若甲方是直接按贷款利率计付、条款里的上浮 / 倍数 / 比率不是它的加成，应写逾期付款利息，请律师核对，待核实"
+            )
+        return {"value": "违约金", "src": f"合同甲方逾期付款条款约定为违约金{notes}"}
     if loan_rate_reference(fields) == LOAN_RATE_PLAIN:
         return {"value": "逾期付款利息", "src": _loan_rate_src(fields)}
     if unread := _breach_unread(fields):
@@ -1758,10 +1781,13 @@ def interest_basis_field(fields: dict) -> dict:
         return {"value": LPR_INTEREST_BASIS, "src": _loan_rate_src(fields), "channel": "text"}
     if loan == LOAN_RATE_ADJUSTED:
         # 「同期贷款利率的1.5倍」「上浮30%」：律师规则只说直接按贷款利率的写 LPR，加成的写法交律师
-        return {
-            "value": None,
-            "src": "合同约定按贷款利率加成（上浮 / 倍数 / 另加比率）计付，请律师按条款填写，不直接套用 LPR",
-        }
+        src = "合同约定按贷款利率加成（上浮 / 倍数 / 另加比率）计付，请律师按条款填写，不直接套用 LPR"
+        if _loan_adjust_unsure(fields):
+            src = (
+                "合同违约条款提到贷款利率，又写有上浮 / 倍数 / 比率，系统判断不了后者是贷款利率的加成、甲方自己的费率，"
+                "还是乙方违约的标准，请律师核对条款后填写，不直接套用 LPR"
+            )
+        return {"value": None, "src": src}
     if is_lump_sum_penalty(fields):
         return {
             "value": "不适用（违约金为固定金额或一次性比例，诉请直接写金额）",
@@ -2090,7 +2116,7 @@ _PERIOD_TEXT_RE = re.compile(
 _PERIOD_REMAINDER = rf"度?[零又加另]?{_PERIOD_NUM}(?:[天日周个]|$)"
 _COMBINED_PERIOD_RE = re.compile(
     rf"年.*月|月.*年|[\d年月].*[加再延+＋].*[年月]|[年月]度?半|半个?[年月]|\d[.．]\d+个?[年月]"
-    rf"|(?<![\d.．])\d+\s*[.．]\s*[5５]年|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.S
+    rf"|(?<![\d.．])\d+\s*[.．]\s*[5５]年|点{_CN_PERIOD}年|[年月]{_PERIOD_REMAINDER}", re.DOTALL
 )
 # 其中认得的写法：「一年六个月」「一年零六个月」「一年半」「1.5年」「半年」，以及重复写一遍用的「一年」「两个年度」「12个月」
 _PERIOD_FORM_RE = re.compile(
@@ -2871,11 +2897,11 @@ def warranty_expiry_field(fields: dict) -> dict:
     location = _warranty_clause_location(fields)
     loc_text = location or _MISSING
     # 出处：质保期条款、质保金（分期）条款、验收日期，各自的文件与位置（#170 复审）
-    parts = [f"质保期条款：{_node(fields, 'warranty_period').get('src') or '出处未注明'}"]
+    parts = [f"质保期条款：{_node(fields, 'warranty_period').get('src') or '来源未注明'}"]
     if _str_value(fields, "retention_clause_text"):
-        parts.append(f"质保金条款：{_node(fields, 'retention_clause_text').get('src') or '出处未注明'}")
+        parts.append(f"质保金条款：{_node(fields, 'retention_clause_text').get('src') or '来源未注明'}")
     if _str_value(fields, "acceptance_latest_date"):
-        parts.append(f"验收日期：{_node(fields, 'acceptance_latest_date').get('src') or '出处未注明'}")
+        parts.append(f"验收日期：{_node(fields, 'acceptance_latest_date').get('src') or '来源未注明'}")
     basis = "；".join(parts)
     if not location:
         basis += "；质保期条款位置未识别，请律师补写"
@@ -3119,7 +3145,7 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     机构名以仲裁委员会 / 仲裁院 / 仲裁中心或其「××分会」结尾；补充确认单第 6 题）→ 条款指向附录 / 附件却没拿到
     仲裁机构（appendix：法院留空交律师）→ 点名的法院 → 原告所在地 → 被告所在地 → 合同签订地（条款同时写了工程所在地等的
     按工程所在地）→ 没有条款（读完才按未约定，否则交律师；#176 评审）→ 工程所在地 / 交货地点（确认单（三）
-    第 9 题）→ 其余按未约定地点（第二十四条）。
+    第 9 题）→ 指向主合同等别处的同 appendix（#311）→ 其余按未约定地点（第二十四条）。
     """
     dispute, picked = _dispute_selection(fields)
     # 主合同把争议解决交给战略 / 框架合同，又没读到战略合同的争议条款（没上传或没识别出）：
@@ -3144,9 +3170,10 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
     if _ARBITRATION_BODY_NAME_RE.search(body) and "法院" not in dispute and not picked:
         basis = "按律师填写的仲裁机构" if by_lawyer else "合同约定仲裁机构"
         return "arbitration", None, f"{basis}「{body}」，改为仲裁申请书，待核实"
-    # 条款把争议解决交给附录 / 附件，却没拿到可用的仲裁机构（附录没读到，或机构名认不出）：看不出约定的是诉讼
+    # 条款把争议解决交给附录 / 附件，却没拿到可用的仲裁机构（没读到，或机构名认不出）：看不出约定的是诉讼
     # 还是仲裁，不按「未约定地点」去推被告住所地法院，管辖交律师；文书类型暂按民事起诉状（document_kind_field）
-    if "法院" not in dispute and _refers_dispute_to_appendix(dispute):
+    elsewhere = _dispute_elsewhere(dispute)
+    if elsewhere == "附录 / 附件":
         return "appendix", None, _appendix_unresolved_note(body)
     if _NAMED_COURT_RE.search(dispute) and not (
         _PLAINTIFF_SEAT_RE.search(dispute) or _DEFENDANT_SEAT_RE.search(dispute)
@@ -3191,32 +3218,37 @@ def _jurisdiction_core(fields: dict) -> tuple[str, str | None, str]:
         return "unread", None, f"{why}合同争议解决条款未读到，不能认定未约定，请律师查看合同材料确定管辖法院"
     if _SITE_RE.search(dispute):
         return _site_jurisdiction(fields, delivery=bool(_DELIVERY_RE.search(dispute)))
+    if elsewhere:  # 主合同等别处；条款自己写了地点的，上面已按地点
+        return "appendix", None, _appendix_unresolved_note(body, elsewhere)
     return ("general", *_defendant_seat_court(fields, "未约定具体地点"))
 
 
-def _refers_dispute_to_appendix(dispute: str) -> bool:
+def _dispute_elsewhere(dispute: str) -> str | None:
     """
-    争议条款把争议解决本身交给附录 / 附件：「争议解决方式详见附件二」「按附录约定的争议解决方式处理」，或
-    「按附录一所列机构解决」「按附件二中约定解决」且同一分句或前一分句在讲争议（「发生争议，……」「协商不成的，……」）。
-    只是别的事项按附件办（「付款按附件一约定的方式办理，争议协商解决」）不算。
+    争议条款把解决方式转到别处时返回转到哪里（写进出处），否则 None。从第一个讲争议、协商的分句看起：前面的「付款按附件一
+    约定的方式办理」是别的事项。写了法院的不算；写了诉讼的只认附录 / 附件，写在诉讼之后的还要提到
+    「解决」「机构」或「管辖」：「依法起诉，费用按附件一约定承担」和附件效力套话不算。
     """
-    if _APPENDIX_DISPUTE_REF_RE.search(dispute):
-        return True
-    parts = _CLAUSE_SPLIT_RE.split(dispute)
-    return any(
-        _APPENDIX_BODY_REF_RE.search(part) and any(_DISPUTE_CONTEXT_RE.search(p) for p in parts[max(i - 1, 0):i + 1])
-        for i, part in enumerate(parts)
-    )
+    before, *after = _LITIGATION_RE.split(dispute, maxsplit=1)
+    parts = _CLAUSE_SPLIT_RE.split(before)
+    start = next((i for i, part in enumerate(parts) if _DISPUTE_CONTEXT_RE.search(part)), 0)
+    parts = parts[start:] + [part for part in _CLAUSE_SPLIT_RE.split("".join(after)) if re.search("解决|机构|管辖", part)]
+    moved = "，".join(part for part in parts if _ELSEWHERE_RE.search(part))
+    if not moved or "法院" in dispute:
+        return None
+    if "附录" in moved or "附件" in moved:
+        return "附录 / 附件"
+    return None if _LITIGATION_RE.search(dispute) else "其他合同或条款"
 
 
-def _appendix_unresolved_note(body: str) -> str:
+def _appendix_unresolved_note(body: str, where: str = "附录 / 附件") -> str:
     """
-    appendix 方式的说明（管辖法院、文书类型、致送共用）：没有抽取值 = 附录没读到；有值但认不出是仲裁机构的照写原值。
+    appendix 方式的说明（管辖法院、文书类型、致送共用）：没有抽取值 = 别处没读到；有值但认不出是仲裁机构的照写原值。
     """
     if not body:
-        basis = "争议条款按附录 / 附件约定，附录 / 附件未读到"
+        basis = f"争议条款按{where}约定，{where}未读到"
     else:
-        basis = f"争议条款按附录 / 附件约定，未能确认附录 / 附件所列机构「{body}」是否为约定的仲裁机构"
+        basis = f"争议条款按{where}约定，未能确认{where}所列机构「{body}」是否为约定的仲裁机构"
     return (
         f"{basis}，不能确定是诉讼还是仲裁：文书类型暂按民事起诉状、管辖法院留给律师，请律师查看合同材料确定，待核实"
     )
@@ -3300,8 +3332,8 @@ def _site_jurisdiction(fields: dict, delivery: bool) -> tuple[str, str | None, s
         return (
             mode,
             district,
-            f"{_place_desc(label, place)}，系统按验收报告安装地点「{install}」"
-            "推断，待核实管辖",
+            (f"{_place_desc(label, place)}，系统按验收报告安装地点「{install}」"
+            "推断，待核实管辖"),
         )
     return mode, None, f"{_place_desc(label, place)}，请律师确定管辖法院"
 
@@ -3326,7 +3358,7 @@ def dispute_not_agreed(fields: dict) -> bool:
 
 
 def court_district_field(fields: dict) -> dict:
-    mode, district, note = _jurisdiction(fields)
+    _mode, district, note = _jurisdiction(fields)
     if district is None:
         return {"value": None, "src": note}
     return {"value": district, "src": note, "channel": "text"}
@@ -3374,7 +3406,8 @@ def _with_clause_branch(name: str, dispute: str) -> str:
 def document_kind_field(fields: dict) -> dict:
     """
     文书类型：争议条款约定仲裁 → 仲裁申请书，否则民事起诉状（补充确认单第 6 题）。
-    条款按附录 / 附件约定而附录没读到（appendix）时暂按民事起诉状，出处提示待核实，不写「争议条款约定诉讼」。
+    条款按附录、主合同等别处约定而没读到（appendix）、或没写诉讼还是仲裁时暂按民事起诉状，出处提示待核实，
+    不写「争议条款约定诉讼」；写了诉讼、又提到附录或主合同的，也标待核实（#311）。
     """
     mode, _, note = _jurisdiction(fields)
     note_text = dispute_choice_note(fields)
@@ -3383,7 +3416,7 @@ def document_kind_field(fields: dict) -> dict:
     if mode == "strategic":
         return {"value": None, "src": note}  # 诉讼还是仲裁要看战略合同（#126）
     if mode == "appendix":
-        # 条款按附录 / 附件约定、附录没读到：不凭空认定仲裁（宁缺勿造），也不能说「约定诉讼」
+        # 条款按附录、主合同等别处约定、没读到：不凭空认定仲裁（宁缺勿造），也不能说「约定诉讼」
         return {"value": "民事起诉状", "src": note}
     if not _str_value(fields, "dispute_clause_text"):
         # 没读到争议条款时不能说「约定诉讼」（#126）
@@ -3393,14 +3426,24 @@ def document_kind_field(fields: dict) -> dict:
         # 仲裁机构的出处也查：争议条款原文没抽到时，它的出处可能只抄了条款位置；机构也可能取自合同、随原文一并清空
         srcs = [str(_node(fields, key).get("src") or "") for key in ("dispute_clause_text", "arbitration_institution")]
         dropped = any(
-            CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.S) for src in srcs
+            CLAUSE_QUOTED_HINT in src and re.search(r"(?:引述|一并清空)：「.*仲裁.*」", src, re.DOTALL) for src in srcs
         )
         hint = "；没有采用的争议条款或仲裁机构提到仲裁，可能应为仲裁申请书，请查看合同" if dropped else ""
         return {"value": "民事起诉状", "src": f"争议条款未识别，暂按民事起诉状{hint}，待核实"}
     if note_text:
         # 列了诉讼、仲裁却没选（先按诉讼，确认单（八）第 1 题）、定位不到选中项、判断不了是否已选：提示律师核对
         return {"value": "民事起诉状", "src": f"{note_text}，待核实"}
-    return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
+    dispute = _dispute_selection(fields)[0]
+    if not _LITIGATION_RE.search(dispute):
+        doubt = "争议条款没写诉讼还是仲裁，可能写在别的合同或附录里"
+    elif "法院" not in dispute and any(
+        _DISPUTE_CONTEXT_RE.search(part) and _REFERS_RE.search(part) for part in dispute.split("。")
+    ):
+        # 同一句里讲争议、又写明按附录等办，_dispute_elsewhere 却没认出来：写法列不全，从宽提示
+        doubt = "争议条款写了诉讼，又提到附录 / 附件或主合同"
+    else:
+        return {"value": "民事起诉状", "src": "争议条款约定诉讼"}
+    return {"value": "民事起诉状", "src": f"{doubt}，暂按民事起诉状，请律师查看合同材料确定，待核实"}
 
 
 def _inferred_court_note(fields: dict, place: str | None) -> str:
@@ -3558,13 +3601,22 @@ def retention_stages(fields: dict) -> list[float]:
     return [total] if total else []
 
 
-def payable_ratio_options(fields: dict) -> list[str]:
-    """律师可选的「支付至 X%」：全部质保金到期 100%，逐期扣除未到期部分（如 100% / 97% / 95%）。"""
+def payable_ratio_options(fields: dict) -> dict[str, str]:
+    """
+    律师可选的「支付至 X%」→ 这样选是什么意思，比例大的在前：全部质保金到期 100%，逐期扣除未到期部分
+    （如 100% 含全部质保金 / 97% 含第 1 期质保金 / 95% 不含质保金）。
+    """
     stages = retention_stages(fields)
-    options = []
-    for k in range(len(stages) + 1):
-        options.append(f"{100 - sum(stages[k:]):g}%")
-    return sorted(set(options), key=lambda x: -float(x.rstrip("%")))
+    options: dict[str, str] = {}
+    for k in range(len(stages), -1, -1):
+        if k == len(stages):
+            note = "含全部质保金"
+        elif k == 0:
+            note = "不含质保金"
+        else:
+            note = "只含第 1 期质保金" if k == 1 else f"只含前 {k} 期质保金"
+        options.setdefault(f"{100 - sum(stages[k:]):g}%", note)
+    return options
 
 
 # 「质保金」条款实为乙方另开银行质保保函（不从合同款里扣留）：如「同时乙方向甲方开具安装结算
@@ -3761,7 +3813,7 @@ def payment_cite_location_field(fields: dict) -> dict | None:
     head = re.match(r"(.*)第[^第]+[项条]$", labels[0]) if labels else None
     prefix = head.group(1) if head else ""
     if prefix:
-        labels = [labels[0]] + [lb[len(prefix):] if lb.startswith(prefix) else lb for lb in labels[1:]]
+        labels = [labels[0]] + [lb.removeprefix(prefix) for lb in labels[1:]]
     if not labels:
         # 匹配不上，或付款条款本身没有分项编号：沿用抽取的付款条款位置（付款条款原文出处写得更细时用更细的）
         node = _refined_payment_location(fields)

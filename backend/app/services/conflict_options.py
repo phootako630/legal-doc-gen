@@ -61,7 +61,7 @@ def _current(fields: dict, key: str) -> dict | None:
     value = node.get("value")
     if value is None or str(value).strip() == "":
         return None
-    src = str(node.get("src") or "").strip() or "出处未注明"
+    src = str(node.get("src") or "").strip() or "来源未注明"
     return {"value": str(value), "source": f"现值：{src}"}
 
 
@@ -113,7 +113,7 @@ def _qty_options(fields: dict, options: dict[str, list[dict]]) -> None:
         cur = _current(fields, key)
         if cur:
             _add(options, key, cur["value"], cur["source"], (key,))
-        src = str(node.get("src") or "").strip() or "出处未注明"
+        src = str(node.get("src") or "").strip() or "来源未注明"
         _add(options, "elevator_qty", str(qty), f"{name}写 {qty} 台：{src}", (key,))
 
 
@@ -128,7 +128,7 @@ def qty_confirm_options(fields: dict, source_keys: list[str]) -> list[dict]:
         qty = parse_qty(_node(fields, key).get("value"))
         if qty is None:
             continue
-        src = str(_node(fields, key).get("src") or "").strip() or "出处未注明"
+        src = str(_node(fields, key).get("src") or "").strip() or "来源未注明"
         _add(options, "elevator_qty", str(qty), f"{_QTY_SOURCES[key]}写 {qty} 台：{src}", (key,))
     return options.get("elevator_qty", [])
 

@@ -8,8 +8,8 @@ import type { FlowStep } from '@/lib/types';
 
 const STEPS: { key: FlowStep; label: string }[] = [
   { key: 'upload',     label: '上传材料' },
-  { key: 'processing', label: '智能分析' },
-  { key: 'review',     label: '审核确认' },
+  { key: 'processing', label: '读取材料' },
+  { key: 'review',     label: '核对信息' },
   { key: 'preview',    label: '预览下载' },
 ];
 
@@ -39,7 +39,7 @@ export function Stepper({ currentStep }: StepperProps) {
                 aria-current={isActive ? 'step' : undefined}
                 title={isActive ? undefined : step.label}
                 className={cn(
-                  'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium whitespace-nowrap',
+                  'flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-medium whitespace-nowrap',
                   isActive && 'bg-primary text-primary-foreground',
                   isDone && 'text-primary',
                   !isDone && !isActive && 'text-muted-foreground',
@@ -48,13 +48,13 @@ export function Stepper({ currentStep }: StepperProps) {
               >
                 <span
                   className={cn(
-                    'flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold',
+                    'flex h-5 w-5 items-center justify-center rounded-full text-xs font-semibold',
                     isActive && 'bg-primary-foreground text-primary',
                     isDone && 'bg-primary text-primary-foreground',
-                    !isDone && !isActive && 'border border-border bg-white',
+                    !isDone && !isActive && 'border border-border bg-card',
                   )}
                 >
-                  {isDone ? <Check className="h-3 w-3" strokeWidth={3} /> : idx + 1}
+                  {isDone ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : idx + 1}
                 </span>
                 <span className={cn(!isActive && '@max-[60rem]:sr-only')}>{step.label}</span>
               </span>

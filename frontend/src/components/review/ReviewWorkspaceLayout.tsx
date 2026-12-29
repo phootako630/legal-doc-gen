@@ -13,7 +13,7 @@ import { PanelSplitter } from './PanelSplitter';
 interface ReviewWorkspaceLayoutProps {
   /** 字段表（自带卡片外框） */
   table: ReactNode;
-  /** 右侧侧栏（材料 / 校验报告 / 高亮列表） */
+  /** 右侧侧栏（材料 / 核对结果 / 重点提示） */
   sidebar: ReactNode;
   /** 抽屉档（<1280）下侧栏是否展开；点字段时由审核页打开 */
   drawerOpen: boolean;
@@ -21,7 +21,7 @@ interface ReviewWorkspaceLayoutProps {
 }
 
 /** 两栏同高、一屏内各自滚动 */
-const ROW_HEIGHT = 'h-[calc(100vh-var(--spacing-header)-9rem)] min-h-[520px]';
+const ROW_HEIGHT = 'h-workspace min-h-[520px]';
 
 export function ReviewWorkspaceLayout(props: ReviewWorkspaceLayoutProps) {
   const tier = useLayoutTier();
@@ -79,43 +79,42 @@ function DrawerLayout({
         <button
           type="button"
           onClick={openFromButton}
-          aria-label="材料与校验"
-          className="fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-background px-1 py-3 text-xs font-medium leading-tight shadow-md transition-colors hover:bg-muted"
+          aria-label="材料与核对"
+          className="fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-md border border-r-0 border-border bg-background px-1 py-3 text-xs font-medium leading-tight shadow-lg transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <PanelRightOpen className="h-3.5 w-3.5" />
-          {[...'材料与校验'].map((ch) => (
+          {[...'材料与核对'].map((ch) => (
             <span key={ch}>{ch}</span>
           ))}
         </button>
       )}
       <div
         role="complementary"
-        aria-label="材料与校验面板"
+        aria-label="材料与核对面板"
         aria-hidden={!drawerOpen}
         inert={!drawerOpen}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onDrawerOpenChange(false);
         }}
         className={cn(
-          'fixed bottom-0 right-0 top-header z-40 flex w-[min(560px,calc(100vw-3rem))] flex-col border-l border-border bg-background shadow-2xl transition-transform duration-200 ease-out',
+          'fixed bottom-0 right-0 top-header z-40 flex w-[min(560px,calc(100vw-3rem))] flex-col border-l border-border bg-background shadow-lg transition-transform duration-200 ease-out',
           drawerOpen ? 'translate-x-0' : 'translate-x-full shadow-none',
         )}
       >
         <div className="flex items-center justify-between px-4 pt-3">
-          <span className="text-sm font-medium">材料与校验</span>
+          <span className="text-sm font-medium">材料与核对</span>
           <Button
             ref={closeRef}
             variant="ghost"
             size="sm"
             onClick={() => onDrawerOpenChange(false)}
             aria-label="收起材料面板"
-            className="gap-1"
           >
-            <X className="h-4 w-4" />
+            <X />
             收起
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col p-3 pt-2">{sidebar}</div>
+        <div className="flex min-h-0 flex-1 flex-col p-4 pt-2">{sidebar}</div>
       </div>
     </div>
   );

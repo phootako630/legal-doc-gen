@@ -131,7 +131,7 @@ def test_phone_number_stays_in_the_account_database(monkeypatch, tmp_path, caplo
     monkeypatch.setattr(config, "AUTH_ENABLED", True)
     monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
     monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path / "snapshots"))
-    monkeypatch.setattr(ds, "check_keys", lambda: [])
+    monkeypatch.setattr(ds, "check_keys", list)
     fields = {k: {"value": v, "src": "《审批表.pdf》"} for k, v in _AMOUNTS.items()}
     monkeypatch.setattr(
         nodes_mod, "chat", AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"])

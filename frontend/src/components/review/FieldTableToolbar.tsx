@@ -1,5 +1,6 @@
-// 字段审核表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关、重算失败的提示
+// 核对表的工具栏：各状态计数、分组跳转（每组需处理数）、「只看需处理的」开关、重算失败的提示
 import { RECHECK_FAILED_NOTE } from '@/lib/live-validations';
+import { Notice } from '@/components/layout/Notice';
 import { cn } from '@/lib/utils';
 
 export interface GroupJump {
@@ -41,8 +42,8 @@ export function FieldTableToolbar({
   return (
     <div className="flex flex-col gap-2 border-b border-border px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="text-sm font-semibold">字段审核</span>
-        <span className="text-muted-foreground">共 {total} 个字段</span>
+        <h2 className="text-base font-semibold">核对案件信息</h2>
+        <span className="text-muted-foreground">共 {total} 项</span>
         {STATUS_COUNTS.map(
           (s) =>
             (counts[s.key] ?? 0) > 0 && (
@@ -53,21 +54,21 @@ export function FieldTableToolbar({
             ),
         )}
         <span className="ml-auto text-muted-foreground">
-          改过的值显示为蓝色；↑ / ↓ 切换字段，回车编辑
+          改过的内容显示为蓝色；↑ / ↓ 切换，回车编辑
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
         {groups.map((g, i) => (
           <button
             key={g.title}
             type="button"
             onClick={() => onJump(i)}
-            className="flex items-center gap-1.5 rounded-md border border-border bg-white px-2.5 py-1 text-xs font-medium transition-colors hover:border-primary/40 hover:bg-accent"
+            className="flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1 text-xs font-medium transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             {g.title}
             {g.attention > 0 && (
-              <span className="rounded bg-muted px-1 text-[11px] text-muted-foreground">
+              <span className="rounded-sm bg-muted px-1 text-xs text-muted-foreground">
                 {g.attention}
               </span>
             )}
@@ -87,12 +88,7 @@ export function FieldTableToolbar({
       </div>
 
       {stale && (
-        <p
-          role="status"
-          className="rounded-md bg-status-review-bg px-2 py-1.5 text-xs text-status-review"
-        >
-          {RECHECK_FAILED_NOTE}
-        </p>
+        <Notice dense role="status" icon={null} className="text-xs">{RECHECK_FAILED_NOTE}</Notice>
       )}
     </div>
   );

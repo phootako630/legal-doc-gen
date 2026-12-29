@@ -8,7 +8,7 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
-import logging  # noqa: E402
+import logging
 
 # 后端统一用 logging 输出到 stdout（docker 日志驱动按大小切分，见 docker-compose.yml）；
 # 先于其他模块 import 配置好，config.py 加载期的提示也能输出
@@ -19,20 +19,19 @@ logging.basicConfig(
 )
 
 # 以下 import 必须在上面的 stdout 重设之后，故豁免 E402
-import asyncio  # noqa: E402
-from contextlib import asynccontextmanager, suppress  # noqa: E402
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI  # noqa: E402
-from fastapi.responses import JSONResponse  # noqa: E402
-from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.agent import checkpoint  # noqa: E402
-from app.agent.graph import get_graph, reset_graph  # noqa: E402
-from app.agent.runner import active_runs, is_draining, retention_loop, start_draining  # noqa: E402
-from app import config  # noqa: E402
-from app.config import CORS_ORIGINS  # noqa: E402
-from app.services import auth_store, daily_summary, file_store, readiness, run_log  # noqa: E402
-from app.routers import (  # noqa: E402
+from app import config
+from app.agent import checkpoint
+from app.agent.graph import get_graph, reset_graph
+from app.agent.runner import active_runs, is_draining, retention_loop, start_draining
+from app.config import CORS_ORIGINS
+from app.routers import (
     accounts,
     analyze,
     auth,
@@ -51,6 +50,7 @@ from app.routers import (  # noqa: E402
     resume,
     validate,
 )
+from app.services import auth_store, daily_summary, file_store, readiness, run_log
 
 logger = logging.getLogger(__name__)
 

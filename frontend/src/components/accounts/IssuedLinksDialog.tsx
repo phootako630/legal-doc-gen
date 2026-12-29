@@ -11,9 +11,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { buildAccountLink, formatTime } from '@/lib/account-links';
+import { buildAccountLink } from '@/lib/account-links';
 import type { IssuedLink } from '@/lib/accounts-api';
 import { copyText } from '@/lib/clipboard';
+import { shortTime } from '@/lib/short-time';
 
 interface IssuedLinksDialogProps {
   links: IssuedLink[];
@@ -46,7 +47,7 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
             请{links.length > 1 ? '逐条' : ''}复制链接，用微信发给本人，不要发到群里。链接只能用一次，有效期见下方；关闭这个窗口后就看不到了，只能重新生成。
           </DialogDescription>
         </DialogHeader>
-        <ul className="max-h-[50vh] space-y-3 overflow-y-auto p-0.5">
+        <ul className="max-h-[50vh] space-y-3 overflow-y-auto p-1">
           {links.map((link) => {
             const done = copied.includes(link.id);
             return (
@@ -60,7 +61,7 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
                     </span>
                   )}
                   <span className="text-xs text-muted-foreground">
-                    {formatTime(link.expires_at)} 前有效
+                    {shortTime(link.expires_at)} 前有效
                   </span>
                 </p>
                 <div className="flex gap-2">
@@ -71,8 +72,12 @@ export function IssuedLinksDialog({ links, onClose }: IssuedLinksDialogProps) {
                     onFocus={(e) => e.target.select()}
                     className="text-muted-foreground"
                   />
-                  <Button variant={done ? 'outline' : 'default'} onClick={() => void copy(link)}>
-                    {done ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  {/* 只有一条时，复制就是这一步要做的事；有好几条时每行都有，不用主色 */}
+                  <Button
+                    variant={done || links.length > 1 ? 'outline' : 'default'}
+                    onClick={() => void copy(link)}
+                  >
+                    {done ? <Check /> : <Copy />}
                     {done ? '已复制' : '复制链接'}
                   </Button>
                 </div>

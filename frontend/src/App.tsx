@@ -1,5 +1,5 @@
 // 根组件：工作台骨架（左侧导航 + 顶栏），内容区按 upload → processing → review → preview 四步流程切换；
-// 左侧导航「我的案件」「原告信息表」以及管理员的「起诉登记表」「账号管理」切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
+// 左侧导航「我的案件」「原告信息表」「使用说明」以及管理员的「起诉登记表」「账号管理」切换到对应页面（不打断正在进行的案件，返回后流程状态仍在）。
 // 查到登录状态后才进入工作台；后端开启登录时先显示登录页；登录失效后回到登录页，重新登录后流程状态仍在。
 // 换了登录账号则整个工作台重新挂载，上一个人的案件不带给下一个人。
 // 网址带邀请 / 重设链接时先显示设密码的页面，不论是否已登录。
@@ -24,6 +24,8 @@ import { OfflinePage } from '@/components/auth/OfflinePage';
 import { AppSidebar, type AppView } from '@/components/layout/AppSidebar';
 import { AppTopBar } from '@/components/layout/AppTopBar';
 import { LeaveDialog } from '@/components/layout/LeaveDialog';
+import { Notice, NoticeLink } from '@/components/layout/Notice';
+import { PageBody, type PageWidth } from '@/components/layout/PageBody';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AnalysisNotices } from '@/components/cases/AnalysisNotices';
@@ -33,6 +35,7 @@ import { ConflictNotices } from '@/components/cases/ConflictNotices';
 import { FailedCase } from '@/components/cases/FailedCase';
 import { MyCasesPage } from '@/components/cases/MyCasesPage';
 import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
+import { GuidePage } from '@/components/guide/GuidePage';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { CaseSkeleton } from '@/components/review/CaseSkeleton';
@@ -177,19 +180,20 @@ function Workspace({ auth }: { auth: AuthState }) {
     branches: '原告信息表',
     register: '起诉登记表',
     accounts: '账号管理',
+    guide: '使用说明',
   }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
   const workspaceReview = view === 'flow' && flow.step === 'review';
   // 正在取回案件时先按审核页摆放（骨架也是审核页的样子），取回后内容不横移
   const reviewLayout = workspaceReview || (view === 'flow' && flow.restoring === 'loading');
-  const contentWidth = reviewLayout
-    ? 'max-w-none'
+  const flowWidth: PageWidth = reviewLayout
+    ? 'full'
     : flow.step === 'preview'
-      ? 'max-w-[1600px]'
+      ? 'wide'
       : flow.step === 'processing'
-        ? 'max-w-4xl'
-        : 'max-w-6xl';
+        ? 'narrow'
+        : 'normal';
   const inCase = flow.step === 'review' || flow.step === 'preview';
   // 停在断点时还没有可改的字段，不显示保存状态
   const canEdit = workspaceReview && flow.caseState?.status !== 'pending';
@@ -222,23 +226,18 @@ function Workspace({ auth }: { auth: AuthState }) {
           savePhase={canEdit ? flow.save?.phase : undefined}
         />
         {auth.switched && (
-          <div className="w-full max-w-6xl px-6 pt-6">
-            <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              <UserRoundCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <p className="flex-1" role="alert">{auth.switched}</p>
-              <button
-                type="button"
-                onClick={auth.dismissSwitched}
-                className="shrink-0 font-medium underline underline-offset-2"
-              >
-                知道了
-              </button>
-            </div>
+          <div className="w-full max-w-6xl px-3 pt-6 sm:px-6">
+            <Notice
+              icon={<UserRoundCheck className="size-4" />}
+              action={<NoticeLink onClick={auth.dismissSwitched}>知道了</NoticeLink>}
+            >
+              {auth.switched}
+            </Notice>
           </div>
         )}
 
       {view === 'cases' ? (
-        <main className="w-full max-w-6xl px-6 py-6">
+        <PageBody>
           <MyCasesPage
             list={watch}
             assigned={assigned}
@@ -247,33 +246,34 @@ function Workspace({ auth }: { auth: AuthState }) {
             onReanalyze={flow.reanalyze}
             onBack={() => navigate('flow')}
           />
-        </main>
+        </PageBody>
       ) : view === 'branches' ? (
-        <main className="w-full max-w-6xl px-6 py-6">
+        <PageBody>
           <BranchTablePage isAdmin={auth.isAdmin} onBack={() => setView('flow')} />
-        </main>
+        </PageBody>
       ) : view === 'register' ? (
-        <main className="w-full max-w-[1600px] px-6 py-6">
+        <PageBody width="wide">
           <RegisterPage onOverdue={onRegisterLoaded} />
-        </main>
+        </PageBody>
       ) : view === 'accounts' ? (
-        <main className="w-full max-w-6xl px-6 py-6">
+        <PageBody>
           <AccountsPage selfUsername={auth.username} onSelfChanged={auth.refresh} />
-        </main>
+        </PageBody>
+      ) : view === 'guide' ? (
+        <PageBody>
+          <GuidePage isAdmin={auth.isAdmin} />
+        </PageBody>
       ) : (
-      <main className={`w-full ${contentWidth} px-3 py-6 sm:px-6`}>
+      <PageBody width={flowWidth} dense={reviewLayout}>
         {/* 错误提示 */}
         {flow.error && (
-          <div className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-            <svg viewBox="0 0 20 20" className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden><path fillRule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm.75-11.25a.75.75 0 0 0-1.5 0v4.5a.75.75 0 0 0 1.5 0v-4.5Zm-.75 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z" clipRule="evenodd"/></svg>
-            <span>{flow.error}</span>
-          </div>
+          <Notice tone="error">{flow.error}</Notice>
         )}
 
         {/* 刷新后直接回到案件：正在取回，或网络等原因没取到 */}
         {flow.restoring === 'loading' && <CaseSkeleton />}
         {flow.restoring === 'failed' && (
-          <div className="flex gap-3">
+          <div className="flex gap-2">
             <Button onClick={flow.retryRestore}>重试</Button>
             <Button variant="outline" onClick={() => setView('cases')}>查看我的案件</Button>
           </div>
@@ -290,7 +290,7 @@ function Workspace({ auth }: { auth: AuthState }) {
             reload={watch.reload}
             onOpen={() => navigate('cases')}
           />
-          <div className="grid items-start gap-5 lg:grid-cols-[1fr_300px]">
+          <div className="grid items-start gap-6 lg:grid-cols-[1fr_300px]">
           <UploadStep
             draft={draft}
             onOpenBranches={() => navigate('branches')}
@@ -341,7 +341,7 @@ function Workspace({ auth }: { auth: AuthState }) {
             onDraftChanged={() => void reloadCases()}
           />
         )}
-      </main>
+      </PageBody>
       )}
       </div>
     </div>

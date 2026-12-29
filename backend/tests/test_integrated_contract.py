@@ -1,7 +1,10 @@
 # 一体化合同只诉安装款：合同总价写设备款 + 安装款并括注（确认单（六）第 6 题，#140）。虚构金额。
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
-from app.services.extraction import apply_integrated_contract_amounts, find_integrated_prices
+from app.services.extraction import (
+    apply_integrated_contract_amounts,
+    find_integrated_prices,
+)
 
 # 扫描合同 OCR 成 markdown 表格：设备表在一页，安装表的小计与总计翻到下一页
 _PAGE_EQUIP = """一、合同价款

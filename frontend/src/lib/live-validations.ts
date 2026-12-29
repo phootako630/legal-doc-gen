@@ -1,4 +1,4 @@
-// 审核页改字段后重算「系统自动校验」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
+// 审核页改字段后重算「系统核对」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
 // 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
 // 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
 // 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废。
@@ -9,14 +9,14 @@ import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types
 export const RECHECK_DELAY_MS = 500;
 
 /** 律师改过字段后，「说明」段上方的提示（说明是分析时模型写的，不随修改重写） */
-export const REPORT_OUTDATED_NOTE = '以下说明基于分析时的数据，修改字段后以上方系统校验为准';
+export const REPORT_OUTDATED_NOTE = '以下说明按修改前的内容写成，改过之后以上方「系统核对」为准';
 
-/** 律师改过字段后，「高亮列表」上方的提示（列表也是分析时模型写的，不随修改重写） */
-export const HIGHLIGHT_OUTDATED_NOTE = '以下内容基于分析时的数据，修改字段后以系统校验为准';
+/** 律师改过字段后，「重点提示」上方的提示（列表也是分析时模型写的，不随修改重写） */
+export const HIGHLIGHT_OUTDATED_NOTE = '以下内容按修改前写成，改过之后以「核对结果」里的「系统核对」为准';
 
-/** 重算失败时的提示：「校验报告」标签里和字段表工具栏都显示——律师点字段后侧栏切到「材料」，只放标签里看不到 */
+/** 重算失败时的提示：「核对结果」标签里和字段表工具栏都显示——律师点字段后侧栏切到「材料」，只放标签里看不到 */
 export const RECHECK_FAILED_NOTE =
-  '校验结果和系统推出的字段可能不是最新：重新校验没有成功，显示的是上一次的内容。可以继续审核或生成起诉状';
+  '重新核对没有成功，核对结果和系统推出的内容可能不是最新，显示的是上一次的。可以继续核对或生成起诉状';
 
 /** 审核页面板与字段表用的校验结论 */
 export interface LiveValidations {
@@ -73,18 +73,46 @@ export function liveValidationsView(
   };
 }
 
-/** 成功：新结论并入 base，换上重新推出的字段；失败：两样都保留上一次的（同一 base 下），标失败 */
+/**
+ * 后端不返回律师改过的字段：其中先前重新推出过的，留着上一次的那份（来源与材料定位），律师改值后材料面板和「来源」
+ * 不退回分析时的（#480）。律师撤销对它的修改后不再留，以后端返回的为准。
+ */
+function keepEdited(
+  previous: RefreshedFields | undefined,
+  fresh: RefreshedFields,
+  edits: Record<string, string>,
+): RefreshedFields {
+  const kept = Object.keys(previous?.refreshed_fields ?? {}).filter(
+    (k) => k in edits && !(k in (fresh.refreshed_fields ?? {})),
+  );
+  if (kept.length === 0) return fresh;
+  const pick = <T>(all: Record<string, T> = {}) =>
+    Object.fromEntries(Object.entries(all).filter(([k]) => kept.includes(k)));
+  return {
+    refreshed_fields: { ...fresh.refreshed_fields, ...pick(previous?.refreshed_fields) },
+    refreshed_locations: { ...fresh.refreshed_locations, ...pick(previous?.refreshed_locations) },
+  };
+}
+
+/**
+ * 成功：新结论并入 base，换上重新推出的字段（律师改过的见 keepEdited）；失败：两样都保留上一次的（同一 base 下），
+ * 标失败。edits 是这次重算提交的律师修改
+ */
 export function nextOutcome(
   previous: RecheckOutcome | null,
   base: ValidationCheck[],
   fresh: ValidateResponse | null,
+  edits: Record<string, string>,
 ): RecheckOutcome {
-  if (fresh) {
-    const { validations, ...refreshed } = fresh;
-    return { base, validations: mergeValidations(base, validations), refreshed, failed: false };
-  }
-  const kept = previous && previous.base === base ? previous : { base, validations: base };
-  return { ...kept, failed: true };
+  const last = previous?.base === base ? previous : null;
+  if (!fresh) return { ...(last ?? { base, validations: base }), failed: true };
+  const { validations, ...refreshed } = fresh;
+  return {
+    base,
+    validations: mergeValidations(base, validations),
+    refreshed: keepEdited(last?.refreshed, refreshed, edits),
+    failed: false,
+  };
 }
 
 export interface RecheckRequest {

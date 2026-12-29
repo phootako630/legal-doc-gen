@@ -328,7 +328,7 @@ def test_failed_save_keeps_the_previous_draft(monkeypatch):
 
     monkeypatch.setattr(os, "replace", full_disk)
     res = _submit(c, run_id, _revised(word, "没存上的稿子"))
-    assert res.status_code == 500 and "请稍后重试" in res.json()["detail"]
+    assert res.status_code == 500 and "没有成功，请稍后重试" in res.json()["detail"]
     assert _snapshot_files() == before and _status(c, run_id) == "uploaded"
 
 

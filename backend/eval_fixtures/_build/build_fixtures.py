@@ -1702,6 +1702,19 @@ def case_appendix_not_uploaded() -> None:
     )
 
 
+def case_dispute_as_main_contract() -> None:
+    """争议条款只写「相类于主合同」（虚构目录案P 第 19 条的写法）、主合同和附录都没有上传（#311）：没写诉讼还是仲裁，文书类型
+    暂按民事起诉状并标待核实，管辖法院、致送留给律师。写成「争议条款约定诉讼」、按第二十四条推被告住所地法院时，门槛失败。"""
+    _sales_case(
+        "虚构转引主合同案BK", "62", "泰州虚构置业有限公司", "海陵区", "泰州市", "虚构洲", "虚构子",
+        {"buyer_address": "泰州市高港区虚构路62号", "sign_iso": "2024-06-18", "sign_cn": "2024年6月18日",
+         "accept_iso": "2024-12-17", "accept_cn": "2024年12月17日", "inspect_cn": "2024年12月10日", "last_pay": "2025-01-13"},
+        {"total": "230,000.00", "paid": "207,000.00", "unpaid": "23,000.00"},
+        _BREACH_PENALTY,
+        "无论是工程施工期间或竣工之后，双方之间产生的任何争端，均应采用相类于主合同解决争议方式处理。",
+    )
+
+
 def case_strategic_no_clause_numbers() -> None:
     """争议条款转引战略合同，两边都没有条款号（#189，#201 评审第 5 项）：文字版主合同各段不编号，转引句「本合同争议的
     解决按“战略合同”执行」；文字版战略合同的争议条款也只有小标题「关于本战略合同争议的解决：」、不编号，约定仲裁 →
@@ -3090,4 +3103,5 @@ if __name__ == "__main__":
     case_split_warranty_months()
     case_year_and_month_warranty()
     case_hundred_months_warranty()
+    case_dispute_as_main_contract()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

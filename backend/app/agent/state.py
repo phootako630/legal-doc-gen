@@ -53,6 +53,7 @@ class PendingDecision(BaseModel):
     kind: PendingKind
     question: str                  # 中文，问律师
     options: list[str] = []        # 冲突时的候选值（可空，律师自由编辑）
+    option_notes: dict[str, str] = {}  # options 里的值选了是什么意思（如 90% → 不含质保金），没有说明的不在里面
     field_keys: list[str] = []     # 涉及的字段 key
     # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
     field_options: dict[str, list[ConflictOption]] = {}
@@ -116,7 +117,7 @@ class MaterialLocation(BaseModel):
     # （见 services/material_highlight）
     boxes: list[HighlightBox] = []
     # 画框说明（#256）：只给分类和计数，不含取值。hits 画上框的命中处数（大于 1 时材料面板说明「本页有 N 处相同
-    # 文字」）；no_box 值在这一页命中却没画框的原因——equivalent 原文写法与字段值不同（金额、日期、台数、条款号按
+    # 文字」）；no_box 值在这一页命中却没画框的原因——equivalent 原文写法与左侧内容不同（金额、日期、台数、条款号按
     # 等价命中），no_coords 文字页上没找到坐标（含升级前没记字面命中的字段），scanned 扫描页。画了框、原文未找到、
     # 读文字层出错或暂存材料已清除时为 None
     hits: int = 0
@@ -140,7 +141,7 @@ class SameHitMaterial(BaseModel):
     # 补读后才命中、出处没改回（PR #434 维护者决定，选 A），这时另带 cited_at_extraction。模型写的文件不在候选里、
     # 没写文件、或升级前的节点认不出时（#354），没有一份为 True
     chosen: bool = False
-    # chosen 的那份不是出处现在写的那份时为 True：材料面板标「抽取时所写」，不标「系统所选」；其余候选不输出
+    # chosen 的那份不是出处现在写的那份时为 True：材料面板标「最初所写」，不标「系统所选」；其余候选不输出
     cited_at_extraction: bool = False
     material: str | None = None
     page: int | None = None  # 值在这份材料命中的页（1 起）；材料打不开或这份材料没分页时为 None
@@ -161,7 +162,7 @@ class SameHitMaterial(BaseModel):
 class SameHitLocation(BaseModel):
     """
     值同等质量地命中几份上传材料的字段（#256）：选哪份不是原文核实出的来源。模型原本在出处里写的那份（chosen）在候选里
-    时排第一：就是出处现在写的那份时标「系统所选」，出处被改写成别的那份时标「抽取时所写」（cited_at_extraction）；
+    时排第一：就是出处现在写的那份时标「系统所选」，出处被改写成别的那份时标「最初所写」（cited_at_extraction）；
     其余按上传顺序。律师在材料面板逐份切换查看。
     派生字段沿用的上游字段同等命中时（#354），派生字段也给这一种，候选是上游的，另带 source，材料面板注明值是推出来的；
     上游字段自己的不输出 source。沿用上游出处的只有按规则推出的派生字段（derived_fields._with_cite），source 只会是

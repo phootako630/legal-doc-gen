@@ -28,7 +28,7 @@ export function BranchHistory({ refreshKey, busy, onRestore }: BranchHistoryProp
         <History className="h-4 w-4" />
         历史版本
       </p>
-      <ul className="divide-y divide-border rounded-md border border-border text-sm">
+      <ul className="divide-y divide-border rounded-lg border border-border text-sm">
         {items.slice(0, 10).map((h) => (
           <li key={h.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="text-muted-foreground">

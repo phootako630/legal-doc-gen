@@ -18,7 +18,7 @@ _DASHES_RE = re.compile(r"[‐‑‒–—―−]+")
 _TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
 # 页码：单独一行的「- 1 -」，行末的「 第1页 共6页」。先去掉，免得和编号连成一串
 _PAGE_MARK_RE = re.compile(
-    r"^[ \t]*-[ \t]*\d+[ \t]*-[ \t]*$|[ \t]第[ \t]*\d+[ \t]*页[ \t,/]*(?:共[ \t]*\d+[ \t]*页)?[ \t]*$", re.M
+    r"^[ \t]*-[ \t]*\d+[ \t]*-[ \t]*$|[ \t]第[ \t]*\d+[ \t]*页[ \t,/]*(?:共[ \t]*\d+[ \t]*页)?[ \t]*$", re.MULTILINE
 )
 # 编号在连字符处折行：「XX9000050-⏎A」「XX9000050⏎-A」是一个编号，不能只读到前半截
 _WRAPPED_DASH_RE = re.compile(r"(?<=[A-Za-z0-9])(?:[ \t]*-[ \t]*|-[ \t]*\n[ \t]*|[ \t]*\n[ \t]*-)(?=[A-Za-z0-9])")
@@ -30,7 +30,7 @@ _NO = rf"[A-Za-z0-9]{_NO_TAIL}"
 # 「与合同编号：XX9000050 的买卖合同配套」「（合同编号：XX9000050）」是引用别的合同，不算；
 # 引用的句子在编号前后折行时，看下一行开头是不是接着说（「的买卖合同」）
 _OWN_NO_RE = re.compile(
-    rf"(?:^|\|)\s*{_LABEL}[:|\s_]*(?P<no>{_NO})(?:[ \t_]*(?=$|\|)|[ \t_]+(?=[一-鿿]{{2,8}}:))(?!\s*[)的之,;。、])", re.M
+    rf"(?:^|\|)\s*{_LABEL}[:|\s_]*(?P<no>{_NO})(?:[ \t_]*(?=$|\|)|[ \t_]+(?=[一-鿿]{{2,8}}:))(?!\s*[)的之,;。、])", re.MULTILINE
 )
 # 审批表一侧：只收合同号栏的编号，标签在行首、单元格开头或空白之后；沟通说明等正文里顺带提到的（「同项目买卖合同编号：
 # XX9000051」）不收：能对上的编号多一个，就多一个认错的机会。编号后紧跟的汉字一并记下（「XX9000050补」不等于「XX9000050」）；
@@ -110,7 +110,7 @@ def _alike_re(first: str) -> re.Pattern[str]:
     tail = re.search(r"\d[\d-]*$", first)
     if tail and _digits(tail[0]) >= 5:
         shapes.append(spaced(tail[0], _digits(tail[0]) // 2))
-    return re.compile(rf"(?<![A-Za-z0-9])(?P<no>(?:{'|'.join(shapes) or '(?!)'}){_NOT_NO_AFTER}[一-鿿]?)", re.I)
+    return re.compile(rf"(?<![A-Za-z0-9])(?P<no>(?:{'|'.join(shapes) or '(?!)'}){_NOT_NO_AFTER}[一-鿿]?)", re.IGNORECASE)
 
 
 def _column_numbers(text: str, first: re.Match[str]) -> list[str]:

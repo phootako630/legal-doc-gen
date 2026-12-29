@@ -205,6 +205,8 @@ export interface PendingDecision {
   kind: 'missing' | 'conflict' | 'confirm';
   question: string; // 中文，问律师
   options: string[]; // 冲突时的候选值（可空，律师可自由编辑）
+  /** options 里的值选了是什么意思，如 90% → 不含质保金（旧会话可能没有） */
+  option_notes?: Record<string, string>;
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;
@@ -221,7 +223,7 @@ export interface FieldOption {
   source_fields?: string[] | null;
 }
 
-/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待审核 / 已生成过起诉状 / 分析失败 */
+/** 案件状态：分析中（含处理断点作答）/ 停在断点等律师选择 / 待核对 / 已生成过起诉状 / 分析失败 */
 export type CaseStatus = 'analyzing' | 'pending' | 'review' | 'generated' | 'failed';
 
 /** 定稿状态（#452）；outdated 是交上（或标记未修改）之后又重新生成过起诉状 */
@@ -229,6 +231,23 @@ export interface FinalDraft {
   status: 'none' | 'unmodified' | 'uploaded' | 'outdated';
   /** 什么时候交上、标记的 */
   at: number | null;
+}
+
+/** 已到期、还没交定稿的案件（#453）；案件内容已清除，只有这几项。名称没识别出来的为空串 */
+export interface ExpiredCase {
+  run_id: string;
+  defendant: string;
+  /** 工程地点 */
+  project_site: string;
+  /** 第一次生成起诉状的时间；没记上的为 null */
+  generated_at: number | null;
+}
+
+/** GET /api/final-drafts/pending */
+export interface PendingDraftList {
+  cases: ExpiredCase[];
+  /** false：本人有到期案件暂时读不出来，没有列全 */
+  complete: boolean;
 }
 
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
@@ -366,7 +385,7 @@ export interface WordTextLocation {
 }
 
 /**
- * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与字段值不同（金额、日期、台数、条款号按等价命中）；
+ * 没画框的原因（#256，后端 NoBoxReason）：equivalent 原文写法与左侧内容不同（金额、日期、台数、条款号按等价命中）；
  * no_coords 文字页上没找到坐标；scanned 扫描页
  */
 export type NoBoxReason = 'equivalent' | 'no_coords' | 'scanned';
@@ -380,7 +399,7 @@ export interface SameHitMaterial {
    * PR #434 维护者决定），这时另带 cited_at_extraction。模型写的文件不在候选里、出处没写文件（#354）时都为 false
    */
   chosen: boolean;
-  /** chosen 的那份不是出处现在写的那份时为 true：标「抽取时所写」，不标「系统所选」；其余候选、旧后端不给 */
+  /** chosen 的那份不是出处现在写的那份时为 true：标「最初所写」，不标「系统所选」；其余候选、旧后端不给 */
   cited_at_extraction?: boolean;
   /** 会话内的不透明材料引用；材料面板打不开的材料（暂存开关关闭时的文字版 PDF 等）为 null，只列名字 */
   material: string | null;
@@ -394,7 +413,7 @@ export interface SameHitMaterial {
 
 /**
  * 值同等质量地命中几份上传材料的字段（#256，后端 SameHitLocation）：选哪份不是原文核实出来的。模型原本写的那份在候选里
- * 时排第一（chosen）：出处现在写的就是它时标「系统所选」，出处被改写成别的那份时标「抽取时所写」（cited_at_extraction）；
+ * 时排第一（chosen）：出处现在写的就是它时标「系统所选」，出处被改写成别的那份时标「最初所写」（cited_at_extraction）；
  * 其余按上传顺序。一份都没标 chosen 时全部按上传顺序（#354）
  */
 export interface SameHitLocation {

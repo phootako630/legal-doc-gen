@@ -5,8 +5,8 @@ import type { UploadProgress } from '@/lib/types';
 
 export function UploadProgressPanel({ progress }: { progress: UploadProgress | null }) {
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/30 px-4 py-3.5">
-      <div className="flex items-center gap-2.5 text-sm">
+    <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 px-4 py-3">
+      <div className="flex items-center gap-2 text-sm">
         {progress?.stage === 'OCR识别中' ? (
           <ScanText className="h-4 w-4 shrink-0 text-primary" />
         ) : (
@@ -17,7 +17,7 @@ export function UploadProgressPanel({ progress }: { progress: UploadProgress | n
             ? '正在上传文件…'
             : progress.stage === 'OCR识别中'
               ? `正在识别扫描件：${progress.filename ?? ''}`
-              : `正在解析：${progress.filename ?? ''}`}
+              : `正在读取：${progress.filename ?? ''}`}
         </span>
         {progress !== null && progress.total_files > 1 && (
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">

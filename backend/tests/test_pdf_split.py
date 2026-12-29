@@ -16,7 +16,13 @@ from fastapi.testclient import TestClient
 from app.agent import nodes
 from app.main import app
 from app.routers.analyze import FileInput
-from app.services import case_snapshot, file_parser, file_store, material_location, pdf_split
+from app.services import (
+    case_snapshot,
+    file_parser,
+    file_store,
+    material_location,
+    pdf_split,
+)
 from app.services.pdf_segments import page_title_type, suggest_segments, title_type
 from app.services.provenance import SRC_PAGE_RE
 

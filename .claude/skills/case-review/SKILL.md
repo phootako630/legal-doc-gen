@@ -50,6 +50,7 @@ description: 律师发来新案卷（压缩包或若干 PDF / Word，通常含�
    ```bash
    python3 -I $SKILL/scripts/compare.py "$CASE/out/text/<律师诉状>.txt" "<run 输出目录>/complaint.txt" "$CASE/diff.md"
    ```
+   系统全文里的填空标记、待核实 / 冲突标注比对前会去掉。对齐规则在 `backend/scripts/case_eval/complaint_diff.py`，与导出线上案卷共用一份：要改就改那里；脚本按仓库目录找它，不要把本 skill 单独拷到仓库外用。
    把每处差异归为三类：
    - **抽取错误**：材料里有，系统取错或漏取。改提示词或规则代码。
    - **写法不同**：模板句式、措辞、规则与律师写法不一致。改模板或 `services/derived_fields.py`。
@@ -65,6 +66,15 @@ description: 律师发来新案卷（压缩包或若干 PDF / Word，通常含�
    以人工结论为准。输出只放 scratchpad。不调用模型的样例见 `examples/fictional/`（`--fake fake.json`）。
 
 8. **汇报**：给用户写一份结论：材料形态（哪些是扫描件）、与之前案件的差异、系统会出错的地方、需要问律师的问题。问题需要发给律师时，用 `lawyer-questionnaire` skill 生成确认单。
+
+## 核对线上案件的定稿
+
+律师在系统里交回定稿的案件，用 `backend/scripts/export_snapshots.py` 导出（用法见文件头），不用走上面第 1–7 步：案件目录里已有逐句差异和字段提示（`final_draft_diff.md`）。
+
+1. 从「可能在 Word 里改过」「可能已补填」的字段看起，再看其余差异，按第 7 步的三类归因。材料在 `materials/`，扫描件的识别文字在 `cache/ocr/`。
+2. 差异多时同样可以先让模型初分（产生费用，先征得用户同意）：律师诉状传 `final_draft.txt`，系统诉状传 `final_draft_system.txt`，材料文本按第 2 步盘点 `materials/` 得到。
+3. 只有律师改正了抽取错误的字段才改 `expected.json`；写法不同、材料外事实不改。提示只是线索，逐条看过材料再改。
+4. 看完后把 `snapshot.json` 里 `final_draft` 一项的「待核对」改成「已核对」。
 
 ## 经验
 

@@ -1,6 +1,7 @@
 // 「我的案件」页最上方：管理员分给本人的起诉要求（#413），除了点「已收到」（#438）只能看。没完成的在前，
 // 做完的收起来；没有分给本人的就不显示
 import { useMemo, useRef, useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { DataRow, DataTable } from '@/components/layout/DataTable';
 import { Progress, Received, StatusBadge } from '@/components/register/EntryCells';
 import { Button } from '@/components/ui/button';
@@ -45,6 +46,7 @@ function EntryRows({ entries, defendants, today, busy, onReceive }: EntryRowsPro
           {e.awaiting_receipt && (
             <Button
               size="xs"
+              variant="outline"
               disabled={busy}
               onClick={() => onReceive(e)}
               aria-label={`已收到：${e.defendant}`}
@@ -94,7 +96,7 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">分给我的起诉要求</CardTitle>
+        <CardTitle>分给我的起诉要求</CardTitle>
         <CardDescription>
           分错了请告诉管理员。状态只说明系统里做没做过，不代表已经起诉或立案。
         </CardDescription>
@@ -122,9 +124,9 @@ export function AssignedEntries({ data, error, reload }: MyEntriesState) {
       </CardHeader>
       <CardContent className="space-y-3">
         {!error && data && !data.synced && (
-          <p role="alert" className="rounded-lg border border-status-review-border bg-status-review-bg px-4 py-3 text-sm">
+          <Notice icon={null} dense>
             有案件的最新情况暂时读不出来，下面的状态可能不是最新的，请稍后刷新。
-          </p>
+          </Notice>
         )}
         {data && total > 0 && unfinished.length === 0 && (
           <p className="text-sm text-muted-foreground">分给您的都已完成。</p>

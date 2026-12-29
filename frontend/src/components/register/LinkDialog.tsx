@@ -1,4 +1,4 @@
-// 把一个案件对到已有的登记：按被告或合同编号查找，选中一条
+// 把一个案件关联到已有的登记：按被告或合同编号查找，选中一条
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { STATUS_LABEL, textMatches, type RegisterCase, type RegisterEntry } from '@/lib/register';
+import { shortDay } from '@/lib/short-time';
 
 const SHOWN = 50;
 
@@ -28,10 +29,10 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>对到已有登记</DialogTitle>
+          <DialogTitle>关联已有登记</DialogTitle>
           <DialogDescription>
             案件：{target.defendant || '未识别被告'}，合同编号 {target.contract_no || '（空）'}
-            。选中后，这条登记按这个案件显示状态。
+            。关联后，登记的状态更新为「{STATUS_LABEL.generated}」；标为「未用系统，已完成」「不用处理」的不变。
           </DialogDescription>
         </DialogHeader>
         <Input
@@ -50,11 +51,11 @@ export function LinkDialog({ target, entries, busy, onChoose, onClose }: LinkDia
               <div className="min-w-0 flex-1">
                 <p className="break-words font-medium">{e.defendant}</p>
                 <p className="text-xs text-muted-foreground">
-                  {e.contract_no} · {e.received_on} 收到 · {STATUS_LABEL[e.status]}
+                  {e.contract_no} · {shortDay(e.received_on)}收到 · {STATUS_LABEL[e.status]}
                 </p>
               </div>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => onChoose(e)}>
-                选这条
+                关联这条
               </Button>
             </li>
           ))}

@@ -13,7 +13,11 @@ from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.main import app
 from app.services import auth_store
-from app.services.complaint_renderer import _conflict_field_keys, prepare_fields, render_complaint
+from app.services.complaint_renderer import (
+    _conflict_field_keys,
+    prepare_fields,
+    render_complaint,
+)
 from app.services.review_checks import recheck
 from app.services.validators import check_to_dict, run_all_checks
 
@@ -87,7 +91,7 @@ def test_lawyer_fixes_amount_conflict_disappears():
     validations = _validate(fixed).json()["validations"]
     amount = _check(validations, "amount_reconcile")
     assert amount["is_conflict"] is False and amount["passed"] is True
-    assert amount["message"] == "金额勾稽通过：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
+    assert amount["message"] == "金额对得上：总价 894,934.00 元 = 已付 638,667.20 元 + 未付 256,266.80 元。"
     assert not _conflict_keys(validations)
 
 
@@ -144,6 +148,25 @@ def test_case_reminders_recomputed_with_run_materials(monkeypatch):
     edited = _lawyer_edit(case.extracted_fields, "unpaid_amount", "300000")
     after = _validate(edited, case.run_id).json()["validations"]
     assert _check(after, "unpaid_total_match")["applicable"] is False
+
+
+@pytest.mark.parametrize(
+    "can_proceed, missing, saved, shown",
+    [
+        (True, ["验收报告"], "未上传验收报告，相关字段可能缺失，请律师补充。", "未上传验收报告，相关内容可能缺失，请补充。"),
+        (
+            False,
+            ["合同"],
+            "未上传合同，律师已选择按现有材料继续分析，相关字段留待补充。",
+            "未上传合同，已按现有材料继续分析，相关内容留待补充。",
+        ),
+    ],
+)
+def test_saved_checklist_notes_are_not_shown_to_lawyer(can_proceed, missing, saved, shown):
+    # 会话里存的 notes 是写进抽取提示词的文字（#349）：重算时按清点结论现写，之前保存的案件也显示新措辞
+    checks, _, _ = recheck(_CONFLICTED, [], {"can_proceed": can_proceed, "missing": missing, "notes": saved})
+    check = next(c for c in checks if c.key == "materials")
+    assert check.message == shown and check.needs_review
 
 
 def test_other_accounts_run_only_gets_field_checks(monkeypatch):

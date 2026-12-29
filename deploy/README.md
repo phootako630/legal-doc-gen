@@ -10,7 +10,7 @@
 > **部署地点与合规**：当前部署在**中国香港**服务器（免 ICP 备案），律所已书面确认接受案卷存放在香港、扫描件经阿里云国际站（新加坡）做 OCR。
 > 案卷含一般个人信息（联系人、法定代表人姓名等），不上传身份证、银行流水等敏感个人信息；公网访问必须走 HTTPS。
 > **线上案件快照**（#157，律所合伙人与负责人同意）：每个案件的原件、模型调用返回与律师最终确认的字段在数据卷 `snapshots/` 下留存 **180 天**（案件数据本身仍是 7 天），用于导出成 eval 案卷分析；超期自动清除。按每月 15–20 个案件估算约占 2–3 GB（扫描件合并文件一份可达 150 MB，这类案件多时会明显超出；合并文件拆开后，它本身和重新拆分换下的旧各份没有案件引用，满 1 天由每小时一次的清理删除，只长期保留案件用到的各份），查看占用：`docker compose exec backend du -sh /srv/backend/data/snapshots`。
-> **定稿**（#452，默认关闭）：打开后，律师可以自愿交回自己最终使用的 Word 文件，或标记「未修改」；定稿存进该案件的快照目录；系统全文则是每次生成起诉状时都存，不交定稿也存。两样都随快照一起到期删除，交定稿不延长保留期。留存范围与律所同意的情况见 [ADR 0003](../docs/adr/0003-keep-final-drafts.md)。打开：在根目录 `.env` 加一行 `FINAL_DRAFT_ENABLED=1`，再执行 `docker compose up -d`；去掉这一行（或设 0）再执行一次即关闭，关闭后不再收新的，已有的照常到期删除。打开时把开通页的数据存放说明（`frontend/src/lib/data-notice.ts`）一并补上定稿和系统全文。律师只能在案件到期前从页面上撤回；到期后要提前删除，由维护者进数据卷，删掉 `snapshots/cases/<案件编号>/` 里 `final_draft` 开头的文件，不动 `case.json`（改了它会重新计算保留期；系统全文也在里面，仍留到到期）。运行日志里只有 `final_draft` 事件的案件编号、操作、文件大小和结果。
+> **定稿**（#452，默认关闭）：打开后，律师可以自愿交回自己最终使用的 Word 文件，或标记「未修改」；定稿存进该案件的快照目录；系统全文则是每次生成起诉状时都存，不交定稿也存。两样都随快照一起到期删除，交定稿不延长保留期。案件到期后，还没交的，律师仍可在「我的案件」页的「待补传定稿」里补传，打开开关之前生成的案件只要快照还在也列出（起诉登记表上线前开始的除外，登记库里没有它们的信息）。留存范围与律所同意的情况见 [ADR 0003](../docs/adr/0003-keep-final-drafts.md)。打开：在根目录 `.env` 加一行 `FINAL_DRAFT_ENABLED=1`，再执行 `docker compose up -d`；去掉这一行（或设 0）再执行一次即关闭，关闭后不再收新的，已有的照常到期删除。律师只能在案件到期前从页面上撤回；到期后要提前删除，由维护者进数据卷，删掉 `snapshots/cases/<案件编号>/` 里 `final_draft` 开头的文件，不动 `case.json`（改了它会重新计算保留期；系统全文也在里面，仍留到到期）；删完后这个案件会重新出现在律师的「待补传定稿」里。运行日志里只有 `final_draft` 事件的案件编号、操作、文件大小和结果。
 > 若日后委托方或律所要求数据留在大陆：换大陆服务器并完成 **ICP 备案**（备案前不要上传真实案卷），同时把 OCR 和备用模型换成阿里云国内站：在 `backend/.env` 里设 `DASHSCOPE_HOST=dashscope.aliyuncs.com`，并换上国内站的 API Key（需国内站账号，两站的 Key 不通用）。开通页的数据存放说明（`frontend/src/lib/data-notice.ts`）也要一起改。准备清单见 [#417](https://github.com/phootako630/legal-doc-gen/issues/417)。
 
 ---
@@ -196,7 +196,7 @@ docker compose exec backend python scripts/manage_users.py disable lawyer01  # �
 | `register.sqlite` | 起诉登记表：管理员登记的起诉要求、指派律师的账号、律师确认收到的时间与指派记录（手工录入，**需要备份**），以及每个案件的合同编号、被告、项目、经办账号、开始与生成时间。不含金额、材料和起诉状内容 |
 
 - 案件会话与暂存的材料（扫描件、文字版 PDF）超过 `CASE_RETENTION_DAYS`（默认 7 天）自动清除，律师的修改和反馈随会话一并清除（开启案件快照时，快照里的材料与最终字段另按 180 天清除，见文首「线上案件快照」）；从发起分析算起，之后的修改不延长。律师在「我的案件」里能看到每个案件几天后清除；没有会话号的意见反馈提交满 `CASE_RETENTION_DAYS` 天清除。
-- 起诉登记表：已生成起诉状、标为系统外完成或不用处理的登记，完成满 `REGISTER_RETENTION_DAYS`（默认 180 天，律所同意的期限，见 [ADR 0002](../docs/adr/0002-admins-see-progress-not-cases.md)）后连同案件的上述几项自动清除（因这条登记而没自动对上的案件也一起清除；其中有还没到期的，等到期再一起清，最多晚 `CASE_RETENTION_DAYS` 天），没完成的一直留着；其余没对上登记的案件，生成过起诉状的从生成算起同样天数，没生成的随案件清除。只记本功能上线后开始的案件。
+- 起诉登记表：已生成起诉状、标为「未用系统，已完成」或不用处理的登记，完成满 `REGISTER_RETENTION_DAYS`（默认 180 天，律所同意的期限，见 [ADR 0002](../docs/adr/0002-admins-see-progress-not-cases.md)）后连同案件的上述几项自动清除（因这条登记而没自动对上的案件也一起清除；其中有还没到期的，等到期再一起清，最多晚 `CASE_RETENTION_DAYS` 天），没完成的一直留着；其余没对上登记的案件，生成过起诉状的从生成算起同样天数，没生成的随案件清除。只记本功能上线后开始的案件。
 - 运行日志按天切分（UTC 日期），切分出的旧日志保留 `RUN_LOG_RETENTION_DAYS`（默认 90 天）后自动删除。它不含案件内容，用于统计使用量与律师改动率，所以比案件数据保留得久；案件清除后日志里的会话 ID 就对不上任何案件。
 - 容器自身的 stdout 日志（`docker compose logs`）每个服务最多保留 5 个 10MB 文件。
 - 备份与恢复：见下方「6.2 备份与恢复」。
@@ -266,7 +266,7 @@ docker compose exec backend python scripts/daily_summary.py --date 2026-10-24 --
 
 ### 6.1 案件 eval（开发用）
 
-用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
+用律师已写好诉状的真实案卷跑系统，按标准字段逐项打分，看改规则 / 换模型后哪些案件变好、哪些变坏。真实案卷含当事人信息，**只放服务器私有目录，不进仓库**；从线上案件导出的案卷也可以放维护者电脑（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。脚本与 `expected.json` 写法见 `backend/scripts/eval_cases.py` 文件头。
 
 一次性准备（容器里的 app 用户 uid 为 10001，目录须归它所有）：
 
@@ -282,6 +282,44 @@ sudo chown 10001:10001 /srv/eval-cases && sudo chmod 700 /srv/eval-cases
 sudo tar -xzf /tmp/eval-cases.tar.gz -C /srv/eval-cases
 sudo chown -R 10001:10001 /srv/eval-cases && rm /tmp/eval-cases.tar.gz
 ```
+
+案卷里有从线上案件导出的，律师后来交了定稿时只补定稿（不改 `expected.json`，可以反复跑；核对状态的含义见 `backend/scripts/export_snapshots.py` 文件头）。律师撤回定稿后，已导出的那一份也靠这条命令删掉：
+
+```bash
+docker compose run --rm -v /srv/eval-cases:/srv/eval-cases backend python scripts/export_snapshots.py /srv/backend/data/snapshots /srv/eval-cases --drafts-only
+```
+
+案卷在维护者电脑上的，从服务器取回要补的案件的快照记录，在本机补：`expected.json` 不离开本机，也不会被覆盖。只取要补的案件，不要整个 `cases/` 都取：里面还有没交定稿的案件，放到个人电脑上超出律所同意的范围（[ADR 0003](../docs/adr/0003-keep-final-drafts.md)）。没取的案件，本机案卷不会动。
+
+先看要取哪几个（本机案卷以 `~/eval-cases` 为例）：
+
+```bash
+# 服务器（在仓库目录）：交过定稿的案件，只列 run_id（一个都没有时报 No such file）
+docker compose exec -T backend sh -c 'cd /srv/backend/data/snapshots/cases && ls -d */final_draft.json' | cut -d/ -f1
+# 本机：各案卷的 run_id；带 submitted_at 的已有定稿
+grep -HE '"(run_id|submitted_at)"' ~/eval-cases/*/snapshot.json
+```
+
+两边都有的要取；本机已有定稿、服务器没列出的也要取：案件还在的，是律师撤回了，要删掉本机那份。
+
+再取回、补定稿：
+
+```bash
+# ① 服务器（在仓库目录）：打包原告信息表和要补的案件，几个案件就写几个 cases/<run_id>；有一样取不到就不留压缩包
+(umask 077; docker compose exec -T backend tar -czf - -C /srv/backend/data/snapshots branch cases/<run_id> cases/<run_id> > ~/drafts-snap.tar.gz) || rm -f ~/drafts-snap.tar.gz
+# ② 本机（在仓库的 backend 目录）：先删掉上次的，再取回、解开、补定稿；中间有一步失败，后面的都不执行
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz && mkdir -m 700 ~/drafts-snap \
+  && scp <用户>@<服务器>:drafts-snap.tar.gz ~/ \
+  && tar -xzf ~/drafts-snap.tar.gz -C ~/drafts-snap \
+  && python scripts/export_snapshots.py ~/drafts-snap ~/eval-cases --drafts-only
+# ③ 取回的记录和压缩包含当事人信息，用完两边都删
+rm -rf ~/drafts-snap ~/drafts-snap.tar.gz    # 本机
+rm -f ~/drafts-snap.tar.gz                   # 服务器
+```
+
+- ① 报 `cases/<run_id>` 不存在的，是快照已到期清除（或 run_id 写错了）：去掉它再打包，本机那份案卷不动。
+- 本机代码要与服务器同一版本（系统全文和提示按代码里的模板推算），并装好 `backend/requirements.txt`。Windows 上用 Git Bash 或 WSL。
+- 取回之后的步骤用两个本地目录走过，**docker 命令没有在真实服务器上试过**。
 
 运行（在仓库目录；用当前部署的代码，`--rm` 跑完即删临时容器）：
 

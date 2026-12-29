@@ -21,7 +21,7 @@
 #             又有包含它的账号时，只框金额那一处；小数部分也算（#289）：「90000」不框在「90000.50」里；
 #             文字页上搜不中坐标的字段。
 #   没画框的原因与命中处数随材料定位返回（#256，只给分类和计数，不含取值，见 box_note）：材料面板据此说明「本页有
-#   N 处相同文字」「原文写法与字段值不同」「未能标出位置」「扫描页暂不标出位置」，律师不会觉得有的有框、有的没框。
+#   N 处相同文字」「原文写法与左侧内容不同」「未能标出位置」「扫描页暂不标出位置」，律师不会觉得有的有框、有的没框。
 #   多份材料同等命中的字段（#256）各份候选材料按同一规则逐份搜框，见 add_same_hit_boxes。
 #   Word 材料（#247）没有坐标、不搜框，按同一事件记一条日志（material 为 word，结果与计数见 word_material.word_log）。
 #   文字页上的每个字段记一条 material_highlight 运行日志（只记字段 key、页码、结果、画上框的命中处数 hits，
@@ -39,7 +39,7 @@
 # 连字、私有区字符），浏览器搜到的位置会和后端锚定的结果对不上——律师看到的框必须是锚定核实过的那处原文。
 #
 # 坐标：PDF 用户空间，单位 pt（1/72 英寸），原点在页面左下角、y 向上，不随页面旋转（/Rotate）变，与 PDF 里
-# /Rect 的写法相同；前端交给 PDF.js 的 viewport.convertToViewportRectangle 换成屏幕坐标，缩放、旋转都由它处理。
+# /Rect 的写法相同；前端交给 PDF.js 的 viewport.convertToViewportPoint 逐角换成屏幕坐标，缩放、旋转都由它处理。
 # 值跨行时每行一个框；多处命中时每处各自的框依次排列。
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ class BoxSearch:
     hits: int = 0  # 画上框的命中处数（没画框为 0）
 
 
-# 值在材料页上命中却没画框的原因（#256）：equivalent 原文写法与字段值不同（等价命中）、no_coords 文字页上没找到
+# 值在材料页上命中却没画框的原因（#256）：equivalent 原文写法与左侧内容不同（等价命中）、no_coords 文字页上没找到
 # 坐标、scanned 扫描页。材料定位（agent/state.MaterialLocation.no_box）用同一个类型
 NoBoxReason = Literal["equivalent", "no_coords", "scanned"]
 

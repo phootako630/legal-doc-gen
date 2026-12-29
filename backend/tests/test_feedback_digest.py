@@ -9,6 +9,7 @@ import smtplib
 import stat
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -48,7 +49,7 @@ class FakeMailer:
 @pytest.fixture(autouse=True)
 def quiet_run(monkeypatch):
     """不检查 Key（会发外部请求）；运行日志里放一行，小结有内容可读。"""
-    monkeypatch.setattr(ds, "check_keys", lambda: [])
+    monkeypatch.setattr(ds, "check_keys", list)
     with open(run_log.RUN_LOG_PATH, "w", encoding="utf-8") as f:
         f.write(json.dumps({"ts": "2026-10-24T02:00:00+00:00", "event": "run_start", "run_id": "r1"}) + "\n")
 
@@ -126,12 +127,12 @@ def test_digest_has_subject_and_five_parts_without_field_comments(monkeypatch):
 
     general = _section(body, "三、意见反馈")
     assert "共 1 条" in general
-    assert "10:15 [功能异常] 步骤：审核确认；账号：lawyer01；会话：" + RUNS[0] in general
+    assert "10:15 [功能异常] 步骤：核对信息；账号：lawyer01；会话：" + RUNS[0] in general
     assert "    审核页找不到下载按钮\n    - 第二行也要保留" in general  # 原文逐行缩进保留
 
     field = _section(body, "四、字段反馈")
     assert "共 5 条" in field
-    assert "11:01 defendant_name [取值错误] 会话 11111111" in field
+    assert "11:01 defendant_name [内容错误] 会话 11111111" in field
     assert "13:00 （整体） [其他] 会话 33333333" in field
     assert RUNS[0] not in field  # 只给会话号前 8 位
 
@@ -139,7 +140,7 @@ def test_digest_has_subject_and_five_parts_without_field_comments(monkeypatch):
     assert "2026-10-18 至 2026-10-24" in stats
     assert stats.splitlines()[1:] == [
         "字段 | 分类 | 会话数",
-        "defendant_name | 取值错误 | 3",  # 会话 1（三次只算一次）、2、3（6 天前）；7 天前的不算
+        "defendant_name | 内容错误 | 3",  # 会话 1（三次只算一次）、2、3（6 天前）；7 天前的不算
         "（整体） | 其他 | 1",
     ]
     assert "contract_no" not in body
@@ -239,10 +240,10 @@ def test_backfilled_days_each_sent(monkeypatch):
 class FakeSMTP:
     """顶替 smtplib.SMTP / SMTP_SSL：记录调用，不连网络。"""
 
-    instances: list["FakeSMTP"] = []
+    instances: ClassVar[list["FakeSMTP"]] = []
     fail_login = False
     # send_message 的返回值：至少一个收件人被接受时，smtplib 不抛异常、只返回被拒的收件人
-    refused: dict = {}
+    refused: ClassVar[dict] = {}
 
     def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port, self.ssl = host, port, context is not None

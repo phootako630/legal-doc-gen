@@ -26,12 +26,13 @@ import math
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator, Sequence, TypeVar
+from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypeVar
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scripts.usage_report import log_files  # noqa: E402
+from scripts.usage_report import log_files
 
 _NO_NODE = "（节点外）"  # 不在图节点里的调用（如旧版 /api/extract 路由）
 _NO_PROMPT = "（未知）"
@@ -196,7 +197,7 @@ def main() -> int:
     if not files:
         print(f"找不到运行日志：{args.log}")
         return 1
-    since = datetime.now(timezone.utc) - timedelta(days=args.days) if args.days > 0 else None
+    since = datetime.now(UTC) - timedelta(days=args.days) if args.days > 0 else None
     lines: list[str] = []
     for path in files:
         with open(path, encoding="utf-8") as f:

@@ -7,6 +7,7 @@
 #   - 断点处律师选了第几个候选还是自填（几乎总选同一个的断点，可以考虑改成规则少问一次）
 #   - 交付时与导出时的起诉状就绪度
 #   - 审核时长、点开材料后是否修改（#244；审核工作区 #243 上线后按选中字段计，口径见下文「审核时长与点开材料」）
+#   - 哪些字段系统和律师都没填上；定稿收到多少、哪些字段可能在 Word 里改过（#455，口径见 unfilled_fields、draft_summary）
 # 只输出字段 key、类别与计数，不输出任何取值：报告可以贴到 issue（只放汇总数字）。
 #
 # 字段状态按审核页口径还原（前端 lib/build-review-fields.ts）：值为空 → 缺失；出处写着冲突 / 不一致 → 冲突；
@@ -19,16 +20,26 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 
 from app import config
-from app.services import case_snapshot, run_log
+from app.services import case_snapshot, final_draft, run_log
 from app.services.complaint_readiness import conflict_keys, readiness
 from app.services.ocr_source import is_ocr_src
 from app.services.validators import run_all_checks
-from scripts.case_eval.scoring import REVIEW_FIELD_KEYS, _contacts_text, _norm_text
+from scripts.case_eval.draft_export import edited_in_word
+from scripts.case_eval.scoring import (
+    _TO_FILL,
+    REVIEW_FIELD_KEYS,
+    _contacts_text,
+    _norm_text,
+)
+from scripts.case_eval.scoring import (
+    _blank as _unfilled,  # 比下面的 _blank 宽：还带着【待补充】的也算没填上
+)
 
 STATUS_LABELS = {"normal": "正常", "ocr_uncertain": "待核实", "missing": "缺失", "conflict": "冲突"}
 CHANNEL_LABELS = {"text": "文字", "ocr": "OCR"}
@@ -52,16 +63,27 @@ class FieldObs:
     edit: str | None
 
 
-def load_cases(snapshot_dir: str) -> list[dict[str, Any]]:
-    """律师导出过起诉状的案件快照，按开始时间排序。"""
+def load_cases(snapshot_dir: str) -> tuple[list[dict[str, Any]], int]:
+    """生成过起诉状的案件快照，按开始时间排序；以及读不出、内容损坏而跳过的件数。"""
     config.SNAPSHOT_DIR = snapshot_dir
     folder = os.path.join(snapshot_dir, "cases")
-    cases = []
+    cases, unreadable = [], 0
     for run_id in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        case = case_snapshot.load(run_id)
-        if case and case.get("final") and isinstance(case.get("delivered"), dict):
-            cases.append(case)
-    return sorted(cases, key=lambda c: c.get("started_at") or 0)
+        try:
+            case = case_snapshot.load(run_id)
+            if case and case.get("final"):
+                _check(case, run_id)
+                cases.append(case)
+        except Exception:  # noqa: BLE001 — 一件损坏不影响其余；异常原文可能带取值，只计件数
+            unreadable += 1
+    return sorted(cases, key=lambda c: c.get("started_at") or 0), unreadable
+
+
+def _check(case: dict[str, Any], run_id: str) -> None:
+    """单独统计一遍，内容损坏的在这里就抛出：整件跳过，不能只算进一部分表，也不能让整份报告中断。"""
+    if case["run_id"] != run_id or not isinstance(case.get("started_at") or 0, (int, float)):
+        raise ValueError
+    field_summary([case], {})
 
 
 def _value(node: Any) -> Any:
@@ -136,6 +158,26 @@ def field_observations(case: dict[str, Any]) -> list[FieldObs]:
             delivered_blank=_blank(before),
             edit=edit_kind(before, _value(after)),
         ))
+    return out
+
+
+def unfilled_fields(case: dict[str, Any]) -> dict[str, str]:
+    """
+    系统和律师都没填上的字段 → 属于哪一种：
+      - blank：两边都空，与改动分类（edit_kind）同一个判断；
+      - absent：两边都空，而且快照里没有这一项。改动分类略过它们，这里要算：模型没返回的，审核页连这一行都没有
+        （联系人除外），律师也没法填，略过的话恰好漏掉长期抽不到的；
+      - to_fill：至少一边还带着【待补充】，另一边也没填上（同样带着，或空着）。
+    合起来就是导出标准答案时按 scoring._blank 略过的那些。
+    """
+    delivered, final = case["delivered"], case["final"]
+    out = {}
+    for key in REVIEW_FIELD_KEYS:
+        before, after = _value(delivered.get(key)), _value(final.get(key))
+        if _blank(before) and _blank(after):
+            out[key] = "blank" if key in delivered else "absent"
+        elif _unfilled(before) and _unfilled(after):
+            out[key] = "to_fill"
     return out
 
 
@@ -318,14 +360,78 @@ def review_summary(cases: list[dict[str, Any]], logs: dict[str, ReviewLog]) -> d
     return {"durations": durations, "no_log": no_log, "opened": opened, "silent_views": silent}
 
 
-def summarize(cases: list[dict[str, Any]], logs: dict[str, ReviewLog] | None = None) -> dict[str, Any]:
-    """logs 是 load_review_logs 读出的审核记录；不给时所有案件都算读不到运行日志。"""
+def _load_draft(run_id: str) -> tuple[dict[str, Any], bytes | None] | None:
+    """定稿的记录与文件内容，没交过为 None。记录完好、只是文件读不到的，内容为 None，记录里的 kind 仍是上传。"""
+    for _ in range(2):  # 读到记录之后、读文件之前，律师恰好重新上传，旧文件就不在了：再读一次
+        try:
+            return final_draft.load_draft(run_id)
+        except OSError:
+            continue
+    record = final_draft._load_record(run_id)
+    return None if record is None else (record, None)
+
+
+def draft_summary(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    定稿的收集情况，与上传的定稿里各字段「可能在 Word 里改过」的件数。一件案件只留一份定稿，按现在这一份算。
+    交过之后又重新生成的仍算已交：记录里存着交上时对应的字段与全文，照那一份比。
+    记录读不出的，不知道交的是什么，不算已交；记录完好、只是比不了的（文件不见了、损坏、数字长得离谱）仍算已交。
+    """
+    count: Counter = Counter()
+    edited: Counter = Counter()
+    for case in cases:
+        try:
+            draft = _load_draft(case["run_id"])
+            if draft is None:
+                continue
+            record, content = draft
+            unmodified = record["kind"] == "unmodified"
+            outdated, no_text = record["generated_at"] != case["generated_at"], record.get("system_text") is None
+        except Exception:  # noqa: BLE001 — 一件出错不影响其余；异常原文可能带文件名、取值，只计件数
+            count["unreadable"] += 1
+            continue
+        count["submitted"] += 1
+        count["outdated"] += outdated
+        if unmodified:
+            count["unmodified"] += 1
+            continue
+        if content is None:
+            count["failed"] += 1
+            continue
+        try:
+            keys = edited_in_word(case, record, content)
+        except Exception:  # noqa: BLE001 — 同上
+            count["failed"] += 1
+            continue
+        count["compared"] += 1
+        count["rendered"] += no_text
+        edited.update(keys)
+    return {"generated": len(cases), "drafts": count, "edited_in_word": edited}
+
+
+def summarize(
+    cases: list[dict[str, Any]], logs: dict[str, ReviewLog] | None = None, unreadable: int = 0
+) -> dict[str, Any]:
+    """logs 是 load_review_logs 读出的审核记录；不给时所有案件都算读不到运行日志。unreadable 是读不出的快照件数。"""
+    return {**field_summary(cases, logs or {}), **draft_summary(cases), "unreadable": unreadable}
+
+
+def field_summary(cases: list[dict[str, Any]], logs: dict[str, ReviewLog]) -> dict[str, Any]:
+    """
+    系统交付的字段与律师最终确认的字段对照出的各项统计。生成时没取到系统交付字段的案件，比不了律师改了什么，
+    不在内，只算进定稿的统计。
+    """
+    cases = [c for c in cases if isinstance(c.get("delivered"), dict)]
     obs = [o for c in cases for o in field_observations(c)]
     per_key: dict[str, Counter] = defaultdict(Counter)
     for o in obs:
         per_key[o.key]["cases"] += 1
         if o.edit:
             per_key[o.key][o.edit] += 1
+    unfilled: dict[str, Counter] = defaultdict(Counter)
+    for c in cases:
+        for key, kind in unfilled_fields(c).items():
+            unfilled[key][kind] += 1
     # 有交付值的字段：律师改（修改 / 清空）的比例，分别按状态、通道、confidence 分段
     by_status: dict[str, Counter] = defaultdict(Counter)
     by_channel: dict[str, Counter] = defaultdict(Counter)
@@ -356,7 +462,7 @@ def summarize(cases: list[dict[str, Any]], logs: dict[str, ReviewLog] | None = N
     final_ready = [r for c in cases if (r := final_readiness(c["final"])) is not None]
     edits_per_case = [sum(1 for o in field_observations(c) if o.edit) for c in cases]
     return {
-        **review_summary(cases, logs or {}),
+        **review_summary(cases, logs),
         # 整体修改率：审核页展示的字段里律师改了（补填 / 清空 / 修改）的比例，上线前后对比用
         "fields": len(obs),
         "edited_fields": sum(1 for o in obs if o.edit),
@@ -364,6 +470,7 @@ def summarize(cases: list[dict[str, Any]], logs: dict[str, ReviewLog] | None = N
         "with_review": sum(1 for c in cases if isinstance(c.get("delivered_review"), dict)),
         "edits_per_case": edits_per_case,
         "per_key": per_key,
+        "unfilled": unfilled,
         "silent": silent,
         "by_status": by_status,
         "by_channel": by_channel,
@@ -415,13 +522,13 @@ def _comparison_lines(s: dict[str, Any]) -> list[str]:
         "",
         "上线前后只比这三项；「点开材料后是否修改」不比（见该节说明）。",
         "",
-        f"- 整体修改率：审核页字段 {s['fields']} 个，律师改了（补填 / 清空 / 修改）{s['edited_fields']} 个，"
-        f"{_pct(s['edited_fields'], s['fields'])}",
+        (f"- 整体修改率：审核页字段 {s['fields']} 个，律师改了（补填 / 清空 / 修改）{s['edited_fields']} 个，"
+        f"{_pct(s['edited_fields'], s['fields'])}"),
         f"- 被抓到的静默错误：{sum(s['silent'].values())} 个（{s['with_review']} 个记了校验结论的案件，明细见下文）",
         f"- 审核时长：{duration}",
         "",
-        "审核时长 = 案件第一次交到审核页（分析完成或停在断点，律师都已在审核页上）到律师第一次生成起诉状；"
-        "刷新、续审不重新计时。律师可能开着标签页去做别的事，所以只给中位数和 P90，不给平均数。",
+        ("审核时长 = 案件第一次交到审核页（分析完成或停在断点，律师都已在审核页上）到律师第一次生成起诉状；"
+        "刷新、续审不重新计时。律师可能开着标签页去做别的事，所以只给中位数和 P90，不给平均数。"),
     ]
     if note := _no_log_note(s):
         lines.append(note)
@@ -433,10 +540,10 @@ def _opened_lines(s: dict[str, Any]) -> list[str]:
     lines = [
         "## 点开材料后是否修改（仅作字段级参考，界面改版前后不可比）",
         "",
-        "审核工作区上线前，只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；上线后律师选中字段就在右侧"
-        "显示材料，点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。",
-        "点开 = 律师最后一次导出前在审核工作区选中了这个字段（键盘上下切换停留约 1 秒才算）；上线前的旧记录"
-        "算成功打开「材料第 N 页」的（打开失败、只看到报错的不算）。修改 = 补填 / 清空 / 修改。",
+        ("审核工作区上线前，只有出处是扫描件的字段有「材料第 N 页」按钮，要律师主动点开；上线后律师选中字段就在右侧"
+        "显示材料，点开次数会暴涨。本节只用来看律师最不信任哪些字段，不做上线前后对比。"),
+        ("点开 = 律师最后一次生成起诉状前在审核工作区选中了这个字段（键盘上下切换停留约 1 秒才算）；上线前的旧记录"
+        "算成功打开「材料第 N 页」的（打开失败、只看到报错的不算）。修改 = 补填 / 清空 / 修改。"),
         "",
     ]
     opened = s["opened"]
@@ -454,17 +561,78 @@ def _opened_lines(s: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _unfilled_lines(s: dict[str, Any]) -> list[str]:
+    lines = [
+        "## 系统和律师都没填上的字段",
+        "",
+        (f"共 {s['cases']} 个案件。审核页上的字段都看，本来就该空的也在内（起诉状里的仲裁机构、没有补充协议时的补充协议句等），"
+        "高不等于抽取有问题；审核页不显示的中间字段不列。"),
+        "「快照里没有」指模型没返回这一项，或分析时还没有这个字段：除联系人外，审核页上没有这一行，律师也没法填。",
+        (f"「还带着{_TO_FILL}」指两边的值里都还有（如「{_TO_FILL}人民法院」），或一边有、另一边空着；"
+        "不算进「两边都空」。按两者合计从多到少排。"),
+        "",
+    ]
+    rows = [(key, c["blank"] + c["absent"], c["absent"], c["to_fill"]) for key, c in s["unfilled"].items()]
+    if not rows:
+        return lines + ["没有。"]
+    lines += [f"| 字段 | 两边都空的案件数 | 占比 | 其中快照里没有 | 还带着{_TO_FILL}的案件数 |", "|---|---|---|---|---|"]
+    for key, empty, absent, to_fill in sorted(rows, key=lambda r: (-(r[1] + r[3]), r[0])):
+        lines.append(f"| `{key}` | {empty} | {_pct(empty, s['cases'])} | {absent} | {to_fill} |")
+    return lines
+
+
+def _draft_lines(s: dict[str, Any]) -> list[str]:
+    """定稿收集情况（#451：看结论时要连同收集率一起看），与可能在 Word 里改过的字段。"""
+    d, generated = s["drafts"], s["generated"]
+    only_here = generated - s["cases"]
+    lines = [
+        "## 定稿收集情况",
+        "",
+        f"- 已生成：{generated} 件" + (
+            f"，其中 {only_here} 件没记到系统交付的字段，不在开头的案件数里，只算进本节和下一节" if only_here else ""),
+        (f"- 已交定稿：{d['submitted']} 件（{_pct(d['submitted'], generated)}），"
+        f"其中上传 Word 文件的 {d['submitted'] - d['unmodified']} 件，标记「未修改」的 {d['unmodified']} 件"),
+        f"- 交过之后又重新生成的：{d['outdated']} 件，仍算在已交里",
+    ]
+    if d["unreadable"]:
+        lines.append(f"- 另有 {d['unreadable']} 件的定稿记录读不出，不知道交的是哪种，没算进已交")
+    lines += [
+        "",
+        ("已生成 = 律师生成过起诉状或仲裁申请书、快照还没到期清除的。每件只算一次：重新上传、改了标记的按最后一次，"
+        "撤回了的算没交。律师自愿交，交的可能多是改动大的，也可能相反，看下一节时要连同收集率一起看。"),
+        "",
+        "## 可能在 Word 里改过的字段",
+        "",
+        (f"共比对 {d['compared']} 件上传的 Word 文件；标记「未修改」的没有文件可比，不在内。判断与导出 eval 案卷时的提示相同："
+        "律师最终确认的取值写在系统全文里，定稿里却没有了。代码按文字比，会漏也会多报。"
+        "交过之后又重新生成的，按交上时对应的那一次比。"),
+    ]
+    if d["rendered"]:
+        lines.append(f"其中 {d['rendered']} 件没存当时的系统全文，按现在的模板重新生成后再比（当时的原告信息表也不在的，用现在那份），可能多报。")
+    if d["failed"]:
+        lines.append(f"另有 {d['failed']} 件上传的文件读不到或比对时出错，没算进本节。")
+    lines.append("")
+    if not s["edited_in_word"]:
+        return lines + ["没有。"]
+    lines += ["| 字段 | 可能改过的件数 |", "|---|---|"]
+    return lines + [f"| `{k}` | {v} |" for k, v in sorted(s["edited_in_word"].items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
 def render(s: dict[str, Any]) -> str:
     """中文 Markdown 报告：只有字段 key、类别与计数。"""
     n = s["cases"]
     lines = ["# 抽取质量信号（线上案件快照）", ""]
+    if s["unreadable"]:
+        lines += [f"> ⚠️ 另有 {s['unreadable']} 件的快照读不出或内容损坏，以下都没有统计（不分开始日期）。", ""]
+    if not s["generated"]:
+        return "\n".join(lines + ["还没有生成过起诉状的案件。", ""])
     if not n:
-        return "\n".join(lines + ["还没有律师导出过起诉状的案件。", ""])
+        return "\n".join(lines + ["生成过的案件都没记到系统交付的字段，只能统计定稿。", "", *_draft_lines(s), ""])
     edits = s["edits_per_case"]
     lines += [
-        f"- 案件：{n} 个（律师导出过起诉状）；其中 {s['with_review']} 个记了交付时的校验结论，能还原审核页状态",
-        f"- 每个案件律师改的字段：平均 {sum(edits) / n:.1f} 个，最多 {max(edits)} 个，"
-        f"一个都没改的 {sum(1 for e in edits if not e)} 个",
+        f"- 案件：{n} 个（生成过起诉状、且记到了系统交付的字段）；其中 {s['with_review']} 个记了交付时的校验结论，能还原审核页状态",
+        (f"- 每个案件律师改的字段：平均 {sum(edits) / n:.1f} 个，最多 {max(edits)} 个，"
+        f"一个都没改的 {sum(1 for e in edits if not e)} 个"),
         "",
         *_comparison_lines(s),
         "",
@@ -480,6 +648,8 @@ def render(s: dict[str, Any]) -> str:
         lines.append(f"| `{key}` | {c['cases']} | {c['补填']} | {c['清空']} | {c['修改']} | {_pct(total, c['cases'])} |")
     if not ranked:
         lines.append("| （律师没改过任何字段） | | | | | |")
+
+    lines += ["", *_unfilled_lines(s)]
 
     lines += ["", "## 静默错误：审核页标「正常」、律师却改了（修改 / 清空）", ""]
     if s["silent"]:
@@ -516,6 +686,7 @@ def render(s: dict[str, Any]) -> str:
         lines.append(f"\n另有 {s['old_rounds']} 轮作答来自旧快照，没记候选项，未计入。")
 
     lines += ["", "## 起诉状就绪度", "", _ready_line("交给律师时", s["delivered_ready"]),
-              _ready_line("律师导出时", s["final_ready"]),
-              "", "导出时的就绪度对律师导出的字段重新校验：没解决的冲突同样不算就绪。", ""]
+              _ready_line("律师生成时", s["final_ready"]),
+              "", "生成时的就绪度对律师最终确认的字段重新校验：没解决的冲突同样不算就绪。"]
+    lines += ["", *_draft_lines(s), ""]
     return "\n".join(lines)

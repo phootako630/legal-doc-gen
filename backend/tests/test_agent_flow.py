@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
 
+
 def _patch_chat(monkeypatch, side_effect):
     monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=side_effect))
 
@@ -63,7 +64,21 @@ def test_missing_materials_continues_and_reminds(monkeypatch):
     assert chat.await_count == 2
     check = next(v for v in state.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
-    assert check["message"] == "未上传审批表、验收报告，律师已选择按现有材料继续分析，相关字段留待补充。"
+    assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关内容留待补充。"
+    # 抽取提示词里的清点结果整段逐字固定（#349）：改了 eval 缓存就对不上
+    assert """
+{
+  "has_approval": false,
+  "has_contract": true,
+  "has_acceptance": false,
+  "can_proceed": false,
+  "missing": [
+    "审批表",
+    "验收报告"
+  ],
+  "notes": "未上传审批表、验收报告，律师已选择按现有材料继续分析，相关字段留待补充。"
+}
+""" in chat.await_args_list[0].args[0][0]["content"]
 
 
 def test_complete_materials_pass_without_reminder(monkeypatch):

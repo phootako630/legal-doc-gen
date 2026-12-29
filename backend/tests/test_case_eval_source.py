@@ -2,21 +2,27 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import fitz
 import pytest
 
 from app.agent import nodes as nodes_mod
 from app.agent.graph import reset_graph
-from scripts.case_eval.report import _source_check, diff_runs, find_previous, write_report
+from scripts.case_eval.report import (
+    _source_check,
+    diff_runs,
+    find_previous,
+    write_report,
+)
 from scripts.case_eval.runner import run_case
 from scripts.case_eval.scoring import (
     CORRECT,
+    MISSING,
     REVIEW_FIELD_KEYS,
+    SHOWN_CONFLICT,
     SHOWN_HIDDEN,
     SHOWN_MISSING,
-    MISSING,
-    SHOWN_CONFLICT,
     SHOWN_NORMAL,
     SHOWN_REVIEW,
     SILENT,
@@ -246,7 +252,7 @@ def test_case_eval_reports_source_and_silent_errors(tmp_path, monkeypatch):
     runs = str(tmp_path / "_runs")
     meta = {"run": "20260101-000000", "mode": "replay", "llm_model": "m", "ocr_model": "o"}
     report = write_report(os.path.join(runs, meta["run"]), meta, [result], None)
-    text = open(report, encoding="utf-8").read()
+    text = Path(report).read_text(encoding="utf-8")
     assert "| 来源错误 | 静默错误 |" in text and "| 1/2 | 1 |" in text
     assert "应为「安装合同」，实际《虚构审批表.pdf》" in text
     assert f"{WRONG}，{SILENT}" in text

@@ -7,6 +7,7 @@
 # 材料、账号均为虚构。
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import fitz
@@ -297,7 +298,7 @@ def test_word_filename_and_text_never_in_url_or_run_log(monkeypatch):
     assert client.get(url).status_code == 200
     headers = json.dumps(dict(client.get(url).headers), ensure_ascii=False)
     assert "虚构" not in headers
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert _WORD not in raw and _CONTRACT_NO not in raw and _ADDRESS not in raw
 
 
@@ -332,7 +333,7 @@ _WORD_EVENT_KEYS = {"ts", "run_id", "event", "field", "page", "result", "hits", 
 
 
 def _word_events() -> dict[str, dict]:
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     events = [json.loads(line) for line in raw.splitlines() if '"material_highlight"' in line]
     return {e["field"]: e for e in events if e.get("material") == "word"}
 
@@ -352,7 +353,7 @@ def test_word_marking_logged_with_key_category_and_count_only(monkeypatch):
     assert (events["total_amount"]["result"], events["total_amount"]["hits"]) == ("equivalent", 0)
     # 原文未找到不标、不记（同 PDF：原文未找到不搜坐标、不记画框日志）
     assert "contract_title" not in events
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     for secret in (_WORD, _CONTRACT_NO, _ADDRESS, "900,000.00", "虚构的并不存在的标题"):
         assert secret not in raw
 
@@ -375,7 +376,7 @@ def test_word_conflict_source_logged_once():
     out = aio.run(add_boxes("r" * 32, locations, {}, _files()[:1]))
     assert out["contract_no"]["boxes"] == []
     assert out["install_address"]["sources"][0]["boxes"] == []
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     lines = [json.loads(x) for x in raw.splitlines() if '"material_highlight"' in x]
     assert [(e["field"], e["material"], e["result"], e["hits"]) for e in lines] == [
         ("contract_no", "word", "not_located", 0)

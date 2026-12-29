@@ -39,7 +39,7 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
       help="没有账号或忘记密码，请联系管理员发送链接"
       progress={{ filled: countFilled(username.trim(), password), submitting: loading }}
     >
-      <form onSubmit={submit} className="space-y-5">
+      <form onSubmit={submit} className="space-y-6">
         <AuthField
           label="手机号或账号"
           value={username}
@@ -59,7 +59,7 @@ export function LoginPage({ notice, onLogin }: LoginPageProps) {
           <p
             role="alert"
             className={`flex items-center gap-1.5 text-sm ${
-              error ? 'text-destructive' : 'text-amber-700'
+              error ? 'text-destructive' : 'text-status-review'
             }`}
           >
             <TriangleAlert className="h-4 w-4 shrink-0" />

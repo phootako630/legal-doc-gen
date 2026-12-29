@@ -1,4 +1,4 @@
-// 起诉登记表的弹窗：新增、补登、编辑、核对案件、指派记录、同一被告的登记、把案件对到已有登记，以及它们保存时的处理
+// 起诉登记表的弹窗：新增、补登记、编辑、核对案件、指派记录、同一被告的登记、把案件关联到已有登记，以及它们保存时的处理
 import { useEffect } from 'react';
 import {
   assigneeChoices,
@@ -10,6 +10,7 @@ import {
 } from '@/lib/register';
 import type { DefendantIndex } from '@/lib/same-defendant';
 import { addEntry, dismissCase, linkCase, updateEntry } from '@/lib/register-api';
+import { shortDay } from '@/lib/short-time';
 import { AssignmentDialog } from './AssignmentDialog';
 import { CheckDialog } from './CheckDialog';
 import { EntryDialog } from './EntryDialog';
@@ -53,7 +54,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
     else if (opened.kind === 'add') await addEntry(values, allowDuplicate, opened.from?.ref);
     const elsewhere = !isShown(values.received_on);
     await run(async () =>
-      `已保存「${values.defendant}」。${elsewhere ? `收到日期是 ${values.received_on}，切换到那个月可以看到。` : ''}`,
+      `已保存「${values.defendant}」。${elsewhere ? `收到日期是${shortDay(values.received_on, today)}，切换到那个月可以看到。` : ''}`,
     );
   };
 
@@ -63,7 +64,7 @@ export function RegisterDialogs(props: RegisterDialogsProps) {
     <>
       {opened.kind === 'add' && (
         <EntryDialog
-          title={opened.from ? '补登' : '新增登记'}
+          title={opened.from ? '补登记' : '新增登记'}
           description={
             opened.from
               ? '被告和合同编号取自系统里的案件，请核对，并填上收到邮件的日期。'

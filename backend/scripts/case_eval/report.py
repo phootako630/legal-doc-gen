@@ -8,6 +8,7 @@ from typing import Any
 
 from scripts.case_eval import context_length
 from scripts.case_eval.attribution import CAUSES
+from scripts.case_eval.draft_export import TO_REVIEW
 from scripts.case_eval.scoring import (
     CORRECT,
     MISSING,
@@ -127,8 +128,8 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
     total = {CORRECT: 0, WRONG: 0, MISSING: 0, PENDING: 0}
     total_q = {SOURCE_WRONG: 0, "来源检查": 0, SILENT: 0}
     lines += [
-        "| 案件 | 正确 | 错误 | 缺失 | 待定 | 准确率 | 来源错误 | 静默错误 | 暂停 | 就绪度 "
-        "| OCR 页（调用/缓存） | LLM（调用/缓存） | 耗时 |",
+        ("| 案件 | 正确 | 错误 | 缺失 | 待定 | 准确率 | 来源错误 | 静默错误 | 暂停 | 就绪度 "
+        "| OCR 页（调用/缓存） | LLM（调用/缓存） | 耗时 |"),
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in cases:
@@ -151,10 +152,18 @@ def render_markdown(meta: dict[str, Any], cases: list[dict[str, Any]], changes: 
             f"{st.get('ocr_calls', 0)}/{st.get('ocr_hits', 0)} | "
             f"{st.get('llm_calls', 0)}/{st.get('llm_hits', 0)} | {c.get('duration_s')} 秒 |"
         )
-    lines += ["", f"**合计**：正确 {total[CORRECT]}，错误 {total[WRONG]}，缺失 {total[MISSING]}，"
+    lines += ["", (f"**合计**：正确 {total[CORRECT]}，错误 {total[WRONG]}，缺失 {total[MISSING]}，"
               f"待定 {total[PENDING]}，准确率 {_pct(accuracy(total))}（待定不计分）；"
               f"来源错误 {_source_cell(total_q)}（填了预期来源的字段中），静默错误 {total_q[SILENT]}"
-              "（审核页显示「正常」，但值错 / 应标待核实 / 回原文未命中）。", ""]
+              "（审核页显示「正常」，但值错 / 应标待核实 / 回原文未命中）。"), ""]
+    # 律师交过定稿、标准答案还没对过的案件（#454）：只提醒，分数照算
+    unreviewed = [c for c in cases if c.get("final_draft") == TO_REVIEW]
+    if unreviewed:
+        lines += ["## 定稿待核对（分数可能不准）", "",
+                  ("律师交了定稿，标准答案还没有按它核对过，下面这些案件判的「错误」「正确」都可能不对。"
+                  "核对完把案卷 `snapshot.json` 里的「待核对」改成「已核对」。"), ""]
+        lines += [f"- {c.get('title') or c['case']}" for c in unreviewed]
+        lines.append("")
     # 错误 / 缺失按归因计数（#108）：决定该投入改 OCR 还是改抽取 / 规则
     causes: dict[str, int] = {}
     for c in cases:
@@ -256,8 +265,8 @@ def _judge_section(meta: dict[str, Any], cases: list[dict[str, Any]]) -> list[st
     # DeepSeek 不可用时抽取由备用模型回答：备用模型就是裁判时同样是自评（#153 评审）
     fell_back = [c.get("title") or c["case"] for c in cases if (c.get("stats") or {}).get("llm_fallback")]
     if judge_model and fell_back and judge_model == meta.get("llm_fallback_model"):
-        lines += [f"> ⚠️ 以下案件部分抽取由备用模型 {judge_model} 回答，与裁判是同一个模型，这些案件的裁判结论"
-                  f"可能偏向系统：{'、'.join(_cell(t) for t in fell_back)}", ""]
+        lines += [(f"> ⚠️ 以下案件部分抽取由备用模型 {judge_model} 回答，与裁判是同一个模型，这些案件的裁判结论"
+                  f"可能偏向系统：{'、'.join(_cell(t) for t in fell_back)}"), ""]
     lines += [
         f"共 {len(rows)} 个字段：" + "，".join(f"{k} {n}" for k, n in counts.items())
         + f"；模型调用 {calls} 次，缓存 {hits} 次。裁判结论只供参考，校准前不计入准确率。",

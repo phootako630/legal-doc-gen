@@ -1,13 +1,13 @@
-// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有起诉登记表、账号管理）、账号区与使用声明。
+// 工作台左侧导航：产品标识、功能入口（起诉状生成 / 我的案件 / 原告信息表，管理员另有起诉登记表、账号管理；最后是使用说明）、账号区与使用声明。
 // 审核工作区在 1280–1599px 等较窄宽度下收成图标栏（#257）：只留图标，文字放到悬停提示和读屏标签里。
-import { Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
+import { BookOpen, Building2, ClipboardList, FileText, FolderOpen, Info, Users } from 'lucide-react';
 import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '@/lib/product';
 import { OVERDUE_DAYS } from '@/lib/register';
 import { cn } from '@/lib/utils';
 import { AppLogo } from './AppLogo';
 import { UserMenu } from '@/components/auth/UserMenu';
 
-export type AppView = 'flow' | 'cases' | 'branches' | 'register' | 'accounts';
+export type AppView = 'flow' | 'cases' | 'branches' | 'register' | 'accounts' | 'guide';
 
 const NAV: { key: AppView; label: string; icon: typeof FileText; adminOnly?: boolean }[] = [
   { key: 'flow', label: '起诉状生成', icon: FileText },
@@ -15,6 +15,7 @@ const NAV: { key: AppView; label: string; icon: typeof FileText; adminOnly?: boo
   { key: 'branches', label: '原告信息表', icon: Building2 },
   { key: 'register', label: '起诉登记表', icon: ClipboardList, adminOnly: true },
   { key: 'accounts', label: '账号管理', icon: Users, adminOnly: true },
+  { key: 'guide', label: '使用说明', icon: BookOpen },
 ];
 
 interface AppSidebarProps {
@@ -49,22 +50,24 @@ const navFor = (props: AppSidebarProps) =>
     ...n,
     reminder: reminderOf(n.key, props),
   }));
-const COUNT = 'rounded-full bg-red-600 text-center font-medium text-white tabular-nums';
+/** 键盘聚焦的外圈：深色底上用侧栏自己的颜色 */
+const FOCUS = 'outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring';
+const COUNT = 'rounded-full bg-destructive text-center font-medium text-white tabular-nums';
 
 export function AppSidebar(props: AppSidebarProps) {
   if (props.collapsed) return <CollapsedSidebar {...props} />;
   const { view, onNavigate, displayName, onLogout } = props;
   return (
     <aside className="sticky top-0 flex h-screen w-sidebar shrink-0 flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-header items-center gap-2.5 border-b border-sidebar-border px-4">
+      <div className="flex h-header items-center gap-2 border-b border-sidebar-border px-4">
         <AppLogo className="bg-sidebar-primary text-sidebar-primary-foreground" />
         <div className="min-w-0">
           <p className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">{PRODUCT_NAME}</p>
-          <p className="truncate text-[11px] leading-tight text-sidebar-foreground/70">{PRODUCT_SUBTITLE}</p>
+          <p className="truncate text-xs leading-tight text-sidebar-foreground/70">{PRODUCT_SUBTITLE}</p>
         </div>
       </div>
 
-      <nav aria-label="功能导航" className="flex flex-col gap-0.5 p-3">
+      <nav aria-label="功能导航" className="flex flex-col gap-0.5 p-2">
         {navFor(props).map(({ key, label, icon: Icon, reminder }) => (
           <button
             key={key}
@@ -72,7 +75,8 @@ export function AppSidebar(props: AppSidebarProps) {
             onClick={() => onNavigate(key)}
             aria-current={view === key ? 'page' : undefined}
             className={cn(
-              'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+              'flex items-center gap-2 rounded-md px-2 py-2 text-sm font-medium transition-colors',
+              FOCUS,
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
@@ -94,9 +98,9 @@ export function AppSidebar(props: AppSidebarProps) {
         ))}
       </nav>
 
-      <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border p-4">
+      <div className="mt-auto flex flex-col gap-3 border-t border-sidebar-border px-2 py-4">
         {displayName && onLogout && <UserMenu displayName={displayName} onLogout={onLogout} />}
-        <p className="text-[11px] leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
+        <p className="px-2 text-xs leading-relaxed text-sidebar-foreground/60">{DISCLAIMER}</p>
       </div>
     </aside>
   );
@@ -122,6 +126,7 @@ function CollapsedSidebar(props: AppSidebarProps) {
             title={[label, reminder?.text].filter(Boolean).join('，')}
             className={cn(
               'relative flex h-9 w-9 items-center justify-center rounded-md transition-colors',
+              FOCUS,
               view === key
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
@@ -129,7 +134,7 @@ function CollapsedSidebar(props: AppSidebarProps) {
           >
             <Icon className="h-4 w-4" />
             {reminder && (
-              <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-[10px] leading-4')}>
+              <span className={cn(COUNT, 'absolute top-0 right-0 min-w-4 px-1 text-xs leading-4')}>
                 {reminder.count}
               </span>
             )}

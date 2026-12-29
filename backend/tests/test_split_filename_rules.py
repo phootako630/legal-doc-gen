@@ -150,6 +150,20 @@ def test_unclear_party_survives_the_second_guard(monkeypatch):
     assert UNCLEAR_PIECE_NOTE in fields["contract_party_a"]["src"]
 
 
+def test_unclear_note_in_the_old_wording_is_still_recognized():
+    # 升级前存下的写法是「出处没写清……」：再把关、再锚定都不能丢「待核实」，也不重复标
+    name = "虚构使用单位有限公司"
+    files = _merged_case("虚构项目审批表、合同")
+    files.append(_piece("虚构项目审批表、合同", "10", "验收报告", f"检验报告\n使用单位：{name}"))
+    old = "出处没写清是哪一份材料，待核实"
+    fields = {"contract_party_a": {"value": name, "src": f"《虚构项目审批表、合同(原3-5页)》盖章页；{old}"}}
+    enrich_provenance(fields, files)
+    apply_rule_guards(fields, files)
+    node = fields["contract_party_a"]
+    assert node["value"] == name and "(原10页)" in node["src"]
+    assert node["src"].count("没写清是哪一份材料，待核实") == 1
+
+
 def test_unclear_party_read_on_demand_is_kept_for_review(monkeypatch):
     files = _merged_case("虚构项目审批表、合同", contract_text="")
     party = {"value": _PARTY_A, "src": "《虚构项目审批表、合同(原3-5页)》盖章页"}

@@ -38,8 +38,8 @@ describe('clampSidebarWidth', () => {
   it('不小于材料面板最小宽度，也不把字段表挤到最小宽度以下', () => {
     expect(clampSidebarWidth(200, 1500)).toBe(360);
     expect(clampSidebarWidth(500, 1500)).toBe(500);
-    // 容器 1176：字段表至少留 560，分隔条 12 → 材料面板最多 604
-    expect(clampSidebarWidth(900, 1176)).toBe(604);
+    // 容器 1176：字段表至少留 560，分隔条 16 → 材料面板最多 600
+    expect(clampSidebarWidth(900, 1176)).toBe(600);
   });
 
   it('容器太窄时材料面板守住最小宽度', () => {

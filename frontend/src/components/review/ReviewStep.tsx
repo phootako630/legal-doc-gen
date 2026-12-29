@@ -1,12 +1,13 @@
-// 第三步：审核确认——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
-// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师返回上传。
-// 律师改字段后重算「系统自动校验」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
+// 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
+// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
+// 律师改字段后重算「系统核对」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { TriangleAlert, ArrowLeft } from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { FilePlus2 } from 'lucide-react';
 import { FieldTable } from './FieldTable';
 import { ReviewSidebar, type SidebarTab } from './ReviewSidebar';
 import { PendingStep } from './PendingStep';
@@ -20,16 +21,13 @@ import { mergedPageOfField } from '@/lib/merged-page';
 import type { SelectVia } from '@/lib/material-view-report';
 import {
   materialPanelView,
+  panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   refreshedCase,
   selectField,
 } from '@/lib/review-workspace';
 import type { CaseState } from '@/lib/types';
-
-/** 字段表卡片外框：固定高度由外层布局给，表格在卡片内滚动 */
-const TABLE_CARD =
-  'flex flex-col overflow-hidden rounded-xl bg-card shadow-sm ring-1 ring-foreground/10';
 
 interface ReviewStepProps {
   caseState: CaseState;
@@ -51,7 +49,7 @@ export function ReviewStep({
   onGenerate,
   onBack,
 }: ReviewStepProps) {
-  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 校验报告均从这里渲染
+  // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 核对结果均从这里渲染
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [resumeLoading, setResumeLoading] = useState(false);
@@ -109,20 +107,20 @@ export function ReviewStep({
     }
   };
 
-  // ── 断点：材料缺失（终止态，无法 resume，引导律师返回上传补齐）──────────────
+  // ── 断点：材料缺失（终止态，无法 resume，引导律师新建案件重新上传）──────────────
   if (pending && pending.kind === 'missing') {
     return (
       <div className="flex flex-col gap-4">
-        <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
-          <TriangleAlert className="h-4 w-4 text-red-600" />
-          <AlertDescription className="whitespace-pre-wrap">{pending.question}</AlertDescription>
-        </Alert>
-        <div className="flex justify-start rounded-xl border border-border bg-white px-6 py-4 shadow-sm">
-          <Button variant="outline" onClick={onBack} className="gap-2">
-            <ArrowLeft className="h-4 w-4" />
-            返回上传补齐材料
+        <Notice tone="error">
+          <p className="whitespace-pre-wrap">{pending.question}</p>
+        </Notice>
+        <Card className="flex-row items-center px-4">
+          <Button variant="outline" onClick={onBack}>
+            <FilePlus2 />
+            新建案件
           </Button>
-        </div>
+          <p className="text-sm text-muted-foreground">补材料需新建案件，重新上传全部材料。</p>
+        </Card>
       </div>
     );
   }
@@ -145,7 +143,7 @@ export function ReviewStep({
 
   // ── 无待决：常规字段审核 + 生成 ────────────────────────────────────────────
   const allMissing = isAllFieldsMissing(current.extracted_fields);
-  const shown = refreshedCase(current, edits, live.refreshed);
+  const shown = refreshedCase(current, live.refreshed);
   const fieldTable = (
     <FieldTable
       extractedFields={current.extracted_fields}
@@ -171,6 +169,7 @@ export function ReviewStep({
     onTabChange: setSidebarTab,
     material: materialPanelView({ caseState: shown, edits, selectedKey }),
     fieldValue: panelFieldValue({ caseState: shown, edits, selectedKey }),
+    fieldSource: panelFieldSource({ caseState: shown, edits, selectedKey }),
     // 与字段表同一份校验结论（live.validations），状态小标与左侧这一行一致
     fieldStatus: panelFieldStatus({
       caseState: shown,
@@ -184,21 +183,18 @@ export function ReviewStep({
     <div className="flex flex-col gap-4">
       {/* 全字段缺失警告 */}
       {allMissing && (
-        <Alert variant="destructive" className="border-red-300 bg-red-50 text-red-900">
-          <TriangleAlert className="h-4 w-4 text-red-600" />
-          <AlertDescription>
-            无法从上传的文件中识别有效信息——所有字段均为缺失状态。
-            请检查文件内容是否完整，或返回重新上传。
-          </AlertDescription>
-        </Alert>
+        <Notice tone="error">
+          没有从材料里读到任何有效信息。请检查文件内容是否完整，再新建案件，重新上传全部材料。
+        </Notice>
       )}
 
       {/* 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉 */}
       <ReviewWorkspaceLayout
         table={
-          <section aria-label="字段审核" className={`${TABLE_CARD} min-h-0 flex-1`}>
+          // 固定高度由外层布局给，表格在卡片内滚动
+          <Card role="region" aria-label="核对案件信息" className="min-h-0 flex-1 gap-0 py-0">
             {fieldTable}
-          </section>
+          </Card>
         }
         sidebar={
           <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />

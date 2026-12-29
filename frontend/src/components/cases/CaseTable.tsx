@@ -132,7 +132,9 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze, onDraftChanged }: 
       {drafting && (
         <FinalDraftDialog
           key={drafting.run_id}
-          caseSummary={drafting}
+          runId={drafting.run_id}
+          name={caseName(drafting).name}
+          current={drafting.final_draft}
           onChanged={onDraftChanged}
           onClose={() => setDraftOf(null)}
         />

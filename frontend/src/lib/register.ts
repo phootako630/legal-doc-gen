@@ -1,5 +1,5 @@
 // 起诉登记表（#392）的前端口径：状态文字、指派律师、以前月份没完成的、导入时的选择。月份与筛选在 register-filter.ts
-import { shortTime } from './short-time';
+import { shortDay, shortTime } from './short-time';
 
 export type RegisterStatus =
   | 'not_started'
@@ -15,9 +15,9 @@ export const STATUS_LABEL: Record<RegisterStatus, string> = {
   not_started: '未开始',
   check: '请核对',
   in_progress: '进行中',
-  expired: '到期未完成',
+  expired: '案件已过期，需重做',
   generated: '已生成起诉状',
-  external: '系统外完成',
+  external: '未用系统，已完成',
   ignored: '不用处理',
 };
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as RegisterStatus[];
@@ -191,7 +191,7 @@ export function daysSince(day: string, today: string): number {
 export function entryLabel(receivedOn: string, note: string, defendant?: string): string {
   const short = note.length > 20 ? `${note.slice(0, 20)}…` : note;
   const name = defendant ? `，被告：${defendant}` : '';
-  return `${receivedOn} 收到的那条（${short ? `备注：${short}` : '没有备注'}${name}）`;
+  return `${shortDay(receivedOn)}收到的那条（${short ? `备注：${short}` : '没有备注'}${name}）`;
 }
 
 // ── 导入 ──────────────────────────────────────────────────────────────────────

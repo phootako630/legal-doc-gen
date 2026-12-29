@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -149,7 +150,7 @@ def test_log_never_holds_who_is_assigned_what():
     _add(assignee="jia")
     _mine()
     _purge()
-    log = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    log = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     assert "purge_register" in log
     for text in (NO, DEFENDANT, JIA):
         assert text not in log

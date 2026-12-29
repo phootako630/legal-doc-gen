@@ -1,4 +1,4 @@
-# POST /api/validate：审核页律师改字段后重算「系统自动校验」（#216），只跑确定性代码校验，不调模型。
+# POST /api/validate：审核页律师改字段后重算「系统核对」（#216），只跑确定性代码校验，不调模型。
 #
 # 入参与 /api/generate 的 validated_json 同形（审核页当前字段，含律师修改）；返回的 validations 与
 # 分析结果里的 validations 同一序列化格式（validators.check_to_dict）。重算逻辑见 services/review_checks.py：

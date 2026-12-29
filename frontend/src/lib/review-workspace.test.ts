@@ -27,6 +27,7 @@ import {
   missingFieldPageView,
   multipleHitsNote,
   panelFieldLabel,
+  panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   pendingInputs,
@@ -166,7 +167,7 @@ describe('materialPanelView', () => {
     });
   });
 
-  it('选中缺失字段 → 「系统未找到此字段」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
+  it('选中缺失字段 → 「系统没有找到这一项」，列出每份上传材料读过 / 没读过的页；打不开的材料不给地址、标「无法在线打开」', () => {
     const view = materialPanelView({
       caseState: caseWith({
         contract_title: {
@@ -183,7 +184,7 @@ describe('materialPanelView', () => {
     expect(view).toStrictEqual({
       kind: 'missing',
       fieldKey: 'contract_title',
-      message: '系统未找到此字段',
+      message: '系统没有找到这一项',
       materials: [
         { name: '虚构审批表.pdf', read: [1], unread: [], tag: '无法在线打开' },
         {
@@ -206,7 +207,7 @@ describe('materialPanelView', () => {
     expect(view('no_page')).toEqual({
       kind: 'empty',
       fieldKey: 'contract_title',
-      message: '模型标注的出处没有可查看的页，请在材料中自行核对',
+      message: '系统注明的来源没有可查看的页，请在材料中自行核对',
     });
     expect(view('cannot_open')).toEqual({
       kind: 'empty',
@@ -240,7 +241,7 @@ describe('materialPanelView', () => {
     const located = { contract_no: { material: MATERIAL, page: 2, reason: 'normal' as const } };
     expect(
       materialPanelView({ caseState: caseWith(located), edits: {}, selectedKey: null }),
-    ).toEqual({ kind: 'empty', message: '点击左侧字段，这里显示它所在的上传材料页' });
+    ).toEqual({ kind: 'empty', message: '点击左侧任意一项，这里显示它所在的上传材料页' });
   });
 });
 
@@ -354,7 +355,7 @@ describe('materialPanelView：冲突字段（#255）', () => {
       tabs: [{ ...contractTab, page: { ...contractTab.page, fieldKey: 'elevator_qty_by_contract' } }],
       active: 0,
     });
-    expect(SINGLE_SOURCE).toBe('这个值与其他来源不一致，下方是它自己的出处');
+    expect(SINGLE_SOURCE).toBe('这个值与其他来源不一致，下方是它自己的来源');
   });
 
   it('来源都没有值（定位里没有来源）→ 提示暂无可查看的材料页', () => {
@@ -366,13 +367,13 @@ describe('materialPanelView：冲突字段（#255）', () => {
     expect(view).toEqual({ kind: 'empty', fieldKey: 'total_amount', message: NO_MATERIAL_PAGE });
   });
 
-  it('定不到页、案件状态里也没有这个字段 → 出处写「出处未注明」，不报错', () => {
+  it('定不到页、案件状态里也没有这个字段 → 来源写「来源未注明」，不报错', () => {
     const view = materialPanelView({
       caseState: caseWith({ elevator_qty: QTY_CONFLICT }),
       edits: {},
       selectedKey: 'elevator_qty',
     });
-    expect(view.kind === 'conflict' && view.tabs[0].text).toBe(`${SOURCE_WITHOUT_PAGE}出处未注明`);
+    expect(view.kind === 'conflict' && view.tabs[0].text).toBe(`${SOURCE_WITHOUT_PAGE}来源未注明`);
   });
 });
 
@@ -801,9 +802,9 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(DERIVED_PAGE_NOTICES).toEqual({
       rule: '这一项按律师确认的规则推出，不是原样摘录；下方是它依据的材料页，写法可能不同，请对照核对',
       plaintiff_table:
-        '这一项取自原告信息表，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+        '这一项取自原告信息表，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
       lawyer_fixed:
-        '这一项是律师给定的固定号码，不是原样摘录；下方是出处注明的材料页，写法可能不同，请对照核对',
+        '这一项是律师给定的固定号码，不是原样摘录；下方是来源注明的材料页，写法可能不同，请对照核对',
     });
   });
 
@@ -849,11 +850,11 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     // 仍说「不是原样摘录」，免得律师在这一页找这个值（如计算标准「一年期LPR…」不在条款页上）
     expect(DERIVED_ANCHORED_PAGE_NOTICES).toEqual({
       rule:
-        '这一项按律师确认的规则推出，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项按律师确认的规则推出，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       plaintiff_table:
-        '这一项取自原告信息表，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项取自原告信息表，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
       lawyer_fixed:
-        '这一项是律师给定的固定号码，不是原样摘录；出处没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
+        '这一项是律师给定的固定号码，不是原样摘录；来源没写页码，下方是系统在材料中找到的相关原文所在页，请对照核对',
     });
     for (const notice of Object.values(DERIVED_ANCHORED_PAGE_NOTICES)) {
       expect(notice).toContain('不是原样摘录');
@@ -1041,7 +1042,7 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
     expect(notesOf({ hits: 0, no_box: 'scanned' })).toEqual([NO_BOX_NOTES.scanned]);
     expect(notesOf({})).toBeUndefined();
     expect(NO_BOX_NOTES).toEqual({
-      equivalent: '原文写法与字段值不同，未标出位置，请在本页核对',
+      equivalent: '原文写法与左侧内容不同，未标出位置，请在本页核对',
       no_coords: '未能在本页标出位置，请在本页核对',
       scanned: '扫描页暂不标出位置，请在本页核对',
     });
@@ -1076,7 +1077,7 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
     );
   });
 
-  it('标 chosen 的那份不是出处现在写的那份（cited_at_extraction）→ 标「抽取时所写」，顶部说明讲清出处与它各指哪份', () => {
+  it('标 chosen 的那份不是出处现在写的那份（cited_at_extraction）→ 标「最初所写」，顶部说明讲清出处与它各指哪份', () => {
     // PR #434 维护者决定：补读后模型写的那份才命中、出处没改回，审核页出处写的是另一份，不能再叫它「系统所选」
     const cand = (name: string, page: number, extra: Partial<SameHitMaterial> = {}) => ({
       name,
@@ -1105,11 +1106,11 @@ describe('materialPanelView：多份同等命中的「系统所选」只看后�
       `虚构买卖合同 第 3 页${CITED_AT_EXTRACTION_TAG}`,
       '虚构安装合同 第 1 页',
     ]);
-    expect(CITED_AT_EXTRACTION_TAG).toBe('（抽取时所写）');
+    expect(CITED_AT_EXTRACTION_TAG).toBe('（最初所写）');
     expect(view.kind === 'same_hit' && view.message).toBe(sameHitMessage(1, 'extraction'));
     expect(sameHitMessage(1, 'extraction')).not.toContain('系统所选');
-    expect(sameHitMessage(1, 'extraction')).toContain('左侧出处写的是系统另挑的一份');
-    expect(sameHitMessage(1, 'extraction')).toContain('标「抽取时所写」的是抽取时出处原本写的那份');
+    expect(sameHitMessage(1, 'extraction')).toContain('左侧「来源」一栏写的是系统另挑的一份');
+    expect(sameHitMessage(1, 'extraction')).toContain('标「最初所写」的是来源最初写的那份');
   });
 });
 
@@ -1285,6 +1286,44 @@ describe('panelFieldValue：材料面板标题条上的字段值与左侧字段�
     expect(valueOf('not_a_field')).toBeNull();
     expect(
       panelFieldValue({ caseState: caseWith({}), edits: {}, selectedKey: 'defendant_name' }),
+    ).toBeNull();
+  });
+});
+
+describe('panelFieldSource：标题条上的来源说明与左侧「来源」一栏同一份，写全文', () => {
+  const LONG =
+    '《虚构合同.pdf》第5页 第八条；合同另约定了违约金（「逾期每日按 0.5‰ 计」），系统未写入诉请，请律师决定是否主张，待核实';
+  const fields = {
+    contract_no: { value: 'HT-虚构-2024-001', src: '《虚构合同.pdf》第1页' },
+    interest_rate_basis: { value: '一年期LPR', src: LONG },
+    defendant_address: { value: null, src: '工商登记材料没有上传' },
+    project_site: { value: '虚构市梧桐路 1 号', src: '  ' },
+    contacts: [{ name: { value: '张三', src: '《虚构审批表.pdf》' }, phone: { value: null, src: '' } }],
+  } as unknown as ExtractedFields;
+  const caseState = { ...caseWith({}), extracted_fields: fields };
+  const sourceOf = (selectedKey: string | null, edits: Record<string, string> = {}) =>
+    panelFieldSource({ caseState, edits, selectedKey });
+
+  it('待核实、缺失、正常的字段都写全文，不截断', () => {
+    expect(sourceOf('interest_rate_basis')).toBe(LONG);
+    expect(sourceOf('defendant_address')).toBe('工商登记材料没有上传');
+    expect(sourceOf('contract_no')).toBe('《虚构合同.pdf》第1页');
+  });
+
+  it('律师改过的字段仍写原来的来源，与左侧这一行一致', () => {
+    expect(sourceOf('interest_rate_basis', { interest_rate_basis: '五年期LPR' })).toBe(LONG);
+  });
+
+  it('左侧「来源」一栏是空的（没写来源、联系人）→ 不显示', () => {
+    expect(sourceOf('project_site')).toBeNull();
+    expect(sourceOf('contacts')).toBeNull();
+  });
+
+  it('没选中字段、字段表里没有这一行、没有抽取结果 → 不显示', () => {
+    expect(sourceOf(null)).toBeNull();
+    expect(sourceOf('not_a_field')).toBeNull();
+    expect(
+      panelFieldSource({ caseState: caseWith({}), edits: {}, selectedKey: 'contract_no' }),
     ).toBeNull();
   });
 });

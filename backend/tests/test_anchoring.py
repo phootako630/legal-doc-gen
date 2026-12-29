@@ -1,7 +1,13 @@
 # anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉/台数上下文
 import pytest
 
-from app.services.anchoring import anchor_value, digit_bounded, document_for, field_value_kind, literal_hits
+from app.services.anchoring import (
+    anchor_value,
+    digit_bounded,
+    document_for,
+    field_value_kind,
+    literal_hits,
+)
 
 
 def test_exact_substring_hit():
@@ -340,7 +346,7 @@ def test_equivalent_hit_with_currency_prefix_differing_only_in_whitespace_is_lit
     r = anchor_value(value, source)
     assert (r.hit, r.quality, r.literal) == (True, "exact", True)
     assert r.position == " ".join(source.split()).index("90000")
-    stripped, hits = literal_hits(value, source)
+    _stripped, hits = literal_hits(value, source)
     assert hits
 
 

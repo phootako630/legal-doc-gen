@@ -13,10 +13,10 @@ from app.services.derived_fields import _defendant_seat_court
 from app.services.extraction import (
     _CASE_DOC_TYPES,
     CODE_COUNT_MARK,
-    is_registry_file,
     apply_registry_source_guard,
     apply_rule_guards,
     enrich_provenance,
+    is_registry_file,
     registry_current_hit,
 )
 from app.services.file_parser import DocType
@@ -572,6 +572,7 @@ def test_retention_pauses_then_sets_ratio(monkeypatch):
     assert state.pending.kind == "confirm"
     assert state.pending.field_keys == ["payable_ratio"]
     assert state.pending.options == ["100%", "97%", "95%"]
+    assert state.pending.option_notes["95%"] == "不含质保金"
     assert "0.00元" in state.pending.question
 
     resumed = asyncio.run(run_resume(state.run_id, {"payable_ratio": "97%"}))

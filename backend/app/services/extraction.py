@@ -3,6 +3,7 @@
 # 供 v1 的 routers/extract.py 与 v2 的 agent/nodes.py 共用，避免重复实现。
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -24,7 +25,13 @@ from app.services.provenance import (
     resolve_provenance,
     src_page,
 )
-from app.services.validators import DATE_PATTERN, ValidationCheck, date_from_match, parse_amount, parse_date
+from app.services.validators import (
+    DATE_PATTERN,
+    ValidationCheck,
+    date_from_match,
+    parse_amount,
+    parse_date,
+)
 
 
 def build_combined_text(files: list[dict]) -> str:
@@ -205,7 +212,9 @@ def src_with_piece_types(src: object, files: Sequence[dict]) -> str:
 
 
 # 拆出的材料里认不出出处写的是哪一份：没法判断是不是取自合同，值保留、交律师核对
-UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
+UNCLEAR_PIECE_NOTE = "来源没写清是哪一份材料，待核实"
+# 改用词之前的写法：升级时停在抽取之后的案件，checkpoint 里存的是这句，仍要认得，否则「待核实」会丢
+_OLD_UNCLEAR_PIECE_NOTE = "出处没写清是哪一份材料，待核实"
 # 合同当事人的名称不能从合同里证实（`_resolve_party`）：随后被清空时也留着这句，原告、被告名称改按别的依据写时
 # 据此标待核实（`derived_fields`），不悄悄换掉
 PARTY_UNCONFIRMED_NOTE = "合同的甲方 / 乙方处没核对到这个名称，待核实"
@@ -737,14 +746,14 @@ def mark_strategic_supplement(fields: dict, files: list[dict]) -> None:
 
 # 从主合同原文补抽转引句用（#126）：OCR 输出常是 HTML，列表编号丢在 <li> 里
 _TAG_RE = re.compile(r"<[^>]+>")
-_LI_RE = re.compile(r'<li\b[^>]*?data-bbox="(\d+)[^"]*"[^>]*>(.*?)</li>', re.S)
+_LI_RE = re.compile(r'<li\b[^>]*?data-bbox="(\d+)[^"]*"[^>]*>(.*?)</li>', re.DOTALL)
 _ITEM_NO_RE = re.compile(r"^\s*(?:第\s*([一二三四五六七八九十\d]{1,3})\s*条|[（(]?(\d{1,2})[)）]?\s*[.、．](?!\d))")
 # 合同用「1 ……」「2 本合同……」这样只写数字、后接空格或换行的条款编号（律师新案件核对）：合并换行前认行首或句首的
 # 「2」+ 空白 + 汉字，既认转引句自己的编号，也认全文各行的行首标题；
 # 须有条款结构佐证（`_bare_article_heading`），「2 份文件」这类数量短语不算（#178 评审）
 _BARE_HEADING_LINE_RE = re.compile(r"(?m)^[ \t]*(\d{1,2})\s+(?=[一-鿿])")
 # OCR HTML 的列表项 / 段落边界：去标签前换成分隔符，免得相邻两项粘成一句（#133 评审）
-_BLOCK_END_RE = re.compile(r"</(?:li|p|td|th|div|h\d)>|<br\s*/?>", re.I)
+_BLOCK_END_RE = re.compile(r"</(?:li|p|td|th|div|h\d)>|<br\s*/?>", re.IGNORECASE)
 _BLOCK = "\x00"
 _SENTENCE_START = "。；;" + _BLOCK  # 文字版 PDF 会折行，换行不算句子边界
 _SENTENCE_END = "。；;：:" + _BLOCK  # 「……按战略合同内相关条款执行，其中：」到冒号为止
@@ -1032,7 +1041,7 @@ def mark_label_only_dispute_location(fields: dict, files: list[dict]) -> None:
 
 # 条款位置的取值里不该带文件名：模型有时写成「《某合同.pdf》第五条5.2」，拼进起诉状就成了
 # 「依据合同《某合同.pdf》第五条约定」（新案卷核对）。文件名只留在出处（src）里
-_FILE_IN_LOCATION_RE = re.compile(r"《[^》]*?\.(?:pdf|docx?|jpe?g|png)》\s*", re.I)
+_FILE_IN_LOCATION_RE = re.compile(r"《[^》]*?\.(?:pdf|docx?|jpe?g|png)》\s*", re.IGNORECASE)
 
 
 def strip_filename_from_locations(fields: dict) -> None:
@@ -1092,7 +1101,7 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
         if not isinstance(node, dict):
             continue
         src = str(node.get("src") or "")
-        if UNCLEAR_PIECE_NOTE in src:
+        if UNCLEAR_PIECE_NOTE in src or _OLD_UNCLEAR_PIECE_NOTE in src:
             continue  # 按需识别后会再把关一次，那时锚定可能已把出处改成先命中的那份（如验收报告），不能据此清空
         if node.get("value") and _cites_unclear_piece(src, files):
             node["src"] = f"{src}；{UNCLEAR_PIECE_NOTE}"
@@ -1362,7 +1371,7 @@ _NOT_ANCHORED_KEYS = {"payment_clause_summary", "internet_lookup_status"}
 _CODE_COUNTED_KEYS = {"elevator_qty_by_acceptance", "elevator_qty_vge"}
 # 出处改成实际命中的文件时仍要留下的提醒：它不是原位置描述，是给律师的提示。文字版报告数不出台数时保留的
 # 抽取台数常在审批表命中（多是签约台数），合同甲方可能在验收报告等材料里命中，去掉提醒就成了看似正常的值
-_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE)
+_KEPT_ON_RELOCATE = (INVALID_DATE_NOTE, UNCOUNTED_REPORT_HINT, UNCLEAR_PIECE_NOTE, _OLD_UNCLEAR_PIECE_NOTE)
 
 
 def _is_anchored(key: str | None, node: dict) -> bool:
@@ -1576,10 +1585,17 @@ def enrich_provenance(data: Any, files: list[dict], key: str | None = None) -> N
             enrich_provenance(item, files, key)
 
 
+def fields_json_for_llm(fields: dict) -> str:
+    """给写说明的模型看的字段。联网查询没有接入，状态说明不给，免得说明里提到律师打不开的功能。"""
+    return json.dumps({k: v for k, v in fields.items() if k != "internet_lookup_status"}, ensure_ascii=False)
+
+
 def format_checks_for_llm(checks: list[ValidationCheck]) -> str:
     """把确定性校验结论渲染成给 LLM 的只读事实清单——LLM 据此措辞，不得重新判断。"""
     lines: list[str] = []
     for c in checks:
+        if not c.relevant:
+            continue
         if not c.applicable:
             verdict = "未校验（信息不足）"
         elif c.passed:

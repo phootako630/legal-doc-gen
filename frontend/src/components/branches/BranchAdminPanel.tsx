@@ -66,11 +66,11 @@ export function BranchAdminPanel({ currentVersion, onUpdated }: BranchAdminPanel
   };
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => inputRef.current?.click()} disabled={busy} className="gap-2">
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-          上传新版本（Excel）
+        <Button onClick={() => inputRef.current?.click()} disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : <Upload />}
+          更新原告信息表（Excel）
         </Button>
         <input
           ref={inputRef}

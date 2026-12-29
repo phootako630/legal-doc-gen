@@ -1,5 +1,6 @@
 // 核对「请核对」的登记：左边是登记的内容，下面逐个列出可能是同一件的案件，由管理员确认是不是
 import { useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -13,7 +14,7 @@ import {
   type RegisterCase,
   type RegisterEntry,
 } from '@/lib/register';
-import { formatDateTime } from '@/lib/short-time';
+import { shortDay, shortTime } from '@/lib/short-time';
 
 interface CheckDialogProps {
   entry: RegisterEntry;
@@ -58,7 +59,7 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
             items={[
               ['被告名称', entry.defendant],
               ['合同编号', entry.contract_no],
-              ['收到邮件', entry.received_on],
+              ['收到邮件', shortDay(entry.received_on)],
               ['备注', entry.note],
             ]}
           />
@@ -71,15 +72,15 @@ export function CheckDialog({ entry, busy, onSame, onDifferent, onClose }: Check
                 ['被告名称', c.defendant],
                 ['合同编号', c.contract_no],
                 ['项目', c.project_site],
-                ['开始时间', formatDateTime(c.started_at)],
-                ['生成时间', c.generated_at ? formatDateTime(c.generated_at) : '还没生成起诉状'],
+                ['开始时间', shortTime(c.started_at)],
+                ['生成时间', c.generated_at ? shortTime(c.generated_at) : '还没生成起诉状'],
               ]}
             />
             {c.counted_on && (
-              <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+              <Notice icon={null} role="note" dense>
                 这个案件现在算在 {entryLabel(c.counted_on.received_on, c.counted_on.note)}
                 上。选「是同一件」会改算到这一条，原来那条按没有这个案件重新显示状态；选「不是同一件」，原来那条不变。
-              </p>
+              </Notice>
             )}
             {confirming === c.ref && (
               <p role="alert">

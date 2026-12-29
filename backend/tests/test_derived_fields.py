@@ -154,7 +154,7 @@ def test_lawyer_edit_not_overwritten():
 
 
 # ── 律师确认单规则 ────────────────────────────────────────────────────────────
-from app.services.derived_fields import derive_plaintiff_name  # noqa: E402
+from app.services.derived_fields import derive_plaintiff_name
 
 HQ = "日立电梯（中国）有限公司"
 
@@ -403,19 +403,18 @@ def test_payable_ratio_default(ratio, expected, uncertain):
 @pytest.mark.parametrize(
     ("ratio", "clause", "options"),
     [
-        ("5%", "质保金为合同总价的5%", ["100%", "95%"]),
-        ("5%", "质保期满一年支付2%，满二年支付3%", ["100%", "97%", "95%"]),
-        ("5%", None, ["100%", "95%"]),
-        ("5%", "质保期满一年支付2%", ["100%", "95%"]),  # 分期对不上总比例 → 按一期
+        ("5%", "质保金为合同总价的5%", {"100%": "含全部质保金", "95%": "不含质保金"}),
+        ("5%", "质保期满一年支付2%，满二年支付3%",
+         {"100%": "含全部质保金", "97%": "只含第 1 期质保金", "95%": "不含质保金"}),
+        ("5%", None, {"100%": "含全部质保金", "95%": "不含质保金"}),
+        ("5%", "质保期满一年支付2%", {"100%": "含全部质保金", "95%": "不含质保金"}),  # 分期对不上总比例 → 按一期
     ],
 )
 def test_payable_ratio_options(ratio, clause, options):
     from app.services.derived_fields import payable_ratio_options
 
-    assert (
-        payable_ratio_options(_f(retention_ratio=ratio, retention_clause_text=clause))
-        == options
-    )
+    got = payable_ratio_options(_f(retention_ratio=ratio, retention_clause_text=clause))
+    assert list(got.items()) == list(options.items())  # 比例大的在前
 
 
 def test_lpr_wording_one_year():
@@ -749,8 +748,8 @@ def test_defendant_seat_court_prefers_registered_address():
     ("clause", "rate", "cap"),
     [
         (
-            "甲方未按规定的时间和金额支付安装费的，按未付款金额每天万分之二的比例向乙方支付"
-            "逾期付款违约金。甲方逾期付款违约金最高不超过安装费总额的 10%。",
+            ("甲方未按规定的时间和金额支付安装费的，按未付款金额每天万分之二的比例向乙方支付"
+            "逾期付款违约金。甲方逾期付款违约金最高不超过安装费总额的 10%。"),
             "每日万分之二的标准",
             "，最高不超过安装费总额的10%",
         ),
@@ -1040,15 +1039,15 @@ def test_issue_405_cap_rendered(limit, shown):
     ("clause", "rate", "term", "cap"),
     [
         (
-            "买方逾期付款，应向对方支付违约金，迟延履行违约金以逾期部分价款总额每日万分之一计算。"
-            "违约金最高不超过合同总价的 10%。",
+            ("买方逾期付款，应向对方支付违约金，迟延履行违约金以逾期部分价款总额每日万分之一计算。"
+            "违约金最高不超过合同总价的 10%。"),
             "以逾期部分价款总额每日万分之一的标准",
             "违约金",
             "，最高不超过合同总价的10%",
         ),
         (
-            "甲方逾期支付货款的，甲方按每天万分之三的利率向乙方支付逾期付款利息(但逾期付款利息累积最高不超过合同总价的3%)；"
-            "如甲方逾期达三个月或以上的，乙方有权解除合同。",
+            ("甲方逾期支付货款的，甲方按每天万分之三的利率向乙方支付逾期付款利息(但逾期付款利息累积最高不超过合同总价的3%)；"
+            "如甲方逾期达三个月或以上的，乙方有权解除合同。"),
             "日万分之三的利率",
             "逾期付款利息",
             "，累积最高不超过合同总价的3%",
@@ -1184,14 +1183,30 @@ def test_loan_rate_keeps_clause_source_and_ignores_separate_cap():
         ("同期贷款利率", "甲方逾期付款的，按同期贷款利率的1.5倍向乙方支付违约金。"),
         # 逗号隔开的仍是同一个计算标准（#169 复审）
         (None, "甲方逾期付款的，按同期贷款利率，上浮30%计算违约金。"),
+        # 比率是乙方违约那句的：系统分不清，照旧交律师（#457）
+        ("同期贷款利率", "甲方逾期付款的，按同期贷款利率支付违约金，乙方逾期交货的，每日按合同总价的万分之三支付违约金。"),
+        # 比率是甲方自己的费率：提示不能让律师以为该改写利息（PR #470 评审）
+        ("每日万分之五", "甲方逾期付款的，每日按欠款的万分之五支付违约金，且不低于同期贷款利率。"),
     ],
 )
 def test_adjusted_loan_rate_left_to_lawyer(rate, clause):
     fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause))
     assert fields["interest_term"]["value"] == "违约金"  # 加成的仍按条款原称谓
     assert fields["interest_rate_basis"]["value"] is None  # 不直接套用 LPR
-    assert "不直接套用 LPR" in fields["interest_rate_basis"]["src"]
+    # 分不清是不是加成：不断言合同约定了加成，叫法标待核实（#457）
+    basis_src, term_src = fields["interest_rate_basis"]["src"], fields["interest_term"]["src"]
+    assert "是贷款利率的加成、甲方自己的费率，还是乙方违约的标准" in basis_src and "不直接套用 LPR" in basis_src
+    assert "；若甲方是直接按贷款利率计付、" in term_src and "应写逾期付款利息，请律师核对，待核实" in term_src
     assert not is_lump_sum_penalty(fields)
+
+
+def test_adjusted_loan_rate_in_extracted_rate_is_certain():
+    # 抽出的利率原文自己写着加成：照说合同约定了加成，叫法不标待核实（#457）
+    rate = "同期贷款利率的1.5倍"
+    fields = apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=f"甲方逾期付款的，按{rate}支付违约金。"))
+    assert fields["interest_term"]["value"] == "违约金" and "待核实" not in fields["interest_term"]["src"]
+    assert fields["interest_rate_basis"]["value"] is None
+    assert "合同约定按贷款利率加成" in fields["interest_rate_basis"]["src"]
 
 
 def test_non_loan_penalty_rate_unchanged():

@@ -1,4 +1,4 @@
-// 系统里生成过起诉状、登记表里却没有的案件：可以补登，或对到已有的一条登记
+// 生成过起诉状、却没匹配到登记的案件：没登记过的补登记，登记过的（多半是合同编号对不上）关联已有登记
 import {
   ActionCell,
   ActionHead,
@@ -23,12 +23,12 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">
-          系统里有、登记表里没有的（{cases.length} 件）
+        <CardTitle>
+          未匹配到登记的案件（{cases.length} 件）
         </CardTitle>
         <CardDescription>
-          可以补登，或在「⋯」里对到已有的登记；不处理的，生成起诉状 {REGISTER_RETENTION_DAYS}{' '}
-          天后自动删除。
+          没登记过的补登记，登记过的关联已有登记。不处理的，记录在生成起诉状{' '}
+          {REGISTER_RETENTION_DAYS} 天后自动删除。
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -57,8 +57,8 @@ export function UnregisteredCases({ cases, busy, onAdd, onLink }: UnregisteredCa
                   <RowActions
                     name={c.defendant || '未识别被告'}
                     disabled={busy}
-                    primary={{ label: '补登', onSelect: () => onAdd(c) }}
-                    more={[{ label: '对到已有登记', onSelect: () => onLink(c) }]}
+                    primary={{ label: '补登记', onSelect: () => onAdd(c) }}
+                    more={[{ label: '关联已有登记', onSelect: () => onLink(c) }]}
                   />
                 </ActionCell>
               </DataRow>

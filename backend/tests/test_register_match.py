@@ -8,7 +8,14 @@ from datetime import date, datetime
 import pytest
 
 from app.services import register_store
-from app.services.register_match import CN_TZ, CaseBrief, Entry, build_view, cn_date, unregistered
+from app.services.register_match import (
+    CN_TZ,
+    CaseBrief,
+    Entry,
+    build_view,
+    cn_date,
+    unregistered,
+)
 from tests.test_my_cases import _age, _client, _generate, _save
 from tests.test_register import (  # noqa: F401
     NO,
@@ -71,7 +78,7 @@ def test_linked_case_is_not_replaced_by_a_later_one_with_the_same_number(model):
 
 
 def test_linked_case_expired_then_redone(model):
-    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「到期未完成」。"""
+    """人工对上的到期都没生成：之后重做的照常算到这条，不会一直停在「案件已过期，需重做」。"""
     case = _linked_entry(model, days_ago=9)
     _age(case["run_id"], 8)
     assert _status() == {_day(9): "expired"}
@@ -171,7 +178,7 @@ def test_ignoring_the_row_asks_whether_its_case_belongs_to_the_other(model):
     assert _status() == {_day(2): "check", _day(1): "ignored"}
     _finish(case)
     reg = _register()
-    [c] = reg["unregistered"]
+    [_c] = reg["unregistered"]
     assert _status() == {_day(2): "check", _day(1): "ignored"}
     _act(_rows()[_day(1)], "mark", mark=None)  # 撤销标记：回到原处
     assert _status() == {_day(2): "not_started", _day(1): "generated"}
@@ -426,7 +433,7 @@ def test_marking_after_expiry_moves_nothing(mark):
 
 @pytest.mark.parametrize(("generated_day", "day"), [(None, 12), (13, 14), (None, 20)])
 def test_done_outside_keeps_the_case_in_place(generated_day, day):
-    """案件正在做时标「系统外完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
+    """案件正在做时标「未用系统，已完成」：做的多半就是这一件，之后生成或到期，E0 都继续提醒。"""
     entries = [E0, _entry("E1", 8, "external", 11)]
     expected = {"E0": "not_started!", "E1": "external/甲", "没有的": ""}
     assert _table(entries, [_brief("甲", 9, generated_day)], day) == expected

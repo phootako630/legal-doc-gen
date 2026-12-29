@@ -1,6 +1,7 @@
-// 第二步：智能分析——轮询后端真实阶段驱动进度展示。分析在后台跑，离开本页不影响；
+// 第二步：读取材料——轮询后端真实阶段驱动进度展示。分析在后台跑，离开本页不影响；
 // 回来时（切换页面、重新登录、刷新、从「我的案件」打开）重新挂载，按案件编号接着等即可
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Notice } from '@/components/layout/Notice';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StepProgress, type SubStep, type SubStepStatus } from './StepProgress';
@@ -12,7 +13,7 @@ interface ProcessingStepProps {
   source: AnalysisSource;
   /** 分析结束：完成、停在断点或失败 */
   onDone: (result: CaseState) => void;
-  /** 离开本页去上传下一个案件 */
+  /** 离开本页去新建案件 */
   onNewCase: () => void;
   onOpenCases: () => void;
 }
@@ -29,22 +30,22 @@ const STAGE_BY_NAME: Record<string, StageKey> = {
 };
 
 const STAGE_LABELS: Record<StageKey, string> = {
-  checklist: '材料清点',
-  extract: '抽取字段',
-  validate: '交叉校验',
+  checklist: '核对材料是否齐全',
+  extract: '读取案件信息',
+  validate: '核对材料是否一致',
 };
 
 const STAGE_SUMMARIES: Record<StageKey, string> = {
-  checklist: '材料清点完成',
-  extract: '字段抽取完成',
-  validate: '校验完成，可进入审核',
+  checklist: '已完成',
+  extract: '已完成',
+  validate: '已完成，可以开始核对',
 };
 
 /** 各阶段的预计耗时提示（基于 DeepSeek 实际观测，帮律师建立等待预期） */
 const STAGE_HINTS: Record<StageKey, string> = {
-  checklist: '正在核对材料是否齐全（扫描版审批表要先识别文字，稍慢一些）',
-  extract: '正在逐字段抽取并标注出处，本步最耗时，通常需要 1–2 分钟',
-  validate: '正在交叉校验各文件间的数据一致性，通常需要 30–60 秒',
+  checklist: '扫描版审批表要先识别文字，稍慢一些',
+  extract: '逐项读取并注明来源，这一步最慢，通常需要 1–2 分钟',
+  validate: '比对各份材料的金额、台数、日期，通常需要 30–60 秒',
 };
 
 type Phase = 'running' | 'done' | 'error';
@@ -77,7 +78,7 @@ function buildSteps(
 
   // 文件解析在上传步骤已完成，这里作为已完成步骤展示，让律师看到完整链路
   return [
-    { label: '解析文件', status: 'done', summary: '上传时已完成' },
+    { label: '读取文件', status: 'done', summary: '上传时已完成' },
     ...llmSteps,
   ];
 }
@@ -137,36 +138,41 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
   const steps = buildSteps(phase, activeStage, elapsed, errorMsg);
 
   return (
-    <Card className="shadow-sm">
-      <CardHeader className="border-b border-border pb-5">
-        <CardTitle className="text-base font-semibold">正在分析案件材料</CardTitle>
+    <Card>
+      <CardHeader>
+        <CardTitle>正在分析案件材料</CardTitle>
         <CardDescription>通常需要几分钟</CardDescription>
       </CardHeader>
-      <CardContent className="px-10 py-10">
+      <CardContent className="flex flex-col items-start gap-6 pt-2">
         <StepProgress
           steps={steps}
           onRetry={phase === 'error' ? () => setAttempt((n) => n + 1) : undefined}
         />
         {phase === 'error' && (
-          <Button variant="outline" onClick={onNewCase} className="mt-6">
+          <Button variant="outline" onClick={onNewCase}>
             重新上传材料
           </Button>
         )}
         {phase !== 'error' && (
-          <div className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-primary/30 bg-primary/5 px-5 py-4">
-            <p className="text-sm">
-              <span className="font-medium">不用在这里等。</span>
-              离开后分析照常进行，结束时右下角会提醒您。
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={onOpenCases}>
-                查看我的案件
-              </Button>
-              <Button size="sm" onClick={onNewCase}>
-                上传下一个案件
-              </Button>
-            </div>
-          </div>
+          <Notice
+            tone="info"
+            role="note"
+            icon={null}
+            className="w-full"
+            action={
+              <>
+                <Button variant="outline" size="sm" onClick={onOpenCases}>
+                  查看我的案件
+                </Button>
+                <Button size="sm" onClick={onNewCase}>
+                  新建案件
+                </Button>
+              </>
+            }
+          >
+            <span className="font-medium">不用在这里等。</span>
+            离开后分析照常进行，结束时右下角会提醒您。
+          </Notice>
         )}
       </CardContent>
     </Card>

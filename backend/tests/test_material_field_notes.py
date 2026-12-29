@@ -4,6 +4,7 @@
 # 第 3 页带扫描文字层的扫描页。
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -361,7 +362,7 @@ def test_value_hit_equally_in_several_materials_lists_every_candidate(monkeypatc
     )
     for e in events:
         assert set(e) <= _EVENT_KEYS | {"candidate", "material"}
-    raw = open(run_log.RUN_LOG_PATH, encoding="utf-8").read()
+    raw = Path(run_log.RUN_LOG_PATH).read_text(encoding="utf-8")
     lines = "\n".join(line for line in raw.splitlines() if '"material_highlight"' in line)
     for secret in (_CONTRACT_NO, "虚构甲方", "虚构乙方", ".pdf"):
         assert secret not in lines
@@ -511,7 +512,7 @@ def test_contract_cited_correctly_through_the_whole_chain(monkeypatch):
 def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypatch):
     # 整条链（PR #434 评审 Spec 建议 3）：模型写合同编号出自扫描合同第 2 页，抽取时扫描合同还没识别，只有文字版审批表命中，
     # 出处改写成审批表；按需 OCR 读出扫描合同后再锚定，两份同等命中。维护者决定（选 A）：出处与状态不变（仍是文字版审批表、
-    # 不标待核实），材料面板候选里扫描合同排第一、标「抽取时所写」（cited_at_extraction，不是「系统所选」），页码按模型写的第 2 页
+    # 不标待核实），材料面板候选里扫描合同排第一、标「最初所写」（cited_at_extraction，不是「系统所选」），页码按模型写的第 2 页
     from app.services.complaint_renderer import _uncertain_src
 
     scan_name, approval = "虚构扫描安装合同.pdf", "虚构诉讼审批表.pdf"

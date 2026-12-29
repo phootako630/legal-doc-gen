@@ -156,7 +156,7 @@ def test_qty_no_acceptance_lawyer_confirmed_not_conflict(src):
 
 def test_qty_no_acceptance_unconfirmed_still_conflict():
     # 律师没定台数：照旧判冲突，请律师核实
-    msg = "台数不一致：审批表 6 台；合同 5 台。请核实以哪一口径为准。"
+    msg = "台数不一致：审批表 6 台；合同 5 台。请核实以哪份材料为准。"
     c = check_elevator_qty(6, 5, None)
     assert c.is_conflict is True and c.message == msg
     # 出处不是律师写的，或律师清空了台数（出处是律师、值为空）：按未确认处理
@@ -278,7 +278,7 @@ def test_amount_gap_is_undue_part_of_payment_stage_passes():
     c = check_amounts(100000, 50000, 45000, payable_ratio="95%", stage_ends=[50.0, 95.0, 100.0])
     assert c.passed is True and c.is_conflict is False and c.needs_review is False
     assert c.message == (
-        "金额勾稽通过：总价 100,000.00 元，已付 50,000.00 元 + 未付 45,000.00 元，"
+        "金额对得上：总价 100,000.00 元，已付 50,000.00 元 + 未付 45,000.00 元，"
         "差额 5,000.00 元 为合同总价 5% 的未到期部分（付款节点付至 95%）。"
     )
 
@@ -296,7 +296,7 @@ def test_amount_gap_is_undue_part_of_payment_stage_passes():
 def test_amount_gap_not_undue_part_still_conflict(unpaid, ratio, ends):
     c = check_amounts(100000, 50000, unpaid, payable_ratio=ratio, stage_ends=ends)
     assert c.is_conflict is True
-    assert c.message.startswith("金额勾稽不一致：")
+    assert c.message.startswith("金额对不上：")
 
 
 @pytest.mark.parametrize("src", ["律师确认修改", "律师人工确认修改"])
@@ -305,7 +305,7 @@ def test_amount_lawyer_confirmed_not_conflict(src):
     c = check_amounts(100000, 50000, 44000, srcs=(src, src, src))
     assert c.passed is True and c.is_conflict is False and c.needs_review is True
     assert c.message == (
-        "金额勾稽不一致：总价 100,000.00 元 ≠ 已付 50,000.00 元 + 未付 44,000.00 元（差 6,000.00 元）。"
+        "金额对不上：总价 100,000.00 元 ≠ 已付 50,000.00 元 + 未付 44,000.00 元（差 6,000.00 元）。"
         "律师已确认以上金额，请留意。"
     )
 
@@ -332,3 +332,21 @@ def test_run_all_checks_amount_gap_uses_payment_stage_ratio():
     # 付款条款没读到：拆不出节点，维持冲突
     fields["payment_clause_text"] = {"value": None, "src": ""}
     assert next(c for c in run_all_checks(fields) if c.key == "amount_reconcile").is_conflict is True
+
+
+def test_irrelevant_checks_are_not_told_to_the_model():
+    """本案没有的情况不写进给模型的清单，免得说明里复述；没读到、没核对的要写。"""
+    from app.services.extraction import format_checks_for_llm
+
+    listed = format_checks_for_llm(run_all_checks({}))
+    assert "战略" not in listed and "未核对" in listed
+
+
+def test_lookup_status_is_not_told_to_the_model():
+    """联网查询没有接入：说明里不能写「未启用联网查询」，律师没有地方启用。原字段表不动。"""
+    from app.services.extraction import fields_json_for_llm
+
+    fields = {"defendant_name": {"value": "虚构公司"}, "internet_lookup_status": {"value": "未启用联网查询"}}
+    told = fields_json_for_llm(fields)
+    assert "虚构公司" in told and "联网" not in told
+    assert "internet_lookup_status" in fields

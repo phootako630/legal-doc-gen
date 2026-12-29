@@ -1,7 +1,7 @@
 // 拖拽/点击上传区域，支持 PDF 和 DOCX，大小限制见 lib/upload-limits.ts
 import { useRef, useState, useCallback } from 'react';
 import { cn } from '@/lib/utils';
-import { UploadCloud } from 'lucide-react';
+import { TriangleAlert, UploadCloud } from 'lucide-react';
 import { ACCEPTED_FORMATS_LABEL, MAX_TOTAL_MB } from '@/lib/upload-limits';
 
 const ACCEPTED_TYPES = new Set([
@@ -71,10 +71,10 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
         onClick={() => inputRef.current?.click()}
         onKeyDown={(e) => e.key === 'Enter' && inputRef.current?.click()}
         className={cn(
-          'relative flex cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed px-10 py-14 text-center transition-all duration-200 select-none outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
+          'relative flex cursor-pointer flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed px-6 py-12 text-center transition-all duration-200 select-none outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
           isDragging
-            ? 'border-primary bg-primary/5 shadow-inner'
-            : 'border-border bg-white hover:border-primary/40 hover:bg-accent/30',
+            ? 'border-primary bg-primary/5'
+            : 'border-border bg-card hover:border-primary/40 hover:bg-accent/30',
         )}
       >
         {/* 上传图标 */}
@@ -86,7 +86,7 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
         >
           <UploadCloud
             className={cn(
-              'h-7 w-7 transition-colors',
+              'h-6 w-6 transition-colors',
               isDragging ? 'text-primary' : 'text-muted-foreground/50',
             )}
           />
@@ -101,22 +101,20 @@ export function FileDropzone({ onFiles }: FileDropzoneProps) {
           >
             {isDragging ? '松开即可上传' : '拖拽文件至此，或点击选择'}
           </p>
-          <p className="mt-1.5 text-xs text-muted-foreground">
+          <p className="mt-1 text-xs text-muted-foreground">
             支持 {ACCEPTED_FORMATS_LABEL} &nbsp;·&nbsp; 合计不超过 {MAX_TOTAL_MB} MB &nbsp;·&nbsp; 合并成一份的 PDF 上传后可拆分
           </p>
         </div>
 
         {/* 拖拽时的高亮遮罩边框 */}
         {isDragging && (
-          <div className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-primary/30" />
+          <div className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-primary/30" />
         )}
       </div>
 
       {dragError && (
         <p className="flex items-start gap-1.5 text-xs text-destructive">
-          <svg viewBox="0 0 16 16" className="mt-0.5 h-3.5 w-3.5 shrink-0 fill-current" aria-hidden>
-            <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm-.75 3.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5Zm.75 7a.875.875 0 1 1 0-1.75.875.875 0 0 1 0 1.75Z"/>
-          </svg>
+          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {dragError}
         </p>
       )}

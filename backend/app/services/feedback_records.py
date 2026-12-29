@@ -13,24 +13,25 @@ from app import config
 
 # 两种反馈说明原文的字数上限（routers/feedback 与 routers/general_feedback 共用，前端 lib/general-feedback 同值）
 COMMENT_MAX_LENGTH = 1000
-# 字段反馈分类（routers/feedback.FeedbackCategory）→ 中文
+# 以下三组显示文字与前端逐项相同，由 tests/test_repo_rules.py「前后端字段契约」守住（#347）
+# 字段反馈分类（routers/feedback.FeedbackCategory）→ 中文，前端 components/review/FeedbackDialog.tsx
 FIELD_CATEGORY_LABELS = {
-    "wrong_value": "取值错误",
-    "missing": "缺失或未抽取",
+    "wrong_value": "内容错误",
+    "missing": "没有读出来",
     "wrong_source": "来源或页码错误",
     "other": "其他",
 }
-# 意见反馈分类（routers/general_feedback.GeneralFeedbackCategory）→ 中文，与前端按钮文字一致
+# 意见反馈分类（routers/general_feedback.GeneralFeedbackCategory）→ 中文，前端 lib/general-feedback.ts
 GENERAL_CATEGORY_LABELS = {
     "bug": "功能异常",
     "hard_to_use": "使用不便",
     "suggestion": "改进建议",
 }
-# 所在步骤（routers/client_errors.ClientStep）→ 中文，与前端步骤条（components/layout/Stepper.tsx）一致
+# 所在步骤（routers/client_errors.ClientStep）→ 中文，前端步骤条 components/layout/Stepper.tsx（没有 other）
 STEP_LABELS = {
     "upload": "上传材料",
-    "processing": "智能分析",
-    "review": "审核确认",
+    "processing": "读取材料",
+    "review": "核对信息",
     "preview": "预览下载",
     "other": "其他",
 }
