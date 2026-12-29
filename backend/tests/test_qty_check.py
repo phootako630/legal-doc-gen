@@ -177,7 +177,7 @@ def test_mismatch_left_blank_stays_missing(monkeypatch, blank):
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": blank}))
     assert resumed.pending is None
-    assert resumed.extracted_fields["elevator_qty"] == {"value": None, "src": "律师确认：暂不确定，待补充"}
+    assert resumed.extracted_fields["elevator_qty"] == {"value": None, "src": "律师确认：系统提问时留空"}
     text = render_complaint(resumed.extracted_fields)
     assert "【待补充】台电梯均于" in text and "13台" not in text
     # 校验面板的说明与起诉状一致
