@@ -4372,14 +4372,17 @@ def lacking_basis_note(fields: dict, key: str) -> str:
     return "；".join(reasons)
 
 
-def _cleared_note(fields: dict, key: str) -> str:
-    """旧推定值被清掉的说明：上游字段缺了或认不出的写明是哪一项（lacking_basis_note），其余（如不再适用）只说依据变了。"""
-    reason = lacking_basis_note(fields, key) or "依据的内容已变更"
-    return f"{reason}，原自动填写的值已清除，待补充"
+def _lost_basis_note(fields: dict, key: str) -> str:
+    """依据没了、推不出的原因：上游字段缺了或认不出的写明是哪一项（lacking_basis_note），其余（如不再适用）只说依据变了。"""
+    return lacking_basis_note(fields, key) or "依据的内容已变更"
 
 
-def apply_derived_fields(fields: dict) -> dict:
-    """就地补齐/刷新派生字段（律师修改过的值不覆盖），返回 fields 以便链式调用。"""
+def apply_derived_fields(fields: dict, edited_key: str | None = None) -> dict:
+    """
+    就地补齐/刷新派生字段（律师修改过的值不覆盖），返回 fields 以便链式调用。
+    edited_key：这次是替律师改过的这一栏看来源（review_checks.recheck_edited），fields 里是它原来的样子。推不出时只写原因，
+    不说「值已清除，待补充」——页面上这一栏的值是律师填的，没有清掉。
+    """
     for key, derive, override in _DERIVERS:
         node = fields.get(key)
         if _was_copied(key, node):
@@ -4394,9 +4397,8 @@ def apply_derived_fields(fields: dict) -> dict:
             fields[key] = {**_not_lawyer_src(key, result), "derived": True}
         elif was_derived:
             # 之前由规则推出、现在依据没了（如律师改了上游字段）：清掉旧推定值，不留过期结论
-            fields[key] = {
-                "value": None,
-                "src": _cleared_note(fields, key),
-                "derived": True,
-            }
+            note = _lost_basis_note(fields, key)
+            if key != edited_key:
+                note += "，原自动填写的值已清除，待补充"
+            fields[key] = {"value": None, "src": note, "derived": True}
     return fields

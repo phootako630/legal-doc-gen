@@ -33,6 +33,7 @@ export interface ParsedFile {
   filename: string;
   identified_type: DocType;
   detected_type?: DocType; // 系统原先识别的类型；与 identified_type 不同说明律师改过
+  pleading?: '起诉状' | '仲裁申请书' | null; // 看着是律师写的文书、不是案件材料；旧数据没有
   text: string;
   is_scanned: boolean;
   page_count: number;
@@ -553,6 +554,9 @@ export interface GeneratedComplaint {
   missingFields?: MissingField[];
 }
 
+/** 律师在审核页改过的字段在分析结果里的原样（字段 key → 整个字段）：重算时带给后端，推它们的来源（#541） */
+export type EditedOriginals = Record<string, FieldValue>;
+
 /** POST /api/validate 的响应：审核页改字段后重算的确定性校验结论（#216），格式同 CaseState.validations */
 export interface ValidateResponse {
   validations: ValidationCheck[];
@@ -560,6 +564,13 @@ export interface ValidateResponse {
   refreshed_fields?: Record<string, FieldValue>;
   /** 上面这些字段的材料定位；判为冲突的不给。旧后端不返回 */
   refreshed_locations?: CaseState['material_locations'];
+  /**
+   * 律师改过的字段，假如没改这一项、系统按律师其他的修改会推出什么（#541）；与分析时一样的没有。
+   * 只用来显示来源：里面的值不是律师改的那个，不能当成当前的值提交。旧后端不返回
+   */
+  edited_refreshed_fields?: Record<string, FieldValue>;
+  /** 上面这些字段的材料定位；判为冲突的不给。旧后端不返回 */
+  edited_refreshed_locations?: CaseState['material_locations'];
 }
 
 /** 字段在审核表格中的状态 */

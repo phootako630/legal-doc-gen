@@ -23,10 +23,10 @@ def _value_and_src(fields):
 
 def _assert_same(fields):
     before = copy.deepcopy(fields)
-    checks, refreshed, _ = recheck(fields)
-    shown, used = {**fields, **refreshed}, prepare_fields(fields)
+    result = recheck(fields)
+    shown, used = {**fields, **result.refreshed}, prepare_fields(fields)
     assert _value_and_src(shown) == _value_and_src(used)
-    assert [check_to_dict(c) for c in checks] == [check_to_dict(c) for c in run_all_checks(used)]
+    assert [check_to_dict(c) for c in result.checks] == [check_to_dict(c) for c in run_all_checks(used)]
     assert render_complaint(shown) == render_complaint(fields)
     assert fields == before
 

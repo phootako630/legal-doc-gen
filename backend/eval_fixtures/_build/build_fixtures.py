@@ -3185,6 +3185,97 @@ def case_blank_page_in_scan() -> None:
         doc.save(os.path.join(ROOT, case, "materials", name), garbage=4, deflate=True)
 
 
+def case_pleading_among_materials() -> None:
+    """
+    虚构夹带起诉状案 BO：律师写好的起诉状和材料一起上传，开头写着与审批表相同的合同编号（#572）。
+    起诉状不算合同 → 只有一份合同的编号对得上，扫描合同的条款照常取；认成合同时两份都对得上、认不准本案合同。
+    """
+    case = "虚构夹带起诉状案BO"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, seller = "常州虚构置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
+    site = "常州市新北区虚构路66号虚构雅苑"
+    _approval(case, f"AH9000066{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000166",
+        "title": f"AH9000066{buyer}虚构雅苑项目",
+        "contract_no": "AH9000066",
+        "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer,
+        "contact": "虚构戌",
+        "contact_phone": "13800000066",
+        "buyer_address": "常州市天宁区虚构路66号",
+        "site": site,
+        "contract_type": "安装合同",
+        "amount_label": "安装",
+        "sign_date": "2024-04-10",
+        "qty": "1",
+        "qty_actual": "1",
+        "total": "200,000.00",
+        "paid": "160,000.00",
+        "unpaid": "40,000.00",
+        "gov_accept": "2024-10-24",
+        "last_pay_date": "2024-09-05",
+        "reason": "电梯已检验合格，付款条件已成就，甲方至今未支付剩余款项，多次催收未果。",
+    })
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "虚构雅苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000066
+项目名称：虚构雅苑项目
+甲方（发包方）：{buyer}
+乙方（安装方）：{seller}
+
+第一条 工程概况
+1.1 工程地点：{site}。
+1.2 乙方负责安装电梯共1台。
+
+第二条 合同价款
+2.1 本合同安装总价为人民币200,000元（大写：贰拾万元整），含税。""",
+        """第三条 付款方式
+3.1 本合同签订后15个日历日内，甲方支付合同总价的40%作为预付款。
+3.2 电梯安装完毕后15个日历日内，甲方支付合同总价的40%。
+3.3 电梯经特种设备检验机构检验合格后15个日历日内，甲方支付合同总价的20%。
+
+第四条 违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。""",
+        f"""第五条 争议解决
+因本合同引起的争议，双方应协商解决；协商不成的，任何一方均可向工程所在地人民法院提起诉讼。
+（以下无正文）
+
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年4月10日""",
+    ])
+    _text_pdf(os.path.join(ROOT, case, "materials", f"起诉状-{buyer}.pdf"), [
+        f"""民事起诉状
+
+原告：{seller}
+被告：{buyer}
+案由：安装合同纠纷
+合同编号：AH9000066
+
+诉讼请求：
+一、判令被告支付安装款40,000元及逾期付款违约金；
+二、本案诉讼费用由被告承担。
+
+事实与理由：
+原、被告签订《电梯安装合同》，由原告为被告的虚构雅苑项目安装电梯。电梯已检验合格，被告未付清安装款。
+
+此致
+常州市新北区人民法院
+具状人：{seller}""",
+    ])
+    _report(case, "电梯监督检验报告.pdf", {
+        "report_no": "XG-DTJ-2024-9066",
+        "user": buyer,
+        "installer": seller,
+        "device_code": "31103204202400000661",
+        "inspect_date": "2024年10月21日",
+        "approve_date": "2024年10月24日",
+        "site": site,
+        "model": "HGP",
+    })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3251,4 +3342,5 @@ if __name__ == "__main__":
     case_lawyer_left_qty_blank()
     case_only_plaintiff_penalty()
     case_blank_page_in_scan()
+    case_pleading_among_materials()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

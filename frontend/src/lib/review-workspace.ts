@@ -27,26 +27,28 @@ export type WorkspaceCase = Pick<CaseState, 'run_id' | 'material_locations'> &
 
 /**
  * 审核页当前显示的案件（#422）：分析结果里换进系统按律师的修改重新推出的字段与它们的材料定位，字段表和材料面板都按它
- * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。重新推出后律师又改了的字段照样换，来源留在律师改时看着的
- * 那一处（#480）；它的值仍显示律师改的，由各处按 edits 取。只用来显示——自动保存、重算、生成起诉状仍用分析结果加
+ * 显示。整个字段一起换，旧值的页码、来源文件不留在新值上。律师改过的字段也换（edited_*，#541），来源按律师其他的
+ * 修改推出；它的值仍显示律师改的，由各处按 edits 取。只用来显示——自动保存、重算、生成起诉状仍用分析结果加
  * 律师修改，重新推出的值不会当成律师的修改提交
  */
 export function refreshedCase(
   caseState: CaseState,
   refreshed: RefreshedFields | undefined,
 ): CaseState {
-  const fields = Object.entries(refreshed?.refreshed_fields ?? {});
-  if (fields.length === 0) return caseState;
+  const fields = { ...refreshed?.refreshed_fields, ...refreshed?.edited_refreshed_fields };
+  const moved = { ...refreshed?.refreshed_locations, ...refreshed?.edited_refreshed_locations };
+  const keys = Object.keys(fields);
+  if (keys.length === 0) return caseState;
   const locations = { ...caseState.material_locations };
-  for (const [key] of fields) {
-    const next = refreshed?.refreshed_locations?.[key];
+  for (const key of keys) {
+    const next = moved[key];
     if (next) locations[key] = next;
     // 没有新定位：判为冲突的仍按分析时的来源列表显示，其余的旧定位指着旧值的页，去掉
     else if (locations[key]?.reason !== 'conflict') delete locations[key];
   }
   return {
     ...caseState,
-    extracted_fields: { ...caseState.extracted_fields, ...Object.fromEntries(fields) },
+    extracted_fields: { ...caseState.extracted_fields, ...fields },
     material_locations: locations,
   };
 }

@@ -96,7 +96,7 @@ def test_page_that_cannot_be_judged_is_sent_as_before(service, monkeypatch):
 
 def test_blank_first_page_does_not_decide_the_file_type(service):
     # 文件名认不出类型的扫描件按首页标题认：首页空白时不能凭编出来的「电梯安装合同」认成合同
-    assert asyncio.run(file_parser._identify_scanned_by_title("001.pdf", _pdf(_WHITE, _NORMAL))) == "未知"
+    assert asyncio.run(file_parser._identify_scanned("001.pdf", _pdf(_WHITE, _NORMAL))).type == "未知"
     assert service == []
 
 

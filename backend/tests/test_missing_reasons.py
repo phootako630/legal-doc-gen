@@ -156,6 +156,10 @@ def test_other_cleared_value_only_says_basis_changed():
     fields = _case(LITIGATE) | {"penalty_daily_text": _node("每日200元") | {"derived": True}}
     src = apply_derived_fields(fields)["penalty_daily_text"]["src"]
     assert src == "依据的内容已变更，原自动填写的值已清除，待补充"
+    # 审核页给律师改过的这一栏看来源：值是律师填的，只写原因
+    fields["penalty_daily_text"] = _node("每日200元") | {"derived": True}
+    src = apply_derived_fields(fields, edited_key="penalty_daily_text")["penalty_daily_text"]["src"]
+    assert src == "依据的内容已变更"
 
 
 def test_required_basis_uses_review_page_labels():

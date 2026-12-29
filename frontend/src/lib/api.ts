@@ -7,6 +7,7 @@ import type {
   GenerateResponse,
   GeneratedComplaint,
   ValidateResponse,
+  EditedOriginals,
   ExtractedFields,
   ParsedFile,
   SplitPiece,
@@ -385,17 +386,23 @@ export async function generateComplaint(
 
 /**
  * 审核页律师改字段后重算确定性校验（#216，不调模型）。validatedJson 与生成起诉状时提交的字段同一份；
- * runId 让后端连同读材料原文的提醒一起重算。返回新结论与系统重新推出的字段（#422）。失败抛错，由调用方保留原结论并提示「可能不是最新」。
+ * originals 是律师改过的字段原来的样子，后端据此推它们的来源（#541）；runId 让后端连同读材料原文的提醒一起重算。
+ * 返回新结论与系统重新推出的字段（#422）。失败抛错，由调用方保留原结论并提示「可能不是最新」。
  */
 export async function recheckValidations(
   validatedJson: ExtractedFields,
+  originals: EditedOriginals,
   runId: string | undefined,
   signal?: AbortSignal,
 ): Promise<ValidateResponse> {
   const res = await safeFetch(`${BASE}/validate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ validated_json: validatedJson, run_id: runId }),
+    body: JSON.stringify({
+      validated_json: validatedJson,
+      run_id: runId,
+      edited_originals: originals,
+    }),
     signal,
   });
   if (!res.ok) throw await extractError(res, '重新校验失败');

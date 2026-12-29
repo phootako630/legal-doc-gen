@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HighlightList } from '@/components/review/HighlightList';
 import { ValidationReport } from '@/components/review/ValidationReport';
 import { recheckValidations } from './api';
-import { applyEditMap, buildReviewFields, withValidations } from './build-review-fields';
+import {
+  applyEditMap,
+  buildReviewFields,
+  editedOriginals,
+  withValidations,
+} from './build-review-fields';
 import {
   HIGHLIGHT_OUTDATED_NOTE,
   RECHECK_DELAY_MS,
@@ -18,7 +23,7 @@ import {
   scheduleRecheck,
   type RecheckOutcome,
 } from './live-validations';
-import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types';
+import type { EditedOriginals, ExtractedFields, ValidateResponse, ValidationCheck } from './types';
 
 const FIELDS = {
   total_amount: { value: 900000, src: '《审批表》' },
@@ -104,15 +109,29 @@ describe('改字段后重算', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(recheck).toHaveBeenCalledTimes(1);
 
-    const sent = (recheck.mock.calls[0] as unknown as [ExtractedFields])[0];
+    const [sent, originals] = recheck.mock.calls[0] as unknown as [ExtractedFields, EditedOriginals];
     expect(sent).toEqual(applyEditMap(FIELDS, edits)); // 「生成起诉状」提交的也是它
     expect(sent.total_amount).toMatchObject({ value: '894934', src: '律师人工确认修改' });
+    // 另带律师改过的字段原来的样子，没改的不带
+    expect(originals).toEqual({ total_amount: FIELDS.total_amount });
     expect(onDone).toHaveBeenCalledWith(fresh(AMOUNT_OK));
+  });
+
+  it('原来的样子只带律师在审核页改过、会写回的字段：断点里定过没再改的、联系人都不带', () => {
+    const fields = {
+      ...FIELDS,
+      elevator_qty: { value: 5, src: '律师确认' },
+      contacts: [{ name: { value: '虚构联系人', src: '' }, phone: { value: null, src: '' } }],
+    } as unknown as ExtractedFields;
+    const edits = { paid_amount: '1', contacts: '虚构联系人（1）', no_such_field: 'x' };
+    expect(editedOriginals(fields, edits)).toEqual({ paid_amount: FIELDS.paid_amount });
+    applyEditMap(fields, edits); // 写回在副本上做，原来的样子不变
+    expect(fields.paid_amount).toEqual({ value: 638667.2, src: '《审批表》' });
   });
 
   it('新结论更新面板与字段表冲突标记：金额改正后冲突消失，律师确认的台数照后端结论显示', () => {
     const edits = { total_amount: '894934' };
-    const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED), edits);
+    const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED));
     const live = liveValidationsView(BASE, edits, outcome);
     expect(live).toEqual({
       validations: [AMOUNT_OK, QTY_CONFIRMED, MATERIALS],
@@ -146,7 +165,7 @@ describe('改字段后重算', () => {
 
   it('改出新冲突时标上；别的分析结论上的重算结果作废', () => {
     const clean = [AMOUNT_OK];
-    const outcome = nextOutcome(null, clean, fresh(AMOUNT_CONFLICT), {});
+    const outcome = nextOutcome(null, clean, fresh(AMOUNT_CONFLICT));
     expect(
       statusOf(
         liveValidationsView(clean, { paid_amount: '1' }, outcome).validations,
@@ -201,10 +220,16 @@ describe('旧响应不覆盖新响应', () => {
     const recheck = vi
       .fn()
       .mockImplementationOnce(
-        (_f: ExtractedFields, s: AbortSignal) => (signals.push(s), first.promise),
+        (_f: ExtractedFields, _o: EditedOriginals, s: AbortSignal) => (
+          signals.push(s),
+          first.promise
+        ),
       )
       .mockImplementationOnce(
-        (_f: ExtractedFields, s: AbortSignal) => (signals.push(s), second.promise),
+        (_f: ExtractedFields, _o: EditedOriginals, s: AbortSignal) => (
+          signals.push(s),
+          second.promise
+        ),
       );
     const onDone = vi.fn();
     const onFail = vi.fn();
@@ -270,11 +295,11 @@ describe('接口失败', () => {
 
     const edits = { total_amount: '894934' };
     // 从没成功过：保留分析时的结论
-    const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null, edits));
+    const never = liveValidationsView(BASE, edits, nextOutcome(null, BASE, null));
     expect(never).toEqual({ validations: BASE, edited: true, stale: true });
     // 上一次成功过：保留那一次的结论
-    const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK), edits);
-    const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null, edits));
+    const ok: RecheckOutcome = nextOutcome(null, BASE, fresh(AMOUNT_OK));
+    const later = liveValidationsView(BASE, edits, nextOutcome(ok, BASE, null));
     expect(later.validations).toEqual(ok.validations);
     expect(later.stale).toBe(true);
 
@@ -320,7 +345,7 @@ describe('没有修改', () => {
     scheduleRecheck({ original: FIELDS, edits: {}, recheck, onDone: vi.fn(), onFail: vi.fn() });
     await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS * 4);
     expect(recheck).not.toHaveBeenCalled();
-    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK), {}))).toEqual({
+    expect(liveValidationsView(BASE, {}, nextOutcome(null, BASE, fresh(AMOUNT_OK)))).toEqual({
       validations: BASE,
       edited: false,
       stale: false,
@@ -334,18 +359,20 @@ describe('没有修改', () => {
 });
 
 describe('recheckValidations', () => {
-  it('POST /api/validate，带当前字段与会话编号，返回新结论', async () => {
+  it('POST /api/validate，带当前字段、律师改过的字段原来的样子与会话编号，返回新结论', async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ validations: [AMOUNT_OK] }), { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    expect(await recheckValidations(FIELDS, 'a'.repeat(32))).toEqual(fresh(AMOUNT_OK));
+    const originals = { paid_amount: FIELDS.paid_amount };
+    expect(await recheckValidations(FIELDS, originals, 'a'.repeat(32))).toEqual(fresh(AMOUNT_OK));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/validate');
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({
       validated_json: FIELDS,
       run_id: 'a'.repeat(32),
+      edited_originals: originals,
     });
   });
 
@@ -354,7 +381,7 @@ describe('recheckValidations', () => {
       'fetch',
       vi.fn(async () => new Response(JSON.stringify({ detail: '请先登录' }), { status: 401 })),
     );
-    await expect(recheckValidations(FIELDS, undefined)).rejects.toThrow('请先登录');
+    await expect(recheckValidations(FIELDS, {}, undefined)).rejects.toThrow('请先登录');
   });
 });
 

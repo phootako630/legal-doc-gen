@@ -1,12 +1,18 @@
 // 律师改字段后，系统重新推出的字段当场换进字段表与材料面板（#422）：不当成律师的修改，不覆盖律师改过的行，
-// 撤销修改恢复分析时的，失败保留上一次的；律师改了重新推出的字段，来源留在新来源（#480），
-// 切换页面回来后也是（#541）。数据全部虚构
+// 撤销修改恢复分析时的，失败保留上一次的；律师改了重新推出的字段，来源是按其他修改推出的，
+// 切换页面回来、刷新网页后也是（#541）。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldTable } from '@/components/review/FieldTable';
 import { ReviewStep } from '@/components/review/ReviewStep';
-import { applyEditMap, buildReviewFields, collectEdits, withValidations } from './build-review-fields';
+import {
+  applyEditMap,
+  buildReviewFields,
+  collectEdits,
+  LAWYER_EDIT_SRC,
+  withValidations,
+} from './build-review-fields';
 import { changedDraft } from './draft';
 import {
   liveValidationsView,
@@ -72,7 +78,7 @@ function page(edits: Record<string, string>, outcome: RecheckOutcome | null) {
   return { live, caseState, rows, shown, row };
 }
 
-const DONE = nextOutcome(null, BASE, REFRESHED, KIND);
+const DONE = nextOutcome(null, BASE, REFRESHED);
 
 describe('重新推出的字段换进字段表', () => {
   it('仲裁改成民事起诉状：管辖三行的值、出处、状态一起换，旧页码与来源文件不留下，其他行不动', () => {
@@ -131,7 +137,7 @@ describe('重新推出的字段换进字段表', () => {
       validations: [],
       refreshed_fields: { addressee: derived('南京市雨花台区人民法院') },
     };
-    const outcome = nextOutcome(DONE, BASE, fresh, edits);
+    const outcome = nextOutcome(DONE, BASE, fresh);
     expect(page(edits, outcome).row('addressee')?.value).toBe('南京市雨花台区人民法院');
     expect(page(edits, outcome).row('court_district')).toMatchObject({
       editedValue: '南京市雨花台区',
@@ -146,10 +152,10 @@ describe('重新推出的字段换进字段表', () => {
   });
 
   it('重算失败：没成功过的显示分析时的，成功过的保留上一次的，都标可能不是最新', () => {
-    const never = page(KIND, nextOutcome(null, BASE, null, KIND));
+    const never = page(KIND, nextOutcome(null, BASE, null));
     expect(never.live.stale).toBe(true);
     expect(never.row('addressee')?.value).toBe('虚构仲裁委员会');
-    const later = page(KIND, nextOutcome(DONE, BASE, null, KIND));
+    const later = page(KIND, nextOutcome(DONE, BASE, null));
     expect(later.live.stale).toBe(true);
     expect(later.row('addressee')?.value).toBe('【待补充】人民法院');
   });
@@ -173,8 +179,8 @@ describe('重新推出的字段换进字段表', () => {
   });
 
   it('旧后端没有返回、换了案件的旧结果：显示分析时的', () => {
-    expect(page(KIND, nextOutcome(null, BASE, { validations: [] }, KIND)).caseState).toBe(CASE);
-    expect(page(KIND, nextOutcome(null, [], REFRESHED, KIND)).caseState).toBe(CASE);
+    expect(page(KIND, nextOutcome(null, BASE, { validations: [] })).caseState).toBe(CASE);
+    expect(page(KIND, nextOutcome(null, [], REFRESHED)).caseState).toBe(CASE);
   });
 });
 
@@ -188,28 +194,39 @@ describe('材料面板与左侧那一行一致', () => {
   });
 });
 
-// 律师先改文书类型，系统重新推出致送并给了新来源（补充协议第 5 页）；律师再改致送，之后后端不再返回它（#480）
-describe('律师改了重新推出的字段：来源留在新来源', () => {
+// 律师先改文书类型，系统重新推出致送并给了新来源（补充协议第 5 页）；律师再改致送，之后后端把致送的新来源
+// 放在 edited_* 里返回（#541），刷新网页后第一次重算也一样
+describe('律师改了重新推出的字段：来源是按其他修改推出的', () => {
   const NEW_SRC = '《虚构补充协议.pdf》第5页';
+  const JURISDICTION = { jurisdiction_text: derived('故原告向虚构市人民法院提起诉讼。') };
+  const addressee: FieldValue = {
+    value: '虚构区人民法院',
+    src: NEW_SRC,
+    page: 5,
+    source_file: '虚构补充协议.pdf',
+  };
+  const addresseeAt: CaseState['material_locations'] = {
+    addressee: { reason: 'derived', source: 'rule', material: 'c'.repeat(32), page: 5 },
+  };
+  /** 律师还没改致送时的重算响应 */
   const MOVED: ValidateResponse = {
     validations: [],
-    refreshed_fields: {
-      jurisdiction_text: derived('故原告向【待补充】人民法院提起诉讼。'),
-      addressee: { value: '虚构区人民法院', src: NEW_SRC, page: 5, source_file: '虚构补充协议.pdf' },
-    },
-    refreshed_locations: {
-      addressee: { reason: 'derived', source: 'rule', material: 'c'.repeat(32), page: 5 },
-    },
+    refreshed_fields: { ...JURISDICTION, addressee },
+    refreshed_locations: addresseeAt,
   };
   const BOTH = { ...KIND, addressee: '虚构市人民法院' };
-  /** 律师改过致送后的重算响应：不含致送 */
-  const WITHOUT: ValidateResponse = {
+  /** 律师改过致送后的重算响应 */
+  const EDITED: ValidateResponse = {
     validations: [],
-    refreshed_fields: { jurisdiction_text: derived('故原告向虚构市人民法院提起诉讼。') },
+    refreshed_fields: JURISDICTION,
     refreshed_locations: {},
+    edited_refreshed_fields: { addressee },
+    edited_refreshed_locations: addresseeAt,
   };
-  const moved = nextOutcome(null, BASE, MOVED, KIND);
-  const rechecked = nextOutcome(moved, BASE, WITHOUT, BOTH);
+  /** 按其他修改推出来与分析时一样（没重推过、律师把文书类型改了回去）：edited_* 里没有它 */
+  const SAME: ValidateResponse = { ...EDITED, edited_refreshed_fields: {}, edited_refreshed_locations: {} };
+  const moved = nextOutcome(null, BASE, MOVED);
+  const rechecked = nextOutcome(moved, BASE, EDITED);
 
   function source(edits: Record<string, string>, outcome: RecheckOutcome | null) {
     const { row, caseState } = page(edits, outcome);
@@ -231,39 +248,51 @@ describe('律师改了重新推出的字段：来源留在新来源', () => {
   };
 
   it.each([
-    ['重算还没回来', moved],
-    ['重算返回后（响应里没有这一项）', rechecked],
-    ['又重算一次', nextOutcome(rechecked, BASE, WITHOUT, BOTH)],
-    ['重算失败', nextOutcome(rechecked, BASE, null, BOTH)],
-    ['失败后又成功', nextOutcome(nextOutcome(moved, BASE, null, BOTH), BASE, WITHOUT, BOTH)],
+    ['刚改完、重算还没回来', moved],
+    ['重算返回后', rechecked],
+    ['刷新网页后第一次重算返回', nextOutcome(null, BASE, EDITED)],
+    ['重算失败', nextOutcome(rechecked, BASE, null)],
+    ['失败后又成功', nextOutcome(nextOutcome(moved, BASE, null), BASE, EDITED)],
   ])('%s：材料面板与「来源」一栏都是新来源，值是律师改的', (_, outcome) => {
     expect(source(BOTH, outcome)).toEqual({ ...AT_NEW, editedValue: '虚构市人民法院' });
   });
 
-  it('其他字段照新响应刷新；保存与提交的内容仍是分析结果加律师修改', () => {
-    const { row, shown } = page(BOTH, rechecked);
+  it('刷新网页后重算还没返回、或失败：先显示分析时的', () => {
+    expect(source(BOTH, null)).toMatchObject(AT_OLD);
+    expect(source(BOTH, nextOutcome(null, BASE, null))).toMatchObject(AT_OLD);
+  });
+
+  it('推出来与分析时一样：显示分析时的来源，之前重算过没有都一样', () => {
+    for (const previous of [null, moved, rechecked]) {
+      expect(source(BOTH, nextOutcome(previous, BASE, SAME))).toEqual({
+        ...AT_OLD,
+        editedValue: '虚构市人民法院',
+      });
+    }
+  });
+
+  it('其他字段照新响应刷新；系统推出的致送不当成当前的值，保存与提交的仍是分析结果加律师修改', () => {
+    const { row, shown, caseState } = page(BOTH, rechecked);
     expect(row('jurisdiction_text')?.value).toBe('故原告向虚构市人民法院提起诉讼。');
+    expect(panelFieldValue({ caseState, edits: BOTH, selectedKey: 'addressee' })).toBe(
+      '虚构市人民法院',
+    );
     expect(collectEdits(shown)).toEqual(BOTH);
+    const submitted = applyEditMap(CASE.extracted_fields, collectEdits(shown));
+    expect(submitted.addressee).toMatchObject({ value: '虚构市人民法院', src: LAWYER_EDIT_SRC });
+    expect(submitted.jurisdiction_text).toEqual(CASE.extracted_fields.jurisdiction_text);
   });
 
-  it('没有重新推出过的字段：律师改了仍显示分析时的来源', () => {
-    const edits = { ...KIND, addressee: '虚构市人民法院' };
-    const outcome = nextOutcome(null, BASE, WITHOUT, edits);
-    expect(source(edits, outcome)).toEqual({ ...AT_OLD, editedValue: '虚构市人民法院' });
+  it('只撤销对它的修改：恢复成当前重新推出的；全部撤销：恢复分析时的', () => {
+    const back = nextOutcome(rechecked, BASE, MOVED);
+    expect(source(KIND, back)).toEqual({ ...AT_NEW, editedValue: undefined });
+    expect(page(KIND, back).row('addressee')?.value).toBe('虚构区人民法院');
+    expect(source({}, rechecked)).toEqual({ ...AT_OLD, editedValue: undefined });
   });
 
-  it('撤销对它的修改：恢复成当前重新推出的，后端不再返回就恢复分析时的；全部撤销恢复分析时的', () => {
-    const again = { ...MOVED.refreshed_fields!.addressee, value: '虚构县人民法院' };
-    const fresh = { ...MOVED, refreshed_fields: { addressee: again } };
-    const back = nextOutcome(rechecked, BASE, fresh, KIND);
-    expect(page(KIND, back).row('addressee')).toMatchObject({ value: '虚构县人民法院', src: NEW_SRC });
-    expect(source(KIND, nextOutcome(rechecked, BASE, WITHOUT, KIND))).toEqual(AT_OLD);
-    expect(source({}, rechecked)).toEqual(AT_OLD);
-  });
-
-  it('换了案件：留住的来源作废', () => {
-    expect(source(BOTH, nextOutcome(rechecked, [], WITHOUT, BOTH))).toMatchObject(AT_OLD);
-    const other = nextOutcome({ ...rechecked, base: [] }, BASE, WITHOUT, BOTH);
+  it('别的分析结果上的重算作废', () => {
+    expect(source(BOTH, nextOutcome(rechecked, [], EDITED))).toMatchObject(AT_OLD);
+    const other = nextOutcome({ ...rechecked, base: [] }, BASE, SAME);
     expect(source(BOTH, other)).toMatchObject(AT_OLD);
   });
 
@@ -293,7 +322,7 @@ describe('律师改了重新推出的字段：来源留在新来源', () => {
       expect(html).not.toContain('虚构合同.pdf》第9页');
       expect(html).not.toContain(RECHECK_FAILED_NOTE);
 
-      const failed = remounted(nextOutcome(rechecked, BASE, null, BOTH));
+      const failed = remounted(nextOutcome(rechecked, BASE, null));
       expect(failed).toContain('虚构补充协议.pdf');
       expect(failed).toContain(RECHECK_FAILED_NOTE);
     });
@@ -306,8 +335,7 @@ describe('律师改了重新推出的字段：来源留在新来源', () => {
   });
 
   it('重新推出时没有新定位：律师改了以后也不指着旧值的页', () => {
-    const unlocated = nextOutcome(null, BASE, { ...MOVED, refreshed_locations: {} }, KIND);
-    const outcome = nextOutcome(unlocated, BASE, WITHOUT, BOTH);
+    const outcome = nextOutcome(null, BASE, { ...EDITED, edited_refreshed_locations: {} });
     expect(source(BOTH, outcome)).toMatchObject({ src: NEW_SRC, rowPage: 5, at: 'empty' });
   });
 });
