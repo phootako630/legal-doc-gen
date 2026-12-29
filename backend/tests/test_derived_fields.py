@@ -3052,6 +3052,114 @@ def test_issue_293_thousands_comma_lump_sum_guard(clause, rate, amount):
     assert fields.get("penalty_amount", {}).get("value") == amount
 
 
+_LATE_INTEREST = "甲方逾期付款的，按每日万分之三支付利息"
+_LATE_LOAN_RATE = "甲方逾期付款的，按同期贷款利率支付利息"
+
+
+# 去掉千分位逗号的写法结果相同（#313）
+def _both_spellings(clause: str, rate: str, amount: str):
+    for m in (amount, re.sub("[,，]", "", amount)):
+        yield m, apply_derived_fields(_f(breach_interest_rate_text=rate, breach_clause_text=clause.format(m)))
+
+
+@pytest.mark.parametrize("amount", ["10,000元", "10，000元", "1,234,567.89元"])
+@pytest.mark.parametrize(
+    ("clause", "rate", "key", "part", "text"),
+    [
+        # 另约定的违约金：引用不截断，按贷款利率计付的认得出金额
+        (f"{_LATE_INTEREST}；逾期超过90日的，另应支付违约金{{}}。", "每日万分之三", "interest_term", "src", "「另应支付违约金{}」"),
+        (f"{_LATE_LOAN_RATE}；逾期超过90日的，甲方另支付{{}}违约金。", "同期贷款利率", "interest_term", "src", "「甲方另支付{}违约金」"),
+        # 「不超过……元的」是条件，不是上限：后面的金额照样提示
+        (f"{_LATE_LOAN_RATE}；逾期金额不超过{{}}的另付违约金500元。", "同期贷款利率", "interest_term", "src", "另有违约金的写法"),
+        # 上限照写进诉请
+        (f"{_LATE_INTEREST}；违约金总额以{{}}为限。", "每日万分之三", "penalty_cap", "value", "，总额以{}为限"),
+        # 同一分句里违约金、利息两种叫法
+        ("甲方逾期付款的，支付{}违约金并按每日万分之三支付利息。", "每日万分之三", "interest_term", "src", "核对叫法，待核实"),
+    ],
+)
+def test_thousands_comma_reads_as_plain_amount(clause, rate, key, part, text, amount):
+    for m, fields in _both_spellings(clause, rate, amount):
+        assert text.format(m) in fields[key][part]
+
+
+@pytest.mark.parametrize("amount", ["10,000元", "10，000元", "1,234,567.89元"])
+@pytest.mark.parametrize(
+    ("clause", "rate"),
+    [
+        # 上限整个去掉，不把剩下的「000元」当成另约定的金额
+        (f"{_LATE_LOAN_RATE}，违约金最高不超过{{}}。", "同期贷款利率"),
+        (f"{_LATE_LOAN_RATE}，违约金总额以{{}}为限。", "同期贷款利率"),
+        # 违约条件写着金额，违约金是乙方付的
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方有权要求支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方因可归责于自身的原因造成损失{{}}以上的，应向甲方支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方还要求支付违约金。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方应扣除违约金后支付余款。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，甲方应支付的违约金由乙方承担。", "每日万分之三"),
+        (f"{_LATE_INTEREST}；乙方逾期交货造成损失{{}}以上的，导致甲方支付违约金的由乙方赔偿。", "每日万分之三"),
+        # 费率与「违约金」在同一分句，叫法分得清
+        ("甲方逾期付款的，每日违约金按{}的万分之三计算，不另支付利息。", "万分之三"),
+    ],
+)
+def test_thousands_comma_adds_no_note(clause, rate, amount):
+    for _, fields in _both_spellings(clause, rate, amount):
+        assert "待核实" not in fields["interest_term"]["src"]
+
+
+# 「金额不超过……元的」是分档条件，不是上限：后面的倍数不能一起去掉、直接写 LPR
+@pytest.mark.parametrize("amount", ["100,000元", "100，000元"])
+@pytest.mark.parametrize(
+    "tail",
+    ["的按", "整的按", "及以下的按", "或以下的按", "或者更少的按", "人民币的按", "（含）的按", "或以下部分按", "按", "的以", "或合同总价5%的部分按", "或合同总价5%的部分支付"],
+)
+def test_tier_condition_is_not_a_cap(tail, amount):
+    clause = f"甲方逾期付款金额不超过{{}}{tail}同期贷款利率的1.5倍支付利息。"
+    for _, fields in _both_spellings(clause, "同期贷款利率", amount):
+        assert fields["interest_rate_basis"]["value"] is None
+
+
+# 倍数在上限说法前面、或金额没写「元」：也不能当成上限的一部分去掉
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，以同期贷款利率的1.5倍支付利息并以{}元为限。",
+        "甲方逾期付款的，以同期贷款利率的1.5倍支付利息但不超过{}元为限。",
+        "甲方逾期付款的，应以LPR的1.5倍支付违约金但最高不高于{}元为限。",
+        "甲方逾期付款金额不超过¥{}部分按同期贷款利率的1.5倍支付利息。",
+    ],
+)
+def test_cap_does_not_swallow_the_multiplier(clause):
+    for _, fields in _both_spellings(clause, "同期贷款利率", "10,000"):
+        assert fields["interest_rate_basis"]["value"] is None
+
+
+# 上限取不干净的留给律师，不悄悄漏
+@pytest.mark.parametrize("cap", ["以超过{}部分的5%为限", "累计{}为限"])
+def test_unreadable_cap_is_left_to_the_lawyer(cap):
+    for _, fields in _both_spellings(f"{_LATE_INTEREST}，{cap}。", "每日万分之三", "10,000元"):
+        assert fields["penalty_cap"]["value"] is None
+
+
+# 真上限里的百分比不是加成，照旧写 LPR
+@pytest.mark.parametrize(
+    "tail",
+    ["整", "人民币", "/台", "为限", "（合同总价的5%）", "整（大写：壹万元整）", "且不超过合同总价的5%"],
+)
+def test_cap_after_loan_rate_is_not_an_adjustment(tail):
+    for _, fields in _both_spellings(f"{_LATE_LOAN_RATE}，最高不超过{{}}{tail}。", "同期贷款利率", "10,000元"):
+        assert fields["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS and "待核实" not in fields["interest_term"]["src"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["逾期1,支付违约金", "第3，4条", "10，20日", "每日100，累计不超过5000元", "合同2024，100元", "12,3456元"],
+)
+def test_comma_between_other_numbers_still_splits(text):
+    from app.services.derived_fields import _PART_RE, _sentence_parts
+
+    parts = re.split("[，,]", text)
+    assert _PART_RE.findall(text) == parts and _sentence_parts(text) == [parts]
+
+
 # ── #400「逾期一日按……」没有「每」字：不当一次性违约金算金额；触发期限、「一次性」、乙方逾期的不变 ─────────
 @pytest.mark.parametrize(
     ("clause", "rate", "cap"),
