@@ -187,7 +187,7 @@ class DerivedLocation(BaseModel):
     （违约金、起算日、管辖法院等）、plaintiff_table 取自《原告信息表》、lawyer_fixed 律师给定的固定值（原告电话），
     归类见 services/derived_fields.DERIVED_SOURCES。
     出处沿用了上游字段的材料与页码（被告名称、原告名称等「以合同为准」的值，见 material_location._derived_page）时
-    另给 material、page：材料面板跳到这一页、注明按规则取自这里，只跳页不画框；没有时不输出，面板提示在预览页核对。
+    另给 material、page：材料面板跳到这一页、注明按规则取自这里，只跳页不画框；没有时不输出，面板提示在预览页核对（没有填值的提示看来源）。
     """
 
     reason: Literal["derived"] = "derived"
