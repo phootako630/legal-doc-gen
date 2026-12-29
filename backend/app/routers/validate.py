@@ -12,8 +12,8 @@ from pydantic import BaseModel
 
 from app.agent.runner import refreshed_locations, review_materials
 from app.services import run_log
-from app.services.review_checks import recheck, recheck_edited
-from app.services.validators import ValidationCheck, check_to_dict
+from app.services.review_checks import Recheck, recheck, recheck_edited
+from app.services.validators import check_to_dict
 
 router = APIRouter()
 
@@ -41,25 +41,27 @@ class ValidateResponse(BaseModel):
 
 @router.post("/validate", response_model=ValidateResponse)
 async def validate(req: ValidateRequest) -> ValidateResponse:
-    """按审核页当前字段重算确定性校验（非 LLM），返回最新结论与系统重新推出的字段。"""
+    """按审核页当前字段重算确定性校验（非 LLM），返回最新结论、系统重新推出的字段，以及律师改过的字段的来源（只用来显示）。"""
     materials = await review_materials(req.run_id, run_log.current_user()) if req.run_id else None
     files, checklist = materials if materials else (None, None)
 
-    async def located(checks: list[ValidationCheck], refreshed: dict[str, dict], fields: dict) -> dict:
+    async def located(result: Recheck) -> dict:
         """重新推出的字段的材料定位：按同一次推算的全部字段与校验结论找。"""
-        validations = [check_to_dict(c) for c in checks]
-        return await refreshed_locations(req.run_id or "", fields, set(refreshed), files or [], validations)
+        validations = [check_to_dict(c) for c in result.checks]
+        return await refreshed_locations(
+            req.run_id or "", result.fields, set(result.refreshed), files or [], validations
+        )
 
-    checks, refreshed, fields = recheck(req.validated_json, files, checklist)
+    current = recheck(req.validated_json, files, checklist)
     edited_fields: dict[str, dict] = {}
     edited_locations: dict[str, dict] = {}
-    for result in recheck_edited(req.validated_json, req.edited_originals, files, checklist):
-        edited_fields |= result[1]
-        edited_locations |= await located(*result)
+    for edited in recheck_edited(req.validated_json, req.edited_originals, files, checklist):
+        edited_fields |= edited.refreshed
+        edited_locations |= await located(edited)
     return ValidateResponse(
-        validations=[check_to_dict(c) for c in checks],
-        refreshed_fields=refreshed,
-        refreshed_locations=await located(checks, refreshed, fields),
+        validations=[check_to_dict(c) for c in current.checks],
+        refreshed_fields=current.refreshed,
+        refreshed_locations=await located(current),
         edited_refreshed_fields=edited_fields,
         edited_refreshed_locations=edited_locations,
     )

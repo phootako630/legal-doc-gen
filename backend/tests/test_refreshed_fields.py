@@ -102,9 +102,13 @@ def test_old_case_with_copied_lawyer_source_is_refreshed():
         assert not {"claim_amount", "unpaid_amount"} & set(refreshed)
 
 
-def test_location_follows_refreshed_source(monkeypatch):
+@pytest.fixture
+def scanned_contract(monkeypatch):
     file = {"filename": "虚构合同.pdf", "is_scanned": True, "file_id": "f" * 32, "page_count": 5}
     monkeypatch.setattr("app.routers.validate.review_materials", AsyncMock(return_value=([file], None)))
+
+
+def test_location_follows_refreshed_source(scanned_contract):
     fields = {"contract_party_a": {**_node("虚构置业有限公司"), "page": 3}}
     location = _post("/api/validate", fields, run_id="a" * 32)["refreshed_locations"]["defendant_name"]
     assert location["page"] == 3 and location["material"]
@@ -169,12 +173,6 @@ _INTEREST = prepare_fields({
     "breach_clause_text": {**_node("甲方逾期付款的，应支付逾期付款利息。", "《虚构合同.pdf》第3页"), "page": 3},
     "contract_no": _node("XX-虚构-001", "《虚构审批表.pdf》第1页"),
 })
-
-
-@pytest.fixture
-def scanned_contract(monkeypatch):
-    file = {"filename": "虚构合同.pdf", "is_scanned": True, "file_id": "f" * 32, "page_count": 5}
-    monkeypatch.setattr("app.routers.validate.review_materials", AsyncMock(return_value=([file], None)))
 
 
 def test_edited_row_gets_the_source_it_would_have(scanned_contract):
