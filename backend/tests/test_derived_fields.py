@@ -278,23 +278,22 @@ def test_elevator_qty_follows_acceptance(
 
 
 def test_elevator_qty_cleared_without_acceptance():
-    # 没有验收台数：抽取模型预填的台数（多是签约台数）不能证明已验收，清空待律师确认（#168 复审）
+    # 没有验收台数：抽取模型预填的台数（多是签约台数）不能证明已验收，清空（#168 复审）
     fields = apply_derived_fields(_f(elevator_qty=15, elevator_qty_by_approval=15))
     assert fields["elevator_qty"]["value"] is None
-    assert "待律师确认" in fields["elevator_qty"]["src"]
+    # 出处只写原因（#581）
+    assert fields["elevator_qty"]["src"] == "未数出验收报告台数，签约台数不能代替验收台数"
     # 律师确认过的台数不被清掉
     kept = apply_derived_fields({**_f(elevator_qty_by_approval=15), "elevator_qty": {"value": 15, "src": "律师确认"}})
     assert kept["elevator_qty"]["value"] == 15
 
 
-def test_elevator_qty_without_any_source_qty_does_not_promise_lawyer_question():
-    # 审批表、合同、验收报告都没有台数：qty_check 不暂停（nodes._qty_without_acceptance_pending），
-    # 出处不能写「待律师确认」让律师等一个不会出现的问题
+def test_elevator_qty_without_any_source_qty_only_says_not_counted():
+    # 审批表、合同、验收报告都没有台数：没有签约台数，出处不提它（#581）
     fields = apply_derived_fields(_f(elevator_qty=15))
     node = fields["elevator_qty"]
     assert node["value"] is None
-    assert "待律师确认" not in node["src"]
-    assert "未数出验收报告台数" in node["src"] and "待补充" in node["src"]
+    assert node["src"] == "未数出验收报告台数"
 
 
 @pytest.mark.parametrize(

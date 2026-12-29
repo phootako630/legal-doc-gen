@@ -378,7 +378,7 @@ def _derived_page(run_id: str, node: dict, files: list[dict]) -> dict:
     另给 page_from_anchor：出处没写页码，页码来自上游值回原文锚定命中的页，即名称、违约条款原文在材料中出现的页
     （同等命中的多处取页码最前的；出处写签章类位置的取有盖章字样的页、都没有取最后一页，见
     provenance._seal_page_hit），不一定是出处说的签章页、条款位置；材料面板据此换一句提示。
-    给空（照旧只提示在预览页核对）：出处没写材料（如律师在断点改过上游值）、没有锚定页、页码与出处不一致、超出页数、
+    给空（不跳页，只显示提示）：出处没写材料（如律师在断点改过上游值）、没有锚定页、页码与出处不一致、超出页数、
     材料打不开、同名材料有几份分不清、Word（没有分页）。
     只跳页不画框：派生值不一定与原文逐字相同。
     上游值同等命中几份材料时不走这里，按上游列出全部候选（见 locate_noted_fields）。
@@ -413,7 +413,7 @@ def locate_noted_fields(
       derived  —— 派生字段：带值从哪来 source（按规则推出 / 原告信息表 / 律师给定的固定值，
                   见 derived_fields.DERIVED_SOURCES）。出处沿用了上游字段的材料与页码（_derived_page）时另带
                   material、page（出处没写页码、按锚定页跳时再带 page_from_anchor），材料面板跳到那一页并注明
-                  按规则取自这里；其余不跳页，按来源提示在预览页核对。
+                  按规则取自这里；其余不跳页，按来源提示在预览页核对（没有填值的提示看来源）。
                   律师确认过的派生字段不算（出处已是律师写的）。
       same_hit —— 值同等质量地命中几份材料：系统按模型的出处选了一份，不是原文核实出来的；列出各份候选材料
                   {reason: "same_hit", candidates: [{name, chosen, material, page, anchor, anchor_literal}]}，律师逐份切换查看。

@@ -260,6 +260,22 @@ def test_edited_row_is_not_called_cleared_when_analysis_cleared_it():
     assert edited["claim_amount"]["src"] == "缺「未付金额」，推不出这一项"
 
 
+@pytest.mark.parametrize(("signed", "reason"), [
+    ({"elevator_qty_by_approval": _node(5), "elevator_qty_by_contract": _node(5)},
+     "未数出验收报告台数，签约台数不能代替验收台数"),
+    ({}, "未数出验收报告台数"),
+])
+def test_qty_source_only_says_why_it_is_blank(signed, reason):
+    # 律师清空验收台数（#581）：台数的来源只写原因；律师再自己填了台数，来源还是这一句，不能写着「待律师确认」「待补充」
+    analyzed = prepare_fields({**signed, "elevator_qty_by_acceptance": _node(5, "《虚构验收报告.pdf》")})
+    assert analyzed["elevator_qty"]["value"] == 5
+    blank = {"elevator_qty": {"value": None, "src": reason, "derived": True}}
+    cleared = {"elevator_qty_by_acceptance": ""}
+    assert _validate_edited(analyzed, cleared)["refreshed_fields"] == blank
+    body = _validate_edited(analyzed, {**cleared, "elevator_qty": "4"})
+    assert body["edited_refreshed_fields"] == blank and body["refreshed_fields"] == {}
+
+
 def test_edited_row_lists_upstream_candidates(monkeypatch):
     # 上游同等命中两份合同（#354）：律师改过的原告名称照样列出两份候选，与没改它时一样
     files, fields = _same_hit_case()
