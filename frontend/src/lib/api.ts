@@ -3,7 +3,6 @@ import type {
   UploadResponse,
   UploadProgress,
   LlmProgress,
-  ExtractResponse,
   GenerateResponse,
   GeneratedComplaint,
   ValidateResponse,
@@ -145,31 +144,6 @@ export async function fetchExtractProgress(): Promise<LlmProgress | null> {
   } catch {
     return null;
   }
-}
-
-/** 调用 LLM 完成抽取与校验；携带文件名/类型/是否扫描件，供后端结构化拼装与 OCR 标记 */
-export async function extractFields(
-  files: ParsedFile[],
-  internetAllowed: boolean,
-): Promise<ExtractResponse> {
-  const res = await safeFetch(`${BASE}/extract`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      files: files.map((f) => ({
-        filename: f.filename,
-        text: f.text,
-        is_scanned: f.is_scanned,
-        identified_type: f.identified_type,
-        pages: f.pages ?? [],
-        scan_layer_pages: f.scan_layer_pages ?? [],
-        file_id: f.file_id ?? null,
-      })),
-      internet_allowed: internetAllowed,
-    }),
-  });
-  if (!res.ok) throw await extractError(res, '字段抽取失败');
-  return res.json() as Promise<ExtractResponse>;
 }
 
 /**

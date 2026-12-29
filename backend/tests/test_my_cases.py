@@ -18,14 +18,13 @@ from app.agent.graph import reset_graph
 from app.main import app
 from app.routers import generate as generate_router
 from app.services import auth_store, case_snapshot, run_log
-from tests.conftest import Model
+from tests.conftest import CHECKED, Model
 
 FILE = "虚构梧桐公寓审批表.pdf"
 DEFENDANT = "虚构丁戊己置业有限公司"
 SITE = "虚构省虚构市梧桐公寓项目"
 EDITED = "虚构庚辛壬置业有限公司"
 _BODY = {"files": [{"filename": FILE, "text": "虚构审批表"}], "internet_allowed": True}
-_PROSE = "无冲突\n---HIGHLIGHT---\n"
 
 pytestmark = pytest.mark.usefixtures("accounts")
 
@@ -47,7 +46,7 @@ def _conflict() -> dict:
 
 
 def _retention(**extra) -> dict:
-    """停在质保金断点；作答后节点就跑完了，出错的是后面的校验说明。"""
+    """停在质保金断点；作答后节点就跑完了，出错的是后面的校验。"""
     return _fields(retention_ratio="5%", **extra)
 
 
@@ -62,11 +61,11 @@ def _client(user: str | None = "jia") -> TestClient:
 
 
 def _analyze(client: TestClient, model: Model, fields: dict) -> dict:
-    model.replies += [fields, _PROSE]
+    model.replies += [fields, CHECKED]
     res = client.post("/api/analyze", json=_BODY)
     assert res.status_code == 200, res.text
     if res.json()["pending"]:
-        model.replies.pop()  # 停在断点：校验说明还没用到
+        model.replies.pop()  # 停在断点：校验还没用到
     return res.json()
 
 
@@ -201,7 +200,7 @@ def test_pending_review_generated_and_changed_after(model):
     run_id = case["run_id"]
     assert (case["status"], _listed(c)[0]["status"]) == ("pending", "pending")
 
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, version=0).json()
     assert (done["status"], done["version"], done["pending"]) == ("review", 1, None)
     assert _listed(c)[0]["status"] == "review"
@@ -254,7 +253,7 @@ def test_generated_is_known_without_snapshots(model, monkeypatch):
 
 
 def test_running_analysis_can_be_reopened_until_it_finishes(model):
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         model.hold()
@@ -285,7 +284,7 @@ def test_running_analysis_can_be_reopened_until_it_finishes(model):
 
 def test_failed_analysis_does_not_open_as_an_empty_case(model):
     c = _client()
-    model.replies = [_fields(), ValueError("虚构的模型故障")]  # 抽取完、校验说明时出错
+    model.replies = [_fields(), ValueError("虚构的模型故障")]  # 抽取完、校验时出错
     with pytest.raises(ValueError):
         c.post("/api/analyze", json=_BODY)
     [row] = _listed(c)
@@ -321,7 +320,7 @@ def test_failed_answer_stays_pending_and_can_be_retried(model):
     assert _listed(c)[0]["status"] == "pending"
     opened = c.get(f"/api/case/{run_id}").json()
     assert (opened["status"], opened["pending"]["kind"], opened["version"]) == ("pending", "conflict", 0)
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     assert _answer(c, run_id, version=0).json()["status"] == "review"  # 同一版本就能重试
 
 
@@ -339,7 +338,7 @@ def test_failed_retention_answer_can_be_answered_differently(model, page):
         opened = c.get(f"/api/case/{run_id}").json()
         assert _asked(opened) == ("pending", ["payable_ratio"], 0)
         assert opened["extracted_fields"]["defendant_name"]["value"] == DEFENDANT
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, _ratio("100%"), **page).json()
     assert (done["status"], done["version"]) == ("review", 1)
     assert done["extracted_fields"]["payable_ratio"]["value"] == "100%"
@@ -355,7 +354,7 @@ def test_failure_after_the_second_breakpoint_keeps_the_first_answer(model):
     opened = c.get(f"/api/case/{run_id}").json()
     assert _asked(opened) == ("pending", ["payable_ratio"], 1)
     assert opened["extracted_fields"]["elevator_qty"]["value"] == "8"
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, _ratio("100%"), version=1).json()
     values = {k: done["extracted_fields"][k]["value"] for k in ("elevator_qty", "payable_ratio")}
     assert (done["status"], values) == ("review", {"elevator_qty": "8", "payable_ratio": "100%"})
@@ -372,7 +371,7 @@ def test_answer_cut_short_by_a_restart_can_be_answered_again(model, answer_writt
     asyncio.run(reset_graph())
     model.release()
     assert _asked(c.get(f"/api/case/{run_id}").json()) == ("pending", ["payable_ratio"], 0)
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, _ratio("100%"), version=0).json()
     assert (done["status"], done["extracted_fields"]["payable_ratio"]["value"]) == ("review", "100%")
 
@@ -382,7 +381,7 @@ def test_only_one_of_two_simultaneous_retries_runs(model):
     run_id = _analyze(c, model, _retention())["run_id"]
     model.replies = [RuntimeError("虚构的模型故障")]
     _answer(c, run_id, _ratio("95%"), version=0)
-    model.replies = [_PROSE]  # 只够一处
+    model.replies = [CHECKED]  # 只够一处
 
     async def scenario():
         model.hold()
@@ -408,7 +407,7 @@ def test_answering_a_failed_analysis_is_refused_without_calling_the_model(model,
     model.replies = [ValueError("虚构的模型故障")]
     with pytest.raises(ValueError):
         c.post("/api/analyze", json=_BODY)
-    model.replies = [_retention(), _PROSE]
+    model.replies = [_retention(), CHECKED]
     refused = _answer(c, _listed(c)[0]["run_id"], _ratio("95%"), **page)
     assert (refused.status_code, refused.json()["case"]["status"]) == (409, "failed")
     assert len(model.replies) == 2
@@ -497,7 +496,7 @@ def test_only_one_of_two_simultaneous_saves_wins(model):
 
 def test_only_one_of_two_simultaneous_answers_runs(model):
     run_id = _analyze(_client(), model, _conflict())["run_id"]
-    model.replies = [_PROSE]  # 只够一处作答
+    model.replies = [CHECKED]  # 只够一处作答
 
     async def scenario():
         model.hold()
@@ -550,7 +549,7 @@ def test_answer_is_not_taken_for_the_next_question_when_the_version_was_not_bump
         assert _asked(case) == ("pending", ["payable_ratio"], 0)
         assert case["extracted_fields"]["elevator_qty"]["value"] == "8"
         assert not (case["extracted_fields"].get("payable_ratio") or {}).get("value")
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, run_id, _ratio("95%"), version=0).json()
     assert (done["status"], done["version"]) == ("review", 1)
     assert done["extracted_fields"]["payable_ratio"]["value"] == "95%"
@@ -562,7 +561,7 @@ def test_answer_is_not_taken_for_the_next_question_when_the_version_was_not_bump
 def test_pages_opened_before_the_upgrade_keep_working(model):
     c = _client()
     case = _analyze(c, model, _conflict())
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     done = _answer(c, case["run_id"])
     assert (done.status_code, done.json()["pending"]) == (200, None)
     late = _answer(c, case["run_id"])  # 断点已回答过：返回最新结果，不重复提交
@@ -579,7 +578,7 @@ def test_old_page_repeating_the_previous_answer_gets_the_current_question(model)
         res = _answer(c, run_id, {"elevator_qty": qty})
         assert res.status_code == 200 and _asked(res.json()) == ("pending", ["payable_ratio"], 1)
         assert res.json()["extracted_fields"]["elevator_qty"]["value"] == "8"
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
     blank = _answer(c, run_id, {"payable_ratio": None}).json()  # 留空也是回答
     assert (blank["status"], blank["version"]) == ("review", 2)
 
@@ -627,7 +626,7 @@ def _stored_rows() -> dict[str, int]:
 
 def test_nothing_is_left_when_a_case_expires_while_being_answered(model):
     run_id = _analyze(_client(), model, _retention())["run_id"]
-    model.replies = [_PROSE]
+    model.replies = [CHECKED]
 
     async def scenario():
         model.hold()
@@ -648,7 +647,7 @@ def test_nothing_is_left_when_a_case_expires_while_being_answered(model):
 
 def test_purge_leaves_running_cases_alone(model):
     pending = _analyze(_client(), model, _retention())["run_id"]
-    model.replies = [_fields(), _PROSE]
+    model.replies = [_fields(), CHECKED]
 
     async def scenario():
         model.hold()

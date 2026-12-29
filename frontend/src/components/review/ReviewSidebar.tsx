@@ -1,23 +1,17 @@
-// 审核页右侧侧栏（审核工作区，#246）：「材料」「核对结果」「重点提示」三个标签，律师点字段自动切到「材料」。
-import { Suspense, lazy } from 'react';
+// 审核页右侧侧栏（审核工作区，#246）：「材料」与另一个标签——审核页是「需处理」清单（#586），
+// 断点页是「核对结果」。律师点字段自动切到「材料」。
+import { Suspense, lazy, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ValidationReport } from './ValidationReport';
-import { HighlightList } from './HighlightList';
 import { MaterialLoading } from './MaterialLoadStatus';
-import { AttentionPanel } from './prototype/AttentionPanel';
-import { FormattedReport } from './prototype/FormattedReport';
-import type { AttentionGroups } from '@/lib/prototype-attention-groups';
-import type { Variant } from './prototype/VariantSwitcher';
-import type { LiveValidations } from '@/lib/live-validations';
 import type { MaterialPanelView } from '@/lib/review-workspace';
 import type { CaseState, FieldStatus } from '@/lib/types';
 
 // PDF.js 只在进入审核页时才下载（单独的 chunk）
 const MaterialPanel = lazy(() => import('./MaterialPanel'));
 
-export type SidebarTab = 'report' | 'highlight' | 'material';
+export type SidebarTab = 'overview' | 'material';
 
 /** 工作区状态：当前标签与材料面板显示的内容 */
 export interface SidebarWorkspace {
@@ -40,17 +34,14 @@ export interface SidebarWorkspace {
 
 interface ReviewSidebarProps {
   caseState: CaseState;
-  /** 「系统核对」显示的结论：律师改字段后重算的（#216） */
-  live: LiveValidations;
+  /** 「材料」以外的那个标签 */
+  overview: { label: string; content: ReactNode };
   workspace: SidebarWorkspace;
   /** 审核工作区布局容器给的尺寸类（#257：并排时撑满分出的宽度，抽屉里撑满高度） */
   className?: string;
-  /** 【原型】核对结果的方案；断点页不传，保持现状 */
-  prototype?: { variant: Variant; groups: AttentionGroups; onSelect: (key: string) => void };
 }
 
-export function ReviewSidebar({ caseState, live, workspace, className, prototype }: ReviewSidebarProps) {
-  const variant = prototype?.variant ?? 'now';
+export function ReviewSidebar({ caseState, overview, workspace, className }: ReviewSidebarProps) {
   return (
     <Card role="complementary" className={cn('min-h-0 p-4 xl:h-workspace xl:min-h-[520px]', className)}>
       <Tabs
@@ -60,10 +51,7 @@ export function ReviewSidebar({ caseState, live, workspace, className, prototype
       >
         <TabsList className="w-full">
           <TabsTrigger value="material" className="flex-1 text-xs">材料</TabsTrigger>
-          <TabsTrigger value="report" className="flex-1 text-xs">
-            {prototype && variant === 'A' ? `需处理（${prototype.groups.total}）` : '核对结果'}
-          </TabsTrigger>
-          {variant !== 'A' && <TabsTrigger value="highlight" className="flex-1 text-xs">重点提示</TabsTrigger>}
+          <TabsTrigger value="overview" className="flex-1 text-xs">{overview.label}</TabsTrigger>
         </TabsList>
         {/* 切到别的标签再回来不重新下载材料 */}
         <TabsContent value="material" keepMounted className="min-h-0 flex-1">
@@ -77,21 +65,9 @@ export function ReviewSidebar({ caseState, live, workspace, className, prototype
             />
           </Suspense>
         </TabsContent>
-        <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto">
-          {prototype && variant === 'A' ? (
-            <AttentionPanel groups={prototype.groups} onSelect={prototype.onSelect} />
-          ) : (
-            <ValidationReport
-              report={caseState.validation_report}
-              validations={live.validations}
-              edited={live.edited}
-              stale={live.stale}
-              body={variant === 'B' ? <FormattedReport report={caseState.validation_report} /> : undefined}
-            />
-          )}
-        </TabsContent>
-        <TabsContent value="highlight" className="min-h-0 flex-1 overflow-y-auto">
-          <HighlightList highlightList={caseState.highlight_list} edited={live.edited} />
+        {/* 点清单里的名称会切到「材料」，回来时停在原处，接着处理下一项 */}
+        <TabsContent value="overview" keepMounted className="min-h-0 flex-1 overflow-y-auto">
+          {overview.content}
         </TabsContent>
       </Tabs>
     </Card>

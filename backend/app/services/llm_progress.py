@@ -1,4 +1,4 @@
-# LLM 处理进度（材料清点 / 字段抽取 / 校验高亮），按 progress_id 隔离，供前端轮询各自任务
+# 分析进度（材料清点 / 字段抽取 / 校验高亮），按 progress_id 隔离，供前端轮询各自任务
 #
 # 路由用 track(progress_id, total_stages) 包住一次分析；agent 节点里调用 start_stage()
 # 无需传 id（见 progress_table 的 contextvar 说明）。

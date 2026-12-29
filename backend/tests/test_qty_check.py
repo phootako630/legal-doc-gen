@@ -85,7 +85,7 @@ def _run(monkeypatch, extracted, files, ocr=None):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[extracted, "无\n---HIGHLIGHT---\n"]),
+        AsyncMock(side_effect=[extracted]),
     )
     if ocr is not None:
         monkeypatch.setattr(nodes_mod, "ocr_page", ocr)

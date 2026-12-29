@@ -33,15 +33,10 @@ class ValidationCheck:
     message: str
     related_fields: list[str] = field(default_factory=list)
     # applicable=False 表示本次检查跳过（既非通过也非冲突）：passed=False 是没读到、没法核对，要让律师知道没核对过；
-    # passed=True 是本案没有这回事（如没有转引战略合同），审核页与给模型的清单都不列（relevant）
+    # passed=True 是本案没有这回事（如没有转引战略合同），审核页不列
     applicable: bool = True
     # 通过但需律师留意（如台数不一致、已按律师规则取验收报告口径）：前端标橙色提醒，不算冲突
     needs_review: bool = False
-
-    @property
-    def relevant(self) -> bool:
-        """本案有这回事：核对过，或该核对却没读到。"""
-        return self.applicable or not self.passed
 
     @property
     def is_conflict(self) -> bool:

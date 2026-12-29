@@ -1,0 +1,151 @@
+// 审核页「需处理」清单（#586）：分不清本案合同的合成一件事、其余按原因合并、律师改好一项少一项、
+// 重算后按新的受影响字段归组、旧后端没有标记也能显示；断点页只有核对结果。数据全部虚构
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AttentionPanel } from '@/components/review/AttentionPanel';
+import { ReviewStep } from '@/components/review/ReviewStep';
+import { attentionList, type AttentionItem } from './attention-list';
+import { liveValidationsView, nextOutcome, RECHECK_FAILED_NOTE } from './live-validations';
+import { refreshedCase } from './review-workspace';
+import type { CaseState, ValidateResponse, ValidationCheck } from './types';
+
+const UNCLEAR = '材料里有多份合同，分不清哪一份是本案合同';
+const check = (key: string, over: Partial<ValidationCheck>): ValidationCheck => ({
+  key,
+  passed: true,
+  applicable: true,
+  is_conflict: false,
+  needs_review: false,
+  message: key,
+  related_fields: [],
+  ...over,
+});
+const AMOUNT = check('amount_reconcile', {
+  passed: false,
+  is_conflict: true,
+  message: '金额对不上',
+  related_fields: ['total_amount', 'paid_amount'],
+});
+const CHECKS = [
+  AMOUNT,
+  check('materials', { needs_review: true, message: '未上传验收报告' }),
+  check('date_valid', { message: '日期格式正确' }),
+  check('credit_code', { applicable: false, passed: false, message: '没有信用代码，未核对' }),
+  check('strategic', { applicable: false, message: '本案没有战略合同' }),
+];
+const CASE = {
+  run_id: 'a'.repeat(32),
+  validations: CHECKS,
+  pending: null,
+  contract_unclear: {
+    contracts: ['虚构买卖合同.pdf', '虚构安装合同.pdf'],
+    reason: '没有一份的合同编号与审批表对得上',
+    fields: ['payment_clause_text', 'court_district', 'contract_title'],
+  },
+  extracted_fields: {
+    contacts: [{ name: { value: '虚构联系人' }, phone: { value: '000' } }],
+    defendant_legal_rep: { value: null, src: '没有企业信用信息' },
+    defendant_address: { value: null, src: '按律师规则：没有企业信用信息' },
+    contract_no: { value: 'XX-虚构-001', src: '《虚构审批表.pdf》' },
+    contract_title: { value: '虚构安装合同', src: `${UNCLEAR}，待核实` },
+    total_amount: { value: 100, src: '《虚构审批表.pdf》' },
+    amount_currency: { value: '美元', src: '原文未找到，待核实' },
+    paid_amount: { value: 1, src: '《虚构审批表.pdf》' },
+    payment_clause_text: { value: null, src: UNCLEAR },
+    court_district: { value: null, src: UNCLEAR },
+  },
+} as unknown as CaseState;
+
+const keys = (items: AttentionItem[]) => items.map((i) => i.rows.map((r) => r.key));
+
+function listOf(edits: Record<string, string> = {}, fresh?: ValidateResponse, current = CASE) {
+  const outcome = fresh ? nextOutcome(null, current.validations, fresh) : null;
+  const live = liveValidationsView(current.validations, edits, outcome);
+  return attentionList(current, refreshedCase(current, live.refreshed).extracted_fields, edits, live);
+}
+
+describe('需处理清单', () => {
+  it('分不清本案合同的合成一件事，其余按状态分开、原因相同的合成一条', () => {
+    const list = listOf();
+    expect(list.total).toBe(8);
+    expect(list.unclear?.contracts).toEqual(['虚构买卖合同.pdf', '虚构安装合同.pdf']);
+    expect(list.unclear?.rows.map((r) => r.key).sort()).toEqual(
+      ['contract_title', 'court_district', 'payment_clause_text'],
+    );
+    expect(list.conflicts.map((i) => i.reason)).toEqual(['金额对不上']);
+    expect(keys(list.conflicts)).toEqual([['total_amount', 'paid_amount']]);
+    expect(keys(list.missing)).toEqual([['defendant_legal_rep', 'defendant_address']]);
+    expect(keys(list.verify)).toEqual([['amount_currency']]); // 币种的提醒不丢
+    expect(list.reminders).toEqual(['未上传验收报告']);
+    expect(list.passed).toEqual(['日期格式正确']);
+    expect(list.skipped).toEqual(['没有信用代码，未核对']); // 本案没有的情况不列
+  });
+
+  it('律师改好一项少一项；重算后仍受影响的字段按后端新给的算', () => {
+    expect(listOf({ defendant_address: '虚构路9号' }).total).toBe(7);
+    const court = { value: '虚构区', src: '争议条款约定' };
+    const list = listOf(
+      { payment_clause_text: '验收后付清' },
+      {
+        validations: [check('amount_reconcile', { message: '金额对得上' })],
+        refreshed_fields: { court_district: court },
+        contract_unclear_fields: ['contract_title', 'payment_clause_text'],
+      },
+    );
+    expect(list.unclear?.rows.map((r) => r.key)).toEqual(['contract_title']);
+    expect(list.conflicts).toEqual([]);
+    expect(list.total).toBe(4);
+  });
+
+  it('旧后端没有标记：按各自状态列出，一项不少', () => {
+    const list = listOf({}, undefined, { ...CASE, contract_unclear: undefined });
+    expect(list.unclear).toBeNull();
+    expect(list.total).toBe(8);
+    expect(keys(list.missing)).toContainEqual(['payment_clause_text', 'court_district']);
+  });
+
+  it('页面写出原因与值；重算失败时提示；都处理完时说明没有了', () => {
+    const html = (list: ReturnType<typeof listOf>, stale = false) =>
+      renderToStaticMarkup(createElement(AttentionPanel, { list, stale, onSelect: () => {} }));
+    const shown = html(listOf());
+    expect(shown).toContain('材料里有 2 份合同，没有一份的合同编号与审批表对得上');
+    expect(shown).toContain('《虚构安装合同.pdf》');
+    expect(shown).toContain('：美元');
+    expect(shown).not.toContain(RECHECK_FAILED_NOTE);
+    expect(html(listOf(), true)).toContain(RECHECK_FAILED_NOTE);
+    const done = { ...CASE, validations: [], extracted_fields: { contacts: CASE.extracted_fields.contacts } };
+    expect(html(listOf({}, undefined, done as unknown as CaseState))).toContain('没有需处理的');
+  });
+});
+
+describe('右侧标签', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const page = (caseState: CaseState) => {
+    vi.stubGlobal('window', { innerWidth: 1440 }); // 布局分档要读窗口宽度
+    return renderToStaticMarkup(
+      createElement(ReviewStep, {
+        caseState,
+        edits: {},
+        onEditsChange: () => {},
+        recheckOutcome: null,
+        onRecheckOutcome: () => {},
+        onAnswer: async () => {},
+        onGenerate: async () => {},
+        onBack: () => {},
+      }),
+    );
+  };
+
+  it('审核页写出需处理几项，与字段表一致；断点页只有核对结果', () => {
+    const review = page(CASE);
+    expect(review).toContain('需处理（8）');
+    expect(review).toContain('只看需处理的（8）');
+    expect(review).not.toContain('重点提示');
+    const pending = { kind: 'conflict', question: '金额对不上', options: [], field_keys: ['total_amount'] };
+    const paused = page({ ...CASE, pending } as unknown as CaseState);
+    expect(paused).toContain('核对结果');
+    expect(paused).toContain('未上传验收报告');
+    expect(paused).not.toContain('需处理（');
+  });
+});

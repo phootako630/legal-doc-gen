@@ -20,7 +20,7 @@ def test_resume_survives_restart(monkeypatch):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[_CONFLICT, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[_CONFLICT]),
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is not None
@@ -45,7 +45,7 @@ def test_purge_expired_removes_old_runs(monkeypatch):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[_CONFLICT, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[_CONFLICT]),
     )
 
     async def scenario():
@@ -93,7 +93,7 @@ def test_resume_refuses_expired_run_without_any_cleanup_having_run(monkeypatch):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[_CONFLICT, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[_CONFLICT]),
     )
 
     async def scenario():

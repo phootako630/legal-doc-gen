@@ -1,6 +1,6 @@
 // 审核页改字段后重算「系统核对」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
 // 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
-// 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
+// 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。
 // 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废。
 // 律师改过的字段后端另给一份只用来显示来源的（#541）；来源只由分析结果和律师的修改算出，刷新网页前后一样。
 import { applyEditMap, editedOriginals } from './build-review-fields';
@@ -9,21 +9,13 @@ import type { EditedOriginals, ExtractedFields, ValidateResponse, ValidationChec
 /** 律师停顿多久后重算（毫秒） */
 export const RECHECK_DELAY_MS = 500;
 
-/** 律师改过字段后，「说明」段上方的提示（说明是分析时模型写的，不随修改重写） */
-export const REPORT_OUTDATED_NOTE = '以下说明按修改前的内容写成，改过之后以上方「系统核对」为准';
-
-/** 律师改过字段后，「重点提示」上方的提示（列表也是分析时模型写的，不随修改重写） */
-export const HIGHLIGHT_OUTDATED_NOTE = '以下内容按修改前写成，改过之后以「核对结果」里的「系统核对」为准';
-
-/** 重算失败时的提示：「核对结果」标签里和字段表工具栏都显示——律师点字段后侧栏切到「材料」，只放标签里看不到 */
+/** 重算失败时的提示：「需处理」清单上方和字段表工具栏都显示——律师点字段后侧栏切到「材料」，只放标签里看不到 */
 export const RECHECK_FAILED_NOTE =
-  '重新核对没有成功，核对结果和系统推出的内容可能不是最新，显示的是上一次的。可以继续核对或生成起诉状';
+  '重新核对没有成功，需处理的事项和系统推出的内容可能不是最新，显示的是上一次的。可以继续核对或生成起诉状';
 
 /** 审核页面板与字段表用的校验结论 */
 export interface LiveValidations {
   validations: ValidationCheck[];
-  /** 律师改过字段：「说明」上方提示说明基于分析时的数据 */
-  edited: boolean;
   /** 最近一次重算失败：结论可能不是最新 */
   stale: boolean;
   /** 系统按律师的修改重新推出的字段与材料定位（含律师改过的字段的来源），由 refreshedCase 换进页面；没有修改时不给 */
@@ -70,11 +62,10 @@ export function liveValidationsView(
   edits: Record<string, string>,
   outcome: RecheckOutcome | null,
 ): LiveValidations {
-  if (!hasEdits(edits)) return { validations: base, edited: false, stale: false };
+  if (!hasEdits(edits)) return { validations: base, stale: false };
   const current = outcome && outcome.base === base ? outcome : null;
   return {
     validations: current?.validations ?? base,
-    edited: true,
     stale: current?.failed ?? false,
     refreshed: current?.refreshed,
   };

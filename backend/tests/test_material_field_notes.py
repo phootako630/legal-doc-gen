@@ -322,8 +322,7 @@ def _same_hit_case(monkeypatch) -> dict:
         },
     ]
     fields = {"contract_no": {"value": _CONTRACT_NO, "src": f"《{_SECOND}》第2页"}}
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     return _case(monkeypatch, run_id=run_id)
 
@@ -417,8 +416,7 @@ def _party_a_same_hit_case(monkeypatch, src: str) -> dict:
         scan(_NOTICE, ["工程联系单 无名称", "附图", "签收"]),
     ]
     fields = {"contract_party_a": {"value": _PARTY_A, "src": src}}
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     return _case(monkeypatch, run_id=run_id)
 
@@ -481,8 +479,7 @@ def _two_contracts_case(monkeypatch, src: str) -> tuple[dict, int]:
     monkeypatch.setattr(nodes_mod, "enrich_provenance", counted)
     monkeypatch.setattr(nodes_mod, "_extract_clauses", AsyncMock(return_value={}))
     fields = {"contract_party_a": {"value": _PARTY_A, "src": src}}
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     return _case(monkeypatch, run_id=run_id), len(anchorings)
 
@@ -546,8 +543,7 @@ def test_model_cited_scan_read_on_demand_is_chosen_without_changing_src(monkeypa
         },
     ]
     fields = {"contract_no": {"value": _CONTRACT_NO, "src": f"《{scan_name}》第2页"}}
-    report = "虚构校验报告---HIGHLIGHT---虚构高亮列表"
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields, report]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[fields]))
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id
     body = _case(monkeypatch, run_id=run_id)
     assert len(anchorings) == 2

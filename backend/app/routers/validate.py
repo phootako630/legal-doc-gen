@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.agent.runner import refreshed_locations, review_materials
 from app.services import run_log
+from app.services.derived_fields import contract_unclear_fields
 from app.services.review_checks import Recheck, recheck, recheck_edited
 from app.services.validators import check_to_dict
 
@@ -37,6 +38,9 @@ class ValidateResponse(BaseModel):
     # 只用来显示来源：值不是律师改的那个，不能写进起诉状、不能当成当前的值
     edited_refreshed_fields: dict[str, dict]  # type: ignore[type-arg]
     edited_refreshed_locations: dict[str, dict]  # type: ignore[type-arg]
+    # 仍受「分不清本案合同」影响的字段，形状同案件状态的 contract_unclear.fields。律师改过的按系统的来源算：填好的
+    # 审核页不再列（状态已正常），清空的仍归在这一件事里
+    contract_unclear_fields: list[str]
 
 
 @router.post("/validate", response_model=ValidateResponse)
@@ -64,4 +68,5 @@ async def validate(req: ValidateRequest) -> ValidateResponse:
         refreshed_locations=await located(current),
         edited_refreshed_fields=edited_fields,
         edited_refreshed_locations=edited_locations,
+        contract_unclear_fields=contract_unclear_fields({**current.fields, **req.edited_originals, **edited_fields}),
     )

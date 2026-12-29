@@ -281,7 +281,6 @@ legal-doc-gen/
 │   ├── prompt-a-extract.md          # 字段抽取（结构化）
 │   ├── prompt-a-clauses.md          # 扫描合同条款抽取
 │   ├── ocr-signature.md             # 签署栏识别（各方名称、签署日期）
-│   ├── prompt-a-validate.md         # 仅生成高亮说明文本（不做一致性判断）
 │   └── complaint-template.md        # 起诉状模板（占位符）
 │
 ├── frontend/                        # React 前端

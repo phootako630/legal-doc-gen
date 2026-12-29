@@ -298,7 +298,6 @@ legal-doc-gen/
 │   ├── prompt-a-extract.md          # Field extraction (structured)
 │   ├── prompt-a-clauses.md          # Clause extraction from scanned contracts
 │   ├── ocr-signature.md             # Signature-block OCR (parties, signing dates)
-│   ├── prompt-a-validate.md         # Highlight text only (no consistency judgments)
 │   └── complaint-template.md        # Complaint template (placeholders)
 │
 ├── frontend/                        # React frontend

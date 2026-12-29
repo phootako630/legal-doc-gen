@@ -6,9 +6,11 @@ import json
 from collections import Counter
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
+from app.main import app
 from app.services import file_store
 from app.services.complaint_renderer import render_complaint
 from app.services.derived_fields import apply_derived_fields
@@ -127,8 +129,6 @@ class _Run:
             return _read(nodes.get(file["filename"], {}), "".join(p["text"] for p in file["pages"]))
 
         async def chat(_messages, json_mode: bool = False):
-            if not json_mode:
-                return "说明"
             hidden = {f["filename"] for f in files} - {n for n, t in self.shown.items() if t}
             found = {k: dict(n) for k, n in given.items() if not any(f"《{n_}》" in n["src"] for n_ in hidden)}
             for name in sorted((n for n in self.shown if n in nodes and n != STRATEGIC), key=lambda n: n != prefer):
@@ -424,7 +424,7 @@ def test_case_contract_is_kept_across_a_breakpoint(monkeypatch):
         return _read(_nodes(file["filename"]), file["text"])
 
     async def chat(_messages, json_mode: bool = False):
-        return {"total_amount": _from(200000), "elevator_qty_by_acceptance": _from(5)} if json_mode else "说明"
+        return {"total_amount": _from(200000), "elevator_qty_by_acceptance": _from(5)}
 
     for name, stub in (("ocr_page", ocr), ("_extract_clauses", extract), ("chat", chat)):
         monkeypatch.setattr(nodes_mod, name, stub)
@@ -455,6 +455,50 @@ def test_unclear_contracts_leave_the_fields_blank(monkeypatch, sale_no, install_
     assert run.extracted == [] and run.signed == []
     if "对得上" not in why:  # 审批表的编号不是恰好一个：看了合同也认不准，不识别
         assert run.ocred == [] and run.used == 0
+
+
+def _analyzed(monkeypatch, install_no: str):
+    """走真实的图分析两份文字版合同；返回案件与重算接口（edits 为律师在审核页改的字段）。"""
+    files = _case(_contract(SALE), _contract(INSTALL, number=install_no), approval=APPROVAL_TEXT)
+
+    async def ocr(pdf: bytes, page: int) -> str:
+        return json.loads(pdf)[page - 1]
+
+    async def chat(_messages, json_mode: bool = False):
+        return {"total_amount": _from(200000)}
+
+    async def extract(file: dict) -> dict:
+        return _read(_nodes(file["filename"]), file["text"])
+
+    for name, stub in (("ocr_page", ocr), ("_extract_clauses", extract), ("chat", chat)):
+        monkeypatch.setattr(nodes_mod, name, stub)
+    case = asyncio.run(run_analyze(files, False))
+
+    def recheck(**edits: str) -> list[str]:
+        fields = case.extracted_fields | {k: {"value": v, "src": "律师确认修改"} for k, v in edits.items()}
+        body = {"validated_json": fields, "run_id": case.run_id, "edited_originals": {k: case.extracted_fields[k] for k in edits}}
+        return TestClient(app).post("/api/validate", json=body).json()["contract_unclear_fields"]
+
+    return case, recheck
+
+
+def test_the_page_is_told_which_fields_wait_for_the_case_contract(monkeypatch):
+    """审核页把它们合成一件事（#586）：哪几份、为什么、哪些字段；律师填了争议条款，由它推的管辖法院不再等。"""
+    case, recheck = _analyzed(monkeypatch, "XX9000053")
+    unclear = case.contract_unclear
+    assert unclear is not None and unclear.contracts == [SALE, INSTALL]
+    assert "没有一份的合同编号与审批表对得上" in unclear.reason
+    assert {"payment_clause_text", "dispute_clause_text", "court_district"} <= set(unclear.fields)
+    assert "total_amount" not in unclear.fields and set(recheck()) == set(unclear.fields)
+    after = recheck(dispute_clause_text="争议由江苏省南京市秦淮区人民法院管辖")
+    assert "court_district" not in after and "payment_clause_text" in after
+    # 律师改过的仍在内：填好的审核页本来就不列，又清空了的要归在这件事里
+    assert "dispute_clause_text" in after
+
+
+def test_nothing_waits_when_the_case_contract_is_known(monkeypatch):
+    case, recheck = _analyzed(monkeypatch, "XX9000050")
+    assert case.contract_unclear is None and recheck() == []
 
 
 @pytest.mark.parametrize("error", [RuntimeError("OCR 不可用"), TimeoutError("超时")])

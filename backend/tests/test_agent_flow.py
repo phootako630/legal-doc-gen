@@ -27,7 +27,6 @@ def test_conflict_triggers_interrupt_then_resume_clears(monkeypatch):
         monkeypatch,
         [
             _conflict_fields(),  # 抽取
-            "校验说明\n---HIGHLIGHT---\n- 项1",  # resume 后的 validate prose
         ],
     )
 
@@ -44,24 +43,22 @@ def test_conflict_triggers_interrupt_then_resume_clears(monkeypatch):
     assert resumed.run_id == state.run_id
     assert resumed.pending is None
     assert not any(v["is_conflict"] for v in resumed.validations)
-    assert resumed.validation_report == "校验说明"
     assert resumed.readiness > 0
 
 
 def test_missing_materials_continues_and_reminds(monkeypatch):
     # 律师在上传页点了「材料不全，仍然分析」：不终止、不暂停，缺材料的提醒进校验面板（#70）；
-    # 清点由代码按文件类型判定，不调 LLM（#69）：只有抽取与说明文本两次调用
+    # 清点由代码按文件类型判定，不调 LLM（#69）：只有抽取这一次调用
     chat = AsyncMock(
         side_effect=[
             {"defendant_name": {"value": "某被告", "src": "《安装合同.pdf》"}},
-            "说明\n---HIGHLIGHT---\n",
         ]
     )
     monkeypatch.setattr(nodes_mod, "chat", chat)
     files = [{"filename": "安装合同.pdf", "text": "x", "identified_type": "合同"}]
     state = asyncio.run(run_analyze(files, True))
     assert state.pending is None
-    assert chat.await_count == 2
+    assert chat.await_count == 1
     check = next(v for v in state.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
     assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关内容留待补充。"
@@ -82,7 +79,7 @@ def test_missing_materials_continues_and_reminds(monkeypatch):
 
 
 def test_complete_materials_pass_without_reminder(monkeypatch):
-    _patch_chat(monkeypatch, [{}, "说明\n---HIGHLIGHT---\n"])
+    _patch_chat(monkeypatch, [{}])
     files = [
         {"filename": "审批表.pdf", "text": "x", "identified_type": "审批表"},
         {"filename": "安装合同.pdf", "text": "x", "identified_type": "合同"},
@@ -103,12 +100,11 @@ def test_no_conflict_completes_without_interrupt(monkeypatch):
     }
     _patch_chat(
         monkeypatch,
-        [consistent, "无冲突\n---HIGHLIGHT---\n"],
+        [consistent],
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is None
     assert not any(v["is_conflict"] for v in state.validations)
-    assert state.validation_report == "无冲突"
 
 
 def test_resume_unknown_run_id_raises(monkeypatch):

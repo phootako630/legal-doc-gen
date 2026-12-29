@@ -22,7 +22,13 @@ from langgraph.types import Command, StateSnapshot
 from app import config
 from app.agent import checkpoint, register_sync
 from app.agent.graph import get_graph
-from app.agent.state import CaseState, CaseStatus, MergedMaterial, PendingDecision
+from app.agent.state import (
+    CaseState,
+    CaseStatus,
+    ContractUnclear,
+    MergedMaterial,
+    PendingDecision,
+)
 from app.services import (
     account_links,
     call_recorder,
@@ -31,6 +37,8 @@ from app.services import (
     llm_progress,
     run_log,
 )
+from app.services.case_contract import unclear_reason
+from app.services.derived_fields import contract_unclear_fields
 from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
 from app.services.material_highlight import add_boxes, add_same_hit_boxes
@@ -223,6 +231,19 @@ def can_reanalyze(snapshot: StateSnapshot, status: CaseStatus) -> bool:
     return status == "failed" and _cannot_continue(snapshot) is None
 
 
+def _contract_unclear(values: dict) -> ContractUnclear | None:
+    """分不清本案合同时，是哪几份、为什么、影响哪些字段。"""
+    files = values.get("files") or []
+    reason = unclear_reason(files)
+    if not reason:
+        return None
+    return ContractUnclear(
+        contracts=[f.get("filename") or "" for f in files if f.get("identified_type") == "合同"],
+        reason=reason,
+        fields=contract_unclear_fields(values.get("extracted_fields") or {}),
+    )
+
+
 async def _collect(run_id: str) -> CaseState:
     # 登记先于图读出：中途别处改过时，交出去的是旧版本号配新内容，下次提交会被拒绝；反过来则会放过旧内容
     record = await checkpoint.load_run(run_id)
@@ -251,8 +272,7 @@ async def _collect(run_id: str) -> CaseState:
         **base,
         extracted_fields=values.get("extracted_fields") or {},
         validations=validations,
-        validation_report="" if payload else values.get("validation_report") or "",
-        highlight_list="" if payload else values.get("highlight_list") or "",
+        contract_unclear=_contract_unclear(values),
         readiness=source.get("readiness") or 0,
         pending=PendingDecision(**pending) if pending else None,
         material_locations=await _material_locations(run_id, values, validations, pending),

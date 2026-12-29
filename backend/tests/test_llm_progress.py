@@ -85,7 +85,7 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
         await asyncio.sleep(0)  # 让两个分析交错执行
         if prompt == "prompt-a-extract.md":
             return {"defendant_name": {"value": "某公司", "src": "《审批表.pdf》"}}
-        return {} if json_mode else "说明\n---HIGHLIGHT---\n"
+        return {}
 
     monkeypatch.setattr(nodes_mod, "load_prompt", fake_load_prompt)
     monkeypatch.setattr(nodes_mod, "chat", fake_chat)
@@ -102,8 +102,8 @@ def test_concurrent_analyses_report_their_own_stages(monkeypatch):
     by_task: dict[str | None, list[str]] = {}
     for tid, stage in seen:
         by_task.setdefault(tid, []).append(stage)
-    # 材料清点由代码判定、不调 LLM（#69），LLM 调用只发生在后两个阶段
-    expected = ["字段抽取", "校验高亮"]
+    # 材料清点由代码判定、不调 LLM（#69），校验也不调（#586），LLM 调用只发生在抽取阶段
+    expected = ["字段抽取"]
     # 每个分析的 LLM 调用都记在自己名下，且没有落到“未绑定”(None) 名下
     assert by_task["key-lawyer-0001"] == expected
     assert by_task["key-developer-02"] == expected

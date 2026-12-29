@@ -210,8 +210,6 @@ _EXTRACTED = {
 
 
 async def _fake_chat(messages, json_mode=False):
-    if not json_mode:
-        return "说明\n---HIGHLIGHT---\n- 无"
     return json.loads(json.dumps(_EXTRACTED, ensure_ascii=False))
 
 

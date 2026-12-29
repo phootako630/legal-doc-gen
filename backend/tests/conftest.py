@@ -8,7 +8,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from app import config
-from app.agent import checkpoint, nodes, runner
+from app.agent import checkpoint, graph, nodes, runner
 from app.agent.graph import reset_graph
 from app.routers import auth, client_errors, general_feedback
 from app.services import auth_store, file_store, run_log
@@ -94,10 +94,25 @@ class Model:
         return reply
 
 
+CHECKED = "核对完"  # 最后的校验这一步照常走完
+
+
 @pytest.fixture
 def model(monkeypatch) -> Model:
+    """
+    换掉模型。最后的校验不调模型（#586），这里也让它取一个回复：测试据此让分析停在、错在最后一步。
+    停在断点时还没走完，不取。
+    """
     fake = Model()
     monkeypatch.setattr(nodes, "chat", fake)
+    validate = graph.validate_node
+
+    async def last_step(state):
+        result = await validate(state)
+        await nodes.chat([{"role": "user", "content": "核对"}])
+        return result
+
+    monkeypatch.setattr(graph, "validate_node", last_step)
     return fake
 
 

@@ -41,7 +41,7 @@ def test_agent_flow_logs_nodes_and_no_values(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[fields]),
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     asyncio.run(run_resume(state.run_id, {"total_amount": 894934}))
@@ -91,7 +91,7 @@ def test_lawyer_edits_survive_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes_mod,
         "chat",
-        AsyncMock(side_effect=[fields, "说明\n---HIGHLIGHT---\n- 1"]),
+        AsyncMock(side_effect=[fields]),
     )
     state = asyncio.run(run_analyze([{"filename": "审批表.pdf", "text": "x"}], True))
     assert state.pending is None

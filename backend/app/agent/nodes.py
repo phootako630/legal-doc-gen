@@ -86,8 +86,6 @@ from app.services.extraction import (
     build_combined_text,
     count_acceptance_units,
     enrich_provenance,
-    fields_json_for_llm,
-    format_checks_for_llm,
     incomplete_tail,
     is_strategic_supplement,
     mark_ocr_fields,
@@ -208,24 +206,6 @@ def _apply_decisions(fields: dict, decisions: dict) -> dict:
         else:
             fields[key] = {"value": value, "src": src}
     return fields
-
-
-async def _validate_prose(
-    fields: dict, checks: list[ValidationCheck]
-) -> tuple[str, str]:
-    """据确定性结论调用降级版 validate prompt，仅生成给律师看的说明文本。"""
-    prompt = load_prompt(
-        "prompt-a-validate.md",
-        {
-            "extracted_json": fields_json_for_llm(fields),
-            "deterministic_checks": format_checks_for_llm(checks),
-        },
-    )
-    raw: str = await chat([{"role": "user", "content": prompt}])
-    parts = raw.split("---HIGHLIGHT---", 1)
-    report = parts[0].strip()
-    highlight = parts[1].strip() if len(parts) > 1 else ""
-    return report, highlight
 
 
 # ── 节点 ──────────────────────────────────────────────────────────────────────
@@ -419,6 +399,7 @@ def _all_checks(state: GraphState, fields: dict) -> list[ValidationCheck]:
 
 async def validate_node(state: GraphState) -> dict:
     """确定性校验：有冲突则 interrupt 问律师，resume 后应用决定并复核。有几份合同时只看本案那一份（#369）。"""
+    llm_progress.start_stage("校验高亮", 3)
     fields = copy.deepcopy(state["extracted_fields"])
     files = case_files(state.get("files", []))
     # 条款号写法兜底：「第十二条」→ 原文前子项「第12.1条」、合同用阿拉伯数字时「第六条」→「第6条」（#142）
@@ -448,14 +429,9 @@ async def validate_node(state: GraphState) -> dict:
         apply_derived_fields(fields)  # 律师改了工程地点等依赖字段时刷新推定
         checks = _all_checks(state, fields)
 
-    # 冲突消解（若有）之后才进入 LLM 说明文本生成，进度对齐"校验高亮"阶段
-    llm_progress.start_stage("校验高亮", 3)
-    report, highlight = await _validate_prose(fields, checks)
     return {
         "extracted_fields": fields,
         "validations": [check_to_dict(c) for c in checks],
-        "validation_report": report,
-        "highlight_list": highlight,
         "readiness": readiness(fields, checks),
         "pending": None,
     }

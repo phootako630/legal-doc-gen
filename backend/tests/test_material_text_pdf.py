@@ -78,7 +78,7 @@ def _case(monkeypatch, staged: bool, staging_now: bool, **fields: dict) -> tuple
     assert files[1]["file_id"] is None
 
     async def chat(_messages, json_mode: bool = False):
-        return {**_FIELDS, **fields} if json_mode else "无冲突\n---HIGHLIGHT---\n"
+        return {**_FIELDS, **fields}
 
     monkeypatch.setattr(nodes_mod, "chat", chat)
     run_id = asyncio.run(runner.run_analyze(files, True, owner="lawyer01")).run_id

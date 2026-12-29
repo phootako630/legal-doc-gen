@@ -192,7 +192,7 @@ def render_section(cases: list[dict[str, Any]]) -> list[str]:
     lines += [
         (f"口径：输入长度为每次调用的提示词全文（模板 + 拼入的材料）字符数；{TOKEN_RULE}。"
         "文件数 / 页数数的是拼进去的「【文件：」「【第N页】」标记（已扣掉模板自带的）。"
-        "严格回放只覆盖 agent 实际发出的调用（eval 不生成校验说明，prompt-a-validate 不在其中）。"),
+        "严格回放只覆盖 agent 实际发出的调用。"),
         "",
         "### 各提示词的输入长度",
         "",

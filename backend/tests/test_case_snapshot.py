@@ -51,7 +51,7 @@ def _upload(content, name="审批表.pdf"):
 
 
 def _flow(monkeypatch, files, user="lawyer-a"):
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS, "说明\n---HIGHLIGHT---\n- 1"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS]))
 
     async def go():
         run_log.set_user(user)
@@ -189,7 +189,7 @@ def test_failed_resume_not_recorded_until_retry_succeeds(snap, monkeypatch):
     # 恢复失败、律师重试：快照里只留成功那一轮（#159 评审）
     from app.agent.graph import get_graph
 
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS, "说明\n---HIGHLIGHT---\n- 1"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS]))
 
     async def go():
         run_log.set_user("lawyer-a")
@@ -224,7 +224,7 @@ def test_code_version_falls_back_to_git(monkeypatch):
 
 def test_export_while_paused_keeps_review_state(snap, monkeypatch):
     """停在断点就导出：校验结论与就绪度取审核页看到的那份（interrupt payload），冲突照样记下（#74）。"""
-    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS, "说明\n---HIGHLIGHT---\n- 1"]))
+    monkeypatch.setattr(nodes_mod, "chat", AsyncMock(side_effect=[_FIELDS]))
 
     async def go():
         run_log.set_user("lawyer-a")

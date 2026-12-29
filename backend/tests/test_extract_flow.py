@@ -1,5 +1,5 @@
 # extract 流程集成测试：验证「校验移出 LLM」——代码跑 run_all_checks，
-# LLM 仅据确定性结论措辞，且 validations 进入响应。
+# 模型只用来抽取，validations 进入响应。
 #
 # mock 掉 chat 与 load_prompt，不触网、不消耗配额。用 asyncio.run 驱动。
 import asyncio
@@ -22,7 +22,7 @@ def _patch(monkeypatch, chat_side_effect):
     return seen
 
 
-def test_code_validation_drives_conflict_and_llm_only_phrases(monkeypatch):
+def test_conflicts_come_from_code_not_the_model(monkeypatch):
     # 金额不勾稽：900000 ≠ 638667.2 + 256266.8 → 代码应判冲突
     extracted = {
         "total_amount": {"value": 900000, "src": "《审批表》"},
@@ -33,7 +33,6 @@ def test_code_validation_drives_conflict_and_llm_only_phrases(monkeypatch):
         monkeypatch,
         [
             extracted,  # Step2 抽取
-            "校验报告文本\n---HIGHLIGHT---\n- 高亮项1",  # Step3b 说明文本
         ],
     )
 
@@ -50,15 +49,8 @@ def test_code_validation_drives_conflict_and_llm_only_phrases(monkeypatch):
     assert credit["applicable"] is False
     assert credit["is_conflict"] is False
 
-    # 3) validate prompt 收到确定性结论、不再注入 material_checklist（LLM 不做判断）
-    vvars = seen["prompt-a-validate.md"]
-    assert "deterministic_checks" in vvars
-    assert "冲突" in vvars["deterministic_checks"]
-    assert "material_checklist" not in vvars
-
-    # 4) 报告/高亮按分隔符切分
-    assert resp.validation_report == "校验报告文本"
-    assert resp.highlight_list == "- 高亮项1"
+    # 3) 只有抽取用到模型，核对不用
+    assert list(seen) == ["prompt-a-extract.md"]
 
 
 def test_all_consistent_yields_no_conflict(monkeypatch):
@@ -74,7 +66,6 @@ def test_all_consistent_yields_no_conflict(monkeypatch):
         monkeypatch,
         [
             extracted,
-            "无冲突\n---HIGHLIGHT---\n",
         ],
     )
 
@@ -85,7 +76,7 @@ def test_all_consistent_yields_no_conflict(monkeypatch):
 
 def test_missing_materials_continue_with_reminder(monkeypatch):
     # 缺材料不再 422（#70）：照常返回，校验列表带琥珀色的缺材料提醒（#96 评审）
-    seen = _patch(monkeypatch, [{}, "说明\n---HIGHLIGHT---\n"])
+    seen = _patch(monkeypatch, [{}])
     req = ExtractRequest(
         files=[FileInput(filename="虚构安装合同.pdf", text="任意文本", identified_type="合同")]
     )
@@ -93,8 +84,7 @@ def test_missing_materials_continue_with_reminder(monkeypatch):
     check = next(v for v in resp.validations if v["key"] == "materials")
     assert check["needs_review"] and not check["is_conflict"]
     assert check["message"] == "未上传审批表、验收报告，已按现有材料继续分析，相关内容留待补充。"
-    # 转述给律师的说明据同一份结论写；抽取提示词里的清点结果仍是原文字，整段固定（#349）
-    assert check["message"] in seen["prompt-a-validate.md"]["deterministic_checks"]
+    # 抽取提示词里的清点结果仍是原文字，整段固定（#349）
     assert seen["prompt-a-extract.md"]["material_checklist"] == """{
   "can_proceed": false,
   "missing": [

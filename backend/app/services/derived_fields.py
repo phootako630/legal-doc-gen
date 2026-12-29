@@ -924,6 +924,11 @@ def _contract_unclear(fields: dict, *keys: str) -> str:
     return f"{CONTRACT_UNCLEAR_HINT}（{OCR_BUDGET_HINT}）" if unread_by_budget(fields, *keys) else CONTRACT_UNCLEAR_HINT
 
 
+def contract_unclear_fields(fields: dict) -> list[str]:
+    """因分不清本案合同而没取、或要核对是不是取自本案合同的字段，审核页把它们合成一件事。只看出处，由它推出的派生字段也在内。"""
+    return [k for k, node in fields.items() if isinstance(node, dict) and CONTRACT_UNCLEAR_HINT in str(node.get("src") or "")]
+
+
 _BREACH_UNREAD_SRC = f"{OCR_BUDGET_HINT}，合同违约条款未读到，不能认定合同未约定，请查看合同材料"
 
 # 审批表等材料只引述了合同条款、没取得合同原文时，条款字段出处里带这句（services/clause_source.py 写入）：同样不下

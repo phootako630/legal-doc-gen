@@ -20,12 +20,11 @@ _FIELDS = {
     "unpaid_amount": {"value": 256266.8, "src": "《审批表》"},
     "defendant_name": {"value": "某被告", "src": "《审批表》"},
 }
-_PROSE = "无冲突\n---HIGHLIGHT---\n"
 
 
 def _one_run():
-    """恰好够一次完整分析的 LLM 回复：清点、抽取、校验说明。"""
-    return [_FIELDS, _PROSE]
+    """恰好够一次完整分析的 LLM 回复：只有抽取这一次。"""
+    return [_FIELDS]
 
 
 def _patch_chat(monkeypatch, side_effect) -> AsyncMock:
@@ -44,7 +43,7 @@ def test_same_key_twice_runs_once(monkeypatch):
 
     first, second = asyncio.run(scenario())
     assert second.run_id == first.run_id
-    assert chat.await_count == 2  # 只有第一次调用了 LLM
+    assert chat.await_count == 1  # 只有第一次调用了 LLM
 
 
 def test_concurrent_same_key_shares_one_run(monkeypatch):
@@ -59,7 +58,7 @@ def test_concurrent_same_key_shares_one_run(monkeypatch):
 
     a, b = asyncio.run(scenario())
     assert a.run_id == b.run_id
-    assert chat.await_count == 2
+    assert chat.await_count == 1
 
 
 def test_different_keys_run_separately(monkeypatch):
@@ -72,7 +71,7 @@ def test_different_keys_run_separately(monkeypatch):
 
     a, b = asyncio.run(scenario())
     assert a.run_id != b.run_id
-    assert chat.await_count == 4
+    assert chat.await_count == 2
 
 
 def test_same_key_with_other_materials_is_rejected(monkeypatch):
@@ -101,7 +100,7 @@ def test_failed_run_continues_on_retry(monkeypatch):
 
     failed, case = asyncio.run(scenario())
     assert case.run_id == failed
-    assert chat.await_count == 3  # 失败的 1 次 + 接着跑的 2 次
+    assert chat.await_count == 2  # 失败的 1 次 + 接着跑的 1 次
 
 
 def test_replay_survives_restart(monkeypatch):
@@ -112,7 +111,7 @@ def test_replay_survives_restart(monkeypatch):
     asyncio.run(reset_graph())
     second = asyncio.run(run_analyze_once("key-restart-01", _FILES, True))
     assert second.run_id == first.run_id
-    assert chat.await_count == 2
+    assert chat.await_count == 1
 
 
 def test_expired_key_is_purged_and_reanalyzed(monkeypatch):
@@ -127,7 +126,7 @@ def test_expired_key_is_purged_and_reanalyzed(monkeypatch):
 
     first, second = asyncio.run(scenario())
     assert second.run_id != first.run_id  # 过期后按新请求重新分析
-    assert chat.await_count == 4
+    assert chat.await_count == 2
 
 
 def test_http_header_validation_and_conflict(monkeypatch):
@@ -172,7 +171,7 @@ def test_without_header_each_request_is_new(monkeypatch):
     a = client.post("/api/analyze", json=body).json()
     b = client.post("/api/analyze", json=body).json()
     assert a["run_id"] != b["run_id"]
-    assert chat.await_count == 4
+    assert chat.await_count == 2
 
 
 def test_dropped_request_does_not_cancel_analysis(monkeypatch):
@@ -200,7 +199,7 @@ def test_dropped_request_does_not_cancel_analysis(monkeypatch):
 
     case = asyncio.run(scenario())
     assert case.run_id
-    assert calls == 2  # 只跑了一次完整分析
+    assert calls == 1  # 只跑了一次完整分析
 
 
 def test_get_case_returns_current_state_and_404s(monkeypatch):

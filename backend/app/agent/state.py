@@ -26,8 +26,6 @@ class GraphState(TypedDict, total=False):
     checklist: dict                # 材料清点结果
     extracted_fields: dict         # 抽取字段
     validations: list[dict]        # 确定性校验结论
-    validation_report: str         # LLM 生成的说明文本
-    highlight_list: str
     readiness: int                 # 起诉状就绪度 0–100
     pending: dict | None           # 命中的待决断点（None 表示无）
     ocr_pages_used: int            # 本次分析已送 OCR 的页数（各 OCR 节点共用总上限）
@@ -304,6 +302,14 @@ class CaseSummary(BaseModel):
     final_draft: FinalDraft | None = None
 
 
+class ContractUnclear(BaseModel):
+    """材料里有几份合同、分不清哪一份是本案的。"""
+
+    contracts: list[str]  # 各份合同的文件名
+    reason: str  # 为什么分不清，如「没有一份的合同编号与审批表对得上」
+    fields: list[str]  # 受影响的字段 key；律师改字段后由 /api/validate 重新给
+
+
 class CaseState(BaseModel):
     """
     agent 会话状态（贯穿 analyze/resume），是 /api/analyze、/api/resume 的响应体。
@@ -321,6 +327,9 @@ class CaseState(BaseModel):
     failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
     extracted_fields: dict[str, Any] = {}
     validations: list[dict[str, Any]] = []
+    # 分不清本案合同（#369）时给：审核页把受影响的字段合成一件事（#586）；认准了、只有一份合同的为 None
+    contract_unclear: ContractUnclear | None = None
+    # 不再生成（#586），固定为空：升级前打开、还没刷新的页面仍在读，缺了会白屏
     validation_report: str = ""
     highlight_list: str = ""
     readiness: int = 0

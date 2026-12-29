@@ -27,7 +27,6 @@ def _analyze_once(monkeypatch) -> str:
         AsyncMock(
             side_effect=[
                 {"defendant_name": {"value": "某地产公司", "src": "《审批表.pdf》"}},
-                "说明\n---HIGHLIGHT---\n",
             ]
         ),
     )
