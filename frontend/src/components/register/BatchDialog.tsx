@@ -20,6 +20,7 @@ import {
   batchItems,
   changeDay,
   changeRow,
+  dropStaleRepeats,
   rowIssues,
   type BatchItem,
   type BatchRow,
@@ -49,16 +50,16 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  // 改过以后，上一次的提示和保存失败的原因（里面写着第几条）不一定还对
-  const update = (next: BatchRow[], nextHint: string | null = null) => {
-    setRows(next);
-    setHint(nextHint);
+  // 改过以后，上一次保存失败的原因（里面写着第几条）不一定还对。hint 说的是上次选的文件，留到下次选文件再换
+  const update = (next: BatchRow[]) => {
+    setRows(dropStaleRepeats(next, entries));
     setError(null);
   };
   const addAll = (files: File[]) => {
     if (saving || !files.length) return;
     const added = addFiles(rows, files, day);
-    update(added.rows, added.hint);
+    update(added.rows);
+    setHint(added.hint);
   };
   const close = () => {
     if (saving) return;
@@ -133,7 +134,10 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
             手工加一条
           </Button>
         </div>
-        {hint && <p role="status" className="text-status-review">{hint}</p>}
+        {/* 一直在页面上，内容变了读屏才会念；没有提示时不占间距 */}
+        <div role="status" className={hint ? undefined : 'sr-only'}>
+          {hint && <Notice dense role="note">{hint}</Notice>}
+        </div>
 
         {rows.length > 0 && (
           // 保存时整块不能再改：提交的是点保存那一刻的内容
@@ -144,7 +148,7 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
               lawyers={lawyers}
               checked={rows.filter((r) => r.checked).length}
               onDay={(next) => {
-                update(changeDay(rows, day, next));
+                update(changeDay(rows, next));
                 setDay(next);
               }}
               onAssign={(assignee) => update(assignChecked(rows, assignee))}
@@ -156,7 +160,7 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
                 issues={issues}
                 lawyers={lawyers}
                 today={today}
-                onChange={(key, change) => update(changeRow(rows, key, change), hint)}
+                onChange={(key, change) => update(changeRow(rows, key, change))}
                 onCheckAll={(all) => setRows(rows.map((r) => ({ ...r, checked: all })))}
                 onRemove={(key) => update(rows.filter((r) => r.key !== key))}
               />

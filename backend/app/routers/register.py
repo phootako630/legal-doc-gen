@@ -146,10 +146,6 @@ class BatchAddRequest(BaseModel):
     items: list[BatchAddItem] = Field(min_length=1, max_length=_BATCH_MAX)
 
 
-class BatchAddResult(BaseModel):
-    added: int
-
-
 class VersionedRequest(BaseModel):
     version: int
 
@@ -358,15 +354,16 @@ def add_entry(req: AddRequest, user: User) -> Response:
     return Response(status_code=204)
 
 
-@router.post("/entries/batch", response_model=BatchAddResult)
-def add_entries(req: BatchAddRequest, user: User) -> Response | BatchAddResult:
+@router.post("/entries/batch", status_code=204, response_model=None)
+def add_entries(req: BatchAddRequest, user: User) -> Response:
     """批量登记：全部能保存才保存。"""
     items = [BatchItem(i.to_input(), i.allow_duplicate) for i in req.items]
     with _refusals():
         try:
-            return BatchAddResult(added=register_store.add_entries(items, user))
+            register_store.add_entries(items, user)
         except register_store.DuplicateEntry as exc:
             return _duplicate(exc)
+    return Response(status_code=204)
 
 
 @router.put("/entries/{entry_id}", status_code=204, response_model=None)

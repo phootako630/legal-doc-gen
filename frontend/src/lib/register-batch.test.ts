@@ -11,6 +11,7 @@ import {
   batchItems,
   changeDay,
   changeRow,
+  dropStaleRepeats,
   rowIssues,
   savedText,
   type BatchRow,
@@ -65,12 +66,30 @@ describe('选附件', () => {
 });
 
 describe('日期与指派', () => {
-  it('改统一的日期，单独改过的不跟着变', () => {
+  const days = (rows: BatchRow[]) => rows.map((r) => r.received_on);
+
+  it('改统一的日期，单独改过的不跟着变，中途两者相同过也不变', () => {
     const [a, b] = rowsOf(A, B);
-    const rows = changeRow([a, b], b.key, { received_on: '2026-12-20' });
-    expect(changeDay(rows, DAY, '2026-12-28').map((r) => r.received_on)).toEqual([
-      '2026-12-28',
+    const rows = changeDay(changeRow([a, b], b.key, { received_on: '2026-12-20' }), '2026-12-20');
+    expect(days(rows)).toEqual(['2026-12-20', '2026-12-20']);
+    expect(days(changeDay(rows, '2026-12-21'))).toEqual(['2026-12-21', '2026-12-20']);
+  });
+
+  it('单独点选了与统一相同的日期，也算单独改过', () => {
+    const [a, b] = rowsOf(A, B);
+    const rows = changeRow([a, b], b.key, { received_on: DAY });
+    expect(days(changeDay(rows, '2026-12-28'))).toEqual(['2026-12-28', DAY]);
+  });
+
+  it('改过日期以后再加的几条，照常跟着统一的日期变', () => {
+    const [a] = rowsOf(A);
+    const rows = changeRow([a], a.key, { received_on: '2026-12-20', defendant: '虚构乙公司' });
+    const more = addBlank(addFiles(rows, [B], '2026-12-28').rows, '2026-12-28');
+    const edited = changeRow(more, more[1].key, { defendant: '虚构丙公司' });
+    expect(days(changeDay(edited, '2026-12-27'))).toEqual([
       '2026-12-20',
+      '2026-12-27',
+      '2026-12-27',
     ]);
   });
 
@@ -113,6 +132,39 @@ describe('合同编号重复', () => {
     const [a] = changeRow(rowsOf(A), 1, { repeated: true });
     expect(changeRow([a], a.key, { defendant: '虚构乙公司' })[0].repeated).toBe(true);
     expect(changeRow([a], a.key, { contract_no: 'AH9000009' })[0].repeated).toBe(false);
+  });
+
+  describe('编号不再重复，之前的确认不算数', () => {
+    /** 几条编号相同，除第 1 条外都确认过「再次要求起诉」 */
+    const confirmed = (count: number) =>
+      rowsOf(...Array.from({ length: count }, (_, i) => file(A.name, i))).map((r, i) => ({
+        ...r,
+        repeated: i > 0,
+      }));
+    const repeated = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
+      dropStaleRepeats(rows, entries).map((r) => r.repeated);
+    const registered = [entry('AH9000001', '2026-12-20')];
+
+    it('移除前一条后清掉，别人抢先登记同一编号时要重新确认', () => {
+      const rows = dropStaleRepeats(confirmed(2).slice(1), []);
+      expect(rows[0].repeated).toBe(false);
+      expect(batchItems(rows)[0].allow_duplicate).toBe(false);
+      expect(issues(rows, registered)[0].blocked).toBe(true);
+    });
+
+    it.each(['AH9000009', ''])('前一条的编号改成「%s」后清掉', (contract_no) => {
+      const rows = confirmed(2);
+      expect(repeated(changeRow(rows, rows[0].key, { contract_no }))).toEqual([false, false]);
+    });
+
+    it('三条同编号，移除第 1 条：只清新的第 1 条', () => {
+      expect(repeated(confirmed(3).slice(1))).toEqual([false, true]);
+    });
+
+    it('仍然重复的不清；与前一条相同变成已登记过，也不清', () => {
+      expect(repeated(confirmed(2))).toEqual([false, true]);
+      expect(repeated(confirmed(2).slice(1), registered)).toEqual([true]);
+    });
   });
 
   it('没填编号的几条不算重复', () => {

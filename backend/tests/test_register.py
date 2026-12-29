@@ -330,16 +330,15 @@ def test_bad_input_is_refused_in_chinese(change, reason):
 # ── 批量登记 ──────────────────────────────────────────────────────────────────
 
 
-def _add_many(*items: dict, status: int = 200) -> dict:
+def _add_many(*items: dict, status: int = 204) -> dict | None:
     base = {"defendant": DEFENDANT, "contract_no": NO, "received_on": _day()}
     res = _boss().post("/api/register/entries/batch", json={"items": [base | i for i in items]})
     assert res.status_code == status, res.text
-    return res.json()
+    return res.json() if res.content else None
 
 
 def test_batch_adds_all_with_their_own_lawyer_and_day():
-    res = _add_many({"assignee": "jia"}, {"contract_no": OTHER_NO, "received_on": _day(3)})
-    assert res == {"added": 2}
+    _add_many({"assignee": "jia"}, {"contract_no": OTHER_NO, "received_on": _day(3)})
     got = {e["contract_no"]: (e["received_on"], (e["assignee"] or {}).get("username")) for e in _entries()}
     assert got == {NO: (_day(), "jia"), OTHER_NO: (_day(3), None)}
     [assigned] = [e for e in _entries() if e["contract_no"] == NO]

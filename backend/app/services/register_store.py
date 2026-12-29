@@ -398,24 +398,33 @@ def _update_values(
     _record_assignment(conn, before.id, before.assignee, assignee, user)
 
 
+def _add(
+    conn: sqlite3.Connection, values: EntryInput, user: str | None, active: set[str],
+    allow_duplicate: bool, now: float | None = None,
+) -> str:
+    """检查后新增一条，返回编号：单条新增与批量登记的规则在这里保持一致。导入的查重口径不同，见 import_entries。"""
+    v = clean_input(values)
+    _require_assignable(v.assignee, active)
+    if not allow_duplicate:
+        _require_new_number(conn, v.contract_no)
+    return _insert(conn, v, user, now)
+
+
 def add_entry(
     values: EntryInput, user: str | None, allow_duplicate: bool = False, case_ref: str | None = None
 ) -> str:
     """新增一条登记，返回编号。case_ref：给没找到登记的案件补登时，同时把那个案件对到这一条。"""
-    v = clean_input(values)
-    _require_assignable(v.assignee, _active_accounts())
+    active = _active_accounts()
     with _write() as conn:
-        if not allow_duplicate:
-            _require_new_number(conn, v.contract_no)
-        entry_id = _insert(conn, v, user)
+        entry_id = _add(conn, values, user, active, allow_duplicate)
         if case_ref is not None:
             _link(conn, entry_id, case_ref)
     return entry_id
 
 
-def add_entries(items: list[BatchItem], user: str | None) -> int:
+def add_entries(items: list[BatchItem], user: str | None) -> None:
     """
-    批量登记，返回条数；有一条不能保存就全部不保存，原因前写明是第几条。编号重复与单条新增一样要先确认，同一批里
+    批量登记；有一条不能保存就全部不保存，原因前写明是第几条。编号重复与单条新增一样要先确认，同一批里
     前面几条的编号也算登记过。
     """
     active = _active_accounts()
@@ -423,14 +432,9 @@ def add_entries(items: list[BatchItem], user: str | None) -> int:
         now = time.time()  # 同一批的算同时登记，见 import_entries
         for n, item in enumerate(items, start=1):
             try:
-                v = clean_input(item.values)
-                _require_assignable(v.assignee, active)
-                if not item.allow_duplicate:
-                    _require_new_number(conn, v.contract_no)
+                _add(conn, item.values, user, active, item.allow_duplicate, now)
             except RegisterError as exc:
                 raise type(exc)(f"第 {n} 条：{exc}") from exc
-            _insert(conn, v, user, now)
-    return len(items)
 
 
 def update_entry(

@@ -12,6 +12,8 @@ export interface BatchRow extends Omit<EntryValues, 'note'> {
   file: AttachmentFile | null;
   /** 管理员确认过：编号登记过，是再次要求起诉 */
   repeated: boolean;
+  /** 单独改过收到日期，不跟着统一的日期变 */
+  ownDay: boolean;
   /** 勾选了，准备一起指派 */
   checked: boolean;
 }
@@ -37,6 +39,7 @@ function newRow(key: number, day: string, file: AttachmentFile | null): BatchRow
     received_on: day,
     assignee: null,
     repeated: false,
+    ownDay: false,
     checked: false,
   };
 }
@@ -68,18 +71,23 @@ export function addFiles(
 export const addBlank = (rows: BatchRow[], day: string): BatchRow[] =>
   rows.length >= BATCH_MAX ? rows : [...rows, newRow(nextKey(rows), day, null)];
 
-/** 改一条；换了合同编号，之前确认过的「再次要求起诉」不再算数 */
+/** 改一条；换了合同编号，之前确认过的「再次要求起诉」不再算数；改了日期（选的与统一的相同也算），记下是单独改的 */
 export function changeRow(rows: BatchRow[], key: number, change: Partial<BatchRow>): BatchRow[] {
   return rows.map((r) => {
     if (r.key !== key) return r;
     const renumbered = change.contract_no !== undefined && change.contract_no !== r.contract_no;
-    return { ...r, ...change, ...(renumbered && { repeated: false }) };
+    return {
+      ...r,
+      ...change,
+      ...(renumbered && { repeated: false }),
+      ...(change.received_on !== undefined && { ownDay: true }),
+    };
   });
 }
 
 /** 改统一的收到日期：单独改过日期的几条不跟着变 */
-export const changeDay = (rows: BatchRow[], from: string, to: string): BatchRow[] =>
-  rows.map((r) => (r.received_on === from ? { ...r, received_on: to } : r));
+export const changeDay = (rows: BatchRow[], day: string): BatchRow[] =>
+  rows.map((r) => (r.ownDay ? r : { ...r, received_on: day }));
 
 /** 指派给勾选的几条，并取消勾选，接着勾下一批 */
 export const assignChecked = (rows: BatchRow[], assignee: string): BatchRow[] =>
@@ -95,6 +103,15 @@ function repeatText(rows: BatchRow[], index: number, entries: RegisterEntry[]): 
   const before = rows.findIndex((r) => looseText(r.contract_no) === no);
   return before < index ? `与第 ${before + 1} 条编号相同` : null;
 }
+
+/**
+ * 编号已经不重复的（前面那条移除了、换了编号），把确认过的「再次要求起诉」清掉。勾选框这时已经不显示，留着的话，
+ * 别人抢先登记了同一编号，保存时就拦不住
+ */
+export const dropStaleRepeats = (rows: BatchRow[], entries: RegisterEntry[]): BatchRow[] =>
+  rows.map((r, i) =>
+    r.repeated && repeatText(rows, i, entries) === null ? { ...r, repeated: false } : r,
+  );
 
 /** 一条有什么要处理的 */
 export interface RowIssues {

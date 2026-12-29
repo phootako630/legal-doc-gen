@@ -1,6 +1,6 @@
 // 批量登记弹窗里的各条：编号、被告、收到日期、指派律师都能逐条改；没填的、编号重复的就在那一格里说明
 import { X } from 'lucide-react';
-import { DataRow, DataTable } from '@/components/layout/DataTable';
+import { ActionCell, ActionHead, DataRow, DataTable } from '@/components/layout/DataTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -98,9 +98,9 @@ export function BatchRows(props: BatchRowsProps) {
           <TableHead className="w-10">序号</TableHead>
           <TableHead className="w-52">合同编号</TableHead>
           <TableHead>被告名称</TableHead>
-          <TableHead id="batch-day" className="w-44">收到邮件日期</TableHead>
+          <TableHead className="w-44">收到邮件日期</TableHead>
           <TableHead className="w-40">指派律师</TableHead>
-          <TableHead className="w-14" aria-label="操作" />
+          <ActionHead className="w-14" />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -121,9 +121,7 @@ export function BatchRows(props: BatchRowsProps) {
                 </label>
               </TableCell>
               <TableCell className="align-top">
-                <span id={`batch-row-${row.key}`} className="flex h-9 items-center tabular-nums">
-                  {n}
-                </span>
+                <span className="flex h-9 items-center tabular-nums">{n}</span>
               </TableCell>
               <NumberCell
                 row={row}
@@ -146,8 +144,11 @@ export function BatchRows(props: BatchRowsProps) {
                 )}
               </TableCell>
               <TableCell className="align-top">
+                <span id={`batch-row-day-${row.key}`} className="sr-only">
+                  第 {n} 条的收到邮件日期
+                </span>
                 <DatePicker
-                  labelledBy={`batch-row-${row.key}`}
+                  labelledBy={`batch-row-day-${row.key}`}
                   value={row.received_on}
                   today={today}
                   onChange={(received_on) => change({ received_on })}
@@ -160,7 +161,7 @@ export function BatchRows(props: BatchRowsProps) {
                 lawyers={lawyers}
                 onChange={change}
               />
-              <TableCell className="align-top">
+              <ActionCell className="align-top">
                 <Button
                   type="button"
                   variant="ghost"
@@ -171,7 +172,7 @@ export function BatchRows(props: BatchRowsProps) {
                 >
                   <X />
                 </Button>
-              </TableCell>
+              </ActionCell>
             </DataRow>
           );
         })}
