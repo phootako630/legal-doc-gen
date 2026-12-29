@@ -109,6 +109,29 @@ def box_note(hit: BoxSearch | None) -> dict[str, Any]:
     return {"boxes": list(hit.boxes), "hits": hit.hits, "no_box": no_box}
 
 
+# 框的上下边按基线算：字号的多少倍在基线以上、以下。汉字约占 0.88 / 0.12，「g」「p」往下伸到约 0.24
+_ABOVE_BASELINE = 0.9
+_BELOW_BASELINE = 0.25
+
+
+def _char_rect(ch: dict, size: float, line: dict) -> fitz.Rect:
+    """
+    一个字的框：沿行方向的两边照 PyMuPDF 给的，垂直于行的两边按基线和字号算。PyMuPDF 的上下边取自 PDF 字体信息里的
+    Ascent / Descent，有的 PDF 把 Descent 写成正数（微软雅黑应为 -262，写成 262），框就整体偏高、露出下半截字；
+    基线位置不受影响。竖排、斜排的字照用 PyMuPDF 的框。
+    """
+    rect = fitz.Rect(ch["bbox"])
+    (x, y), (dx, dy) = ch["origin"], line["dir"]
+    above, below = size * _ABOVE_BASELINE, size * _BELOW_BASELINE
+    if line["wmode"] or min(abs(dx), abs(dy)) > 0.01:
+        return rect
+    if abs(dx) > abs(dy):  # 横着写；dx 为负是倒过来的
+        rect.y0, rect.y1 = (y - above, y + below) if dx > 0 else (y - below, y + above)
+    else:  # 整行转了 90 度：dy 为负时从下往上写，字的上方朝左
+        rect.x0, rect.x1 = (x - above, x + below) if dy < 0 else (x - below, x + above)
+    return rect
+
+
 def _line_chars(page: Any) -> list[tuple[str, fitz.Rect, int]]:
     """
     文字层逐字（字，坐标，所在行号）。flags 与 get_text() 默认相同，字序、字形与解析时的逐页文字一致；
@@ -121,7 +144,7 @@ def _line_chars(page: Any) -> list[tuple[str, fitz.Rect, int]]:
         for line in block.get("lines", []):
             for span in line.get("spans", []):
                 for ch in span.get("chars", []):
-                    chars.append((ch["c"], fitz.Rect(ch["bbox"]), line_no))
+                    chars.append((ch["c"], _char_rect(ch, span["size"], line), line_no))
             # 行与行之间补一个换行：和 get_text() 一样，跨行的片段按去掉空白后比对
             chars.append(("\n", fitz.Rect(), line_no))
             line_no += 1

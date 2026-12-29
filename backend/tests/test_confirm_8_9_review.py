@@ -33,7 +33,7 @@ def test_lpr_fallback_keeps_contract_cap_and_page():
     assert basis.get("page") == 7 and basis["src"].startswith("《虚构合同.pdf》")
     cap = f["penalty_cap"]
     assert cap["value"] == "，最高不超过合同总价的10%" and "待核实" in cap["src"]
-    assert "约定费率未识别" in cap["src"] and "请按条款原文核对" in cap["src"]
+    assert "计付标准先按一年期 LPR 写" in cap["src"] and "请按条款原文核对" in cap["src"]
 
 
 def test_per_day_penalty_without_rate_number_falls_back_to_lpr_with_cap():
@@ -443,7 +443,7 @@ def test_limit_in_rate_copied_when_lpr_used(limit, cap):
     f = _interest(f"每逾期一日按{rate}支付利息", rate)
     assert f["interest_rate_basis"]["value"] == LPR_INTEREST_BASIS
     assert f["penalty_cap"]["value"] == f"，{cap}"
-    assert "约定费率未识别" in f["penalty_cap"]["src"] and "待核实" in f["penalty_cap"]["src"]
+    assert "计付标准先按一年期 LPR 写" in f["penalty_cap"]["src"] and "待核实" in f["penalty_cap"]["src"]
 
 
 def test_limit_in_rate_copied_for_penalty_too():
@@ -570,13 +570,14 @@ def test_lpr_fallback_cites_rate_source_without_clause_text(term):
         "5000元，最高不超过合同总价的5%",
         "同期银行存款利率",
         # 百分数是在参照利率上调整，不是漏了周期的费率
-        "中国人民银行同期同类贷款基准利率上浮30%",
-        "同期银行贷款基准利率上浮50%的标准",
-        "同期同类贷款基准利率加30%",
         "同期活期存款利率上浮30%",
         "银行同期存款利率的150%",
         "同期银行利率的130%",
         "中国人民银行规定的逾期罚息标准上浮30%",
+        # 没写「贷款」的基准利率、存款基准利率不是贷款利率
+        "中国人民银行同期基准利率",
+        "中国人民银行同期基准利率上浮30%",
+        "银行同期存款基准利率加3个百分点",
     ],
 )
 def test_interest_rate_with_known_period_or_no_ratio_kept(rate):
