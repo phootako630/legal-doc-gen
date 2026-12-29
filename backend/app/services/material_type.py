@@ -10,9 +10,11 @@ from app.services.pdf_segments import TRAILING_NOTE_RE, title_type
 
 # 文件名关键词 → 文件类型（简单规则，后续可升级为 LLM 判断）
 # 顺序有意义（按插入顺序匹配）：《XX合同补充协议》《合同修改单》也含「合同」，须先判补充协议
-_TYPE_KEYWORDS: dict[str, str] = {
+_TYPE_KEYWORDS: dict[str, DocType] = {
     # 战略 / 框架合同排在补充协议前：《某集团战略协议补充协议七》是战略合同的补充，仲裁条款就在里面，
-    # 不能当成本案合同的补充协议（律师新案例：一件买卖案）
+    # 不能当成本案合同的补充协议（律师新案例：一件买卖案）。
+    # 标题区认战略 / 框架合同也用这几个词（`_STRATEGIC_TITLE` 从本表取），加词只改这里；
+    # 整行才算标题的口径另见 `pdf_segments._TITLE_RULES`，不随本表变
     "战略合同": "战略合同",
     "战略合作": "战略合同",
     "战略协议": "战略合同",
@@ -36,10 +38,10 @@ _TYPE_KEYWORDS: dict[str, str] = {
 }
 
 
-# 文件名认不出时看正文开头（标题所在处）：实务中审批表常以流程名命名
-# （「AH0000001某某公司安装诉讼流程.pdf」），正文标题才是「KA大客户收款不良合同诉讼审批表」。
+# 文件名认不出时看正文开头（标题所在处）：审批表的文件名可能只有编号和公司名
+# （「AH0000001某某公司.pdf」），正文标题才是「KA大客户收款不良合同诉讼审批表」。
 # 顺序有意义：审批表正文里也有「合同」二字，须先判审批表。
-_CONTENT_KEYWORDS: list[tuple[str, str]] = [
+_CONTENT_KEYWORDS: list[tuple[str, DocType]] = [
     ("审批表", "审批表"),
     ("检验报告", "验收报告"),
     ("验收报告", "验收报告"),
@@ -48,8 +50,9 @@ _CONTENT_KEYWORDS: list[tuple[str, str]] = [
 _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」「合同」不代表文件类型
 
 # 标题区判战略 / 框架合同、补充协议用的关键词（`identify`）；水印单元不能含它们（`_is_watermark_line`），
-# 也用来判断标题行，遇到就停止去水印（`without_watermark_lines`）
-_STRATEGIC_TITLE = re.compile(r"战略合同|战略合作|战略协议|框架合同|框架协议")
+# 也用来判断标题行，遇到就停止去水印（`without_watermark_lines`）。
+# 战略 / 框架合同的词取自 `_TYPE_KEYWORDS`
+_STRATEGIC_TITLE = re.compile("|".join(re.escape(k) for k, t in _TYPE_KEYWORDS.items() if t == "战略合同"))
 _SUPPLEMENT_TITLE = "补充协议"
 _WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
 _HAS_WORD_CHAR = re.compile(r"[\u4e00-\u9fffA-Za-z]")
