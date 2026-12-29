@@ -154,6 +154,7 @@ export function ReviewStep({
     <FieldTable
       extractedFields={current.extracted_fields}
       currentFields={shown.extracted_fields}
+      analyzedValidations={current.validations}
       validations={live.validations}
       stale={live.stale}
       initialEdits={edits}

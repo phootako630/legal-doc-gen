@@ -96,6 +96,7 @@ describe('重新推出的字段换进字段表', () => {
       createElement(FieldTable, {
         extractedFields: CASE.extracted_fields,
         currentFields: page(KIND, DONE).caseState.extracted_fields,
+        analyzedValidations: BASE,
         initialEdits: KIND,
         selectedKey: null,
         onSelect: () => {},
@@ -159,6 +160,7 @@ describe('重新推出的字段换进字段表', () => {
         createElement(FieldTable, {
           extractedFields: CASE.extracted_fields,
           currentFields: CASE.extracted_fields,
+          analyzedValidations: BASE,
           stale,
           selectedKey: null,
           onSelect: () => {},
