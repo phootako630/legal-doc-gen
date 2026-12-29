@@ -112,7 +112,8 @@ export function AdminGuide() {
             <strong>「{STATUS_LABEL.generated}」不代表已经起诉或立案。</strong>
           </li>
           <li>
-            登记完成 {REGISTER_RETENTION_DAYS} 天后自动删除，需要长期保存的请导出。
+            已生成起诉状或已手动标记的登记，满 {REGISTER_RETENTION_DAYS}{' '}
+            天后自动删除；需要长期保存的，请先导出。
           </li>
         </GuideList>
       </GuideSection>
