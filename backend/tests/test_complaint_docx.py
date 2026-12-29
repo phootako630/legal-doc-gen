@@ -194,6 +194,12 @@ def test_docx_highlights_fills_without_review_markers():
     assert _highlighted(_para(document, "1、判令")) == "256266.8"
 
 
+def test_docx_qty_drops_trailing_tai():
+    document, _ = _build(_fields(elevator_qty={"value": "13台", "src": "律师确认"}))
+    paragraph = _para(document, "案涉合同项下")
+    assert paragraph.text.startswith("案涉合同项下13台电梯均于") and _highlighted(paragraph).startswith("13")
+
+
 @pytest.mark.parametrize(
     ("key", "value", "text"),
     [

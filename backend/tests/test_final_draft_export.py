@@ -236,6 +236,13 @@ def test_other_kinds_of_value_changed_in_word(tmp_path, field, value, changed):
     assert field in _meta(_exported_draft(tmp_path, (value, changed), **{field: value}))["maybe_edited"]
 
 
+def test_qty_in_chinese_numerals_changed_in_word(tmp_path):
+    """写进文书的台数不带「台」，认的时候仍要挨着「台」：只找「一」会在「一年期」里命中（#561）。"""
+    case_dir = _exported_draft(tmp_path, ("一台电梯", "二台电梯"), elevator_qty="一台")
+    assert "⟦一⟧台电梯" in _read(case_dir, "final_draft_system.txt") and "一年期" in _read(case_dir, "final_draft.txt")
+    assert "elevator_qty" in _meta(case_dir)["maybe_edited"]
+
+
 @pytest.mark.parametrize("clause", [CLAUSE, "1. " + CLAUSE.replace("；", "；2. ") + "。"], ids=["原样", "带条目编号"])
 def test_amount_changed_inside_a_clause(tmp_path, clause):
     """条款写进文书时会去掉条目编号，金额带不带千分位都要认得。"""
