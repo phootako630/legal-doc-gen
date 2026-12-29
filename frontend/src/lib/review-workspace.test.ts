@@ -7,6 +7,7 @@ import {
   CITED_AT_EXTRACTION_TAG,
   CONFLICT_SOURCES,
   DERIVED_ANCHORED_PAGE_NOTICES,
+  DERIVED_BLANK_NOTE,
   DERIVED_BLANK_PAGE_NOTICE,
   DERIVED_NOTES,
   DERIVED_PAGE_NOTICES,
@@ -777,6 +778,48 @@ describe('materialPanelView：律师修改后、派生字段、多份材料同�
       fieldKey: 'jurisdiction_text',
       message: DERIVED_NOTES.rule,
       notes: [editedNote('虚构区人民法院')],
+    });
+  });
+
+  describe('派生字段没有出处页，系统没有填值（#581）', () => {
+    type Source = 'rule' | 'plaintiff_table' | 'lawyer_fixed';
+    const message = (
+      key: string,
+      value: string | null,
+      { source = 'rule', edits = {} }: { source?: Source; edits?: Record<string, string> } = {},
+    ) => {
+      const view = materialPanelView({
+        caseState: {
+          ...caseWith({ [key]: { reason: 'derived', source } }),
+          extracted_fields: { [key]: { value, src: '虚构来源' } } as unknown as ExtractedFields,
+        },
+        edits,
+        selectedKey: key,
+      });
+      return view.kind === 'empty' ? view.message : view.kind;
+    };
+
+    it.each<[string, string, string | null, Source]>([
+      ['推不出的', 'claim_amount', null, 'rule'],
+      ['空白串', 'claim_amount', '  ', 'rule'],
+      ['原告信息表里查不到的', 'plaintiff_credit_code', null, 'plaintiff_table'],
+      ['固定号码是空的', 'plaintiff_phone', null, 'lawyer_fixed'],
+      ['按规则不写的：已付款比例', 'paid_note', '', 'rule'],
+      ['按规则不写的：补充协议表述', 'supplement_sentence', '', 'rule'],
+    ])('%s → 只说没有填写、原因看来源；律师填了也一样', (_, key, value, source) => {
+      expect(message(key, value, { source })).toBe('系统没有填写这一项，原因见上方来源');
+      expect(message(key, value, { source, edits: { [key]: '虚构内容' } })).toBe(DERIVED_BLANK_NOTE);
+    });
+
+    it('系统填了值 → 提示不变，律师改掉或清空也一样', () => {
+      for (const source of ['rule', 'plaintiff_table', 'lawyer_fixed'] as const) {
+        expect(message('claim_amount', '40000', { source })).toBe(DERIVED_NOTES[source]);
+        for (const edited of ['50000', '']) {
+          expect(message('claim_amount', '40000', { source, edits: { claim_amount: edited } })).toBe(
+            DERIVED_NOTES[source],
+          );
+        }
+      }
     });
   });
 

@@ -21,8 +21,10 @@ import {
   type RecheckOutcome,
 } from './live-validations';
 import {
+  DERIVED_BLANK_NOTE,
   DERIVED_NOTES,
   materialPanelView,
+  panelFieldSource,
   panelFieldStatus,
   panelFieldValue,
   refreshedCase,
@@ -191,6 +193,26 @@ describe('材料面板与左侧那一行一致', () => {
     expect(panelFieldValue(input)).toBe(row('addressee')?.value);
     expect(panelFieldStatus({ ...input, validations: [] })).toBe(row('addressee')?.status);
     expect(materialPanelView(input)).toMatchObject({ kind: 'empty', message: DERIVED_NOTES.rule });
+  });
+
+  it('清空依据后推不出（#581）：提示不再说「推出」，指向的来源写着原因；律师改过这一项也一样', () => {
+    const src = '合同约定仲裁，管辖法院留空';
+    const blank = { addressee: { value: null, src } };
+    const at = REFRESHED.refreshed_locations;
+    const none = { validations: [], refreshed_fields: {}, refreshed_locations: {} };
+    const cases: [Record<string, string>, ValidateResponse][] = [
+      [KIND, { ...none, refreshed_fields: blank, refreshed_locations: at }],
+      [
+        { ...KIND, addressee: '虚构法院' },
+        { ...none, edited_refreshed_fields: blank, edited_refreshed_locations: at },
+      ],
+    ];
+    for (const [edits, fresh] of cases) {
+      const { caseState } = page(edits, nextOutcome(null, BASE, fresh));
+      const input = { caseState, edits, selectedKey: 'addressee' };
+      expect(materialPanelView(input)).toMatchObject({ kind: 'empty', message: DERIVED_BLANK_NOTE });
+      expect(panelFieldSource(input)).toBe(src);
+    }
   });
 });
 

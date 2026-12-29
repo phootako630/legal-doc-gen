@@ -781,8 +781,9 @@ def elevator_qty_field(fields: dict) -> dict | None:
     「N 台电梯均于……验收合格」：取验收报告台数（确认单第 3 题）。验收台数怎么数见
     extraction.count_acceptance_units（文字版报告）与 nodes._merge_acceptance_qty（扫描报告）。
     没有验收报告台数时清空（宁缺勿造，#168 复审）：抽取模型预填的值多是签约台数，不能证明已验收。
-    审批表 / 合同写了台数时由 qty_check 断点列出请律师确认，出处写「待律师确认」；三处都没有台数时
-    不问（见 nodes._qty_without_acceptance_pending），出处只写待补充，不让律师等一个不会出现的问题。
+    出处只写为什么留空，不写「待律师确认」「待补充」（#581）：律师在审核页自己填了台数后，来源一栏显示的仍是这一句
+    （review_checks.recheck_edited）；填没填看「状态」一栏。审批表 / 合同写了台数时，出处另写明签约台数不能代替，
+    分析时由 qty_check 断点请律师确认；三处都没有台数时不问（见 nodes._qty_without_acceptance_pending）。
     律师确认过的值不经过这里（apply_derived_fields 跳过律师修改）。
     合同台数与报告不一致时一律标待核实：差额正好是 VGE 家用电梯（无需验收报告）→ 继续并提醒
     存在家用电梯；其余情况由 qty_check 断点问律师（补充确认单第 2 题）。合同与报告一致、只有审批表
@@ -797,9 +798,9 @@ def elevator_qty_field(fields: dict) -> dict | None:
     approval = parse_qty(_str_value(fields, "elevator_qty_by_approval"))
     contract = parse_qty(_str_value(fields, "elevator_qty_by_contract"))
     if acceptance is None:
-        if approval is None and contract is None:  # qty_check 不会暂停
-            return {"value": None, "src": "未数出验收报告台数，待补充"}
-        return {"value": None, "src": "未数出验收报告台数，待律师确认（签约台数不能代替验收台数），待补充"}
+        if approval is None and contract is None:
+            return {"value": None, "src": "未数出验收报告台数"}
+        return {"value": None, "src": "未数出验收报告台数，签约台数不能代替验收台数"}
     vge = parse_qty(_str_value(fields, "elevator_qty_vge")) or 0
     src = "按验收报告台数"
     if contract is not None and contract != acceptance:
