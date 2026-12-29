@@ -22,7 +22,7 @@ export function RulesPopover() {
         <Info />
         登记表使用说明
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96 max-w-[calc(100vw-2rem)] p-4">
+      <PopoverContent align="end" className="max-h-(--available-height) w-lg max-w-[calc(100vw-2rem)] overflow-y-auto p-4">
         <PopoverTitle>登记表使用说明</PopoverTitle>
         <ul className="list-disc space-y-1.5 pl-4 text-muted-foreground">
           {RULES.map((rule) => (
