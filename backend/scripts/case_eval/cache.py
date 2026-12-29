@@ -158,7 +158,7 @@ class ReplayCache:
                 with self._lock:
                     self.stats.ocr_calls += 1
                 obs.update(output=text, metadata={"cached": False})
-                # 空串多半是识别失败（空白页会返回「图中没有任何文字内容」这类说明），不录，下次重试
+                # 空串多半是识别失败（空白页不会送到这里，见 ocr_engine.ocr_page），不录，下次重试
                 if text:
                     self._write(path, text)
                 return text

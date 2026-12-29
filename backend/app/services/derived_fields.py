@@ -1272,7 +1272,12 @@ def interest_term_field(fields: dict) -> dict:
         return {"value": "逾期付款利息", "src": _loan_rate_src(fields)}
     if unread := _breach_unread(fields):
         return unread
-    src = _not_penalty_src(fields, term, "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）")
+    named = "合同甲方逾期付款条款计付费率的叫法为利息（确认单（八）第 4 题）"
+    src = _not_penalty_src(fields, term, named)
+    rate = _str_value(fields, "breach_interest_rate_text")
+    if rate and _node(fields, "breach_clause_text").get("plaintiff_only"):
+        # 费率不是乙方那一条的、照用：不能说合同未约定
+        src = named if "利息" in rate else "采用的费率没写叫法，请律师核对是违约金还是利息"
     result = {"value": "逾期付款利息", "src": src or f"合同未约定甲方逾期付款违约金{_breach_toc_note(fields)}"}
     return _with_plaintiff_only_note(result, fields)
 
@@ -1747,6 +1752,12 @@ def _usable_breach(fields: dict) -> dict:
     return usable
 
 
+def only_plaintiff_breach(fields: dict) -> bool:
+    """抽到的违约条款只写了乙方的违约责任，又没有别处来的费率可用：起诉状按合同没约定甲方逾期付款利率写。"""
+    usable = _usable_breach(fields)
+    return bool(_node(usable, "breach_clause_text").get("plaintiff_only")) and not _str_value(usable, "breach_interest_rate_text")
+
+
 def _with_plaintiff_only_note(result: dict, fields: dict) -> dict:
     """因抽到的条款只写了乙方违约责任而按合同没约定处理的（fields 是 `_usable_breach` 的结果）：出处写明原因与条款所在文件页码。"""
     if not _node(fields, "breach_clause_text").get("plaintiff_only"):
@@ -2154,8 +2165,11 @@ def penalty_cap_field(fields: dict) -> dict:
     按合同约定费率计付，或写了计付标准、先按 LPR 写的（确认单（九）第 4 题）才写；照写比例，不换算成金额（（八）第 3 题）。
     先看条款原文，没有才看抽出的费率自带的限额；有上限却取不干净、分不清归谁的留给律师。
     """
-    fields = _usable_breach(fields)
-    none = {"value": "", "src": _breach_contract_unread(fields) or "合同违约条款未识别到上限，或不按合同费率计算"}
+    extracted, fields = _str_value(fields, "breach_clause_text") or "", _usable_breach(fields)
+    absent = "合同违约条款未识别到上限，或不按合同费率计算"
+    if _node(fields, "breach_clause_text").get("plaintiff_only") and _LIMIT_HINT_RE.search(_WITHIN_PERIOD_RE.sub("", extracted)):
+        absent = "抽到的违约条款只写了乙方的违约责任，条款里的上限随它没有采用，请律师按条款原文核对"
+    none = {"value": "", "src": _breach_contract_unread(fields) or absent}
     unrecognized_standard = bool(_node(fields, "interest_rate_basis").get("unrecognized_standard"))
     keys = ("interest_rate_basis", "breach_interest_rate_text", "breach_clause_text")
     basis, rate, clause = (re.sub(r"\s+", "", _str_value(fields, k) or "") for k in keys)

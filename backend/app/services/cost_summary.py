@@ -1,8 +1,8 @@
 # 成本、耗时与错误汇总的计算（读运行日志行，不含任何案件内容，#75）；
 # scripts/cost_report.py 与每日小结（services/daily_summary.py）共用
 #
-# 口径：LLM 按每次调用的输入 / 输出 token 计；OCR 按识别成功的页数计；放弃率 = 过期时仍停在断点的
-# 会话数 ÷ 停过断点的会话数（同一会话停多次只算一次）。
+# 口径：LLM 按每次调用的输入 / 输出 token 计；OCR 按识别成功的页数计，其中没送识别的空白页不计费；
+# 放弃率 = 过期时仍停在断点的会话数 ÷ 停过断点的会话数（同一会话停多次只算一次）。
 from __future__ import annotations
 
 import json
@@ -127,7 +127,7 @@ def render(s: dict[str, Any], prices_date: str) -> str:
         f"{m}\t{v['calls']}\t{v['prompt']}\t{v['completion']}\t{_money(v)}"
         for m, v in sorted(s["models"].items())
     ]
-    out.append(f"OCR 识别成功页数：{s['ocr_pages']}；付费备用 key 切换：{s['key_switches']} 次")
+    out.append(f"OCR 识别成功页数（含不计费的空白页）：{s['ocr_pages']}；付费备用 key 切换：{s['key_switches']} 次")
     out.append("")
     out.append("## 错误类别")
     out += [f"{k}\t{v}" for k, v in sorted(s["errors"].items(), key=lambda kv: -kv[1])] or ["（无）"]

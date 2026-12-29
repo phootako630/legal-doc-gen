@@ -561,8 +561,12 @@ async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
             continue
         if isinstance(res, BaseException):
             raise res
-        mark = {"partial": True} if page_num in unread else {} if res.strip() else {"blank": True}
-        pages.append({"page": page_num, "text": res, **mark})
+        page: dict = {"page": page_num, "text": res}
+        if page_num in unread:
+            page["partial"] = True
+        elif not res.strip():
+            page["blank"] = True
+        pages.append(page)
     # OCR 是主要成本项：记请求页数与成功页数，以及单页耗时分布、超时 / 限流页数（#75）；失败按重试后的算，重试页数另记
     durations.sort()
     run_log.log_event(

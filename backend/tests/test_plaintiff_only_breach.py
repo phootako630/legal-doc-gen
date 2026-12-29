@@ -145,6 +145,13 @@ def test_cap_is_still_left_to_the_lawyer_when_both_parties_are_named():
     assert "上限为【待补充】" in _breach_lines(fields)
 
 
+def test_unused_cap_is_told():
+    # 条款里的上限随乙方那一条没有采用：出处写明，不说「未识别到上限」
+    fields = _derived("乙方逾期竣工的，每逾期一日按合同总价的万分之三支付违约金，最高不超过合同总价的5%。")
+    assert fields["penalty_cap"]["value"] == "" and "条款里的上限随它没有采用" in fields["penalty_cap"]["src"]
+    assert "未识别到上限" in _derived(_DAILY)["penalty_cap"]["src"]
+
+
 def test_postponement_only_clause_is_handled_as_before():
     # 只说顺延、没写谁付什么：不是「只写了乙方的违约责任」，出处不变
     fields = _derived("甲方逾期付款的，工期相应顺延。")
@@ -174,6 +181,15 @@ def test_rate_from_elsewhere_is_kept_but_the_clause_is_not_quoted(rate):
     fields = _derived(_DAILY, rate)
     assert fields["interest_rate_basis"]["value"] == rate
     assert fields["breach_clause_sentence"]["value"] == ""
+
+
+@pytest.mark.parametrize("rate_src", [_SRC, "律师人工确认修改"])
+def test_term_source_agrees_with_the_kept_rate(rate_src):
+    # 费率取自别处或律师填的、没写叫法：叫法出处不能说合同未约定，与计算标准的出处对得上
+    fields = _derived(_DAILY, breach_interest_rate_text={"value": "每日万分之五", "src": rate_src})
+    assert fields["interest_rate_basis"]["value"] == "每日万分之五" and fields["interest_term"]["value"] == "逾期付款利息"
+    src = fields["interest_term"]["src"]
+    assert "未约定" not in src and "请律师核对是违约金还是利息" in src and _NOTE in src
 
 
 def test_quoted_breach_is_still_left_to_the_lawyer():
