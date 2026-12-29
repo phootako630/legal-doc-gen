@@ -13,6 +13,8 @@ interface FieldTableProps {
   extractedFields: ExtractedFields;
   /** 当前显示的字段：系统按律师的修改重新推出的已换进来（#422）；没有修改时与 extractedFields 相同 */
   currentFields: ExtractedFields;
+  /** 分析时的校验结论：只用来定各行的初始状态。切换页面回来重新挂载时，当前结论已是重算过的，不能代替它 */
+  analyzedValidations: ValidationCheck[];
   /** 当前校验结论：律师改字段后重算的（#216），冲突标记随之刷新 */
   validations?: ValidationCheck[];
   /** 最近一次重算失败：表里的值与状态可能不是最新 */
@@ -34,6 +36,7 @@ interface FieldTableProps {
 export function FieldTable({
   extractedFields,
   currentFields,
+  analyzedValidations,
   validations = [],
   stale = false,
   onFeedback,
@@ -44,7 +47,7 @@ export function FieldTable({
   pageNote,
 }: FieldTableProps) {
   const [rows, setRows] = useState<ReviewField[]>(() =>
-    buildReviewFields(extractedFields, validations).map((r) =>
+    buildReviewFields(extractedFields, analyzedValidations).map((r) =>
       initialEdits && r.key in initialEdits ? { ...r, editedValue: initialEdits[r.key] } : r,
     ),
   );
@@ -62,7 +65,8 @@ export function FieldTable({
     [rows, onEditsChange],
   );
 
-  // 律师没改过的行按重新推出的字段与当前校验结论刷新；rows 里留着分析时的，撤销修改后照旧显示
+  // 各行按重新推出的字段与当前校验结论刷新；律师改过的行也换来源和页码，只是保留改后的值。
+  // rows 里留着分析时的，撤销修改后照旧显示
   const shown = withValidations(rows, currentFields, validations);
   const kept = keepAttention(keptStatus, shown);
   if (kept !== keptStatus) setKeptStatus(kept);

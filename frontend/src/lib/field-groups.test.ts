@@ -1,8 +1,22 @@
-// 「只看需处理的」（#216）：律师改字段后状态随重算变化，筛选不卡住、不出空表、改过的行不消失。数据全部虚构
-import { describe, expect, it } from 'vitest';
+// 「只看需处理的」（#216）：律师改字段后状态随重算变化，筛选不卡住、不出空表、改过的行不消失，切换页面回来也不少列（#541）。
+// 数据全部虚构
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReviewStep } from '@/components/review/ReviewStep';
 import { buildReviewFields, withValidations } from './build-review-fields';
 import { attentionView, keepAttention } from './field-groups';
-import type { ExtractedFields, FieldStatus, ReviewField, ValidationCheck } from './types';
+import { nextOutcome } from './live-validations';
+import type {
+  CaseState,
+  ExtractedFields,
+  FieldStatus,
+  ReviewField,
+  ValidationCheck,
+} from './types';
+
+// 只记录调用，实现照旧：看字段表实际拿什么去筛选
+vi.mock('./field-groups', { spy: true });
 
 const AMOUNT_KEYS = ['total_amount', 'paid_amount', 'unpaid_amount'];
 const amount = (conflict: boolean): ValidationCheck => ({
@@ -125,5 +139,39 @@ describe('keepAttention', () => {
     expect(attentionView(fixed, keepAttention(kept, fixed), true).listed.map((r) => r.key)).toEqual(
       AMOUNT_KEYS,
     );
+  });
+});
+
+// 静态渲染勾不了「只看需处理的」：取字段表传给 attentionView 的行与初始状态，换成勾上再算一次
+describe('审核页重新挂载', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('切走前已改正的冲突，回来后在筛选里仍列出，与切走前相同', () => {
+    vi.stubGlobal('window', { innerWidth: 1440 }); // 布局分档要读窗口宽度
+    const base = [amount(true)];
+    const edits = { paid_amount: '600000' };
+    const caseState = {
+      run_id: 'a'.repeat(32),
+      extracted_fields: FIELDS,
+      validations: base,
+      validation_report: '',
+      highlight_list: '',
+    } as unknown as CaseState;
+    renderToStaticMarkup(
+      createElement(ReviewStep, {
+        caseState,
+        edits,
+        onEditsChange: () => {},
+        recheckOutcome: nextOutcome(null, base, { validations: [amount(false)] }, edits),
+        onRecheckOutcome: () => {},
+        onAnswer: async () => {},
+        onGenerate: async () => {},
+        onBack: () => {},
+      }),
+    );
+    const [shown, kept] = vi.mocked(attentionView).mock.lastCall!;
+    const view = attentionView(shown, kept, true);
+    expect(view.attentionCount).toBe(0); // 显示的仍是重算后的状态
+    expect(view.listed.map((r) => r.key)).toEqual(AMOUNT_KEYS);
   });
 });

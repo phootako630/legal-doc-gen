@@ -1,7 +1,8 @@
 // 审核页改字段后重算「系统核对」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
 // 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
 // 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
-// 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废。
+// 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废；
+// 例外是律师改过的字段，后端不再返回，留着上一次的那份，见 keepEdited。
 import { applyEditMap } from './build-review-fields';
 import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types';
 
@@ -31,13 +32,19 @@ export interface LiveValidations {
 
 export type RefreshedFields = Pick<ValidateResponse, 'refreshed_fields' | 'refreshed_locations'>;
 
-/** 某次分析结论（base）之上最近一次重算的结果；base 变了（换了案件 / 断点往返后）即作废 */
+/**
+ * 某次分析结论（base）之上最近一次重算的结果。换案件、重新分析、断点往返后由 useComplaintFlow 随案件清空；base 用来挡
+ * 清空那一刻恰好返回的旧重算：它记的是上一份分析结论，对不上当前的就不用
+ */
 export interface RecheckOutcome {
   base: ValidationCheck[];
   validations: ValidationCheck[];
   refreshed?: RefreshedFields;
   failed: boolean;
 }
+
+/** 在上一次重算结果的基础上换成新的 */
+export type UpdateOutcome = (next: (previous: RecheckOutcome | null) => RecheckOutcome) => void;
 
 export function hasEdits(edits: Record<string, string>): boolean {
   return Object.keys(edits).length > 0;

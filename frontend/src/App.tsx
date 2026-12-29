@@ -326,6 +326,8 @@ function Workspace({ auth }: { auth: AuthState }) {
             caseState={flow.caseState}
             edits={flow.edits}
             onEditsChange={flow.setEdits}
+            recheckOutcome={flow.recheckOutcome}
+            onRecheckOutcome={flow.updateRecheckOutcome}
             onAnswer={flow.answer}
             onGenerate={flow.generate}
             onBack={() => void leaveCase()}

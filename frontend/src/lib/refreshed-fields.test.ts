@@ -1,9 +1,11 @@
 // 律师改字段后，系统重新推出的字段当场换进字段表与材料面板（#422）：不当成律师的修改，不覆盖律师改过的行，
-// 撤销修改恢复分析时的，失败保留上一次的；律师改了重新推出的字段，来源留在新来源（#480）。数据全部虚构
+// 撤销修改恢复分析时的，失败保留上一次的；律师改了重新推出的字段，来源留在新来源（#480），
+// 切换页面回来后也是（#541）。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldTable } from '@/components/review/FieldTable';
+import { ReviewStep } from '@/components/review/ReviewStep';
 import { applyEditMap, buildReviewFields, collectEdits, withValidations } from './build-review-fields';
 import { changedDraft } from './draft';
 import {
@@ -94,6 +96,7 @@ describe('重新推出的字段换进字段表', () => {
       createElement(FieldTable, {
         extractedFields: CASE.extracted_fields,
         currentFields: page(KIND, DONE).caseState.extracted_fields,
+        analyzedValidations: BASE,
         initialEdits: KIND,
         selectedKey: null,
         onSelect: () => {},
@@ -157,6 +160,7 @@ describe('重新推出的字段换进字段表', () => {
         createElement(FieldTable, {
           extractedFields: CASE.extracted_fields,
           currentFields: CASE.extracted_fields,
+          analyzedValidations: BASE,
           stale,
           selectedKey: null,
           onSelect: () => {},
@@ -261,6 +265,44 @@ describe('律师改了重新推出的字段：来源留在新来源', () => {
     expect(source(BOTH, nextOutcome(rechecked, [], WITHOUT, BOTH))).toMatchObject(AT_OLD);
     const other = nextOutcome({ ...rechecked, base: [] }, BASE, WITHOUT, BOTH);
     expect(source(BOTH, other)).toMatchObject(AT_OLD);
+  });
+
+  // 切换页面、从预览页返回时审核页重新挂载：这里渲染的就是重新挂载后、新的重算还没发出时的样子
+  describe('审核页重新挂载', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const remounted = (recheckOutcome: RecheckOutcome | null) => {
+      vi.stubGlobal('window', { innerWidth: 1440 }); // 布局分档要读窗口宽度
+      return renderToStaticMarkup(
+        createElement(ReviewStep, {
+          caseState: { ...CASE, validation_report: '', highlight_list: '' },
+          edits: BOTH,
+          onEditsChange: () => {},
+          recheckOutcome,
+          onRecheckOutcome: () => {},
+          onAnswer: async () => {},
+          onGenerate: async () => {},
+          onBack: () => {},
+        }),
+      );
+    };
+
+    it('还没重算就显示上一次的新来源，值是律师改的；上一次失败的照样提示', () => {
+      const html = remounted(rechecked);
+      expect(html).toContain('虚构补充协议.pdf');
+      expect(html).toContain('虚构市人民法院');
+      expect(html).not.toContain('虚构合同.pdf》第9页');
+      expect(html).not.toContain(RECHECK_FAILED_NOTE);
+
+      const failed = remounted(nextOutcome(rechecked, BASE, null, BOTH));
+      expect(failed).toContain('虚构补充协议.pdf');
+      expect(failed).toContain(RECHECK_FAILED_NOTE);
+    });
+
+    it('别的分析结果上的重算不用，显示本案分析时的来源', () => {
+      const html = remounted({ ...rechecked, base: [] });
+      expect(html).not.toContain('虚构补充协议.pdf');
+      expect(html).toContain('虚构合同.pdf');
+    });
   });
 
   it('重新推出时没有新定位：律师改了以后也不指着旧值的页', () => {
