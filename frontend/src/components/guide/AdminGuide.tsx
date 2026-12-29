@@ -26,9 +26,9 @@ const FOLLOW_UPS: { see: string; meaning: string; action: string }[] = [
     action: '请律师重新上传材料',
   },
   {
-    see: '未匹配到登记的案件',
+    see: '未关联登记的案件',
     meaning: '已生成起诉状，但没匹配到登记：没登记过，或合同编号不一致',
-    action: '没登记过的补登记，登记过的关联已有登记',
+    action: '没登记过的点「补登记」，登记过的点「关联已有登记」',
   },
 ];
 

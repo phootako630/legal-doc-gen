@@ -1,4 +1,4 @@
-// 表格「操作」一格：最常用的一项写成按钮，其余收进「⋯」菜单；作废、停用、删除等在菜单里标红
+// 表格「操作」一格：最常用的一项（要二选一时是两项）写成按钮，其余收进「⋯」菜单；作废、停用、删除等在菜单里标红
 import { useId } from 'react';
 import { Ellipsis, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,27 +21,32 @@ interface RowActionsProps {
   /** 这一行是谁、哪一条：读屏时分得清各行的按钮 */
   name: string;
   primary: RowAction;
+  /** 每一行都要在两项里选一项时，第二项也写成按钮，不藏进「⋯」 */
+  second?: RowAction;
   /** 没有别的操作时不显示「⋯」 */
-  more: RowAction[];
+  more?: RowAction[];
   disabled: boolean;
   /** 菜单底部的说明，如最后修改人 */
   footer?: string;
 }
 
-export function RowActions({ name, primary, more, disabled, footer }: RowActionsProps) {
+export function RowActions({ name, primary, second, more = [], disabled, footer }: RowActionsProps) {
   const footerId = useId();
   return (
     <div className="flex justify-end gap-1">
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={disabled}
-        aria-label={`${primary.label}：${name}`}
-        onClick={primary.onSelect}
-      >
-        {primary.pending && <Loader2 className="animate-spin" />}
-        {primary.label}
-      </Button>
+      {[primary, ...(second ? [second] : [])].map((a) => (
+        <Button
+          key={a.label}
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          aria-label={`${a.label}：${name}`}
+          onClick={a.onSelect}
+        >
+          {a.pending && <Loader2 className="animate-spin" />}
+          {a.label}
+        </Button>
+      ))}
       {more.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger

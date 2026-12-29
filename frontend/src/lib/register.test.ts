@@ -11,6 +11,7 @@ import {
   KEEP_ASSIGNEE,
   needsReassign,
   personLines,
+  sameContractCounts,
   newAssigneeText,
   targetLabel,
   textMatches,
@@ -18,6 +19,7 @@ import {
   type ImportChoice,
   type ImportRow,
   type EntryValues,
+  type RegisterCase,
   type RegisterEntry,
 } from './register';
 
@@ -250,5 +252,22 @@ describe('导入时的选择', () => {
     expect(importItems(rows, choices, new Map())).toEqual([{ values }]);
     choices.set(4, { kind: 'update', entryId: 'e1' });
     expect(importItems(rows, choices, new Map())).toEqual([{ values, entry_id: 'e1', version: 3 }]);
+  });
+});
+
+describe('未关联登记的案件', () => {
+  const cases = (...numbers: string[]) =>
+    numbers.map((contract_no, i) => ({ ref: `c${i}`, contract_no }) as RegisterCase);
+
+  it('同一合同有几个案件的写明件数，编号不计空格、大小写、全角半角', () => {
+    const counts = sameContractCounts(cases('AH9000001', 'ａｈ 9000001', 'AH9000002'));
+    expect([...counts]).toEqual([
+      ['c0', 2],
+      ['c1', 2],
+    ]);
+  });
+
+  it('没认出合同编号的几件不算同一合同', () => {
+    expect(sameContractCounts(cases('', '', ' ')).size).toBe(0);
   });
 });

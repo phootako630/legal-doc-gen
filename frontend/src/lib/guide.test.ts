@@ -37,6 +37,8 @@ const QUOTED: Record<string, string> = {
   历史版本: 'branches/BranchHistory.tsx',
   新增登记: 'register/RegisterToolbar.tsx',
   '导入 Excel': 'register/RegisterToolbar.tsx',
+  补登记: 'register/UnregisteredCases.tsx',
+  关联已有登记: 'register/UnregisteredCases.tsx',
   是同一件: 'register/CheckDialog.tsx',
   不是同一件: 'register/CheckDialog.tsx',
 };

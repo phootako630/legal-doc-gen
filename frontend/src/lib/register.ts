@@ -181,6 +181,19 @@ export function earlierUnfinished(entries: RegisterEntry[], today: string): Regi
   return entries.filter((e) => e.received_on < first && UNFINISHED.includes(e.status));
 }
 
+// ── 未关联登记的案件 ──────────────────────────────────────────────────────────
+
+/** 案件 ref → 这些案件里同一合同编号的共几件；只列两件以上的，编号为空的不算 */
+export function sameContractCounts(cases: RegisterCase[]): Map<string, number> {
+  const byNo = new Map<string, string[]>();
+  for (const { ref, contract_no } of cases) {
+    const no = looseText(contract_no);
+    if (no) byNo.set(no, [...(byNo.get(no) ?? []), ref]);
+  }
+  const repeated = [...byNo.values()].filter((refs) => refs.length > 1);
+  return new Map(repeated.flatMap((refs) => refs.map((ref) => [ref, refs.length] as const)));
+}
+
 // ── 时间 ──────────────────────────────────────────────────────────────────────
 
 export function daysSince(day: string, today: string): number {
