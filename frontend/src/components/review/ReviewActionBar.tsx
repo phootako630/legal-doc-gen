@@ -31,7 +31,7 @@ export function ReviewActionBar({
           className="text-muted-foreground hover:text-foreground"
         >
           <MessageSquareWarning />
-          识别有误
+          反馈问题
         </Button>
       </div>
 

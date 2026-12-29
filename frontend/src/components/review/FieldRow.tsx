@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { changedDraft } from '@/lib/draft';
 import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
-import { Pencil } from 'lucide-react';
+import { MessageSquareWarning, Pencil } from 'lucide-react';
 import type { FieldRowHandle } from '@/hooks/useFieldKeyboard';
 import { FieldStatusBadge } from './FieldStatusBadge';
 
@@ -29,7 +29,7 @@ interface FieldRowProps {
   field: ReviewField;
   onSave: (key: string, value: string) => void;
   isEven: boolean;
-  /** 律师觉得该字段有问题时点「识别有误」；不传则不显示按钮 */
+  /** 律师觉得该字段有问题时点「反馈问题」；不传则不显示按钮 */
   onFeedback?: (field: ReviewField) => void;
   /** 审核工作区（#246）：该行是否选中 */
   selected: boolean;
@@ -186,7 +186,7 @@ export function FieldRow({
 
       {/* 状态 */}
       <td className="py-2 pr-4 align-top">
-        {/* 状态与「识别有误」上下排，状态列保持窄，把宽度留给值列 */}
+        {/* 状态与「反馈问题」上下排，状态列保持窄，把宽度留给值列 */}
         <div className="flex flex-col items-start gap-1">
         <FieldStatusBadge status={field.status} />
         {/* 常驻但低调：律师不熟悉“悬停才出现”的按钮，所以始终可见，悬停时加深 */}
@@ -194,15 +194,16 @@ export function FieldRow({
           <button
             type="button"
             onClick={(e) => {
-              // 点「识别有误」不算选中字段：不切到「材料」标签，也不报「查看字段材料」（#246）
+              // 点「反馈问题」不算选中字段：不切到「材料」标签，也不报「查看字段材料」（#246）
               e.stopPropagation();
               onFeedback(field);
             }}
-            title={`「${field.label}」识别有误，提交反馈`}
-            aria-label={`「${field.label}」识别有误，提交反馈`}
-            className="rounded-sm text-xs text-muted-foreground/60 transition-colors outline-none hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
+            title={`反馈「${field.label}」的问题`}
+            aria-label={`反馈问题：${field.label}`}
+            className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground/60 transition-colors outline-none hover:text-primary group-hover:text-muted-foreground focus-visible:text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            识别有误
+            <MessageSquareWarning className="size-3.5 shrink-0" />
+            反馈问题
           </button>
         )}
         </div>
