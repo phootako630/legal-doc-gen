@@ -244,7 +244,7 @@ def test_uncountable_hint_merged_when_no_scanned_page_read(monkeypatch):
     from app.services.complaint_renderer import OCR_BUDGET_HINT
 
     cases = (
-        ({"lost": True}, "《8号梯报告照片.pdf》材料不可用"),
+        ({"lost": True}, "《8号梯报告照片.pdf》上传材料取不到"),
         ({"ocr": AsyncMock(side_effect=RuntimeError("OCR 不可用"))}, ""),
         ({"used": nodes_mod.AGENT_MAX_TOTAL_OCR_PAGES}, OCR_BUDGET_HINT),
     )

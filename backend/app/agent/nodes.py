@@ -122,8 +122,13 @@ from app.services.page_reads import (
 )
 from app.services.prompt_loader import load_prompt
 from app.services.report_reads import (
+    BLANK,
     FAILED,
+    LOST,
     OVER_LIMIT,
+    PARTIAL,
+    mark_counted,
+    plan_pages,
     record_lost,
     record_unread,
     unread_reports_note,
@@ -1085,7 +1090,7 @@ def _signature_target(fields: dict, files: list[dict]) -> tuple[dict, int] | Non
 
 def _note_unreviewed(fields: dict, reason: str) -> dict:
     """
-    签署栏没复核成（页数用完 / 合同材料不可用 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
+    签署栏没复核成（页数用完 / 合同上传材料取不到 / 识别失败 / 结果看不懂）：保留原值，出处注明未复核及原因、
     标待核实，交律师核对原件（宁缺勿造）。
     """
     node = fields.get("contract_sign_date")
@@ -1115,7 +1120,7 @@ async def signature_ocr_node(state: GraphState) -> dict:
     f, page = target
     pdf = file_store.get(f.get("file_id")) if f.get("file_id") else None
     if pdf is None:
-        return {"extracted_fields": _note_unreviewed(fields, "合同材料不可用")}
+        return {"extracted_fields": _note_unreviewed(fields, f"合同{LOST}")}
     try:
         text = await ocr_signature_page(pdf, page)
     except Exception as exc:  # noqa: BLE001 — 签署栏复核失败不影响主流程，签约日期保持原值
@@ -1135,24 +1140,18 @@ async def signature_ocr_node(state: GraphState) -> dict:
     return {"extracted_fields": fields, "ocr_pages_used": used + 1}
 
 
-# 每份扫描报告先读的页数：首页有设备品种 / 设备代码 / 报告编号 / 批准日期，个别报告的编号
-# 在第 2 页。先读完各份的第 1 页、再读各份的第 2 页，最后才回头读其余页——多份报告一起上传时，
-# 预算不会被前几份报告的后页用完，后几份连首页都没读到、漏数台数。第 1 页只受全案总上限约束，
-# 其余页另受 AGENT_MAX_REPORT_OCR_PAGES 约束（#597）。
-REPORT_HEAD_PAGES = 2
-
-
 async def report_ocr_node(state: GraphState) -> dict:
     """
     扫描验收报告按需 OCR（新案卷核对：报告常是手机拍照，没有文本层）：还有没读过的扫描报告就
-    逐页 OCR（先读完各份的第 1 页，只受全案总上限约束：台数按首页数，60 份报告就要读 60 页，#597；再读各份
-    第 2 页和其余页，合计不超过 AGENT_MAX_REPORT_OCR_PAGES，也不超过全案总上限），再按**全部**验收报告汇总
+    逐页 OCR（读哪些页、两个上限怎么管见 report_reads.plan_pages），再按**全部**验收报告汇总
     ——文本报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
-    台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
+    台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
+    安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
     预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
     不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、材料取不到的点名哪几份（与签署栏复核的
-    「合同材料不可用」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
-    每份没读到的页和原因记在材料上（report_reads.record_unread），台数断点据此告诉律师读了多少、还有多少没读。
+    「合同上传材料取不到」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
+    每份没读到的页和原因、数出台数没有都记在材料上（report_reads.record_unread / mark_counted），台数断点据此告诉律师
+    哪些没读到、哪些没算进台数。
     """
     fields = state.get("extracted_fields", {})
     files = copy.deepcopy(state.get("files", []))
@@ -1182,28 +1181,14 @@ async def report_ocr_node(state: GraphState) -> dict:
     ocr_reports: list[tuple[str, list[dict]]] = []
     ocr_files: list[dict] = []
     # 逐份读到底时，8 份 7 页的报告读到第 5 份就用完 30 页，后 3 份一页没读、台数少数
-    # （新案卷核对：8 台数成 6 台）；改为按轮次排页，见 REPORT_HEAD_PAGES
-    # 第 1 轮：每份的第 1 页；第 2 轮：每份的第 2 页；之后才是其余页（报告份数超过预算一半时，
-    # 先保证每份的首页都读到，#168 评审）。首页单独排，不占其余页的上限（#597）
-    heads: list[tuple[int, int]] = []
-    rounds: list[list[tuple[int, int]]] = [[] for _ in range(REPORT_HEAD_PAGES)]
-    rest: list[tuple[int, int]] = []
-    for i, f in enumerate(scanned):
-        unread = _unread_pages(f, pdfs[i])
-        for r, n in enumerate(unread[:REPORT_HEAD_PAGES]):
-            (heads if n == 1 else rounds[r]).append((i, n))
-        rest += [(i, n) for n in unread[REPORT_HEAD_PAGES:]]
-    others = [p for pages in rounds for p in pages] + rest
-    planned = heads[:left]
-    planned += others[: min(AGENT_MAX_REPORT_OCR_PAGES, left - len(planned))]
-    if len(planned) < len(heads) + len(others):
+    # （新案卷核对：8 台数成 6 台）；先读哪些页见 report_reads.plan_pages
+    unread_pages = [_unread_pages(f, pdfs[i]) for i, f in enumerate(scanned)]
+    plan = plan_pages(unread_pages, left, AGENT_MAX_REPORT_OCR_PAGES)
+    if sum(map(len, plan.values())) < sum(map(len, unread_pages)):
         incomplete = budget_hit = True  # 预算不够读完全部报告页
-    plan: dict[int, list[int]] = {}
-    for i, n in planned:
-        plan.setdefault(i, []).append(n)
     for i, f in enumerate(scanned):
         pdf = pdfs[i]
-        todo = sorted(plan.get(i, []))
+        todo = plan.get(i, [])
         pages: list[dict] = []
         for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
             batch = todo[start : start + OCR_MAX_CONCURRENCY]
@@ -1215,9 +1200,13 @@ async def report_ocr_node(state: GraphState) -> dict:
                 break  # 整批失败 → OCR 不可用，优雅降级
             pages.extend(got)
         done = {p["page"] for p in pages if is_fully_read(p)}
-        record_unread(
-            f, {n: FAILED if n in todo else OVER_LIMIT for n in _unread_pages(f, pdf) if n not in done}
-        )
+        partial = {p["page"] for p in pages} - done
+        unread = {
+            n: PARTIAL if n in partial else FAILED if n in todo else OVER_LIMIT
+            for n in _unread_pages(f, pdf)
+            if n not in done
+        }
+        record_unread(f, unread)
         # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败都一样）
         rest = _scan_layer_rest(f, {p["page"] for p in pages})
         if not pages and not rest:
@@ -1225,19 +1214,21 @@ async def report_ocr_node(state: GraphState) -> dict:
         _merge_pages(f, [*rest, *pages])  # 文字层的页一起参与日期 / 台数 / 安装地点汇总
         if not f["text"].strip():
             incomplete = True  # 整份都是空白页（多半是扫坏了）：说明不了这份报告的日期（#570）
+            record_unread(f, {**{p["page"]: BLANK for p in f["pages"]}, **unread})
         ocr_reports.append((f.get("filename", "验收报告"), f["pages"]))
         ocr_files.append(f)
     # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），原件取不到的点名哪几份；
     # 识别失败没有更具体的原因可写
     reasons = [OCR_BUDGET_HINT] if budget_hit else []
     if lost:
-        reasons.append(f"{'、'.join(lost)}材料不可用")
+        reasons.append(f"{'、'.join(lost)}{LOST}")
     if not ocr_reports:
         if not incomplete:
             return {"ocr_pages_used": used}
         # 一页扫描报告都没读到（页数已用完、OCR 不可用或原件全都取不到）：已有的验收日期 / 台数只来自
         # 其余材料，出处注明可能不全，不当作全案结论（#85 评审）
         fields = copy.deepcopy(fields)
+        _mark_counted_by_extraction(reports)
         for key in ("acceptance_latest_date", "elevator_qty_by_acceptance", "elevator_qty"):
             # 文字版报告数不出台数的提醒去掉后并进这一句，整段只留一个「待核实」
             _note_incomplete(fields, key, unread_scan_note(reasons, pop_uncounted_hint(fields, key)))
@@ -1310,6 +1301,13 @@ def _merge_acceptance_date(
     }
 
 
+def _mark_counted_by_extraction(reports: list[dict]) -> None:
+    """验收台数沿用抽取时数出的：部分扫描的报告已有的文字当时也数了（apply_acceptance_count），断点里不能说没算进去。"""
+    for f in reports:
+        if f.get("is_scanned") and count_acceptance_units([f]) is not None:
+            mark_counted(f)
+
+
 def _merge_acceptance_qty(
     fields: dict,
     reports: list[dict],
@@ -1323,6 +1321,7 @@ def _merge_acceptance_qty(
     某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
     仍数不出就在出处注明「有报告数不出台数，可能不全，待核实」，不静默保留旧的子集数（宁缺勿造）。
     missed 是扫描报告没读全的说明（没有为空串）；与「有报告数不出台数」并成一句，只留一个「可能不全，待核实」。
+    数出台数的扫描报告就地标记（report_reads.mark_counted），台数断点据此说明哪几份没算进去。
     """
     parts: list[str] = []
     total = 0
@@ -1342,6 +1341,7 @@ def _merge_acceptance_qty(
         if ids:
             # 同一设备代码 / 报告编号只算一份：合并版与单份报告同时上传、同一文件里重复的首页都不重复计数；
             # 逐页更新已见标识（#81 评审）；读不到标识的首页照算
+            mark_counted(f)
             counted = 0
             for keys in ids:
                 if keys and keys & seen_ids:
@@ -1358,11 +1358,13 @@ def _merge_acceptance_qty(
         if counted is None:
             uncounted = True
         else:
+            mark_counted(f)
             total += counted[0]
             parts.append(
                 f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{uncoded_report_note([f], parenthesized=True)}"
             )
     if not total:
+        _mark_counted_by_extraction(reports)
         if not _is_missing(fields, "elevator_qty_by_acceptance"):
             # 文字版报告数不出台数时抽取阶段已注明（extraction.apply_acceptance_count）：去掉后并进下面这句
             uncounted = pop_uncounted_hint(fields, "elevator_qty_by_acceptance") or uncounted
@@ -1497,7 +1499,7 @@ async def qty_check_node(state: GraphState) -> dict:
     合同台数与验收报告台数不一致、且差额不是 VGE 家用电梯时，暂停提醒律师核对
     （报告是否齐全 / 有无补充协议 / 是否口头取消部分电梯），由律师确定验收台数（补充确认单第 2 题）；
     合同里出现过 VGE 的，问题末尾附上 VGE 台数，数不准时请律师核对。
-    扫描报告没读完时，在请律师核对之前先写明读了多少、还有多少没读到（report_reads.unread_reports_note，#597）：
+    扫描报告没读完时，在请律师核对之前先写明哪些没读到、几份没算进台数（report_reads.unread_reports_note，#597）：
     不说的话律师会以为自己漏传。
     没有验收报告台数、只有审批表 / 合同台数时，也暂停请律师确认（不拿签约台数代替验收台数，
     见 _qty_without_acceptance_pending）。
