@@ -11,8 +11,9 @@ from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import file_parser
-from app.services.file_parser import _identify_type, parse_file
+from app.services import file_parser, material_type
+from app.services.file_parser import parse_file
+from app.services.material_type import identify_type
 
 PLEADING = (
     "民事起诉状\n原告：虚构电梯有限公司\n被告：虚构置业有限公司\n"
@@ -48,8 +49,8 @@ ARBITRATION = PLEADING.replace("民事起诉状", "仲裁申请书").replace("�
     ],
 )
 def test_pleading_is_not_a_material(filename, text, pleading):
-    assert _identify_type(filename, text) == "未知"
-    assert file_parser._identify(filename, text).pleading == pleading
+    assert identify_type(filename, text) == "未知"
+    assert material_type.identify(filename, text).pleading == pleading
 
 
 @pytest.mark.parametrize(
@@ -85,8 +86,8 @@ def test_pleading_is_not_a_material(filename, text, pleading):
     ],
 )
 def test_other_materials_keep_their_type(filename, text, expected):
-    assert _identify_type(filename, text) == expected
-    assert file_parser._identify(filename, text).pleading is None
+    assert identify_type(filename, text) == expected
+    assert material_type.identify(filename, text).pleading is None
 
 
 SCAN = None  # `_pdf` 的一页：没有文字的扫描图

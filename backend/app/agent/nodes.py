@@ -67,6 +67,7 @@ from app.services.derived_fields import (
     parse_percent,
     payable_ratio_field,
     payable_ratio_options,
+    plaintiff_rate_extracted,
     retention_is_guarantee,
 )
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
@@ -113,6 +114,7 @@ from app.services.ocr_engine import (
 from app.services.ocr_source import has_ocr_mark
 from app.services.page_reads import (
     fully_read,
+    has_known_text,
     is_fully_read,
     is_read,
     known_pages,
@@ -512,8 +514,8 @@ async def _ocr_unread(pdf: bytes, page_num: int, res: str | BaseException) -> bo
 async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
     """
     并发 OCR 一批页，返回成功的页；没读到的页（`_ocr_unread`）自动重试一次，仍超时 / 出错的跳过（实测密集表格页偶发超时），
-    仍没认全的带 partial 标记返回。一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。
-    重试不另占页数预算：调用方按 page_nums 计。
+    仍没认全的带 partial 标记返回；空白页没送识别（`ocr_page`）、不重试，带 blank 标记返回（#570）。
+    一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。重试不另占页数预算：调用方按 page_nums 计。
     """
     results = dict(zip(page_nums, await asyncio.gather(*(_timed_ocr(pdf, n) for n in page_nums))))
     durations = [ms for _, ms in results.values()]
@@ -536,13 +538,19 @@ async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
             continue
         if isinstance(res, BaseException):
             raise res
-        pages.append({"page": page_num, "text": res, **({"partial": True} if page_num in unread else {})})
+        page: dict = {"page": page_num, "text": res}
+        if page_num in unread:
+            page["partial"] = True
+        elif not res.strip():
+            page["blank"] = True
+        pages.append(page)
     # OCR 是主要成本项：记请求页数与成功页数，以及单页耗时分布、超时 / 限流页数（#75）；失败按重试后的算，重试页数另记
     durations.sort()
     run_log.log_event(
         "ocr_batch",
         requested=len(page_nums),
         ok=len(pages),
+        blank=sum("blank" in p for p in pages),
         p50_ms=round(statistics.median(durations)) if durations else None,
         max_ms=round(durations[-1]) if durations else None,
         timeouts=failed.count(OCR_TIMEOUT),
@@ -660,7 +668,7 @@ async def _ocr_for_targets(
     # 之前已退回去用的扫描文字层页同理（#202）：这次没重新识别到的照样带回去
     ocr_pages.extend(p for p in f.get("pages") or [] if p.get("scan_layer") and p["page"] not in seen)
     ocr_pages.sort(key=lambda p: p["page"])
-    if budget > 0 and not known_pages({"pages": ocr_pages}):  # 页数用完的另有提示
+    if budget > 0 and not has_known_text({"pages": ocr_pages}):  # 页数用完的另有提示
         failed = sorted({*failed, *(p["page"] for p in ocr_pages)})
     return ocr_pages, budget, sorted(failed), stopped
 
@@ -896,7 +904,7 @@ def _mark_clauses_unread(
     （#71；CODING_STANDARDS.md「LLM、OCR 与解析出错」）。不加断点：律师看出处提示自行查原件。
     例外：每份主合同都按目录读完了条款部分（toc_read）、违约条款原文和利率都没读到时，违约条款出处写明这一点、
     不带没读完的原因，派生规则按合同未约定写逾期付款利息 + LPR 并标待核实（开发口径，律师未明确，用户选定 2026-11-16，待律师确认；
-    docs/agents/complaint-rules.md「逾期利息」）。
+    docs/agents/complaint-rules.md「逾期利息」）。抽到的条款只写了乙方违约责任的不在例外之内，抽出的费率也不能当成甲方的同样写明原因。
     """
     keys = [_CLAUSE_INDICATOR[c] for c in missing]
     if need_warranty:
@@ -916,6 +924,11 @@ def _mark_clauses_unread(
             node["value"] = None
             node["src"] = f"{why}，合同可能未读完，未读到此条款，请查看合同材料"
         fields[key] = node
+    if plaintiff_rate_extracted(fields):
+        # 条款只写了乙方违约责任，抽出的费率也不能当成甲方的（#569），甲方逾期付款的约定可能就在没读到的页上：值照旧给律师看，出处带上原因，
+        # 派生规则据此留【待补充】，不按合同未约定写。按目录读完条款部分的也一样：与只抽到乙方条款、没抽到费率的一致
+        node = fields[_CLAUSE_INDICATOR["breach"]]
+        node["src"] = f"{node.get('src') or ''}（抽到的条款只写了乙方的违约责任，费率没写明是甲方逾期付款的，没有采用；{why}，合同可能未读完，请查看合同材料）"
 
 
 def _acceptance_from_approval(fields: dict) -> bool:
@@ -1101,6 +1114,8 @@ async def signature_ocr_node(state: GraphState) -> dict:
     except Exception as exc:  # noqa: BLE001 — 签署栏复核失败不影响主流程，签约日期保持原值
         logger.warning("签署栏识别失败：%s", type(exc).__name__)
         return {"extracted_fields": _note_unreviewed(fields, "识别失败"), "ocr_pages_used": used + 1}
+    if not text.strip() and not await page_under_read(pdf, page, text):
+        return {"extracted_fields": _note_unreviewed(fields, "这一页是空白页"), "ocr_pages_used": used + 1}
     data = _parse_signature_json(text)
     if not data:
         return {"extracted_fields": _note_unreviewed(fields, "识别结果无法解析"), "ocr_pages_used": used + 1}
@@ -1192,6 +1207,8 @@ async def report_ocr_node(state: GraphState) -> dict:
         if not pages and not rest:
             continue
         _merge_pages(f, [*rest, *pages])  # 文字层的页一起参与日期 / 台数 / 安装地点汇总
+        if not f["text"].strip():
+            incomplete = True  # 整份都是空白页（多半是扫坏了）：说明不了这份报告的日期（#570）
         ocr_reports.append((f.get("filename", "验收报告"), f["pages"]))
         ocr_files.append(f)
     # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），原件取不到的点名哪几份；

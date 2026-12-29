@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 
 import fitz
 
@@ -2596,7 +2597,7 @@ def case_scanned_no_dispute_clause() -> None:
 def case_signature_watermark() -> None:
     """文字版合同每页文字层开头是电子签章平台水印行（#343）：17 行「万象签」各重复 6 次，去空白后 306 字排在标题
     「电梯采购合同」前，合同文件名是「XX9000050-A_20240301093000.pdf」这类编号加时间戳、没有类型关键词 →
-    认类型时先去掉标题前的水印行（`file_parser._without_watermark_lines`），按标题认出「合同」，合同条款照常抽取。改动前标题区和正文开头
+    认类型时先去掉标题前的水印行（`material_type.without_watermark_lines`），按标题认出「合同」，合同条款照常抽取。改动前标题区和正文开头
     300 字全是水印，认成「未知」，合同不进抽取（严格回放缓存未命中，门槛失败）。"""
     _sales_case(
         "虚构签章水印案AW", "50", "南京虚构实业有限公司", "建邺区", "南京市", "虚构汇", "虚构卯",
@@ -3115,6 +3116,75 @@ def case_lawyer_left_qty_blank() -> None:
         })
 
 
+def case_only_plaintiff_penalty() -> None:
+    """合同全文只写了乙方逾期竣工的违约金，没有甲方逾期付款的约定（#569）：不把乙方的违约金当成被告的、不引用，按合同没约定
+    写逾期付款利息 + 一年期 LPR，标待核实。**LLM 缓存是人为改过的**（把乙方那句当成违约条款抽出来，见该案 NOTES.md）。"""
+    case = "虚构只写乙方违约案BN"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "盐城虚构置业有限公司", "盐城市亭湖区虚构路65号虚构汀"
+    _approval(case, f"AH9000065{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000165", "title": f"AH9000065{buyer}虚构汀项目",
+        "contract_no": "AH9000065", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构巳", "contact_phone": "13800000065",
+        "buyer_address": "盐城市亭湖区虚构路65号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-04-10", "qty": "2", "qty_actual": "2",
+        "total": "70,000.00", "paid": "35,000.00", "unpaid": "35,000.00",
+        "gov_accept": "2024-10-18", "last_pay_date": "2024-06-20", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "盐城虚构汀项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000065
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币70,000元（大写：柒万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 工期与违约责任
+4.1 乙方应在具备安装条件后60日内完成安装。
+4.2 乙方未按约定期限竣工的，每逾期一日，按合同总价的万分之三向甲方支付违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年4月12日""",
+    ])
+    for i in (1, 2):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-965{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"3110320902024000065{i}",
+            "inspect_date": "2024年10月11日", "approve_date": "2024年10月18日",
+            "site": site, "model": "HGP",
+        })
+
+
+def case_blank_page_in_scan() -> None:
+    """扫描合同中间夹一页空白页，只有背面很淡的透印（#570）：材料同虚构扫描未约定管辖案AV（须先生成），只在合同第 1 页后面多这一页。
+    空白页不送识别、算读过 → 合同照样算全文读完，写法同案AV。改成送识别（缓存里没有这一页）或算没读到时，门槛失败。"""
+    case, same_as = "虚构扫描空白页案BP", "虚构扫描未约定管辖案AV"
+    shutil.copytree(os.path.join(ROOT, same_as, "materials"), os.path.join(ROOT, case, "materials"), dirs_exist_ok=True)
+    name = "无锡虚构广场项目电梯安装合同.pdf"
+    with fitz.open(os.path.join(ROOT, same_as, "materials", name)) as doc, fitz.open() as back:
+        page = back.new_page()
+        page.draw_rect(page.rect, color=None, fill=(0.97,) * 3)
+        page.insert_textbox(fitz.Rect(60, 60, 535, 790), "背面透过来的字，比纸色只深一点\n" * 20, fontname=_FONT, fontsize=12, color=(0.91,) * 3)
+        pix = page.get_pixmap(dpi=120, colorspace=fitz.csGRAY)
+        blank = doc.new_page(1, width=page.rect.width, height=page.rect.height)
+        blank.insert_image(blank.rect, stream=pix.tobytes("png"))
+        doc.save(os.path.join(ROOT, case, "materials", name), garbage=4, deflate=True)
+
+
 def case_pleading_among_materials() -> None:
     """
     虚构夹带起诉状案 BO：律师写好的起诉状和材料一起上传，开头写着与审批表相同的合同编号（#572）。
@@ -3270,5 +3340,7 @@ if __name__ == "__main__":
     case_dispute_as_main_contract()
     case_credit_code_last_digits()
     case_lawyer_left_qty_blank()
+    case_only_plaintiff_penalty()
+    case_blank_page_in_scan()
     case_pleading_among_materials()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

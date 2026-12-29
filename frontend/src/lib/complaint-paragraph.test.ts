@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ComplaintPreview } from '@/components/preview/ComplaintPreview';
+import { countComplaintMarks } from './complaint-marks';
 import type { ComplaintParagraph, ParagraphKind } from './types';
 
 const render = (...paragraphs: ComplaintParagraph[]) =>
@@ -67,6 +68,16 @@ describe('标记', () => {
     expect(visible(render({ kind: 'body', text }))).toBe(
       '原告虚构电梯有限公司，代码待补充，总价500000元，⚠️ 2024年4月12日签订',
     );
+  });
+
+  it('措辞待核实：只有措辞本身着色，后面的固定文字不带进去，也不重复计数', () => {
+    const text = '支付⟦⚠️ 待核实：违约金⟧（以¥⟦【待补充】⟧元为基数）';
+    expect(marks(text)).toEqual([
+      ['amber', '⚠️ 违约金'],
+      ['red', '待补充'],
+    ]);
+    expect(visible(render({ kind: 'body', text }))).toBe('支付⚠️ 违约金（以¥待补充元为基数）');
+    expect(countComplaintMarks(text)).toEqual({ missing: 1, conflict: 0, uncertain: 1 });
   });
 
   it('一个填空值里有几处标记：分别着色', () => {

@@ -317,7 +317,7 @@ legal-doc-gen/
 │   │   │            feedback,general_feedback,material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,cases,checkpoint,register_sync}.py  # LangGraph graph + SQLite checkpoint
 │   │   └── services/                                         # Framework-agnostic pure-function tools
-│   │       ├── file_parser  file_store  file_names  doc_types  pdf_segments  pdf_split  ocr_engine  llm_client  prompt_loader
+│   │       ├── file_parser  material_type  file_store  file_names  doc_types  pdf_segments  pdf_split  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  case_contract  clause_no  clause_location  clause_source  clause_absence  cn_numerals
 │   │       ├── ocr_source  lawyer_source (reads a field's source text: from OCR? confirmed by the lawyer?)

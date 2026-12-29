@@ -7,7 +7,7 @@ run_log-YYYY-MM-DD.jsonl 一并读取（超过 RUN_LOG_RETENTION_DAYS 的已被�
 Docker 部署时：docker compose exec backend python scripts/usage_report.py --days 7
 
 统计口径：分析 = 点「开始分析」启动的会话数；生成 = 生成起诉状次数；恢复 = 在断点处提交决定的次数；
-反馈 = 提交的问题反馈数；token = DeepSeek 输入 + 输出 token；OCR 页 = 识别成功的扫描页数。
+反馈 = 提交的问题反馈数；token = DeepSeek 输入 + 输出 token；OCR 页 = 识别成功的扫描页数（含没送识别、不计费的空白页）。
 没有账号名的记录（未开启登录，或本功能上线前的旧日志）记在「（未登录 / 旧记录）」下。
 """
 

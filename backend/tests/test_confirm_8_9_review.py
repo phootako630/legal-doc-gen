@@ -167,7 +167,7 @@ def test_buyer_penalty_not_ambiguous_beside_seller_interest(clause, rate):
     assert quoted in f["breach_clause_sentence"]["value"]
 
 
-# 守护用例（改动前也通过）：甲方那句提到乙方（催告、收款、权利、工期顺延）、没写主体、两方叫法相同或只写了一方的，叫法不变
+# 守护用例（除另注明的，改动前也通过）：甲方那句提到乙方（催告、收款、权利、工期顺延）、没写主体、两方叫法相同的，叫法不变
 _RATE = "每日按欠款的万分之三"
 _EXTRA = "逾期超过90日的，甲方另应支付违约金5000元。"
 
@@ -198,7 +198,7 @@ _EXTRA = "逾期超过90日的，甲方另应支付违约金5000元。"
         (f"{_SELLER}利息；{_BUYER}利息。", _RATE, "逾期付款利息"),
         (f"乙方逾期交货的，每日按合同总价的万分之五支付违约金；{_BUYER}利息。", _RATE, "逾期付款利息"),
         (f"{_SELLER}违约金；甲方逾期付款的，按同样标准执行。", None, "违约金"),  # 甲方那句没写叫法，照旧看整条
-        (f"{_SELLER}违约金。", _RATE, "违约金"),
+        (f"{_SELLER}违约金。", _RATE, "逾期付款利息"),  # 整条只写了乙方的违约责任，不拿它定叫法（#569；费率按欠款计，不是乙方的）
     ],
 )
 def test_interest_term_kept_when_no_seller_conflict(clause, rate, term):

@@ -9,9 +9,10 @@ import pytest
 from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml.ns import qn
 
+from app.services import complaint_renderer
 from app.services.complaint_docx import build_complaint_docx
 from app.services.complaint_layout import split_paragraphs
-from app.services.complaint_renderer import render_complaint
+from app.services.complaint_renderer import fill_status, render_complaint
 from app.services.derived_fields import CONTRACT_UNCLEAR_HINT, OCR_BUDGET_HINT
 
 _NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
@@ -344,6 +345,38 @@ def test_docx_does_not_highlight_interest_term_written_out(term):
     document, _ = _build(fields)
     paras = [p for p in document.paragraphs if f"支付{term}（以¥" in p.text]
     assert len(paras) == 2 and not any(term in _highlighted(p) for p in paras)
+
+
+@pytest.mark.parametrize("make_fields", [_fields, _arbitration_fields], ids=["起诉状", "仲裁申请书"])
+def test_docx_highlights_wording_to_be_checked(make_fields):
+    # 措辞写了出来、但出处待核实：预览有「⚠️ 待核实」，Word 去掉这几个字后要标黄，律师才看得出要核对（#571）
+    fields = make_fields() | {
+        "paid_amount": {"value": 700000, "src": "律师填写"},  # 已付 + 欠款大于总价：到期合同款，待核实
+        # 条款只写了乙方的违约责任：按没约定写逾期付款利息，待核实
+        "breach_clause_text": {"value": "乙方逾期竣工的，每日按合同总价的万分之三向甲方支付违约金", "src": "《虚构合同.pdf》第5页"},
+    }
+    raw = render_complaint(fields, mark_fills=True)
+    assert raw.count("支付⟦⚠️ 待核实：逾期付款利息⟧（以¥") == 2 and "支付⟦⚠️ 待核实：到期合同款⟧¥⟦" in raw
+    assert "⟦⟦" not in raw and "⟧⟧" not in raw
+    document, _ = _build(fields)
+    highlighted = [r.text for p in document.paragraphs for r in p.runs if r.font.highlight_color == WD_COLOR_INDEX.YELLOW]
+    assert highlighted.count("逾期付款利息") == 2 and "到期合同款" in highlighted
+    text = "\n".join(p.text for p in document.paragraphs)
+    assert text.count("支付逾期付款利息（以¥") == 2 and "待核实" not in text and "⚠" not in text
+    # 只是标黄变了：除去填空标记，全文与不带标记的一样；标注过的措辞不算填空，就绪度的填空与缺项里都没有
+    assert re.sub("[⟦⟧]", "", raw) == render_complaint(fields)
+    keys, missing = fill_status(fields)
+    assert not {"interest_term", "debt_term"} & ({*keys} | missing)
+
+
+def test_docx_highlights_conflicting_wording(monkeypatch):
+    monkeypatch.setattr(complaint_renderer, "_conflict_field_keys", lambda _fields: {"interest_term"})
+    fields = _fields(interest_term={"value": "违约金", "src": "律师人工确认修改"})
+    assert render_complaint(fields, mark_fills=True).count("支付⟦【高亮冲突：违约金】⟧（以¥") == 2
+    document, _ = _build(fields)
+    paras = [p for p in document.paragraphs if "支付违约金（以¥" in p.text]
+    assert len(paras) == 2 and all("违约金" in _highlighted(p) for p in paras)
+    assert not any("高亮冲突" in p.text for p in document.paragraphs)
 
 
 def test_docx_drops_stray_fill_marks_in_values():

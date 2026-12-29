@@ -300,7 +300,7 @@ legal-doc-gen/
 │   │   │            feedback,general_feedback,material,client_errors,extract}.py
 │   │   ├── agent/{graph,state,nodes,runner,cases,checkpoint,register_sync}.py  # LangGraph 状态图 + SQLite checkpoint
 │   │   └── services/                                         # 框架无关纯函数工具
-│   │       ├── file_parser  file_store  file_names  doc_types  pdf_segments  pdf_split  ocr_engine  llm_client  prompt_loader
+│   │       ├── file_parser  material_type  file_store  file_names  doc_types  pdf_segments  pdf_split  ocr_engine  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
 │   │       ├── text_layer  page_reads  contract_toc  case_contract  clause_no  clause_location  clause_source  clause_absence  cn_numerals
 │   │       ├── ocr_source  lawyer_source（按来源文字判断：是不是 OCR 来的、律师确认过没有）

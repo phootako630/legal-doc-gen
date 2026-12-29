@@ -7,17 +7,17 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.routers.analyze import FileInput, _log_type_overrides
 from app.services import run_log
-from app.services.file_parser import _identify_type
+from app.services.material_type import identify_type
 
 
 def test_strategic_contract_is_its_own_type():
-    assert _identify_type("某项目电梯战略合同.pdf") == "战略合同"
-    assert _identify_type("2024年度框架协议.pdf") == "战略合同"
-    assert _identify_type("001.pdf", "电梯采购战略合作协议\n甲方：某公司") == "战略合同"
+    assert identify_type("某项目电梯战略合同.pdf") == "战略合同"
+    assert identify_type("2024年度框架协议.pdf") == "战略合同"
+    assert identify_type("001.pdf", "电梯采购战略合作协议\n甲方：某公司") == "战略合同"
     # 主合同正文提到「按战略合同执行」仍是合同
     body = "电梯买卖合同\n甲方：某公司\n第十条 争议的解决按战略合同内相关条款执行。"
-    assert _identify_type("002.pdf", body) == "合同"
-    assert _identify_type("某项目电梯安装合同.pdf") == "合同"
+    assert identify_type("002.pdf", body) == "合同"
+    assert identify_type("某项目电梯安装合同.pdf") == "合同"
 
 
 @pytest.mark.parametrize(
@@ -26,7 +26,7 @@ def test_strategic_contract_is_its_own_type():
 )
 def test_each_strategic_filename_keyword(name):
     # 文件名写着战略合同 / 战略合作 / 战略协议 / 框架合同 / 框架协议的都归「战略合同」类，不当本案合同
-    assert _identify_type(name) == "战略合同"
+    assert identify_type(name) == "战略合同"
 
 
 def test_analyze_rejects_unknown_type_value():
@@ -68,10 +68,10 @@ def _blank_pdf() -> bytes:
 def _parse(monkeypatch, filename, ocr):
     import asyncio
 
-    from app.services import file_parser, ocr_engine
+    from app.services import file_parser, material_type, ocr_engine
 
     monkeypatch.setattr(ocr_engine, "ocr_page", ocr)
-    return asyncio.run(file_parser._parse_pdf(filename, _blank_pdf(), file_parser._identify_type(filename)))
+    return asyncio.run(file_parser._parse_pdf(filename, _blank_pdf(), material_type.identify_type(filename)))
 
 
 def test_scanned_unknown_name_identified_by_first_page_title(monkeypatch):

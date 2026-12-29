@@ -1,0 +1,35 @@
+{
+  "title": "虚构只写乙方违约案 BN（合同全文只写了乙方逾期竣工的违约金 → 不当成被告的、不引用，写逾期付款利息 + 一年期 LPR，标待核实，#569）",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "盐城虚构置业有限公司",
+    "contract_sign_date": "2024年4月12日",
+    "total_amount": 70000,
+    "paid_amount": 35000,
+    "unpaid_amount": 35000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年10月18日",
+    "payable_ratio": "100%",
+    "interest_term": {
+      "value": "逾期付款利息",
+      "review": "待核实",
+      "note": "合同只写了乙方逾期竣工的违约金，没有甲方逾期付款的约定 → 逾期付款利息，标待核实（complaint-rules「逾期利息」：开发口径，律师未明确，用户选定 2026-12-29，#569）。写成「违约金」就是把乙方的违约金当成被告的"
+    },
+    "interest_rate_basis": {
+      "value": "贷款市场报价利率",
+      "match": "contains",
+      "review": "待核实",
+      "note": "同 interest_term：不用乙方那句的万分之三，按合同没约定写一年期 LPR"
+    },
+    "breach_clause_sentence": {
+      "value": null,
+      "note": "乙方的违约条款不引用"
+    },
+    "court_district": "盐城市亭湖区",
+    "addressee": {
+      "value": "盐城市亭湖区人民法院",
+      "match": "contains"
+    }
+  }
+}
