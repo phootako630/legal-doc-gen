@@ -20,7 +20,6 @@ import {
   batchItems,
   changeDay,
   changeRow,
-  dropStaleRepeats,
   rowIssues,
   type BatchItem,
   type BatchRow,
@@ -52,7 +51,7 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
 
   // 改过以后，上一次保存失败的原因（里面写着第几条）不一定还对。hint 说的是上次选的文件，留到下次选文件再换
   const update = (next: BatchRow[]) => {
-    setRows(dropStaleRepeats(next, entries));
+    setRows(next);
     setError(null);
   };
   const addAll = (files: File[]) => {
@@ -70,7 +69,7 @@ export function BatchDialog({ entries, lawyers, today, onSave, onClose }: BatchD
     setSaving(true);
     setError(null);
     try {
-      await onSave(batchItems(rows));
+      await onSave(batchItems(rows, entries));
       onClose();
     } catch (err) {
       setError(messageOf(err));

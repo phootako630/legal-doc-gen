@@ -139,7 +139,8 @@ class AddRequest(EntryValues):
 
 
 class BatchAddItem(EntryValues):
-    allow_duplicate: bool = False
+    # 确认「再次要求起诉」时看到的同编号登记；没确认过为空，见 register_store.BatchItem
+    confirmed_duplicates: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=1000)
 
 
 class BatchAddRequest(BaseModel):
@@ -244,7 +245,7 @@ def _refusals() -> Iterator[None]:
 
 
 def _duplicate(exc: register_store.DuplicateEntry) -> JSONResponse:
-    """编号已登记过：前端凭 duplicate 区分，让管理员确认后带 allow_duplicate 再提交。"""
+    """编号已登记过：前端凭 duplicate 区分，让管理员确认后再提交。"""
     return JSONResponse({"detail": str(exc), "duplicate": True}, status_code=409)
 
 
@@ -357,7 +358,7 @@ def add_entry(req: AddRequest, user: User) -> Response:
 @router.post("/entries/batch", status_code=204, response_model=None)
 def add_entries(req: BatchAddRequest, user: User) -> Response:
     """批量登记：全部能保存才保存。"""
-    items = [BatchItem(i.to_input(), i.allow_duplicate) for i in req.items]
+    items = [BatchItem(i.to_input(), i.confirmed_duplicates) for i in req.items]
     with _refusals():
         try:
             register_store.add_entries(items, user)

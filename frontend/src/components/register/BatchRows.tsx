@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { Lawyer } from '@/lib/register';
-import type { BatchRow, RowIssues } from '@/lib/register-batch';
+import type { BatchRow, Repeat, RowIssues } from '@/lib/register-batch';
 import { AssigneeSelect } from './AssigneeSelect';
 import { DatePicker } from './DatePicker';
 
@@ -25,7 +25,7 @@ const CHECKBOX = 'block size-4 accent-primary';
 function NumberCell({ row, n, repeat, noNumber, onChange }: {
   row: BatchRow;
   n: number;
-  repeat: string | null;
+  repeat: Repeat | null;
   noNumber: boolean;
   onChange: (change: Partial<BatchRow>) => void;
 }) {
@@ -41,12 +41,14 @@ function NumberCell({ row, n, repeat, noNumber, onChange }: {
       />
       {repeat && (
         <div className="text-xs">
-          <p className={row.repeated ? 'text-muted-foreground' : 'text-status-review'}>{repeat}</p>
+          <p className={repeat.confirmed ? 'text-muted-foreground' : 'text-status-review'}>
+            {repeat.text}
+          </p>
           <label className="mt-0.5 flex cursor-pointer items-center gap-1.5">
             <input
               type="checkbox"
-              checked={row.repeated}
-              onChange={(e) => onChange({ repeated: e.target.checked })}
+              checked={repeat.confirmed}
+              onChange={(e) => onChange({ confirmed: e.target.checked ? repeat.found : null })}
               className="size-3.5 accent-primary"
             />
             再次要求起诉，仍然登记

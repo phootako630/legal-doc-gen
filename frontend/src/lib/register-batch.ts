@@ -6,12 +6,18 @@ import { shortDay } from './short-time';
 /** 一次最多几条；= 后端 routers/register.py 的 _BATCH_MAX */
 export const BATCH_MAX = 100;
 
+/** 合同编号与哪些重复：登记表里已有的（id），这一批里前面的几条（key） */
+interface Duplicates {
+  entries: string[];
+  rows: number[];
+}
+
 export interface BatchRow extends Omit<EntryValues, 'note'> {
   key: number;
   /** 来自哪个附件；手工加的一条为空 */
   file: AttachmentFile | null;
-  /** 管理员确认过：编号登记过，是再次要求起诉 */
-  repeated: boolean;
+  /** 勾「再次要求起诉，仍然登记」时看到的重复，没勾为空。只对这些有效，之后又出现别的重复要重新勾 */
+  confirmed: Duplicates | null;
   /** 单独改过收到日期，不跟着统一的日期变 */
   ownDay: boolean;
   /** 勾选了，准备一起指派 */
@@ -22,7 +28,8 @@ export interface BatchRow extends Omit<EntryValues, 'note'> {
 export type AttachmentFile = Pick<File, 'name' | 'size' | 'lastModified'>;
 
 export interface BatchItem extends EntryValues {
-  allow_duplicate: boolean;
+  /** 确认过的同编号登记；没重复、没确认过为空，只与同一批前面的重复是空列表 */
+  confirmed_duplicates: string[] | null;
 }
 
 const nextKey = (rows: BatchRow[]) => Math.max(0, ...rows.map((r) => r.key)) + 1;
@@ -38,7 +45,7 @@ function newRow(key: number, day: string, file: AttachmentFile | null): BatchRow
     defendant,
     received_on: day,
     assignee: null,
-    repeated: false,
+    confirmed: null,
     ownDay: false,
     checked: false,
   };
@@ -79,7 +86,7 @@ export function changeRow(rows: BatchRow[], key: number, change: Partial<BatchRo
     return {
       ...r,
       ...change,
-      ...(renumbered && { repeated: false }),
+      ...(renumbered && { confirmed: null }),
       ...(change.received_on !== undefined && { ownDay: true }),
     };
   });
@@ -93,32 +100,42 @@ export const changeDay = (rows: BatchRow[], day: string): BatchRow[] =>
 export const assignChecked = (rows: BatchRow[], assignee: string): BatchRow[] =>
   rows.map((r) => (r.checked ? { ...r, assignee, checked: false } : r));
 
-/** 合同编号重复在哪里：已有的登记，或这一批里前面的几条；没重复为空。比法与后端一致 */
-function repeatText(rows: BatchRow[], index: number, entries: RegisterEntry[]): string | null {
+export interface Repeat {
+  /** 重复在哪里 */
+  text: string;
+  /** 现在与哪些重复；勾选时记到 confirmed */
+  found: Duplicates;
+  /** 现在的重复全都确认过 */
+  confirmed: boolean;
+}
+
+/** 合同编号重复在哪里：已有的登记，和这一批里前面的几条；没重复为空。比法与后端一致 */
+function repeatOf(rows: BatchRow[], index: number, entries: RegisterEntry[]): Repeat | null {
   const no = looseText(rows[index].contract_no);
   if (!no) return null;
   const registered = entries.filter((e) => looseText(e.contract_no) === no);
+  const before = rows.slice(0, index).filter((r) => looseText(r.contract_no) === no);
   const days = [...new Set(registered.map((e) => e.received_on))].sort();
-  if (days.length) return `已登记过（${days.map((d) => shortDay(d)).join('、')}收到）`;
-  const before = rows.findIndex((r) => looseText(r.contract_no) === no);
-  return before < index ? `与第 ${before + 1} 条编号相同` : null;
+  const texts = [
+    days.length > 0 && `已登记过（${days.map((d) => shortDay(d)).join('、')}收到）`,
+    before.length > 0 && `与第 ${rows.indexOf(before[0]) + 1} 条编号相同`,
+  ].filter(Boolean);
+  if (!texts.length) return null;
+  const found = { entries: registered.map((e) => e.id), rows: before.map((r) => r.key) };
+  const seen = rows[index].confirmed;
+  const confirmed =
+    seen !== null &&
+    found.entries.every((id) => seen.entries.includes(id)) &&
+    found.rows.every((key) => seen.rows.includes(key));
+  return { text: texts.join('，'), found, confirmed };
 }
-
-/**
- * 编号已经不重复的（前面那条移除了、换了编号），把确认过的「再次要求起诉」清掉。勾选框这时已经不显示，留着的话，
- * 别人抢先登记了同一编号，保存时就拦不住
- */
-export const dropStaleRepeats = (rows: BatchRow[], entries: RegisterEntry[]): BatchRow[] =>
-  rows.map((r, i) =>
-    r.repeated && repeatText(rows, i, entries) === null ? { ...r, repeated: false } : r,
-  );
 
 /** 一条有什么要处理的 */
 export interface RowIssues {
   noDefendant: boolean;
   noNumber: boolean;
-  /** 编号重复在哪里；确认过再次要求起诉的也写着，但不拦保存 */
-  repeat: string | null;
+  /** 编号重复；确认过再次要求起诉的也写着，但不拦保存 */
+  repeat: Repeat | null;
   /** 选好以后，那位律师的账号停用了 */
   inactive: boolean;
   /** 处理完才能保存 */
@@ -133,23 +150,20 @@ export function rowIssues(
   return rows.map((r, i) => {
     const noDefendant = !looseText(r.defendant);
     const noNumber = !looseText(r.contract_no);
-    const repeat = repeatText(rows, i, entries);
+    const repeat = repeatOf(rows, i, entries);
     const inactive = r.assignee !== null && !lawyers.some((l) => l.username === r.assignee);
-    const blocked = noDefendant || noNumber || inactive || (repeat !== null && !r.repeated);
+    const blocked = noDefendant || noNumber || inactive || (repeat !== null && !repeat.confirmed);
     return { noDefendant, noNumber, repeat, inactive, blocked };
   });
 }
 
 /** 按列表的顺序提交：后端说「第几条」时与页面上的序号一致 */
-export const batchItems = (rows: BatchRow[]): BatchItem[] =>
-  rows.map(({ defendant, contract_no, received_on, assignee, repeated }) => ({
-    defendant,
-    contract_no,
-    received_on,
-    assignee,
-    note: '',
-    allow_duplicate: repeated,
-  }));
+export const batchItems = (rows: BatchRow[], entries: RegisterEntry[]): BatchItem[] =>
+  rows.map(({ defendant, contract_no, received_on, assignee }, i) => {
+    const repeat = repeatOf(rows, i, entries);
+    const confirmed_duplicates = repeat?.confirmed ? repeat.found.entries : null;
+    return { defendant, contract_no, received_on, assignee, note: '', confirmed_duplicates };
+  });
 
 /** 保存后的说明；elsewhere 是收到日期不在现在看的月份里的条数 */
 export function savedText(added: number, elsewhere: number): string {

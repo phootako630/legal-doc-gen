@@ -11,7 +11,6 @@ import {
   batchItems,
   changeDay,
   changeRow,
-  dropStaleRepeats,
   rowIssues,
   savedText,
   type BatchRow,
@@ -24,7 +23,7 @@ const B = file('AH9000002苏州虚构置业有限公司诉讼审批表.pdf');
 const rowsOf = (...files: ReturnType<typeof file>[]) => addFiles([], files, DAY).rows;
 const lawyers = [{ username: 'jia', name: '虚构甲律师' }];
 const entry = (contract_no: string, received_on: string) =>
-  ({ contract_no, received_on }) as RegisterEntry;
+  ({ id: `${contract_no}/${received_on}`, contract_no, received_on }) as RegisterEntry;
 const issues = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
   rowIssues(rows, entries, lawyers);
 
@@ -109,61 +108,95 @@ describe('日期与指派', () => {
 });
 
 describe('合同编号重复', () => {
+  const OLD = entry('AH9000001', '2026-12-20');
+  const NEW = entry('AH9000001', '2026-12-28');
+  /** 在页面上勾选「再次要求起诉，仍然登记」 */
+  const confirm = (rows: BatchRow[], index: number, entries: RegisterEntry[] = []) => {
+    const { repeat } = issues(rows, entries)[index];
+    return changeRow(rows, rows[index].key, { confirmed: repeat?.found ?? null });
+  };
+  const sent = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
+    batchItems(rows, entries).map((i) => i.confirmed_duplicates);
+
   it('登记过的写明收到日期，不计空格、大小写、全角半角；确认后可以保存', () => {
     const rows = rowsOf(A);
     // 同一天登记过两条，日期只写一次
     const entries = [entry('ａｈ 9000001', '2026-12-20'), entry('AH9000001', '2026-12-20')];
-    expect(issues(rows, entries)[0]).toMatchObject({
-      repeat: '已登记过（12月20日收到）',
-      blocked: true,
-    });
-    const confirmed = changeRow(rows, rows[0].key, { repeated: true });
+    const [before] = issues(rows, entries);
+    expect(before.repeat?.text).toBe('已登记过（12月20日收到）');
+    expect(before.blocked).toBe(true);
+    const confirmed = confirm(rows, 0, entries);
     expect(issues(confirmed, entries)[0].blocked).toBe(false);
-    expect(batchItems(confirmed)[0].allow_duplicate).toBe(true);
+    expect(sent(confirmed, entries)).toEqual([entries.map((e) => e.id)]);
   });
 
-  it('同一批里只问后面的一条', () => {
+  it('同一批里只问后面的一条；也登记过的，两处都写出来', () => {
     const [a, b] = rowsOf(A, B);
     const rows = changeRow([a, b], b.key, { contract_no: 'ah9000001' });
-    expect(issues(rows).map((i) => i.repeat)).toEqual([null, '与第 1 条编号相同']);
+    const texts = (entries: RegisterEntry[]) => issues(rows, entries).map((i) => i.repeat?.text);
+    expect(texts([])).toEqual([undefined, '与第 1 条编号相同']);
+    expect(texts([OLD])).toEqual([
+      '已登记过（12月20日收到）',
+      '已登记过（12月20日收到），与第 1 条编号相同',
+    ]);
   });
 
   it('确认后又换了编号，要重新确认；改别的不用', () => {
-    const [a] = changeRow(rowsOf(A), 1, { repeated: true });
-    expect(changeRow([a], a.key, { defendant: '虚构乙公司' })[0].repeated).toBe(true);
-    expect(changeRow([a], a.key, { contract_no: 'AH9000009' })[0].repeated).toBe(false);
+    const rows = confirm(rowsOf(A), 0, [OLD]);
+    const { key } = rows[0];
+    expect(sent(changeRow(rows, key, { defendant: '虚构乙公司' }), [OLD])).toEqual([[OLD.id]]);
+    const changed = changeRow(rows, key, { contract_no: 'AH9000009' });
+    expect(sent(changeRow(changed, key, { contract_no: 'AH9000001' }), [OLD])).toEqual([null]);
   });
 
-  describe('编号不再重复，之前的确认不算数', () => {
-    /** 几条编号相同，除第 1 条外都确认过「再次要求起诉」 */
-    const confirmed = (count: number) =>
-      rowsOf(...Array.from({ length: count }, (_, i) => file(A.name, i))).map((r, i) => ({
-        ...r,
-        repeated: i > 0,
-      }));
-    const repeated = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
-      dropStaleRepeats(rows, entries).map((r) => r.repeated);
-    const registered = [entry('AH9000001', '2026-12-20')];
+  describe('确认只对当时看到的重复有效', () => {
+    /** 几条编号相同，除第 1 条外都确认过 */
+    const same = (count: number) => {
+      const rows = rowsOf(...Array.from({ length: count }, (_, i) => file(A.name, i)));
+      return rows.reduce((all, _, i) => (i > 0 ? confirm(all, i) : all), rows);
+    };
 
-    it('移除前一条后清掉，别人抢先登记同一编号时要重新确认', () => {
-      const rows = dropStaleRepeats(confirmed(2).slice(1), []);
-      expect(rows[0].repeated).toBe(false);
-      expect(batchItems(rows)[0].allow_duplicate).toBe(false);
-      expect(issues(rows, registered)[0].blocked).toBe(true);
+    it('确认后别人又登记了一条：要重新确认，再勾选后两条都算', () => {
+      const rows = confirm(rowsOf(A), 0, [OLD]);
+      const [again] = issues(rows, [OLD, NEW]);
+      expect([again.repeat?.confirmed, again.blocked]).toEqual([false, true]);
+      expect(sent(rows, [OLD, NEW])).toEqual([null]);
+      expect(sent(confirm(rows, 0, [OLD, NEW]), [OLD, NEW])).toEqual([[OLD.id, NEW.id]]);
     });
 
-    it.each(['AH9000009', ''])('前一条的编号改成「%s」后清掉', (contract_no) => {
-      const rows = confirmed(2);
-      expect(repeated(changeRow(rows, rows[0].key, { contract_no }))).toEqual([false, false]);
+    it('确认过的那条被删了，不再重复；又有人登记，要重新确认', () => {
+      const rows = confirm(rowsOf(A), 0, [OLD]);
+      expect(issues(rows)[0]).toMatchObject({ repeat: null, blocked: false });
+      expect(sent(rows)).toEqual([null]);
+      expect(issues(rows, [NEW])[0].blocked).toBe(true);
     });
 
-    it('三条同编号，移除第 1 条：只清新的第 1 条', () => {
-      expect(repeated(confirmed(3).slice(1))).toEqual([false, true]);
+    it('同一批重复的确认过，登记表里又出现同一编号，要重新确认', () => {
+      const rows = same(2);
+      expect(issues(rows)[1].blocked).toBe(false);
+      expect(sent(rows)).toEqual([null, []]);
+      expect(issues(rows, [NEW])[1].blocked).toBe(true);
+      expect(sent(rows, [NEW])).toEqual([null, null]);
     });
 
-    it('仍然重复的不清；与前一条相同变成已登记过，也不清', () => {
-      expect(repeated(confirmed(2))).toEqual([false, true]);
-      expect(repeated(confirmed(2).slice(1), registered)).toEqual([true]);
+    it('移除前一条，不再重复；别人抢先登记同一编号，要重新确认', () => {
+      const rows = same(2).slice(1);
+      expect(sent(rows)).toEqual([null]);
+      expect(issues(rows, [NEW])[0].blocked).toBe(true);
+    });
+
+    it.each(['AH9000009', ''])('前一条的编号改成「%s」，不再重复', (contract_no) => {
+      const rows = same(2);
+      const changed = changeRow(rows, rows[0].key, { contract_no });
+      expect(issues(changed)[1].repeat).toBeNull();
+      expect(sent(changed)).toEqual([null, null]);
+      expect(issues(changed, [NEW])[1].blocked).toBe(true);
+    });
+
+    it('三条同编号，移除第 1 条：剩下的第 2 条仍是确认过的', () => {
+      const rows = same(3).slice(1);
+      expect(issues(rows).map((i) => i.repeat?.confirmed)).toEqual([undefined, true]);
+      expect(sent(rows)).toEqual([null, []]);
     });
   });
 

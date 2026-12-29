@@ -360,14 +360,41 @@ def test_batch_saves_nothing_when_one_is_refused(bad, reason):
 
 def test_batch_number_registered_before_or_twice_in_the_batch_needs_confirming():
     _add(days_ago=5)
+    [seen] = [e["id"] for e in _entries()]
     # 收到日期不同也要问：可能是同一封邮件又登记了一遍
     body = _add_many({"contract_no": OTHER_NO}, {"contract_no": "ah 9000001"}, status=409)
     assert body["duplicate"] is True and body["detail"].startswith("第 2 条：") and _day(5) in body["detail"]
     body = _add_many({"contract_no": OTHER_NO}, {"contract_no": OTHER_NO}, status=409)
     assert body["detail"].startswith("第 2 条：")
     assert len(_entries()) == 1
-    _add_many({"allow_duplicate": True}, {"contract_no": OTHER_NO}, {"contract_no": OTHER_NO, "allow_duplicate": True})
+    _add_many(
+        {"confirmed_duplicates": [seen]},
+        {"contract_no": OTHER_NO},
+        {"contract_no": OTHER_NO, "confirmed_duplicates": []},
+    )
     assert len(_entries()) == 4
+
+
+def test_batch_confirmation_covers_only_the_entries_seen_then():
+    _add(days_ago=5)
+    [seen] = [e["id"] for e in _entries()]
+    _add(days_ago=2, allow_duplicate=True)  # 确认之后，别人又登记了一条
+    body = _add_many({"contract_no": OTHER_NO}, {"confirmed_duplicates": [seen]}, status=409)
+    assert body["duplicate"] is True and body["detail"].startswith("第 2 条：")
+    assert _day(2) in body["detail"] and _day(5) not in body["detail"]
+    # 只确认过与同一批前面的重复：登记表里已有的仍要问
+    body = _add_many({"confirmed_duplicates": []}, status=409)
+    assert _day(2) in body["detail"] and _day(5) in body["detail"]
+    assert len(_entries()) == 2
+
+
+def test_batch_ignores_confirmed_entries_that_are_gone():
+    _add(days_ago=5)
+    [seen] = _entries()
+    res = _boss().post(f"/api/register/entries/{seen['id']}/delete", json={"version": seen["version"]})
+    assert res.status_code == 204
+    _add_many({"confirmed_duplicates": [seen["id"], "nobody"]})
+    assert len(_entries()) == 1
 
 
 def test_batch_has_a_limit():
