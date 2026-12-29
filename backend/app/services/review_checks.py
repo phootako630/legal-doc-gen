@@ -5,7 +5,10 @@
 # （审批表未付款总金额、签约日期疑似识别有误、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
 # 律师确认的取值（出处以「律师」开头，如审核页改过的台数）由各校验按出处自行体现（「律师已确认按 N 台」）。
 # 审核页重算时，系统按律师的修改重新推出的字段一并返回（#422）：律师看到的值与出处就是起诉状会写的那一份。
+# 律师改过的字段另由 recheck_edited 推一遍（#541）：只用来显示它的来源，不是起诉状会写的。
 from __future__ import annotations
+
+from typing import NamedTuple
 
 from app.services.complaint_renderer import prepare_fields
 from app.services.extraction import approval_sign_date, approval_unpaid_total
@@ -49,22 +52,52 @@ def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list
     return checks
 
 
+class Recheck(NamedTuple):
+    """一次重算的结果。"""
+
+    checks: list[ValidationCheck]
+    refreshed: dict[str, dict]  # 重新推出后与重算前不同的字段
+    fields: dict  # 重算用的全部字段。给材料定位用：派生字段的定位要看它沿用的上游字段（locate_noted_fields）
+
+
 def recheck(
-    fields: dict, files: list[dict] | None = None, checklist: dict | None = None
-) -> tuple[list[ValidationCheck], dict[str, dict], dict]:
+    fields: dict, files: list[dict] | None = None, checklist: dict | None = None, edited_key: str | None = None
+) -> Recheck:
     """
-    审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算，不改调用方数据，返回
-    (校验结论, 重新推出后与提交时不同的字段, 重算用的全部字段)。律师改过的字段不会重推，不在第二项里——
-    看重推后的出处：#433 之前保存的案件，提交的派生字段可能带着抄来的「律师确认修改」，不是律师改的，照样返回；
-    第三项给材料定位用：派生字段的定位要看它沿用的上游字段（material_location.locate_noted_fields）。
+    审核页当前字段（含律师修改，形状同 /api/generate 的 validated_json）重算，不改调用方数据。
+    律师改过的字段照律师的，不在 refreshed 里（它们的新来源另由 recheck_edited 推）。是不是律师改的看重推后的出处：
+    #433 之前保存的案件，提交的派生字段可能带着抄来的「律师确认修改」，不是律师改的，照样返回。
     files 为 None（会话已过期等，拿不到材料原文）时只算字段级校验，即起诉状渲染判冲突的那一组；
     其余提醒由前端保留分析时的结论。
+    edited_key 只由 recheck_edited 给：这次要看来源的、律师改过的那一栏。
     """
-    prepared = prepare_fields(fields)
+    prepared = prepare_fields(fields, edited_key)
     refreshed = {
         key: node
         for key, node in prepared.items()
         if node != fields.get(key) and not is_lawyer_confirmed(node)
     }
     checks = run_all_checks(prepared) if files is None else case_checks(prepared, files, checklist)
-    return checks, refreshed, prepared
+    return Recheck(checks, refreshed, prepared)
+
+
+def recheck_edited(
+    fields: dict,
+    originals: dict[str, dict],
+    files: list[dict] | None = None,
+    checklist: dict | None = None,
+) -> list[Recheck]:
+    """
+    律师改过的字段，假如没改这一项、由系统按律师其他的修改来推，会是什么（#541）。只给审核页显示来源与材料定位：
+    律师改的值照旧生效，校验结论与起诉状都不看这里的结果。
+    fields 同 recheck；originals 是律师在审核页改过的字段在分析结果里的原样。逐项还原成原样各重算一次，其他修改都留着；
+    不能只把这一项去掉：抽取的字段会被当成缺失，派生的字段也可能推得不一样。
+    每个推出来与分析时不同的字段返回一次 recheck 的结果，refreshed 只留这个字段；没变的、断点里律师定过的不返回，
+    它们的来源仍是分析时的。推不出的，来源只写原因，不说「值已清除，待补充」。
+    """
+    results = []
+    for key, original in originals.items():
+        result = recheck({**fields, key: original}, files, checklist, edited_key=key)
+        if key in result.refreshed:
+            results.append(result._replace(refreshed={key: result.refreshed[key]}))
+    return results

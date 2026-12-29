@@ -162,7 +162,7 @@ describe('审核页重新挂载', () => {
         caseState,
         edits,
         onEditsChange: () => {},
-        recheckOutcome: nextOutcome(null, base, { validations: [amount(false)] }, edits),
+        recheckOutcome: nextOutcome(null, base, { validations: [amount(false)] }),
         onRecheckOutcome: () => {},
         onAnswer: async () => {},
         onGenerate: async () => {},

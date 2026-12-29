@@ -1,8 +1,10 @@
 // ExtractedFields → ReviewField[] 转换（各行状态）、律师改字段后按重新推出的字段与重算结论刷新各行（withValidations，#216 / #422），
 // 以及将编辑结果写回 ExtractedFields
 import type {
+  EditedOriginals,
   ExtractedFields,
   FieldStatus,
+  FieldValue,
   ReviewField,
   SourceChannel,
   ValidationCheck,
@@ -159,20 +161,32 @@ export function applyEditMap(
   original: ExtractedFields,
   edits: Record<string, string>,
 ): ExtractedFields {
-  const result = structuredClone(original) as unknown as AnyFields;
+  const result = structuredClone(original);
 
-  for (const [key, value] of Object.entries(edits)) {
-    if (key === 'contacts') continue;
-    const fv = result[key];
-    if (fv && typeof fv === 'object' && 'value' in (fv as object)) {
-      (fv as Record<string, unknown>).value = value;
-      // 律师已人工核实修改，清除旧的 src（可能含"冲突"/"OCR"等提示词），
-      // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
-      (fv as Record<string, unknown>).src = LAWYER_EDIT_SRC;
-    }
+  // 取到的就是 result（副本）里的字段，直接在上面改
+  for (const [key, fv] of Object.entries(editedOriginals(result, edits))) {
+    fv.value = edits[key];
+    // 律师已人工核实修改，清除旧的 src（可能含"冲突"/"OCR"等提示词），
+    // 避免这些提示原封不动地传入 /api/generate，导致起诉状里出现已解决问题的警示标记
+    fv.src = LAWYER_EDIT_SRC;
   }
 
-  return result as unknown as ExtractedFields;
+  return result;
+}
+
+/** 律师改过、会写回的那些字段（见 applyEditMap）在 original 里的原样：重算时带给后端，推它们的来源（#541） */
+export function editedOriginals(
+  original: ExtractedFields,
+  edits: Record<string, string>,
+): EditedOriginals {
+  const raw = original as unknown as AnyFields;
+  const found: EditedOriginals = {};
+  for (const key of Object.keys(edits)) {
+    if (key === 'contacts') continue;
+    const fv = raw[key];
+    if (fv && typeof fv === 'object' && 'value' in fv) found[key] = fv as FieldValue;
+  }
+  return found;
 }
 
 /** 表格各行里律师改过的值（字段 key → 值），由流程状态保存 */

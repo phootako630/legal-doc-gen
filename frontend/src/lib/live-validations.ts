@@ -1,10 +1,10 @@
 // 审核页改字段后重算「系统核对」（#216）：律师停顿片刻（防抖）后调 POST /api/validate，
 // 新结论更新右侧面板与字段表的冲突标记。过时的响应丢弃（不覆盖较新的修改）；接口失败时保留原结论并提示
 // 「可能不是最新」，不挡审核与生成。没有修改时不调接口，显示分析时的结论。模型写的「说明」不重算。
-// 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废；
-// 例外是律师改过的字段，后端不再返回，留着上一次的那份，见 keepEdited。
-import { applyEditMap } from './build-review-fields';
-import type { ExtractedFields, ValidateResponse, ValidationCheck } from './types';
+// 同一次响应还带系统按律师的修改重新推出的字段（#422），与新结论同进同退：一起更新、一起保留、一起作废。
+// 律师改过的字段后端另给一份只用来显示来源的（#541）；来源只由分析结果和律师的修改算出，刷新网页前后一样。
+import { applyEditMap, editedOriginals } from './build-review-fields';
+import type { EditedOriginals, ExtractedFields, ValidateResponse, ValidationCheck } from './types';
 
 /** 律师停顿多久后重算（毫秒） */
 export const RECHECK_DELAY_MS = 500;
@@ -26,11 +26,11 @@ export interface LiveValidations {
   edited: boolean;
   /** 最近一次重算失败：结论可能不是最新 */
   stale: boolean;
-  /** 系统按律师的修改重新推出的字段与材料定位，由 refreshedCase 换进页面；没有修改、旧后端时不给 */
+  /** 系统按律师的修改重新推出的字段与材料定位（含律师改过的字段的来源），由 refreshedCase 换进页面；没有修改时不给 */
   refreshed?: RefreshedFields;
 }
 
-export type RefreshedFields = Pick<ValidateResponse, 'refreshed_fields' | 'refreshed_locations'>;
+export type RefreshedFields = Omit<ValidateResponse, 'validations'>;
 
 /**
  * 某次分析结论（base）之上最近一次重算的结果。换案件、重新分析、断点往返后由 useComplaintFlow 随案件清空；base 用来挡
@@ -81,35 +81,12 @@ export function liveValidationsView(
 }
 
 /**
- * 后端不返回律师改过的字段：其中先前重新推出过的，留着上一次的那份（来源与材料定位），律师改值后材料面板和「来源」
- * 不退回分析时的（#480）。律师撤销对它的修改后不再留，以后端返回的为准。
- */
-function keepEdited(
-  previous: RefreshedFields | undefined,
-  fresh: RefreshedFields,
-  edits: Record<string, string>,
-): RefreshedFields {
-  const kept = Object.keys(previous?.refreshed_fields ?? {}).filter(
-    (k) => k in edits && !(k in (fresh.refreshed_fields ?? {})),
-  );
-  if (kept.length === 0) return fresh;
-  const pick = <T>(all: Record<string, T> = {}) =>
-    Object.fromEntries(Object.entries(all).filter(([k]) => kept.includes(k)));
-  return {
-    refreshed_fields: { ...fresh.refreshed_fields, ...pick(previous?.refreshed_fields) },
-    refreshed_locations: { ...fresh.refreshed_locations, ...pick(previous?.refreshed_locations) },
-  };
-}
-
-/**
- * 成功：新结论并入 base，换上重新推出的字段（律师改过的见 keepEdited）；失败：两样都保留上一次的（同一 base 下），
- * 标失败。edits 是这次重算提交的律师修改
+ * 成功：新结论并入 base，换上这次重新推出的字段，不留上一次的；失败：两样都保留上一次的（同一 base 下），标失败
  */
 export function nextOutcome(
   previous: RecheckOutcome | null,
   base: ValidationCheck[],
   fresh: ValidateResponse | null,
-  edits: Record<string, string>,
 ): RecheckOutcome {
   const last = previous?.base === base ? previous : null;
   if (!fresh) return { ...(last ?? { base, validations: base }), failed: true };
@@ -117,7 +94,7 @@ export function nextOutcome(
   return {
     base,
     validations: mergeValidations(base, validations),
-    refreshed: keepEdited(last?.refreshed, refreshed, edits),
+    refreshed,
     failed: false,
   };
 }
@@ -127,7 +104,11 @@ export interface RecheckRequest {
   original: ExtractedFields;
   /** 律师的修改（字段 key → 值） */
   edits: Record<string, string>;
-  recheck: (validatedJson: ExtractedFields, signal: AbortSignal) => Promise<ValidateResponse>;
+  recheck: (
+    validatedJson: ExtractedFields,
+    originals: EditedOriginals,
+    signal: AbortSignal,
+  ) => Promise<ValidateResponse>;
   onDone: (fresh: ValidateResponse) => void;
   onFail: () => void;
   delayMs?: number;
@@ -135,8 +116,8 @@ export interface RecheckRequest {
 
 /**
  * 防抖后发一次重算，返回取消函数；没有修改时什么都不发。提交的字段与生成起诉状时同一组装方式（applyEditMap），
- * 面板结论与起诉状一致。律师再改字段时由调用方先取消上一次：没发出的不再发，已发出的中止请求，
- * 晚到的响应（成功或失败）一律丢弃，不覆盖较新修改的结论。
+ * 面板结论与起诉状一致；另带律师改过的字段原来的样子，后端据此推它们的来源。律师再改字段时由调用方先取消上一次：
+ * 没发出的不再发，已发出的中止请求，晚到的响应（成功或失败）一律丢弃，不覆盖较新修改的结论。
  */
 export function scheduleRecheck({
   original,
@@ -150,7 +131,8 @@ export function scheduleRecheck({
   let cancelled = false;
   const controller = new AbortController();
   const timer = setTimeout(() => {
-    recheck(applyEditMap(original, edits), controller.signal).then(
+    const submitted = applyEditMap(original, edits);
+    recheck(submitted, editedOriginals(original, edits), controller.signal).then(
       (fresh) => {
         if (!cancelled) onDone(fresh);
       },

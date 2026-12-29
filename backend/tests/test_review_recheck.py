@@ -164,7 +164,7 @@ def test_case_reminders_recomputed_with_run_materials(monkeypatch):
 )
 def test_saved_checklist_notes_are_not_shown_to_lawyer(can_proceed, missing, saved, shown):
     # 会话里存的 notes 是写进抽取提示词的文字（#349）：重算时按清点结论现写，之前保存的案件也显示新措辞
-    checks, _, _ = recheck(_CONFLICTED, [], {"can_proceed": can_proceed, "missing": missing, "notes": saved})
+    checks = recheck(_CONFLICTED, [], {"can_proceed": can_proceed, "missing": missing, "notes": saved}).checks
     check = next(c for c in checks if c.key == "materials")
     assert check.message == shown and check.needs_review
 
