@@ -1,4 +1,5 @@
 // 核对结果：顶部为确定性代码校验结论（权威，律师改字段后重算，#216），下方为 LLM 生成的自然语言说明（分析时写的，不重写）
+import type { ReactNode } from 'react';
 import { Notice } from '@/components/layout/Notice';
 import { RECHECK_FAILED_NOTE, REPORT_OUTDATED_NOTE } from '@/lib/live-validations';
 import type { ValidationCheck } from '@/lib/types';
@@ -10,6 +11,8 @@ interface ValidationReportProps {
   edited?: boolean;
   /** 重算失败：提示结论可能不是最新（仍显示上一次的结论） */
   stale?: boolean;
+  /** 【原型】替换说明正文 */
+  body?: ReactNode;
 }
 
 /** 确定性校验结论小面板：绿=通过，琥珀=通过但需留意，橙=冲突，灰=信息不足未校验 */
@@ -55,6 +58,7 @@ export function ValidationReport({
   validations = [],
   edited = false,
   stale = false,
+  body,
 }: ValidationReportProps) {
   const hasReport = report.trim().length > 0;
 
@@ -69,7 +73,7 @@ export function ValidationReport({
         <section className="border-t border-border pt-4">
           {edited && <p className="mb-2 text-xs text-status-review">{REPORT_OUTDATED_NOTE}</p>}
           <p className="mb-2 text-xs font-semibold text-muted-foreground">说明</p>
-          <p className="whitespace-pre-wrap text-sm text-foreground/85">{report}</p>
+          {body ?? <p className="whitespace-pre-wrap text-sm text-foreground/85">{report}</p>}
         </section>
       )}
     </div>

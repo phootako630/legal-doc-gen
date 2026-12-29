@@ -1,5 +1,6 @@
 // 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
 // 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
+/* eslint-disable max-lines -- 【原型，勿合并】*/
 // 律师改字段后重算「系统核对」（#216，useLiveValidations），右侧面板与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
@@ -14,6 +15,8 @@ import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
+import { prototypeGroups, scrollToSelected } from '@/lib/prototype-list-data';
+import { useVariant, VariantSwitcher } from './prototype/VariantSwitcher';
 import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { useMaterialViewReporter } from '@/hooks/useMaterialViewReporter';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
@@ -81,6 +84,8 @@ export function ReviewStep({
     setDrawerOpen(true); // 抽屉档（<1280）点字段时滑出；并排档无效果，进入抽屉档时会先收起
     viewReporter.selected(key, next.reportField, via);
   };
+
+  const [variant, setVariant] = useVariant(); // 【原型】
 
   const pending = current.pending;
   // 律师改字段后重算的校验结论；没有修改时就是分析时的
@@ -171,6 +176,11 @@ export function ReviewStep({
       }
     />
   );
+  const prototype = {
+    variant,
+    groups: prototypeGroups(current, shown.extracted_fields, edits, live.validations),
+    onSelect: (key: string) => { handleSelect(key); scrollToSelected(); },
+  };
   const workspace = {
     tab: sidebarTab,
     onTabChange: setSidebarTab,
@@ -204,7 +214,7 @@ export function ReviewStep({
           </Card>
         }
         sidebar={
-          <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" />
+          <ReviewSidebar caseState={current} live={live} workspace={workspace} className="flex-1" prototype={prototype} />
         }
         drawerOpen={drawerOpen}
         onDrawerOpenChange={setDrawerOpen}
@@ -217,6 +227,8 @@ export function ReviewStep({
         onFeedback={() => openFeedback(null)}
         onGenerate={handleGenerate}
       />
+
+      <VariantSwitcher variant={variant} onChange={setVariant} />
 
       <FeedbackDialog
         open={feedbackOpen}
