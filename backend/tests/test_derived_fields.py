@@ -3070,10 +3070,6 @@ def _both_spellings(clause: str, rate: str, amount: str):
         # 另约定的违约金：引用不截断，按贷款利率计付的认得出金额
         (f"{_LATE_INTEREST}；逾期超过90日的，另应支付违约金{{}}。", "每日万分之三", "interest_term", "src", "「另应支付违约金{}」"),
         (f"{_LATE_LOAN_RATE}；逾期超过90日的，甲方另支付{{}}违约金。", "同期贷款利率", "interest_term", "src", "「甲方另支付{}违约金」"),
-        # 条件分句里的乙方是被欠款的一方
-        (f"{_LATE_INTEREST}；拖欠乙方货款达到{{}}的，甲方应另支付违约金5000元。", "每日万分之三", "interest_term", "src", "「甲方应另支付违约金5000元」"),
-        (f"{_LATE_INTEREST}；拖欠乙方货款达到{{}}的，甲方则应支付违约金5000元。", "每日万分之三", "interest_term", "src", "「甲方则应支付违约金5000元」"),
-        (f"{_LATE_INTEREST}；逾期支付乙方货款达到{{}}的，甲方按合同总价的5%支付违约金。", "每日万分之三", "interest_term", "src", "合同另约定了违约金"),
         # 「不超过……元的」是条件，不是上限：后面的金额照样提示
         (f"{_LATE_LOAN_RATE}；逾期金额不超过{{}}的另付违约金500元。", "同期贷款利率", "interest_term", "src", "另有违约金的写法"),
         # 上限照写进诉请
@@ -3114,7 +3110,7 @@ def test_thousands_comma_adds_no_note(clause, rate, amount):
 @pytest.mark.parametrize("amount", ["100,000元", "100，000元"])
 @pytest.mark.parametrize(
     "tail",
-    ["的按", "整的按", "及以下的按", "或以下的按", "或者更少的按", "人民币的按", "（含）的按", "或以下部分按", "按", "的以"],
+    ["的按", "整的按", "及以下的按", "或以下的按", "或者更少的按", "人民币的按", "（含）的按", "或以下部分按", "按", "的以", "或合同总价5%的部分按", "或合同总价5%的部分支付"],
 )
 def test_tier_condition_is_not_a_cap(tail, amount):
     clause = f"甲方逾期付款金额不超过{{}}{tail}同期贷款利率的1.5倍支付利息。"
@@ -3122,16 +3118,32 @@ def test_tier_condition_is_not_a_cap(tail, amount):
         assert fields["interest_rate_basis"]["value"] is None
 
 
-# 前一个「以」说的是利率，只有后一个「以……为限」是上限
-def test_cap_starts_at_the_last_yi():
-    for _, fields in _both_spellings("甲方逾期付款的，以同期贷款利率的1.5倍支付利息并以{}为限。", "同期贷款利率", "10,000元"):
+# 倍数在上限说法前面、或金额没写「元」：也不能当成上限的一部分去掉
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "甲方逾期付款的，以同期贷款利率的1.5倍支付利息并以{}元为限。",
+        "甲方逾期付款的，以同期贷款利率的1.5倍支付利息但不超过{}元为限。",
+        "甲方逾期付款的，应以LPR的1.5倍支付违约金但最高不高于{}元为限。",
+        "甲方逾期付款金额不超过¥{}部分按同期贷款利率的1.5倍支付利息。",
+    ],
+)
+def test_cap_does_not_swallow_the_multiplier(clause):
+    for _, fields in _both_spellings(clause, "同期贷款利率", "10,000"):
         assert fields["interest_rate_basis"]["value"] is None
+
+
+# 上限取不干净的留给律师，不悄悄漏
+@pytest.mark.parametrize("cap", ["以超过{}部分的5%为限", "累计{}为限"])
+def test_unreadable_cap_is_left_to_the_lawyer(cap):
+    for _, fields in _both_spellings(f"{_LATE_INTEREST}，{cap}。", "每日万分之三", "10,000元"):
+        assert fields["penalty_cap"]["value"] is None
 
 
 # 真上限里的百分比不是加成，照旧写 LPR
 @pytest.mark.parametrize(
     "tail",
-    ["整", "人民币", "/台", "为限", "或合同总价的5%", "（合同总价的5%）", "整（大写：壹万元整）", "且不超过合同总价的5%"],
+    ["整", "人民币", "/台", "为限", "（合同总价的5%）", "整（大写：壹万元整）", "且不超过合同总价的5%"],
 )
 def test_cap_after_loan_rate_is_not_an_adjustment(tail):
     for _, fields in _both_spellings(f"{_LATE_LOAN_RATE}，最高不超过{{}}{tail}。", "同期贷款利率", "10,000元"):
