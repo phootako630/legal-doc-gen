@@ -27,6 +27,7 @@ from app.config import (
 )
 from app.services import file_store, llm_progress, run_log
 from app.services.acceptance_report import (
+    count_distinct_reports,
     first_install_address,
     first_pages_without_date,
     latest_approved_date,
@@ -1356,8 +1357,8 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
     """
     数验收台数，返回（台数，出处各项，有没有报告数不出台数）。
     验收台数 = 文本报告计数（设备代码 / 报告编号）+ 扫描报告计数。扫描报告先按首页（「设备品种」栏）
-    数——手机拍照常把报告编号裁掉，按编号去重会少数；同一设备代码 / 报告编号的首页只算一份（律师新案例：
-    合并版与单份报告同时上传，见 acceptance_report.report_first_page_ids），读不到标识的首页照算。
+    数——手机拍照常把报告编号裁掉，按编号去重会少数；同一份报告的首页只算一份（律师新案例：
+    合并版与单份报告同时上传，怎么算同一份见 acceptance_report.count_distinct_reports），读不到标识的首页照算。
     某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
     仍数不出的不算进台数，第三项为真。
     数出台数的扫描报告就地标记（report_reads.mark_counted），台数断点据此说明哪几份没算进去。
@@ -1373,25 +1374,15 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
         else:
             total += counted[0]
             parts.append(f"文本报告 {counted[0]} 台{uncoded_report_note(text_reports, parenthesized=True)}")
-    seen_ids: set[str] = set()
-    for f in ocr_files:
+    first_pages = [report_first_page_ids(f.get("pages") or []) for f in ocr_files]
+    for f, ids, distinct in zip(ocr_files, first_pages, count_distinct_reports(first_pages)):
         name = f"《{f.get('filename', '验收报告')}》"
-        ids = report_first_page_ids(f.get("pages") or [])
         if ids:
-            # 同一设备代码 / 报告编号只算一份：合并版与单份报告同时上传、同一文件里重复的首页都不重复计数；
-            # 逐页更新已见标识（#81 评审）；读不到标识的首页照算
             mark_counted(f)
-            counted = 0
-            for keys in ids:
-                if keys and keys & seen_ids:
-                    seen_ids.update(keys)
-                    continue
-                seen_ids.update(keys)
-                counted += 1
-            total += counted
-            dup = len(ids) - counted
+            total += distinct
+            dup = len(ids) - distinct
             note = f"（另有 {dup} 页与已计数的报告设备代码 / 报告编号相同，不重复计数）" if dup else ""
-            parts.append(f"{name}按报告首页计数 {counted} 份{note}")
+            parts.append(f"{name}按报告首页计数 {distinct} 份{note}")
             continue
         counted = count_acceptance_units([f])
         if counted is None:

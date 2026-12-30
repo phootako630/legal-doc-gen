@@ -679,6 +679,23 @@ def test_repeated_reports_do_not_stop_reading_early(monkeypatch):
     assert out["ocr_pages_used"] == 80
 
 
+@pytest.mark.parametrize(("contract", "merged_pages"), [(40, 41), (60, 60)])
+def test_enough_is_judged_with_spaced_and_cut_report_numbers(monkeypatch, contract, merged_pages):
+    # 合并的 60 页：前 20 页只有编号、横杠旁多了空格，后 40 页设备代码不同、编号断行截成一样（#607），都各算一份；
+    # 前 10 份又单独上传了一遍，编号没有空格，只算一次。既不因重复上传提前停，也不因编号截得一样多读
+    def text(k, n):
+        if k < 10:
+            return _first_page(k) + f"报告编号：XN-TJ-2023-{10001 + k}"
+        if n > 20:
+            return _first_page(n - 1) + "报告编号：XN-TJ-2023-\n00036"
+        return f"电梯监督检验报告\n设备品种：曳引驱动乘客电梯\n报告编号：XN-TJ-2023 -{10000 + n}\n批准：某某 日期：{_approved(n - 1)}"
+
+    _mock_ocr(monkeypatch, page_text=text)
+    out = _run_with([*_reports(10), _merged_scan(60, "100号梯报告合并.pdf")], _qty(contract=contract))
+    assert out["ocr_pages_used"] == 10 + merged_pages
+    assert out["extracted_fields"]["elevator_qty_by_acceptance"]["value"] == merged_pages
+
+
 def test_several_merged_scans_with_a_single_report(monkeypatch):
     # 两份合并的加一份单独的多页报告：同一规则
     _mock_ocr(monkeypatch, page_text=lambda k, n: _first_page(k * 100 + n + 10) if k < 2 else None)

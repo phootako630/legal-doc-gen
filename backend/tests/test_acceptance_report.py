@@ -1,6 +1,7 @@
 # 扫描验收报告 OCR 后取值（批准日期 / 安装地点 / 台数）与 report_ocr 节点单测（虚构数据）
 import asyncio
 import os
+import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -483,6 +484,165 @@ def test_report_ids_quoted_as_json_counted_once():
     nodes_mod._merge_acceptance_qty(fields, [f], [f], "")
     assert "计数 1 份（另有 1 页与已计数的报告设备代码 / 报告编号相同" in fields["elevator_qty_by_acceptance"]["src"]
     assert _qty(["“报告编号”：“TJ2024XU000001”"], ["报告编号：TJ2024XU000002"]) == 2
+
+
+_CODE_1, _CODE_2 = "设备代码 | 31103101202400000001", "设备代码 | 31103101202400000002"
+# 识别结果里真实见过的三种空格写法（#607 实测，编号是虚构的）：以前都截成「XN-TJ-2023」
+_SPACED_NOS = ["XN-TJ-2023 -42581", "XN-TJ-2023 - 69866", "XN-TJ-2023 -75045"]
+
+
+def _first_page_no(text: str) -> str | None:
+    from app.services.acceptance_report import report_first_page_ids
+
+    return report_first_page_ids([{"page": 1, "text": _first(text)}])[0].report_no
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        *_SPACED_NOS,
+        "XN-TJ-2023- 42581",
+        "WJ-TJ(3110)-2023 -\u300001211",
+        "XN-TJ-2023 - 5701",
+        "XN-TJ-2023 -000361",
+    ],
+)
+def test_first_page_report_number_with_spaces_read_whole(printed):
+    # 4～6 位流水号前的横杠旁多出空格：编号取完整，去掉空格
+    assert _first_page_no(f"报告编号：{printed}\n设备代码") == printed.replace(" ", "").replace("\u3000", "")
+
+
+@pytest.mark.parametrize(
+    ("printed", "expected"),
+    [
+        # 流水号不是 4～6 位
+        ("JD2024 -009", "JD2024"),
+        ("2024DT0123 -01", "2024DT0123"),
+        ("XN-TJ-2023 -0000361", "XN-TJ-2023"),
+        # 一个编号有几处空格
+        ("XN -TJ-2023 -42581", None),
+        ("WJ-TJ(3110) -TJ -01211", "WJ-TJ(3110)"),
+        # 空格后面是括号
+        ("WJ-TJ- (3110)-2023-01211", "WJ-TJ-"),
+        ("XN-TJ-2023 -(00036)", "XN-TJ-2023"),
+        # 第一个空格前不足 6 位：不当编号
+        ("XN - TJ - 2023 - 42581", None),
+        ("XN - TJ - 2023 - 36", None),
+    ],
+)
+def test_first_page_report_number_other_spacing_stops_at_first_space(printed, expected):
+    # 没见过的写法不猜，停在第一个空格处（与 #607 之前相同）
+    assert _first_page_no(f"报告编号：{printed}\n设备代码") == expected
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        " | - | 31103101202400000001",  # 下一格是空栏的「-」，再下一格是设备代码
+        " | 2023-01-02",
+        " - 1 -",  # 同一行后面的页码
+        " -1",
+        " - 1",
+        " - 12",
+        " - 1／8",
+        " - 1 / 共8页",
+        " -（1）",
+        " - 2023年6月1日",
+        " - 1 - 检验结论",
+        " - 1/8 -",
+        " - 1-8",
+        " - P1",
+        " - 01",
+        " - 100",
+        " - 2023-06-01",
+        " - 2023.6.1",
+        " - 2023/6/1",
+        " - 2023 年6月",
+        " - 20230601",
+        " - 31103101202400000001",
+        "\n- 1 -",  # 换行后的页码
+        "\n-00036",  # 换行处不接（理由见 REPORT_NO 的说明）
+        "\n31103101202400000001",
+        " - 设备代码 31103101202400000001",
+        " 2023-01-02",  # 不在横杠旁边的空格
+        " -",
+        "</td><td>- 3</td>",
+    ],
+)
+@pytest.mark.parametrize("no", ["XN-TJ-2023-00036", "XN-TJ-2023 -00036"])
+def test_first_page_report_number_does_not_swallow_what_follows(no, after):
+    assert _first_page_no(f"报告编号：{no}{after}") == "XN-TJ-2023-00036"
+
+
+def test_report_number_is_first_run_plus_at_most_one_serial():
+    # 不变量：取到的编号要么是第一个空格之前的那一段（与 #607 之前相同），要么只多一段 4～6 位数字；
+    # 几处空格的也只接一次（「330100 -2023 -00123」取「330100-2023」）。扫描首页与文字版取值一致
+    from itertools import product
+
+    from app.services.acceptance_report import _FIRST_PAGE_REPORT_NO_RE, find_report_nos
+    from app.services.extraction import _REPORT_NO_RE
+
+    heads = ["", "XN", "330100", "XN-TJ-2023", "XN-TJ-2023-00036", "WJ-TJ(3110)"]
+    parts = ["1", "36", "009", "2023", "42581", "000361", "20230601", "2023年", "2023.6", "2023-06-01", "P1", "(3110)", "/8"]
+    for head, gap, part, rest in product(heads, [" -", "- ", " - "], parts, ["", " - 1", " -00123", "-8"]):
+        text = f"{head}{gap}{part}{rest}"
+        run = re.match(r"[0-9A-Za-z\-()（）]*", text.lstrip())[0]
+        nos = find_report_nos(_REPORT_NO_RE, f"报告编号：{text}")
+        assert nos == find_report_nos(_FIRST_PAGE_REPORT_NO_RE, f"报告编号：{text}"), text
+        if len(run) < 6:
+            assert nos == [], text
+        else:
+            assert len(nos) == 1 and re.fullmatch(re.escape(run) + r"(-?\d{4,6})?", nos[0]), text
+
+
+def test_spaced_report_numbers_are_different_reports():
+    # 设备代码都没拍到、编号带空格：三份各算一台，以前截成同一个编号只数一台
+    assert _qty(*[[f"报告编号：{no}"] for no in _SPACED_NOS]) == 3
+    # 同一份报告两次识别，一次带空格一次不带：仍算一份
+    assert _qty(["报告编号：XN-TJ-2023 -42581"], ["报告编号：XN-TJ-2023-42581"]) == 1
+
+
+@pytest.mark.parametrize("page", ["-{}", "- {}-8", "- P{}", "- 0{}"])
+def test_same_report_number_followed_by_page_numbers_counted_once(page):
+    # 8 张都只读到同一编号，同一行后面跟着各自的页码：一份，页码不并进编号
+    assert _qty(*[[f"报告编号：XN-TJ-2023-00036 {page.format(n)}"] for n in range(1, 9)]) == 1
+
+
+def test_short_serials_with_several_spaces_not_counted_as_one():
+    # 几处空格、末段两位数：不截成同一个「XN-TJ-2023」，当作没读到编号，各算一份
+    assert _qty(*[[f"报告编号：XN - TJ - 2023 - {n}"] for n in range(36, 40)]) == 4
+
+
+def test_different_device_codes_count_separately_despite_same_report_number():
+    # 编号截成一样（如在横杠处断行）、设备代码不同：两台（维护者决定，#607）
+    truncated = "报告编号：XN-TJ-2023-"
+    assert _qty([f"{_CODE_1} {truncated}\n00036"], [f"{_CODE_2} {truncated}\n00071"]) == 2
+    # 设备代码相同就是一台，编号不同也一样
+    assert _qty([f"{_CODE_1} 报告编号：JS202506001"], [f"{_CODE_1} 报告编号：JS202506002"]) == 1
+
+
+def test_merged_and_single_reports_with_spaced_numbers_counted_once():
+    pages = [f"{code} 报告编号：{no}" for code, no in zip((_CODE_1, _CODE_2), _SPACED_NOS)]
+    assert _qty(*[[p] for p in pages], pages) == 2
+    assert _qty(pages, *[[p] for p in pages]) == 2
+
+
+@pytest.mark.parametrize(
+    ("photos", "expected"),
+    [
+        # 同一份报告：完整的一张 + 只拍到编号 + 只拍到代码
+        ([f"{_CODE_1} 报告编号：JS202506001", "报告编号：JS202506001", _CODE_1], 1),
+        # 两份报告编号相同（截成一样）、代码不同，外加只有编号的、只有代码的照片
+        ([f"{_CODE_1} 报告编号：JS202506001", f"{_CODE_2} 报告编号：JS202506001", "报告编号：JS202506001"], 2),
+        ([f"{_CODE_1} 报告编号：JS202506001", f"{_CODE_2} 报告编号：JS202506001", "报告编号：JS202506001", _CODE_2], 2),
+        # 编号对不上任何一份读到代码的报告：另算一份；两样都没拍到的照算
+        ([f"{_CODE_1} 报告编号：JS202506001", "报告编号：JS202506002", "使用单位"], 3),
+    ],
+)
+def test_partial_photos_counted_the_same_in_any_order(photos, expected):
+    from itertools import permutations
+
+    assert {_qty(*[[p] for p in order]) for order in permutations(photos)} == {expected}
 
 
 @pytest.mark.parametrize(("reports", "must_read"), [(8, (1, 2)), (16, (1,))])
