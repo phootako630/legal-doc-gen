@@ -687,7 +687,7 @@ def test_acceptance_units_hint_names_report_without_code():
 
 
 def test_uncoded_report_note_parenthesized():
-    # 汇总出处里括在对应那一项后面用（nodes._merge_acceptance_qty）：有提示加全角括号，没提示仍是空串
+    # 汇总出处里括在对应那一项后面用（nodes._count_acceptance）：有提示加全角括号，没提示仍是空串
     from app.services.extraction import uncoded_report_note
 
     uncoded = [_report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001\n报告编号：XX-2024-00002")]

@@ -2,7 +2,7 @@
 # 没读到多少：report_ocr 节点逐份记下没读到的页和原因、数出台数没有，台数断点据此告诉律师（#597）。
 #
 # 律师反馈：60 份报告只数出一部分，断点只问「有无漏传」，律师以为自己漏传，重传后还是一样。所以没读完时
-# 要在问题里直接说，并分清是页数用完、识别失败、没认全、空白页、识别服务暂时不可用还是上传材料取不到。
+# 要在问题里直接说，并分清是页数用完、数够台数后没有再读、识别失败、没认全、空白页、识别服务暂时不可用还是上传材料取不到。
 # 数量一律由这里的记录算，不从出处文字里解析。
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.services.page_reads import is_fully_read, known_pages
 
 # 记在材料上的键：没读到的页 → 原因，[[页码, 原因], ...]，按页码升序；读完的不记
 _KEY = "report_unread"
-_COUNTED = "report_counted"  # 这份报告数出了台数、已算进验收报告台数（nodes._merge_acceptance_qty）
+_COUNTED = "report_counted"  # 这份报告数出了台数、已算进验收报告台数（nodes._count_acceptance）
 OVER_LIMIT = OCR_BUDGET_HINT
 ENOUGH = "数够台数后没有再读"  # 台数不够、接着读时数够了就停，后面没再读的页（#610）；不是到了页数上限
 FAILED = "识别失败"

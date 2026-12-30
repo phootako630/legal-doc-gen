@@ -1279,10 +1279,11 @@ def _pages_for_later_steps(fields: dict, files: list[dict]) -> int:
     """
     接着读报告时给后面两步留的页数，按它们最多会读的算（#610）：签署栏复核要做的留 1 页（signature_ocr_node）；台数对不上时
     补读合同数 VGE 的，留合同还没读的页（contract_scan_node，_contract_rest）。合同最多读 AGENT_MAX_OCR_PAGES 页，留了之后
-    报告仍有上百页可读。
+    报告仍有上百页可读。没有合同台数（_qty_mismatch 比不了）或认不准本案合同时，那一步不补读合同，不给合同留页。
     """
     seen = case_files(files)
-    rest = [] if unclear_reason(files) else _contract_rest(seen)
+    no_rescan = parse_qty(_str_value(fields, "elevator_qty_by_contract")) is None or unclear_reason(files)
+    rest = [] if no_rescan else _contract_rest(seen)
     return (_signature_target(fields, seen) is not None) + sum(len(todo) for *_, todo in rest)
 
 

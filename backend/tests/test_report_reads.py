@@ -719,6 +719,15 @@ def _half_read_contract() -> dict:
     return {**_scan("安装合同.pdf", "合同", 30), "pages": pages, "text": "\n\n".join(p["text"] for p in pages)}
 
 
+# 签约日期出自扫描合同第 20 页：签署栏复核要用 1 页
+_SIGN_DATE = {
+    "contract_sign_date": {
+        "value": "2022年2月26日", "src": "《安装合同.pdf》第20页（OCR识别，请核实）", "page": 20, "channel": "ocr",
+        "source_file": "安装合同.pdf",
+    },
+}
+
+
 def test_reading_on_leaves_pages_for_signature_and_contract(monkeypatch):
     # 合并的报告读到页数用完，仍给签署栏复核留 1 页、给合同没读的 10 页留 10 页：之后照样数得出 VGE
     read = _mock_ocr(monkeypatch, merged=True)
@@ -730,13 +739,7 @@ def test_reading_on_leaves_pages_for_signature_and_contract(monkeypatch):
     monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=with_list))
     sign = AsyncMock(return_value="{}")
     monkeypatch.setattr(nodes_mod, "ocr_signature_page", sign)
-    fields = {
-        **_qty(contract=250),
-        "contract_sign_date": {
-            "value": "2022年2月26日", "src": "《安装合同.pdf》第20页（OCR识别，请核实）", "page": 20, "channel": "ocr",
-            "source_file": "安装合同.pdf",
-        },
-    }
+    fields = {**_qty(contract=250), **_SIGN_DATE}
     state = {"files": [_half_read_contract(), _merged_scan(250)], "extracted_fields": fields, "ocr_pages_used": 20}
     state = {**state, **asyncio.run(nodes_mod.report_ocr_node(state))}
     assert len(read) == 200 - 20 - 1 - 10
@@ -753,3 +756,31 @@ def test_reserved_pages_do_not_shrink_first_part(monkeypatch):
     read = _mock_ocr(monkeypatch)
     _run_with([_half_read_contract(), *_reports(190)], _qty(contract=190), used=20)
     assert read == [(k, 1) for k in range(180)]
+
+
+@pytest.mark.parametrize(("qty", "reserved"), [
+    ({"approval": 250}, 1),
+    ({"contract": 250}, 11),
+    ({"contract": 250, "approval": 250}, 11),
+])
+def test_contract_pages_reserved_only_with_contract_qty(monkeypatch, qty, reserved):
+    # 没有合同台数时之后不会补读合同：合同没读的 10 页给报告用，只留签署栏复核的 1 页；有合同台数的照留
+    read = _mock_ocr(monkeypatch, merged=True)
+    state = {
+        "files": [_half_read_contract(), _merged_scan(250)], "extracted_fields": {**_qty(**qty), **_SIGN_DATE},
+        "ocr_pages_used": 20,
+    }
+    state = {**state, **asyncio.run(nodes_mod.report_ocr_node(state))}
+    assert len(read) == 200 - 20 - reserved
+    # 留的页正好是之后补读合同用的
+    after = {**state, **asyncio.run(nodes_mod.contract_scan_node(state))}
+    assert after["ocr_pages_used"] - state["ocr_pages_used"] == reserved - 1
+
+
+def test_no_pages_reserved_when_case_contract_unclear(monkeypatch):
+    # 两份扫描合同认不准哪份是本案的：之后不补读合同，不给合同留页
+    read = _mock_ocr(monkeypatch, merged=True)
+    contracts = [{**_scan(f"安装合同{i}.pdf", "合同", 30), "contract_unclear": "两份合同的编号都对不上"} for i in (1, 2)]
+    state = {"files": [*contracts, _merged_scan(250)], "extracted_fields": _qty(contract=250), "ocr_pages_used": 20}
+    state = {**state, **asyncio.run(nodes_mod.report_ocr_node(state))}
+    assert len(read) == 180 and state["ocr_pages_used"] == 200

@@ -88,7 +88,8 @@ SCANNED_PAGE_TEXT_THRESHOLD = 20
 AGENT_MAX_OCR_PAGES = 80
 # 扫描验收报告按需 OCR 时，各份第 1 页以外的页合计最多读多少（取批准日期、报告编号、安装地点）。第 1 页不占这个上限，
 # 只受全案总上限约束：台数按首页数，60 份报告按 30 页读只数出 30 台，律师会以为漏传（#597）。
-# 读完后数出的台数仍少于合同台数的，接着往后读，不再受这个上限约束，只受全案总上限约束（#610，见 report_reads.read_reports）
+# 读完后数出的台数仍少于合同台数（没取到时看审批表签约台数）的，接着往后读，不再受这个上限约束，只受全案总上限约束，
+# 并给签署栏复核、补读合同留出页数（#610，见 report_reads.read_reports、nodes._pages_for_later_steps）
 AGENT_MAX_REPORT_OCR_PAGES = 30
 # 扫描审批表（截图转 PDF，通常 1–5 页）分析开始时整份 OCR 的页数上限：金额、合同类型等主字段都在这里
 AGENT_MAX_APPROVAL_OCR_PAGES = 8
