@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services import llm_progress
+from app.services.case_contract import case_files
 from app.services.extraction import (
     build_combined_text,
     enrich_provenance,
@@ -78,7 +79,7 @@ async def get_extract_progress(
 
 async def _extract_impl(req: ExtractRequest) -> ExtractResponse:
     """材料清点（代码）→ 字段抽取 → 校验高亮。"""
-    files = [f.model_dump() for f in req.files]
+    files = case_files([f.model_dump() for f in req.files])  # 去掉不读的类型
     combined_text = build_combined_text(files)
     scanned_filenames = {f.filename for f in req.files if f.is_scanned}
 

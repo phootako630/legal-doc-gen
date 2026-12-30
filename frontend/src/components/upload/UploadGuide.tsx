@@ -1,6 +1,11 @@
-// 上传页右侧的材料清单：列出系统认得的材料类型及是否必需，律师上传前对照准备；识别后写明每类已有几份
+// 上传页右侧的材料清单：列出系统要读的材料类型及是否必需，律师上传前对照准备；识别后写明每类已有几份
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DOC_TYPE_OPTIONS, materialCount, materialRequirement } from '@/lib/materials';
+import {
+  DOC_TYPE_OPTIONS,
+  materialCount,
+  materialRequirement,
+  UNREAD_TYPE,
+} from '@/lib/materials';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -23,7 +28,7 @@ interface UploadGuideProps {
 }
 
 export function UploadGuide({ materials }: UploadGuideProps) {
-  const options = DOC_TYPE_OPTIONS.filter((o) => o.value !== '未知');
+  const options = DOC_TYPE_OPTIONS.filter((o) => o.value !== '未知' && o.value !== UNREAD_TYPE);
   return (
     <Card>
       <CardHeader>
