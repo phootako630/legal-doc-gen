@@ -65,6 +65,19 @@ export function LawyerGuide() {
         />
       </GuideSection>
 
+      <GuideSection title="漏传或传错了材料">
+        <GuideList>
+          <li>
+            在回答提问或核对信息的页面点「补充材料」，可以加新文件、去掉传错的、改正材料类型，再点「重新分析」。已上传的材料不用重传。
+          </li>
+          <li>
+            您改过的内容会保留。系统读出的内容有变化的，会在需处理清单里列出补充前后各是什么；您改过的那几栏，可以点「改用新值」。
+          </li>
+          <li>没有新材料也可以重新分析，例如识别服务当时不可用、有的页没读到。</li>
+          <li>生成过起诉状的，补充后要重新生成、重新下载。</li>
+        </GuideList>
+      </GuideSection>
+
       <GuideSection title="下载前后要注意">
         <GuideList>
           <li>
@@ -78,7 +91,6 @@ export function LawyerGuide() {
             案件从发起起保留 {CASE_RETENTION_DAYS}{' '}
             天，到期不能再打开；期间换电脑也能从「我的案件」接着做。
           </li>
-          <li>开始分析后才发现漏传材料的，要新建案件，重新上传全部材料。</li>
         </GuideList>
       </GuideSection>
 

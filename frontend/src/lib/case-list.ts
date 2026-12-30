@@ -15,10 +15,21 @@ const UNFINISHED: CaseSummary['status'][] = ['analyzing', 'pending', 'review'];
 
 /**
  * 还没生成过起诉状、可以接着做的案件数。分析失败的不算：可以重新分析，也可能已经重新上传成了另一个案件，
- * 算进来会一直提醒到清除；暂时读不出的不知道生成过没有，也不算。
+ * 算进来会一直提醒到清除；暂时读不出的不知道生成过没有，也不算；补充材料之前生成过的也不算，列表里另有提示。
  */
 export function unfinishedCount(cases: CaseSummary[]): number {
-  return cases.filter((c) => UNFINISHED.includes(c.status)).length;
+  return cases.filter((c) => UNFINISHED.includes(c.status) && !c.generated_before_supplement).length;
+}
+
+/** 状态下面的提示，一条一行 */
+export function statusHints(c: CaseSummary): string[] {
+  if (c.status === 'failed') return c.can_reanalyze ? [] : ['请重新上传材料'];
+  if (c.status === 'unreadable') return ['请稍后刷新'];
+  const hints = [];
+  if (c.generated_before_supplement) hints.push('补充过材料，请重新生成起诉状');
+  else if (c.changed_since_generated) hints.push('之后又改过，请重新生成');
+  if (c.supplement_failed) hints.push('补充的材料没有分析成功');
+  return hints;
 }
 
 /** 认不出被告时用第一份材料的文件名帮律师认案件 */

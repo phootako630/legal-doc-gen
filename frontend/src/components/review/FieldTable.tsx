@@ -25,6 +25,8 @@ interface FieldTableProps {
   initialEdits?: Record<string, string>;
   /** 每次修改后回报全部修改，由流程状态保存 */
   onEditsChange?: (edits: Record<string, string>) => void;
+  /** 律师改过、补充材料后系统给出别的值的几栏（字段 key → 新值，#598）：给「改用新值」 */
+  newValues?: Record<string, string>;
   /** 审核工作区（#246）：当前选中的字段 */
   selectedKey: string | null;
   /** 从「需处理」清单点来的字段：滚到这一行。每点一次给一个新对象，同一字段再点一次也照样滚 */
@@ -44,6 +46,7 @@ export function FieldTable({
   onFeedback,
   initialEdits,
   onEditsChange,
+  newValues = {},
   selectedKey,
   jump = null,
   onSelect,
@@ -57,8 +60,9 @@ export function FieldTable({
     () => new Map(rows.map((r) => [r.key, r.status])),
   );
 
+  // value 为 undefined 是不要律师的修改了，改用系统的值（「改用新值」）
   const handleSave = useCallback(
-    (key: string, value: string) => {
+    (key: string, value: string | undefined) => {
       const next = rows.map((r) => (r.key === key ? { ...r, editedValue: value } : r));
       setRows(next);
       onEditsChange?.(collectEdits(next));
@@ -179,6 +183,7 @@ export function FieldTable({
                   key={row.key}
                   field={row}
                   onSave={handleSave}
+                  newValue={newValues[row.key]}
                   isEven={idx % 2 === 0}
                   onFeedback={onFeedback}
                   selected={selectedKey === row.key}

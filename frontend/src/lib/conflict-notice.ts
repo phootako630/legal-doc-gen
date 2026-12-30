@@ -9,11 +9,14 @@ export interface SubmittedAnswer {
   decisions: Record<string, string | null>;
 }
 
-/** edits 修改没存上；answered 断点已经回答过，这次有选择没生效；waiting 上一次回答还在处理；retry 上一次回答没处理成功，要重新选 */
+/**
+ * edits 修改没存上；answered 断点已经回答过，这次有选择没生效；waiting 上一次回答还在处理；retry 上一次回答没处理成功，要重新选；
+ * supplement 案件已经在重新分析，这次补充材料没有提交 */
 export type ConflictNotice =
   | { kind: 'edits' | 'answered'; lost: Edits }
   | { kind: 'waiting'; submitted: SubmittedAnswer }
-  | { kind: 'retry' };
+  | { kind: 'retry' }
+  | { kind: 'supplement' };
 
 /** 列出了没存上、没生效的内容的说明 */
 export type LostNotice = Extract<ConflictNotice, { lost: Edits }>;
@@ -56,7 +59,7 @@ export function answerNotice(submitted: SubmittedAnswer, latest: CaseState): Con
 }
 
 /**
- * 同一个案件重新载入后留哪些说明：没存上的修改、没生效的选择，律师点「知道了」之前一直留着，同一种的合并成一条；
+ * 同一个案件重新载入后留哪些说明：没存上的修改、没生效的选择、没提交的补充材料，律师点「知道了」之前一直留着，同一种的合并成一条；
  * 等结果的那条这时就能对照了；请律师重新选择的，重新选过就不再需要。
  */
 export function noticesAfterLoad(
@@ -66,9 +69,12 @@ export function noticesAfterLoad(
 ): ConflictNotice[] {
   const waiting = current.find((n) => n.kind === 'waiting');
   const next = added ?? (waiting ? answerNotice(waiting.submitted, latest) : null);
-  const kept = current.filter((n) => 'lost' in n);
+  const kept = current.filter((n) => 'lost' in n || n.kind === 'supplement');
   if (!next) return kept;
   const same = kept.find((n) => n.kind === next.kind);
-  if (!same || !('lost' in next)) return [...kept, next];
-  return kept.map((n) => (n === same ? { ...next, lost: { ...n.lost, ...next.lost } } : n));
+  if (!same) return [...kept, next];
+  if (!('lost' in next)) return kept;
+  return kept.map((n) =>
+    n === same && 'lost' in n ? { ...next, lost: { ...n.lost, ...next.lost } } : n,
+  );
 }

@@ -40,6 +40,11 @@ describe('补传', () => {
     expect(dropFile(afterBig, report)).toBeNull();
   });
 
+  it('补充材料：案件里保留的材料名也不能重用', () => {
+    const files = [{ filename: '验收报告.pdf' }, { filename: '安装合同.pdf' }] as ParsedFile[];
+    expect(takenNames(files, ['审批表.pdf', '安装合同.pdf'])).toEqual(['审批表.pdf', '安装合同.pdf', '验收报告.pdf']);
+  });
+
   it('上传途中移除的文件，结果并入后去掉；途中新选的留待补传', () => {
     const wrong = file('安装合同.pdf');
     const merged = addUpload(null, [wrong, big], response(['安装合同.pdf', '案件材料.pdf']));

@@ -25,9 +25,11 @@ export interface SplitTarget {
   edited: boolean;
 }
 
+/** reserved：不能重用的文件名，同 useMaterialUpload */
 export function useMaterialSplit(
   session: UploadSession | null,
   updateMaterials: (update: (files: ParsedFile[]) => ParsedFile[]) => void,
+  reserved: string[] = [],
 ) {
   // 拆分前的整份材料（按上传序号），撤销与重新拆分用
   const [originals, setOriginals] = useState<Record<number, ParsedFile>>({});
@@ -69,7 +71,7 @@ export function useMaterialSplit(
         .filter((f) => f.upload_index !== material.upload_index)
         .map((f) => f.filename);
       const parts = withDetectedTypes(
-        await splitMaterial(material, file, toPieces(sections), names),
+        await splitMaterial(material, file, toPieces(sections), [...reserved, ...names]),
       );
       if (mine !== seq.current) return;
       setOriginals((o) => ({ ...o, [material.upload_index as number]: material }));

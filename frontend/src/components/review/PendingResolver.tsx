@@ -11,6 +11,7 @@ import { Check, FilePlus2, Loader2, TriangleAlert } from 'lucide-react';
 import { fieldNameMap } from '@/lib/field-map';
 import { plainOptions } from '@/lib/review-workspace';
 import { sourceText } from '@/lib/source-text';
+import { previousAnswer } from '@/lib/supplement-changes';
 import type { FieldOption, PendingDecision } from '@/lib/types';
 
 interface PendingResolverProps {
@@ -22,6 +23,8 @@ interface PendingResolverProps {
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
   onBack: () => void;
+  /** 不能补充的案件不传，不显示按钮 */
+  onSupplement?: () => void;
   /** 律师点了某个字段的候选值（审核工作区：材料面板显示它的来源） */
   onOptionFocus: (key: string, option: FieldOption) => void;
 }
@@ -34,6 +37,7 @@ export function PendingResolver({
   error,
   onResume,
   onBack,
+  onSupplement,
   onOptionFocus,
 }: PendingResolverProps) {
   // 每个待决字段的输入值由父组件持有（初值见 pendingInputs）：工作区换布局时本组件会重新挂载
@@ -83,6 +87,10 @@ export function PendingResolver({
                   onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
                 />
               </FormField>
+              {/* 补充材料后重新问的：写明之前定的值，不替律师填进输入框 */}
+              {previousAnswer(pending.previous_values, key) && (
+                <p className="text-sm">{previousAnswer(pending.previous_values, key)}</p>
+              )}
               {/* 冲突字段的候选值：各来源的值及推算值，点选即回填，来源写在值下方 */}
               {(pending.field_options?.[key] ?? []).length > 0 && (
                 <>
@@ -136,10 +144,15 @@ export function PendingResolver({
         )}
 
         <div className="flex items-center justify-between">
-          <Button variant="outline" onClick={onBack} disabled={loading}>
-            <FilePlus2 />
-            新建案件
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={onBack} disabled={loading}>
+              <FilePlus2 />
+              新建案件
+            </Button>
+            {onSupplement && (
+              <Button variant="outline" onClick={onSupplement} disabled={loading}>补充材料</Button>
+            )}
+          </div>
           <Button onClick={handleSubmit} disabled={loading} className="min-w-40">
             {loading ? (
               <>

@@ -12,6 +12,7 @@ import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { useMyEntries } from '@/hooks/useMyEntries';
 import { useOverdueCount } from '@/hooks/useOverdueCount';
+import { useSupplement } from '@/hooks/useSupplement';
 import { useUploadDraft } from '@/hooks/useUploadDraft';
 import { useAccountLink } from '@/hooks/useAccountLink';
 import { useAuth, type AuthState } from '@/hooks/useAuth';
@@ -36,6 +37,7 @@ import { FailedCase } from '@/components/cases/FailedCase';
 import { MyCasesPage } from '@/components/cases/MyCasesPage';
 import { UnfinishedCasesNotice } from '@/components/cases/UnfinishedCasesNotice';
 import { GuidePage } from '@/components/guide/GuidePage';
+import { SupplementStep } from '@/components/upload/SupplementStep';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { CaseSkeleton } from '@/components/review/CaseSkeleton';
@@ -89,7 +91,6 @@ function Workspace({ auth }: { auth: AuthState }) {
   );
   const draft = useUploadDraft(signedIn, flow.startAnalysis);
   const guard = useLeaveGuard();
-  useLeaveWarning(() => flow.hasUnsaved() || draft.busy);
   // 正看着的案件不用提醒；caseState 换了（如断点作答后又跑完一次）也要重新告诉它
   const { show } = watch;
   const shownCase = view === 'flow' && !link.token ? (flow.runId ?? null) : null;
@@ -114,12 +115,23 @@ function Workspace({ auth }: { auth: AuthState }) {
     }
     return leave;
   };
+  const supplement = useSupplement({
+    flow,
+    onAnalyzing: watch.track,
+    onUnsure: watch.recheck,
+    confirmDiscard,
+  });
+  useLeaveWarning(() => flow.hasUnsaved() || draft.busy || supplement.busy);
   /** 离开当前案件前：等修改存上；会丢东西时问律师，返回是否可以离开 */
   const canLeave = async () => {
     const risk = await flow.settle();
     return risk === null || confirmDiscard(risk);
   };
-  const confirmDiscardDraft = () => guard.ask({ reason: 'upload' });
+  /** 选好、还没开始分析的材料会丢时问律师，返回是否可以离开 */
+  const canDropDraft = async () => {
+    if (draft.busy) return guard.ask({ reason: 'upload' });
+    return !supplement.busy || guard.ask({ reason: 'supplement' });
+  };
   // 切换页面不关案件，还没开始分析的材料也留着，不用问
   const navigate = (next: AppView) => {
     flow.cancelOpen();
@@ -127,16 +139,20 @@ function Workspace({ auth }: { auth: AuthState }) {
   };
   /** 从列表、提醒打开案件。还没开始分析的材料只能留一处，要先问；真的打开了才清掉，打不开时材料还在 */
   const openCase = async (runId: string) => {
-    if (draft.busy && !(await confirmDiscardDraft())) return;
+    // 正在给这个案件补充材料：回到补充材料页，选好的都还在
+    if (supplement.visible && supplement.runId === runId) return navigate('flow');
+    if (!(await canDropDraft())) return;
     if (!(await flow.openCase(runId, confirmDiscard))) return;
     if (draft.busy) draft.clear();
+    supplement.clear();
     setView('flow');
   };
   /** 退出登录，返回是否退出了 */
   const signOut = async () => {
-    if (draft.busy && !(await confirmDiscardDraft())) return false;
+    if (!(await canDropDraft())) return false;
     if (!(await canLeave())) return false;
     await auth.logout();
+    supplement.clear();
     if (draft.busy) {
       draft.clear();
       flow.reset(); // 正在提交的那次，受理后也不再转到它的进度页
@@ -144,7 +160,13 @@ function Workspace({ auth }: { auth: AuthState }) {
     return true;
   };
   const leaveCase = async () => {
-    if (await canLeave()) flow.reset();
+    if (!(await canDropDraft()) || !(await canLeave())) return;
+    supplement.clear();
+    flow.reset();
+  };
+  /** 不补充了，回到案件 */
+  const closeSupplement = async () => {
+    if (await canDropDraft()) supplement.clear();
   };
   const leaveDialog = <LeaveDialog prompt={guard.prompt} />;
 
@@ -184,7 +206,7 @@ function Workspace({ auth }: { auth: AuthState }) {
   }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
-  const workspaceReview = view === 'flow' && flow.step === 'review';
+  const workspaceReview = view === 'flow' && flow.step === 'review' && !supplement.visible;
   // 正在取回案件时先按审核页摆放（骨架也是审核页的样子），取回后内容不横移
   const reviewLayout = workspaceReview || (view === 'flow' && flow.restoring === 'loading');
   const flowWidth: PageWidth = reviewLayout
@@ -220,7 +242,7 @@ function Workspace({ auth }: { auth: AuthState }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <AppTopBar
           title={pageTitle}
-          step={view === 'flow' ? flow.step : undefined}
+          step={view === 'flow' ? (supplement.visible ? 'upload' : flow.step) : undefined}
           caseState={view === 'flow' && inCase ? flow.caseState : null}
           edits={flow.edits}
           savePhase={canEdit ? flow.save?.phase : undefined}
@@ -319,19 +341,32 @@ function Workspace({ auth }: { auth: AuthState }) {
           />
         )}
 
-        {inCase && flow.caseState && <CaseNotices caseState={flow.caseState} save={flow.save} />}
-        {flow.step === 'review' && flow.caseState && (
-          <ReviewStep
-            key={flow.caseSeq}
-            caseState={flow.caseState}
-            edits={flow.edits}
-            onEditsChange={flow.setEdits}
-            recheckOutcome={flow.recheckOutcome}
-            onRecheckOutcome={flow.updateRecheckOutcome}
-            onAnswer={flow.answer}
-            onGenerate={flow.generate}
-            onBack={() => void leaveCase()}
+        {supplement.visible && flow.caseState && (
+          <SupplementStep
+            supplement={supplement}
+            expiresAt={flow.caseState.expires_at}
+            onBack={() => void closeSupplement()}
           />
+        )}
+        {(flow.step === 'review' || flow.step === 'preview') && !supplement.visible && caseState && (
+          <CaseNotices caseState={caseState} save={flow.save} step={flow.step} />
+        )}
+        {flow.step === 'review' && flow.caseState && (
+          // 补充材料时只隐藏：断点里填了没提交的、选中的字段，返回后都还在
+          <div className={supplement.visible ? 'hidden' : 'contents'}>
+            <ReviewStep
+              key={flow.caseSeq}
+              caseState={flow.caseState}
+              edits={flow.edits}
+              onEditsChange={flow.setEdits}
+              recheckOutcome={flow.recheckOutcome}
+              onRecheckOutcome={flow.updateRecheckOutcome}
+              onAnswer={flow.answer}
+              onGenerate={flow.generate}
+              onBack={() => void leaveCase()}
+              onSupplement={flow.caseState.can_supplement ? supplement.enter : undefined}
+            />
+          </div>
         )}
 
         {flow.step === 'preview' && flow.complaint && (

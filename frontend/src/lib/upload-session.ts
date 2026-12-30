@@ -45,10 +45,11 @@ export function addUpload(
 
 /**
  * 补传时不能重用的文件名：已有材料的，以及拆出的各份所属合并文件的原名（撤销拆分后会回到列表里）。
- * 各份的原名相同，须去重，否则后端会把重复的当成同名材料
+ * 各份的原名相同，须去重，否则后端会把重复的当成同名材料。reserved 是补充材料时案件里保留的材料名
  */
-export function takenNames(files: ParsedFile[]): string[] {
-  return [...new Set(files.flatMap((f) => [f.filename, ...(f.origin ? [f.origin.filename] : [])]))];
+export function takenNames(files: ParsedFile[], reserved: string[] = []): string[] {
+  const names = files.flatMap((f) => [f.filename, ...(f.origin ? [f.origin.filename] : [])]);
+  return [...new Set([...reserved, ...names])];
 }
 
 /** 去掉说第 index 个文件的提示；indexes 是每条提示说的文件 */

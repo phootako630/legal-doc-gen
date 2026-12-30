@@ -1,20 +1,16 @@
 // 第一步：上传案件材料
-import { Suspense, lazy } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/layout/Notice';
 import { FileDropzone } from './FileDropzone';
+import { MaterialReminders } from './MaterialReminders';
 import { MaterialTable } from './MaterialTable';
-import { UploadProgressPanel } from './UploadProgressPanel';
+import { UploadFeedback } from './UploadFeedback';
 import { BranchTableNotice } from '@/components/branches/BranchTableNotice';
 import type { UploadDraft } from '@/hooks/useUploadDraft';
-import { materialStatus } from '@/lib/materials';
+import { contractsToCheck, materialStatus } from '@/lib/materials';
 import { formatMB } from '@/lib/upload-limits';
-import type { DocType } from '@/lib/types';
 import { Loader2, ArrowRight } from 'lucide-react';
-
-// PDF.js 只在律师点「拆分」后才下载
-const MaterialSplitDialog = lazy(() => import('./MaterialSplitDialog'));
 
 interface UploadStepProps {
   draft: UploadDraft;
@@ -23,11 +19,8 @@ interface UploadStepProps {
 
 export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
   const { upload, split, starting, refusal } = draft;
-  const { files, pending, sending, session, loading, updateMaterials } = upload;
+  const { files, pending, sending, session, loading } = upload;
   const uploadResult = session?.result ?? null;
-
-  const changeType = (idx: number, type: DocType) =>
-    updateMaterials((all) => all.map((f, i) => (i === idx ? { ...f, identified_type: type } : f)));
 
   // 按律师确认后的类型重算材料是否齐全，再进入分析
   const status = uploadResult ? materialStatus(uploadResult.files) : null;
@@ -46,58 +39,24 @@ export function UploadStep({ draft, onOpenBranches }: UploadStepProps) {
           <FileDropzone onFiles={upload.addFiles} compact={files.length > 0} />
 
           {files.length > 0 && (
-            <MaterialTable
-              files={files}
-              session={session}
-              sending={sending}
-              onRemove={upload.removeFile}
-              onChangeType={changeType}
-              onSplit={split.open}
-              onUndoSplit={split.undo}
-            />
+            <div className="flex flex-col gap-2">
+              <MaterialTable
+                title={session ? '请确认每份材料的类型' : '已选文件'}
+                files={files}
+                session={session}
+                sending={sending}
+                uploaded={session !== null}
+                checkContracts={contractsToCheck(uploadResult?.files ?? []) > 0}
+                onRemove={upload.removeFile}
+                onChangeType={upload.changeType}
+                onSplit={split.open}
+                onUndoSplit={split.undo}
+              />
+              {uploadResult && <MaterialReminders materials={uploadResult.files} />}
+            </div>
           )}
         </div>
-        {split.target && (
-          <Suspense fallback={null}>
-            <MaterialSplitDialog
-              target={split.target}
-              submitting={split.submitting}
-              error={split.error}
-              onEdit={split.edit}
-              onConfirm={() => void split.confirm()}
-              onClose={split.close}
-            />
-          </Suspense>
-        )}
-
-        {loading && <UploadProgressPanel progress={upload.progress} />}
-
-        {/* 错误提示 */}
-        {upload.error && <Notice tone="error">{upload.error}</Notice>}
-
-        {/* 文件处理失败提示（如 OCR 出错）：必须让律师看到具体原因，而不是只看到"材料缺失" */}
-        {uploadResult && uploadResult.warnings.length > 0 && (
-          <Notice tone="error">
-            <p className="font-semibold">以下文件处理失败，内容可能未读取：</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-6">
-              {uploadResult.warnings.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-
-        {/* 同名材料自动编号（#121）：出处和材料面板按新名称区分 */}
-        {uploadResult && (uploadResult.renamed?.length ?? 0) > 0 && (
-          <Notice>
-            <p className="font-semibold">有同名材料，已自动编号区分：</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-6">
-              {uploadResult.renamed?.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
+        <UploadFeedback upload={upload} split={split} />
 
         {refusal && (
           <Notice>

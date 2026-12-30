@@ -116,6 +116,14 @@ it('没点「知道了」的说明一直留着，同一种的合并；重新选�
   ]);
 });
 
+it('补充材料没提交的说明：分析完重新载入后还在，不重复', () => {
+  const notice: ConflictNotice = { kind: 'supplement' };
+  expect(noticesAfterLoad([], latest({ status: 'analyzing' }), notice)).toEqual([notice]);
+  expect(noticesAfterLoad([notice], latest())).toEqual([notice]);
+  expect(noticesAfterLoad([notice], latest(), notice)).toEqual([notice]);
+  expect(unresolvedLost([notice])).toEqual([]); // 没有要重新填的内容，离开不用问
+});
+
 describe('离开前还有哪些内容没处理', () => {
   const edits: ConflictNotice = { kind: 'edits', lost: { contract_no: '虚构-改', site: '' } };
   const chosen: ConflictNotice = { kind: 'answered', lost: { payable_ratio: '95%' } };

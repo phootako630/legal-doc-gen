@@ -8,6 +8,7 @@ import type { ReviewField, FieldStatus } from '@/lib/types';
 import { MessageSquareWarning, Pencil } from 'lucide-react';
 import type { FieldRowHandle } from '@/hooks/useFieldKeyboard';
 import { FieldStatusBadge } from './FieldStatusBadge';
+import { NewValue } from './NewValue';
 
 // 按状态着色的行背景（斑马纹叠加状态色）
 const ROW_BG: Record<FieldStatus, { even: string; odd: string }> = {
@@ -28,7 +29,10 @@ const SELECTED_SHADOW =
 
 interface FieldRowProps {
   field: ReviewField;
-  onSave: (key: string, value: string) => void;
+  /** value 为 undefined 是去掉律师的修改，用系统的值 */
+  onSave: (key: string, value: string | undefined) => void;
+  /** 补充材料后系统给出的新值，和律师改的不同；没有为空 */
+  newValue?: string;
   isEven: boolean;
   /** 律师觉得该字段有问题时点「反馈问题」；不传则不显示按钮 */
   onFeedback?: (field: ReviewField) => void;
@@ -45,6 +49,7 @@ interface FieldRowProps {
 export function FieldRow({
   field,
   onSave,
+  newValue,
   isEven,
   onFeedback,
   selected,
@@ -155,6 +160,9 @@ export function FieldRow({
             </span>
             <Pencil className="mt-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition-all group-hover/val:text-primary/40" />
           </button>
+        )}
+        {isEdited && newValue !== undefined && (
+          <NewValue value={newValue} onUse={() => onSave(field.key, undefined)} />
         )}
       </td>
 
