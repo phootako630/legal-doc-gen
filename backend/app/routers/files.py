@@ -1,4 +1,5 @@
-# POST /api/upload：接收上传文件，调度解析（PDF / Word；扫描件只暂存，交给 agent 按需 OCR），返回每份文件的文本和元信息
+# POST /api/upload：接收上传文件，调度解析（PDF / Word；扫描件只暂存，交给 agent 按需 OCR；文件名
+# 认不出类型的识别首页），返回每份文件的文本和元信息
 # POST /api/upload/split：按律师确认的划分拆分合并文件，返回拆出的各份材料（结构同上传）
 # GET /api/upload/progress?progress_id=<id>：该次上传的实时进度，供前端轮询渲染进度条
 import logging
@@ -7,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
-from app.services import run_log, upload_progress
+from app.services import run_log, title_ocr, upload_progress
 from app.services.doc_types import DocType, PleadingKind
 from app.services.error_category import UnsupportedFileError
 from app.services.file_names import renamed_notes, unique_filenames
@@ -81,9 +82,9 @@ class UploadProgress(BaseModel):
     filename: str | None
     file_index: int
     total_files: int
-    stage: str  # '解析中' | ''（上传时不做 OCR，done_pages / total_pages 恒为 0，见 upload_progress）
-    done_pages: int
-    total_pages: int
+    stage: str  # '解析中' | 'OCR识别中'（识别扫描件首页）| ''
+    done_pages: int  # 已识别的首页数，无论成败；只在「OCR识别中」有数
+    total_pages: int  # 要识别首页的份数，同上
 
 
 class SplitRequest(BaseModel):
@@ -140,13 +141,17 @@ async def upload(
     parsed: list[ParsedFile] = []
     warnings: list[str] = []
     warning_indexes: list[int] = []
+    untyped: list[ParsedFile] = []  # 文件名认不出类型的扫描件，全部解析完再一起识别首页（#604）
 
     with upload_progress.track(progress_id, total_files=len(files)):
         for idx, upload_file in enumerate(files, start=1):
             upload_progress.start_file(upload_file.filename or "未知文件", idx)
             try:
-                result = await parse_file(upload_file)
+                result = await parse_file(upload_file, defer_title=True)
+                title_unread = result.pop("title_unread", False)
                 parsed.append(_to_parsed_file(result, upload_index=idx - 1))
+                if title_unread:
+                    untyped.append(parsed[-1])
             except UnsupportedFileError as e:
                 # 文件本身的问题（格式不支持、损坏、内容为空）：报错是写给律师看的中文说明，原样给出
                 logger.warning("第 %d 份文件解析失败：%s", idx, type(e).__name__)
@@ -160,6 +165,7 @@ async def upload(
                 logger.warning("第 %d 份文件解析失败：%s%s", idx, type(e).__name__, detail)
                 warnings.append(f"{upload_file.filename}：解析失败 — {_SERVER_ERROR_HINT}")
                 warning_indexes.append(idx - 1)
+        await title_ocr.identify_scans(untyped)
 
     # 同名材料自动编号：出处、材料面板按文件名认文件，一次会话内须唯一（#121）
     names = unique_filenames([*taken_names, *(f.filename for f in parsed)])

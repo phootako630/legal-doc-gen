@@ -3,9 +3,13 @@
 # run_log 的约定是「只记字段 key、数量、耗时、token，绝不记取值或原文」。这里守着这条约定：
 # 以后谁在日志里加了字段取值，本测试就会失败（test_detector_catches_leak 证明检查本身有效）。
 import asyncio
+import io
 import json
 import logging
 from unittest.mock import AsyncMock
+
+import fitz
+from fastapi import UploadFile
 
 from app.agent import nodes as nodes_mod
 from app.agent.runner import run_analyze, run_resume
@@ -105,9 +109,13 @@ def test_title_ocr_failure_logs_no_filename_or_error_text(monkeypatch, caplog):
         ocr_engine, "ocr_page", AsyncMock(side_effect=RuntimeError(secret_err))
     )
     name = f"{_SECRETS['plaintiff_name_final']}.pdf"
+    doc = fitz.open()
+    doc.new_page()  # 没有文字层，按扫描件处理
     with caplog.at_level(logging.WARNING):
-        kind = asyncio.run(file_parser._identify_scanned(name, b"%PDF"))
-    assert kind.type == "未知"
+        out = asyncio.run(
+            file_parser.parse_file(UploadFile(filename=name, file=io.BytesIO(doc.tobytes())))
+        )
+    assert out["identified_type"] == "未知"
     assert "RuntimeError" in caplog.text
     assert (
         _SECRETS["plaintiff_name_final"] not in caplog.text
