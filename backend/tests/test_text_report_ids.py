@@ -8,6 +8,7 @@ from app.services.text_report_ids import is_report_no, read_text_reports
 
 _CREDIT = "91310000MA1K00000X"  # 施工单位的统一社会信用代码，每页都印
 _LICENCE = "TS3399999-2099"  # 施工单位的许可证号，每页都印
+_OTHER_20 = "20990000000000000009"  # 不是设备代码的 20 位数字：受理号、防伪码
 _UNNUMBERED = "有报告没认出编号，台数可能不全，待核实"
 
 
@@ -199,3 +200,146 @@ def test_two_reasons_share_one_reminder():
         "；《甲.pdf》报告编号 2 个、设备代码 1 个；《乙.pdf》没认出设备代码和报告编号，"
         "有报告没认出设备代码、有报告没认出编号，台数可能不全，待核实"
     )
+
+
+@pytest.mark.parametrize("page", [_no_before_label, _normal])
+@pytest.mark.parametrize("total", [3, 17])
+def test_same_long_number_on_every_report_is_not_a_device_code(page, total):
+    # 每份都印的同一个受理号不当设备代码：以前 17 台数成 1 台，编号全部不用
+    pages = [f"{page(n)}\n设备代码\n施工类别\n{_OTHER_20}\n监督检验报告" for n in range(1, total + 1)]
+    qty, src = count_acceptance_units([_file(*pages)])
+    assert qty == total and "待核实" not in src
+
+
+def test_same_long_number_without_any_report_number_counts_nothing():
+    pages = [f"设备品种 {n}栋\n设备代码\n施工类别\n{_OTHER_20}\n报告编号：" for n in range(3)]
+    assert _qty(_file(*pages)) is None
+
+
+@pytest.mark.parametrize("pages", [
+    # 10 份按编号数得全，只有 1 份页上另有 20 位数字
+    [*(_normal(n) for n in range(1, 10)), f"{_normal(10)}\n设备代码\n施工类别\n{_OTHER_20}"],
+    # 17 份里 16 份找得到设备代码，1 份页上有两个 20 位数字、分不清
+    [f"{_normal(n)}\n设备代码\n施工类别\n{_code(n)}" + (f"\n{_OTHER_20}" if n == 17 else "") for n in range(1, 18)],
+])
+def test_found_codes_fewer_than_report_numbers_are_not_used(pages):
+    qty, src = count_acceptance_units([_file(*pages)])
+    assert qty == len(pages) and "按报告编号计数" in src and "待核实" not in src
+
+
+def _coded_report(n: int) -> list[str]:
+    """首页写明设备代码；续页也有「设备代码」栏，值不在旁边，页上另有一个 20 位防伪码。"""
+    return [
+        f"设备品种：曳引\n设备代码：{_code(n)}\n报告编号：{_no(n)}",
+        f"检验项目\n设备代码\n检验结论\n防伪码 2099000000000000{n:04d}\n报告编号：{_no(n)}",
+    ]
+
+
+@pytest.mark.parametrize("pages, expected", [
+    (_coded_report(1), 1),
+    ([*_coded_report(1), *_coded_report(2)], 2),
+    # 设备代码在封面、首页只有防伪码
+    ([f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"设备品种\n设备代码\n防伪码 {_OTHER_20}\n报告编号：{_no(1)}"], 1),
+    # 没有首页栏，写明设备代码的那一页够用
+    ([f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"设备代码\n检验结论\n防伪码 {_OTHER_20}"], 1),
+])
+def test_long_number_on_other_pages_is_not_a_device_code(pages, expected):
+    qty, src = count_acceptance_units([_file(*pages)])
+    assert qty == expected and "待核实" not in src
+
+
+def test_table_style_code_without_head_is_counted():
+    # 没有「设备品种」栏的表格写法（扫描件退回按代码计数时也走这里）：照旧认得出（修复前也通过）
+    assert _qty(_file(f"| 设备代码 | {_code(1)} |\n| 报告编号 | {_no(1)} |")) == 1
+
+
+def test_word_file_missing_a_report_number_is_flagged():
+    # 三份报告在一个 Word 里（一页）：按「设备品种」栏的个数比，认出的少就提醒
+    blank = "\n".join([_normal(1), _normal(2), "设备品种：曳引\n报告编号：/"])
+    ahead = "\n".join(_no_before_label(n) for n in (1, 2, 3))
+    for text in (blank, ahead):
+        qty, src = count_acceptance_units([_file(text, name="报告.docx")])
+        assert qty == 2
+        assert src.endswith(f"；《报告.docx》报告首页 3 页、报告编号 2 个，{_UNNUMBERED}")
+
+
+def test_word_file_with_one_labelled_code_finds_the_others():
+    # 1 份代码紧跟标签、2 份分开；紧跟标签的那个在页末、值在下一页时也不丢
+    apart = "\n".join(f"设备品种\n设备代码\n施工类别\n{_code(n)}" for n in (2, 3))
+    assert _qty(_file(f"设备品种\n设备代码：{_code(1)}\n{apart}", name="报告.docx")) == 3
+    assert _qty(_file(f"{apart}\n设备品种\n设备代码：", f"{_code(1)}\n检验结论")) == 3
+
+
+@pytest.mark.parametrize("pages, shared", [
+    ([f"报告编号：\n{no}\n设备品种\n自动扶梯\n{_no(n)}" for n in range(1, total + 1)], no)
+    for no, total in [("HT2099-0012", 3), ("HGE-10500-CO", 2), ("GB16899-2011", 2)]  # 合同号、产品型号、标准号
+] + [
+    ([_normal(1), f"设备品种：曳引\n与 {_no(1)} 同批\n报告编号："], _no(1)),  # 正文提到另一份的编号
+])
+@pytest.mark.parametrize("one_file", [True, False])
+def test_number_shared_by_different_heads_is_flagged(pages, shared, one_file):
+    # 几份报告的首页认出同一个编号：说不清是不是同一份，台数照认出的写，提醒律师
+    files = [_file(*pages)] if one_file else [_file(p, name=f"{i}.pdf") for i, p in enumerate(pages)]
+    qty, src = count_acceptance_units(files)
+    assert qty == 1 and src.endswith(f"报告编号 {shared} 印在不同的报告首页上，{_UNNUMBERED}")
+    assert src.count("印在不同的报告首页上") == len(files) and src.count("待核实") == 1
+
+
+@pytest.mark.parametrize("files, expected", [
+    ([_file(_normal(1), name="甲.pdf"), _file(_normal(1), name="乙.pdf")], 1),  # 重复上传
+    ([_file(*(_normal(n) for n in (1, 2, 3))), _file(_normal(1), name="1.pdf"), _file(_normal(2), name="2.pdf")], 3),
+    # Word 与 PDF 只是文字顺序不同
+    ([_file(_normal(1)), _file("\n".join(reversed(_normal(1).split("\n"))), name="报告.docx")], 1),
+    # 封面、首页、续页同一个编号
+    ([_file(*(t for n in (1, 2) for t in (f"封面\n报告编号：{_no(n)}", _normal(n), f"续页\n报告编号：{_no(n)}")))], 2),
+    # 续页的标签后面接着型号
+    ([_file(_normal(1), "续页\n报告编号：\n1000XX-EN")], 1),
+])
+def test_ordinary_materials_are_not_flagged(files, expected):
+    # 防误报：修复前也通过
+    qty, src = count_acceptance_units(files)
+    assert qty == expected and "待核实" not in src
+
+
+def test_found_number_on_reordered_copies_counts_once():
+    # 编号离开标签时，Word 与 PDF 文字顺序不同也算同一张首页，编号照取
+    no, *rest = _no_before_label(1).split("\n")
+    assert _qty(_file("\n".join([no, *rest])), _file("\n".join([*rest[:3], no, *rest[3:]]), name="报告.docx")) == 1
+
+
+def _unlike(no: str) -> str:
+    return f"电梯验收检验报告\n报告编号：{no}\n检验结论：合格"
+
+
+@pytest.mark.parametrize("files, flagged", [
+    ([_file(_normal(1)), _file(_unlike("DT-0123"), name="乙.pdf")], ["《乙.pdf》没认出设备代码和报告编号"]),
+    (
+        [_file(_normal(1)), *(_file(_unlike(f"TJ-2309-001{i}"), name=f"{i}.pdf") for i in (2, 3))],
+        ["《2.pdf》没认出设备代码和报告编号", "《3.pdf》没认出设备代码和报告编号"],
+    ),
+    ([_file(*map(_unlike, ("DT-23-0998", "DT-23-0999", "DT-23-10000")))], ["《报告.pdf》有 2 页的报告编号没认出"]),
+    ([_file(*map(_unlike, ("DT-23-9999", "DT-23-10000")))], ["《报告.pdf》有 1 页的报告编号没认出"]),
+    ([_file(_normal(1)), _file(f"{_no(2)}\n检验结论\n报告编号：", name="乙.pdf")], ["《乙.pdf》没认出设备代码和报告编号"]),
+])
+def test_unrecognized_number_without_head_is_flagged(files, flagged):
+    # 编号不像编号、文件里又没有「设备品种」「设备代码」栏：不算台数，但要提醒
+    qty, src = count_acceptance_units(files)
+    assert qty == 1 and src.endswith(f"；{'；'.join(flagged)}，{_UNNUMBERED}")
+
+
+def test_more_numbers_than_codes_is_told_first():
+    # 没有首页栏，既有报告编号多于设备代码，又有不像编号的：写数量对比，不被后一条盖住（修复前也通过）
+    pages = [f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"报告编号：{_no(2)}", _unlike("DT-0123")]
+    _, src = count_acceptance_units([_file(*pages)])
+    assert "；《报告.pdf》报告编号 2 个、设备代码 1 个，有报告没认出设备代码，" in src
+
+
+def test_code_and_number_of_different_reports_are_not_paired():
+    # 甲页只有设备代码、乙页只有编号，两页都是首页：是两份报告，不配成一对
+    read = read_text_reports([_file(f"设备品种\n设备代码：{_code(1)}", _normal(2))])
+    assert [tuple(i) for i in read.ids] == [(_code(1), None)] and read.gaps
+
+
+def test_other_code_style_beside_a_long_number_is_kept():
+    # 一页两份报告，一个设备代码是 20 位、一个是别的写法，都紧跟标签：两个都算（修复前也通过）
+    assert _qty(_file(f"设备品种\n设备代码：{_code(1)}\n设备品种\n设备代码：3110990000A")) == 2

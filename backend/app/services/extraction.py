@@ -28,7 +28,7 @@ from app.services.provenance import (
     resolve_provenance,
     src_page,
 )
-from app.services.text_report_ids import read_text_reports
+from app.services.text_report_ids import ReportGap, read_text_reports
 from app.services.validators import (
     DATE_PATTERN,
     date_from_match,
@@ -88,7 +88,8 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
 # 原文里没有「共 N 台」可核对，回原文锚定时不按「原文未找到」标，出处保留计数说明（enrich_provenance）
 CODE_COUNT_MARK = "（代码计数）"
 # 台数出处末尾的提醒：台数照旧，出处带「待核实」，审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）。
-# 前面接哪几份、差多少，以及原因：按设备代码计数时有报告没认出设备代码（#209）；有报告首页什么标识都没认出（#611）
+# 前面接哪几份、差多少，以及原因：按设备代码计数时有报告没认出设备代码（#209）；有报告什么标识都没认出，或几份报告
+# 认出的编号相同（#611）
 UNCODED_REPORT_REASON = "有报告没认出设备代码"
 UNNUMBERED_REPORT_REASON = "有报告没认出编号"
 _COUNT_INCOMPLETE = "，台数可能不全，待核实"
@@ -138,17 +139,16 @@ def unread_scan_note(reasons: list[str], uncounted: bool) -> str:
     return f"扫描验收报告未识别（{why}可能不全），待核实"
 
 
-def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> str:
+def report_gap_note(gaps: Sequence[ReportGap], *, parenthesized: bool = False) -> str:
     """
-    提醒律师哪几份报告没认出标识、台数可能少数了：点名文件、写出数量对比，再写原因，以「台数可能不全，待核实」结尾；
-    都对得上返回空串。两种原因（怎么判断见 text_report_ids）并成一句，只写一个「待核实」：
+    提醒律师哪几份报告没认全、台数可能少数了：点名文件、写出依据，再写原因，以「台数可能不全，待核实」结尾；
+    gaps（read_text_reports 算好的）为空返回空串。两种原因（怎么判断见 text_report_ids）并成一句，只写一个「待核实」：
     - 按设备代码计数时，有报告没认出设备代码（报告编号多于设备代码等，#209）；
-    - 有报告首页的设备代码、报告编号都没认出（#611）。
+    - 有报告的设备代码、报告编号都没认出，或几份报告认出的编号相同（#611）。
 
-    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._count_acceptance 汇总文本报告与
+    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._count_acceptance 汇总文字版报告与
     扫描报告时只取台数、不整句拼 count_acceptance_units 的出处，不另附就丢了），有提示时加全角括号。
     """
-    gaps = read_text_reports(reports).gaps
     if not gaps:
         return ""
     flagged = "；".join(f"《{g.filename}》{g.detail}" for g in gaps)
@@ -161,7 +161,7 @@ def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> 
 
 
 def single_incomplete_note(src: str) -> str:
-    """台数出处里有几处「可能不全，待核实」时只留最后一处，前面 uncoded_report_note 写的只留原因。"""
+    """台数出处里有几处「可能不全，待核实」时只留最后一处，前面 report_gap_note 写的只留原因。"""
     times = src.count(_COUNT_INCOMPLETE)
     if "可能不全" not in src.replace(_COUNT_INCOMPLETE, ""):
         times -= 1
@@ -171,7 +171,7 @@ def single_incomplete_note(src: str) -> str:
 def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     """
     数验收报告覆盖的电梯台数（确定性代码；验收口径：每台电梯一份监督检验报告，台数按不同设备代码计数，取不到再按报告编号计数）。
-    文本里只要有设备代码就只按设备代码数，台数不取报告编号数；有报告没认出标识时台数照旧，出处末尾附提醒（uncoded_report_note）。
+    文本里只要有设备代码就只按设备代码数，台数不取报告编号数；有报告没认出标识时台数照旧，出处末尾附提醒（report_gap_note）。
     怎么取标识见 text_report_ids；与扫描报告一起汇总时用同样的标识去重，见 nodes._count_acceptance。
     返回 (台数, 出处说明)；都取不到返回 None。
     """
@@ -185,7 +185,7 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     qty = sum(count_distinct_reports([read.ids]))
     kind = "设备代码" if read.by_code else "报告编号"
     src = f"{names}按{kind}计数：共 {qty} 个不同{kind}{CODE_COUNT_MARK}"
-    note = uncoded_report_note(reports)
+    note = report_gap_note(read.gaps)
     return qty, src + (f"；{note}" if note else "")
 
 

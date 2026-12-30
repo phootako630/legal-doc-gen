@@ -125,7 +125,7 @@ def test_report_without_code_marks_qty_pending_review_in_complaint(monkeypatch):
 
 
 def test_report_without_code_hint_kept_when_merged_with_scanned(monkeypatch):
-    # 文字版报告与扫描报告一起汇总（report_ocr）：文本报告那一项带上提示，只出现一次
+    # 文字版报告与扫描报告一起汇总（report_ocr）：文字版报告那一项带上提示，只出现一次
     monkeypatch.setattr(
         nodes_mod, "ocr_page",
         AsyncMock(return_value="电梯监督检验报告 | 设备品种 | 曳引驱动乘客电梯 | 批准 | 李某 | 日期：2024年6月2日"),
@@ -138,7 +138,7 @@ def test_report_without_code_hint_kept_when_merged_with_scanned(monkeypatch):
     out = asyncio.run(nodes_mod.report_ocr_node({"extracted_fields": fields, "files": files}))
     node = out["extracted_fields"]["elevator_qty_by_acceptance"]
     assert node["value"] == 3
-    assert node["src"].startswith("文本报告 2 台（《9号梯监检报告.pdf》报告编号 1 个、设备代码 0 个，")
+    assert node["src"].startswith("文字版报告 2 台（《9号梯监检报告.pdf》报告编号 1 个、设备代码 0 个，")
     assert node["src"].count("台数可能不全，待核实") == 1
 
 
@@ -391,6 +391,13 @@ def test_report_uncounted_in_text_is_counted_from_its_scan():
     text = _text_file("文字版.pdf", _id_page(1, 1), _id_page(2))
     node = _count(text, _scanned_file("扫描版.pdf", _id_page(2, 2)))
     assert node["value"] == 2
+
+
+def test_scan_of_report_without_code_is_not_a_duplicate():
+    # 文字版甲页只有设备代码、乙页只有编号，另有乙的扫描件（只有编号）：乙没算进文字版台数，扫描件要算
+    text = _text_file("文字版.pdf", _id_page(code=1), _id_page(no=2))
+    node = _count(text, _scanned_file("扫描版.pdf", _id_page(no=2)))
+    assert node["value"] == 2 and "不重复计数" not in node["src"] and "可能不全，待核实" in node["src"]
 
 
 def test_text_only_count_same_as_merged_count(monkeypatch):

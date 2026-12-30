@@ -25,7 +25,7 @@ _REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*" + REPORT_NO)
 # 有的 PDF 文字层不按版面顺序排，标签和值分开（#611）：标签在、紧跟着取不到时，到该页其他位置找。标签字间可能夹空格或换行
 _CODE_LABEL_RE = re.compile(r"设\s*备\s*代\s*码")
 _NO_LABEL_RE = re.compile(r"报\s*告\s*编\s*号")
-_HEAD_RE = re.compile(r"设\s*备\s*品\s*种")  # 每份报告只有首页有这一栏
+_HEAD_RE = re.compile(r"设\s*备\s*品\s*种")  # 每份报告只有首页有这一栏，出现几次就算几份
 # 离开标签找设备代码只认 20 位数字（真实材料的写法），前后不能再连着字母、数字：不从更长的数字里截，
 # 也就不会取到 18 位的统一社会信用代码
 _LONE_CODE_RE = re.compile(r"(?<![0-9A-Za-z])[0-9]{20}(?![0-9A-Za-z])")
@@ -68,20 +68,22 @@ def _is_labelled_code(code: str) -> bool:
 @dataclass
 class _Page:
     text: str
-    is_head: bool  # 报告首页
-    codes: list[str]
+    heads: int  # 这一页有几份报告的首页（「设备品种」栏的个数）；Word 不分页，几份报告会在同一页里
+    codes: list[str]  # 紧跟标签取到的
     nos: list[str]  # 紧跟标签取到的
-    found_no: str | None = None  # 离开标签、在该页其他位置找到的
+    unlike_no: bool  # 「报告编号」后面取到了值，但不像编号
+    found_codes: list[str] = field(default_factory=list)  # 离开标签、在该页其他位置找到的
+    found_nos: list[str] = field(default_factory=list)  # 同上
 
 
 @dataclass
 class ReportGap:
-    """一份文件里有报告没认出标识：filename 是哪份，detail 是数量对比（给律师看），缺的是设备代码还是两样都缺。"""
+    """一份文件里可能有报告没算进台数：filename 是哪份，detail 是依据（多为数量对比，给律师看），以及两种原因占哪样。"""
 
     filename: str
     detail: str
     without_code: bool  # 有报告只认出编号、没认出设备代码（台数按设备代码数，这份没算进去，#209）
-    without_any: bool  # 有报告设备代码、报告编号都没认出（#611）
+    without_any: bool  # 有报告设备代码、报告编号都没认出，或认出的编号靠不住（#611）
 
 
 class TextReports(NamedTuple):
@@ -90,20 +92,25 @@ class TextReports(NamedTuple):
     gaps: list[ReportGap]
 
 
-@dataclass
-class _File:
-    name: str
-    pages: list[_Page] = field(default_factory=list)
-
-    def codes(self) -> list[str]:
-        return list(dict.fromkeys(c for p in self.pages for c in p.codes))
-
-    def nos(self) -> list[str]:
-        return list(dict.fromkeys(n for p in self.pages for n in _nos_of(p)))
+def _codes_of(page: _Page) -> list[str]:
+    """找到的 20 位数字优先，里面已含紧跟标签的 20 位代码（_find_missing_codes）；没找到用紧跟标签的，可以是其他写法。"""
+    return page.found_codes or page.codes
 
 
 def _nos_of(page: _Page) -> list[str]:
-    return [*page.nos, *([page.found_no] if page.found_no else [])]
+    return page.nos or page.found_nos
+
+
+@dataclass
+class _File:
+    name: str
+    pages: list[_Page]
+
+    def codes(self) -> list[str]:
+        return list(dict.fromkeys(c for p in self.pages for c in _codes_of(p)))
+
+    def nos(self) -> list[str]:
+        return list(dict.fromkeys(n for p in self.pages for n in _nos_of(p)))
 
 
 def _squeezed(m: re.Match[str]) -> str:
@@ -120,43 +127,43 @@ def _labelled(value_re: re.Pattern[str], label_re: re.Pattern[str], text: str, f
     return [_squeezed(m) for m in value_re.finditer(whole) if m.start() < len(text)]
 
 
-def _page_codes(text: str, following: str) -> list[str]:
-    """
-    一页上的设备代码。紧跟标签的先要 20 位数字；没有时在该页找 20 位数字，个数不超过该页的报告份数才取
-    （多出来的可能是防伪码，分不清哪个是），再没有才用标签后面其他写法的。
-    """
-    labelled = [c for c in _labelled(_EQUIPMENT_CODE_RE, _CODE_LABEL_RE, text, following) if _is_labelled_code(c)]
-    if any(_LONE_CODE_RE.fullmatch(c) for c in labelled) or not _CODE_LABEL_RE.search(text):
-        return labelled
-    lone = list(dict.fromkeys(_LONE_CODE_RE.findall(text)))
-    return lone if 0 < len(lone) <= max(1, len(_HEAD_RE.findall(text))) else labelled
-
-
 def _read_file(f: dict) -> _File:
+    """逐页取紧跟标签的标识，数出首页份数。"""
     texts = [p.get("text") or "" for p in f.get("pages") or []] or [f.get("text") or ""]
-    return _File(
-        f.get("filename", "验收报告"),
-        [
-            _Page(
-                text,
-                bool(_HEAD_RE.search(text)),
-                _page_codes(text, following),
-                [n for n in _labelled(_REPORT_NO_RE, _NO_LABEL_RE, text, following) if is_report_no(n)],
-            )
-            for text, following in zip(texts, [*texts[1:], ""])
-        ],
-    )
+    pages = []
+    for text, following in zip(texts, [*texts[1:], ""]):
+        codes = _labelled(_EQUIPMENT_CODE_RE, _CODE_LABEL_RE, text, following)
+        values = _labelled(_REPORT_NO_RE, _NO_LABEL_RE, text, following)
+        nos = [n for n in values if is_report_no(n)]
+        pages.append(_Page(
+            text=text,
+            heads=len(_HEAD_RE.findall(text)),
+            codes=[c for c in codes if _is_labelled_code(c)],
+            nos=nos,
+            unlike_no=len(nos) < len(values),
+        ))
+    return _File(f.get("filename", "验收报告"), pages)
 
 
 def _unexplained_heads(file: _File, ids_of: Callable[[_Page], list[str]]) -> list[_Page]:
     """
-    没有标识的首页；标识可能印在封面等别的页上，只出现在非首页的标识够数时不算缺，返回空。
+    认出的标识比报告份数少的首页；标识可能印在封面等别的页上，只出现在非首页的标识够补上缺数时不算缺，返回空。
     ids_of 取一页的标识（设备代码或报告编号，看按哪样计数）。
     """
-    lacking = [p for p in file.pages if p.is_head and not ids_of(p)]
-    on_heads = {i for p in file.pages if p.is_head for i in ids_of(p)}
-    elsewhere = {i for p in file.pages if not p.is_head for i in ids_of(p)} - on_heads
-    return lacking if len(lacking) > len(elsewhere) else []
+    missing = [(p, p.heads - len(set(ids_of(p)))) for p in file.pages if p.heads]
+    short = [(p, n) for p, n in missing if n > 0]
+    on_heads = {i for p in file.pages if p.heads for i in ids_of(p)}
+    elsewhere = {i for p in file.pages if not p.heads for i in ids_of(p)} - on_heads
+    return [p for p, _ in short] if sum(n for _, n in short) > len(elsewhere) else []
+
+
+def _pages_by_id(found: list[tuple[_Page, list[str]]]) -> Counter[str]:
+    """
+    每个标识出现在几张内容不同的页上。内容只比字母数字串和其余单字，不计先后和空白：同一份报告重复上传，
+    或 PDF 与 Word 只是文字顺序不同，都算同一张。
+    """
+    content = {(tuple(sorted(re.findall(r"[0-9A-Za-z]+|\S", p.text))), i) for p, ids in found for i in ids}
+    return Counter(i for _, i in content)
 
 
 def _candidates(text: str) -> list[str]:
@@ -178,80 +185,114 @@ def _candidates(text: str) -> list[str]:
 
 def _find_missing_nos(files: list[_File]) -> None:
     """
-    首页标签后面取不到报告编号、别的页上也没有的，到该页其他位置找（就地写进 found_no）。
+    首页标签后面取不到报告编号、别的页上也没有的，到该页其他位置找（就地写进 found_nos）。
     只有一个像编号的才取；有几个时，只取别处紧跟标签取到过的那个。
-    文字不同的几张首页找到同一个编号时都不取：多半是每份报告都印的证书号之类，当成编号会把几份数成一份。
+    内容不同的几张首页找到同一个编号时都不取：多半是每份报告都印的证书号之类，当成编号会把几份数成一份。
+    别处紧跟标签取到过的照取，是不是同一份由 _gap 提醒。
     """
     known = {n for f in files for p in f.pages for n in p.nos}
-    found: list[tuple[_Page, str]] = []
-    for page in (p for f in files for p in _unexplained_heads(f, lambda p: p.nos)):
+    found: list[tuple[_Page, list[str]]] = []
+    for page in (p for f in files for p in _unexplained_heads(f, lambda p: p.nos) if not p.nos):
         candidates = _candidates(page.text)
         sure = [n for n in candidates if n in known] or candidates
         if len(sure) == 1:
-            found.append((page, sure[0]))
-    texts = {("".join(page.text.split()), no) for page, no in found}
-    times = Counter(no for _, no in texts)
-    for page, no in found:
-        if no in known or times[no] == 1:
-            page.found_no = no
+            found.append((page, sure))
+    times = _pages_by_id(found)
+    for page, nos in found:
+        page.found_nos = [n for n in nos if n in known or times[n] == 1]
+
+
+def _find_missing_codes(files: list[_File]) -> None:
+    """
+    紧跟标签取不到 20 位设备代码的，到该页其他位置找 20 位数字（就地写进 found_codes）。页上的 20 位数字也可能是
+    防伪码、受理号，当成设备代码会数错台数，所以：
+    - 只在缺设备代码的首页上找，别的页上已有的不找；整份文件没有首页栏、也没有 20 位代码的（扫描件表格写法）才找各页
+    - 连同紧跟标签的，个数不超过该页的报告份数才取：多出来的分不清哪个是
+    - 内容不同的几页找到同一个的，都不取
+    - 没有一个紧跟标签的设备代码、找到的又比报告编号少时，全都不用：按报告编号数得更全。须在 _find_missing_nos 之后调用
+    """
+    def full(page: _Page) -> list[str]:
+        return [c for c in page.codes if _LONE_CODE_RE.fullmatch(c)]
+
+    found: list[tuple[_Page, list[str]]] = []
+    for f in files:
+        no_heads = not any(p.heads or full(p) for p in f.pages)
+        for page in f.pages if no_heads else _unexplained_heads(f, full):
+            new = [c for c in dict.fromkeys(_LONE_CODE_RE.findall(page.text)) if c not in full(page)]
+            if _CODE_LABEL_RE.search(page.text) and new and len(full(page)) + len(new) <= max(1, page.heads):
+                found.append((page, new))
+    times = _pages_by_id(found)
+    codes = {c for c, n in times.items() if n == 1}
+    if not any(f.codes() for f in files) and len(codes) < len({n for f in files for n in f.nos()}):
+        return
+    for page, new in found:
+        if kept := [c for c in new if c in codes]:
+            page.found_codes = [*full(page), *kept]
 
 
 def _pair(file: _File) -> list[FirstPageIds]:
     """
     按设备代码计数时，一个代码一项，配上同一份报告的编号：只拍到编号的扫描件靠它认出是哪一份。
-    同一页上各有一个的配成一对；代码、编号印在不同页的，剩下的编号不比剩下的代码多时按先后配
-    （这些编号都属于已计数的报告，配错了次序不影响台数）；编号更多时说不清哪个编号的报告没认出代码，不配。
+    同一页上各有一个的配成一对。代码、编号印在不同页的，每张首页都有代码、剩下的编号又不比剩下的代码多时按先后配
+    （这些编号都属于已计数的报告，配错了次序不影响台数）；否则剩下的编号可能属于没认出代码的那份，不配。
     """
     pairs: dict[str, str] = {}
     for page in file.pages:
-        if len(page.codes) == 1 and len(_nos_of(page)) == 1:
-            pairs.setdefault(page.codes[0], _nos_of(page)[0])
+        if len(_codes_of(page)) == 1 and len(_nos_of(page)) == 1:
+            pairs.setdefault(_codes_of(page)[0], _nos_of(page)[0])
     codes = [c for c in file.codes() if c not in pairs]
     nos = [n for n in file.nos() if n not in pairs.values()]
-    if len(nos) <= len(codes):
+    if len(nos) <= len(codes) and not _unexplained_heads(file, _codes_of):
         pairs.update(zip(codes, nos))
     return [FirstPageIds(code, pairs.get(code)) for code in file.codes()]
 
 
-def _gap(file: _File, by_code: bool, is_report: bool) -> ReportGap | None:
+def _gap(file: _File, by_code: bool, shared: set[str]) -> ReportGap | None:
     """
     这份文件有没有报告没认出标识。逐份文件比，不把全部报告合起来比：甲文件只认出设备代码、乙文件只认出报告编号时，
-    合起来一样多却少数了一台（#209）。
+    合起来一样多却少数了一台（#209）。shared 是印在内容不同的几张首页上的报告编号：可能是合同号、标准号，也可能是
+    正文提到的另一份报告的编号，几份会数成一份。没有首页栏的文件没有份数可比，看标签后面有没有不像编号的值；
+    有首页栏的不看，续页的标签后面常接着型号。
     """
     codes, nos = file.codes(), file.nos()
     if not codes and not nos:
+        is_report = has_report_label([{"text": p.text} for p in file.pages]) or any(
+            _NO_LABEL_RE.search(p.text) for p in file.pages
+        )
         return ReportGap(file.name, "没认出设备代码和报告编号", False, True) if is_report else None
-    heads = sum(p.is_head for p in file.pages)
-    if not by_code:
-        if not _unexplained_heads(file, _nos_of):
-            return None
+    heads = sum(p.heads for p in file.pages)
+    lacking = _unexplained_heads(file, _codes_of if by_code else _nos_of)
+    if by_code:
+        blank = [p for p in lacking if len(set(_nos_of(p))) < p.heads]
+        # 统一全角 / 半角括号后再比：同一编号在封面与首页写法不一不算两份。有设备代码的页上离开标签找到的编号不可靠，不算
+        distinct = {
+            unicodedata.normalize("NFKC", n) for p in file.pages for n in (p.nos if _codes_of(p) else _nos_of(p))
+        }
+        if len(distinct) > len(codes):
+            detail = f"报告编号 {len(distinct)} 个、设备代码 {len(codes)} 个"
+            return ReportGap(file.name, detail, True, bool(blank))
+        if lacking:
+            detail = f"报告首页 {heads} 页、设备代码 {len(codes)} 个"
+            return ReportGap(file.name, detail, len(lacking) > len(blank), bool(blank))
+    elif lacking:
         return ReportGap(file.name, f"报告首页 {heads} 页、报告编号 {len(nos)} 个", False, True)
-    # 统一全角 / 半角括号后再比：同一编号在封面与首页写法不一不算两份。有设备代码的页上离开标签找到的编号不可靠，不算
-    distinct = {
-        unicodedata.normalize("NFKC", n) for p in file.pages for n in (p.nos if p.codes else _nos_of(p))
-    }
-    lacking = _unexplained_heads(file, lambda p: p.codes)
-    blank = [p for p in lacking if not _nos_of(p)]
-    if len(distinct) > len(codes):
-        detail = f"报告编号 {len(distinct)} 个、设备代码 {len(codes)} 个"
-        return ReportGap(file.name, detail, True, bool(blank))
-    if not lacking:
-        return None
-    detail = f"报告首页 {heads} 页、设备代码 {len(codes)} 个"
-    return ReportGap(file.name, detail, len(lacking) > len(blank), bool(blank))
+    elif same := [n for n in nos if n in shared]:
+        return ReportGap(file.name, f"报告编号 {'、'.join(same)} 印在不同的报告首页上", False, True)
+    unlike = 0 if heads else sum(p.unlike_no and not _codes_of(p) and not _nos_of(p) for p in file.pages)
+    return ReportGap(file.name, f"有 {unlike} 页的报告编号没认出", False, True) if unlike else None
 
 
 def read_text_reports(files: Sequence[dict]) -> TextReports:
     """
-    几份带文字的验收报告里算进台数的报告，以及哪几份文件有报告没认出标识。
+    几份带文字的验收报告里算进台数的报告，以及哪几份文件可能有报告没算进去。
     只要有一个设备代码，就只按设备代码数，只认出报告编号的不加台数、由 gaps 提醒（#209）；一个设备代码都没有才按报告编号。
     一份报告常有好几页（封面、首页、结论页），标识可能只印在其中一页，按去重后的标识数，不按页。
     """
     read = [_read_file(f) for f in files]
     _find_missing_nos(read)
+    _find_missing_codes(read)
     by_code = any(f.codes() for f in read)
     ids = [i for f in read for i in (_pair(f) if by_code else [FirstPageIds(None, n) for n in f.nos()])]
-    gaps = [
-        _gap(file, by_code, has_report_label(f.get("pages") or [{"text": f.get("text")}])) for file, f in zip(read, files)
-    ]
-    return TextReports(by_code, ids, [g for g in gaps if g])
+    on_heads = _pages_by_id([(p, _nos_of(p)) for f in read for p in f.pages if p.heads])
+    shared = {n for n, times in on_heads.items() if times > 1}
+    return TextReports(by_code, ids, [g for f in read if (g := _gap(f, by_code, shared))])

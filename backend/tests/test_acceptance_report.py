@@ -125,7 +125,7 @@ def test_mixed_text_and_scanned_reports_aggregate_all(monkeypatch):
     f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
     assert f["acceptance_latest_date"]["value"] == "2025年5月1日"
     assert f["elevator_qty_by_acceptance"]["value"] == 4
-    assert "文本报告 1 台 + 《验收报告.pdf》按报告首页计数 3 份" in f["elevator_qty_by_acceptance"]["src"]
+    assert "文字版报告 1 台 + 《验收报告.pdf》按报告首页计数 3 份" in f["elevator_qty_by_acceptance"]["src"]
 
 
 def test_scanned_report_later_than_text_report_wins(monkeypatch):

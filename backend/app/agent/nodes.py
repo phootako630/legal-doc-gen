@@ -96,9 +96,9 @@ from app.services.extraction import (
     mark_supplement_agreements,
     pop_uncounted_hint,
     prefer_strategic_original,
+    report_gap_note,
     single_incomplete_note,
     src_with_piece_types,
-    uncoded_report_note,
     unread_scan_note,
 )
 from app.services.extraction import (
@@ -1165,7 +1165,7 @@ async def report_ocr_node(state: GraphState) -> dict:
     扫描验收报告按需 OCR（新案卷核对：报告常是手机拍照，没有文本层）：还有没读过的扫描报告就
     逐页 OCR（读哪些页、先后、两个上限怎么管见 report_reads.plan_pages，台数不够时怎么接着读见
     report_reads.read_reports、_qty_to_reach），再按**全部**验收报告汇总
-    ——文本报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
+    ——文字版报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
     台数 = 文字版报告与扫描报告去重后的份数（_merge_acceptance_qty、_count_acceptance）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
     预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
@@ -1317,7 +1317,7 @@ def _merge_acceptance_date(
     fields: dict, ocr_reports: list[tuple[str, list[dict]]], partial: str
 ) -> None:
     """
-    OCR 读到的批准日期与文本报告已抽到的日期取最晚（确认单第 10 题；审批表兜底的日期不参与比较，
+    OCR 读到的批准日期与文字版报告已抽到的日期取最晚（确认单第 10 题；审批表兜底的日期不参与比较，
     见 _acceptance_from_approval）。扫描报告没读全、或有报告首页没读到批准日期时，最晚日期可能漏掉：
     已有日期也标待核实，出处写「可能不全」/「可能不是最晚」（宁缺勿造）。
     """
@@ -1365,17 +1365,20 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
     数出台数的扫描报告就地标记（report_reads.mark_counted），台数断点据此说明哪几份没算进去。
     """
     text_reports = [f for f in reports if not f.get("is_scanned") and f.get("text")]
-    ids = [read_text_reports(text_reports).ids]
+    typed = read_text_reports(text_reports)
+    ids, gaps = [typed.ids], []
     by_head = []
     for f in ocr_files:
         heads = report_first_page_ids(f.get("pages") or [])
         by_head.append(bool(heads))
-        ids.append(heads or read_text_reports([f]).ids)
+        read = None if heads else read_text_reports([f])
+        ids.append(read.ids if read else heads)
+        gaps.append(read.gaps if read else [])
     text_qty, *scan_qty = count_distinct_reports(ids)
     parts: list[str] = []
     if text_qty:
-        parts.append(f"文本报告 {text_qty} 台{uncoded_report_note(text_reports, parenthesized=True)}")
-    for f, found, has_head, qty in zip(ocr_files, ids[1:], by_head, scan_qty):
+        parts.append(f"文字版报告 {text_qty} 台{report_gap_note(typed.gaps, parenthesized=True)}")
+    for f, found, has_head, gap, qty in zip(ocr_files, ids[1:], by_head, gaps, scan_qty):
         if not found:
             continue
         mark_counted(f)
@@ -1385,8 +1388,7 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
         if has_head:
             parts.append(f"{name}按报告首页计数 {qty} 份{note}")
         else:
-            uncoded = uncoded_report_note([f], parenthesized=True)
-            parts.append(f"{name}按设备代码 / 报告编号计数 {qty} 台{note}{uncoded}")
+            parts.append(f"{name}按设备代码 / 报告编号计数 {qty} 台{note}{report_gap_note(gap, parenthesized=True)}")
     uncounted = bool(text_reports and not ids[0]) or not all(ids[1:])
     return text_qty + sum(scan_qty), parts, uncounted
 

@@ -691,6 +691,19 @@ def test_text_copies_of_scanned_reports_do_not_stop_reading_early(monkeypatch):
     assert f["acceptance_latest_date"]["value"] == _approved(59)
 
 
+def test_long_numbers_on_later_pages_do_not_stop_reading_early(monkeypatch):
+    # 20 份文字版的续页有「设备代码」栏、各印一个 20 位防伪码：不算台数。以前文字版数成 40 台，扫描件读到第 41 页就停，写 81 台
+    def typed(k: int) -> dict:
+        later = f"检验项目\n设备代码\n检验结论\n防伪码 2099000000000000{k:04d}"
+        texts = [_typed_text(100 + k), later]
+        return {**_typed_report(100 + k), "page_count": 2, "text": "\n\n".join(texts),
+                "pages": [{"page": i, "text": t} for i, t in enumerate(texts, 1)]}
+
+    read = _mock_ocr(monkeypatch, merged=True)
+    f = _run_with([*(typed(k) for k in range(20)), _merged_scan(60)], _qty(contract=80))["extracted_fields"]
+    assert len(read) == 60 and f["elevator_qty_by_acceptance"]["value"] == 80
+
+
 @pytest.mark.parametrize(("contract", "merged_pages"), [(40, 41), (60, 60)])
 def test_enough_is_judged_with_spaced_and_cut_report_numbers(monkeypatch, contract, merged_pages):
     # 合并的 60 页：前 20 页只有编号、横杠旁多了空格，后 40 页设备代码不同、编号断行截成一样（#607），都各算一份；
