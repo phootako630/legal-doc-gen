@@ -112,7 +112,7 @@ def test_run_for_writes_private_file_without_case_content(caplog):
         _line("node", node="extract", outcome="error", error_category="internal"),
         _line("lawyer_edits", fields=["defendant_name"], user="虚构律师"),
     ])
-    path = ds.run_for(DAY, with_key_check=False)
+    path = ds.run_for(DAY, with_key_check=False, now=datetime(2026, 10, 25, 8, 0, tzinfo=ds.BEIJING))
     assert path.endswith("2026-10-24.md")
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) == 0o700
@@ -121,6 +121,12 @@ def test_run_for_writes_private_file_without_case_content(caplog):
     assert "分析 1 次" in text
     assert "虚构律师" not in text and "defendant_name" not in text  # 不带账号、字段等信息
     assert "需要关注" in caplog.text
+
+
+def test_run_for_purges_by_the_given_now_not_the_real_date():
+    # 按传入的 now 算保留期：按真实日期清理的话，写死日期的测试过 90 天就会把刚写出的小结删掉
+    path = ds.run_for(date(2020, 1, 1), with_key_check=False, now=datetime(2020, 1, 2, 8, 0, tzinfo=ds.BEIJING))
+    assert os.path.exists(path)
 
 
 def test_purge_old_summaries(monkeypatch):
@@ -192,7 +198,7 @@ def test_log_rotated_while_reading_is_retried(monkeypatch):
 def test_unreadable_log_fails_run_without_writing(monkeypatch):
     monkeypatch.setattr(run_log, "log_files", lambda: [run_log.RUN_LOG_PATH + ".不存在"])
     with pytest.raises(OSError):
-        ds.run_for(DAY, with_key_check=False)
+        ds.run_for(DAY, with_key_check=False, now=datetime(2026, 10, 25, 8, 0, tzinfo=ds.BEIJING))
     assert not os.path.exists(ds.summary_path(DAY))
 
 
