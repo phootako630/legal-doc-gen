@@ -253,8 +253,9 @@ def run_for(
     now = now or datetime.now(BEIJING)
     if mailer is not None:
         feedback_digest.send_day(day, mailer, now, directory)
-    purge_old(directory)
-    feedback_digest.purge_old(now.astimezone(BEIJING).date(), directory)
+    today = now.astimezone(BEIJING).date()
+    purge_old(directory, today)
+    feedback_digest.purge_old(today, directory)
     return path
 
 
