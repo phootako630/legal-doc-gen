@@ -719,6 +719,34 @@ def test_acceptance_units_report_numbers_with_spaces():
     assert qty == 3 and "共 3 个不同报告编号" in src
 
 
+def test_acceptance_units_page_numbers_after_report_number():
+    # 一份 8 页的报告，每页同一编号、同一行后面跟页码：页码不并进编号，数一台；有设备代码时也不误提醒「可能不全」
+    from app.services.extraction import count_acceptance_units
+
+    text = "\n".join(f"报告编号：XN-TJ-2023-00036 -{n}\n检验项目及其内容" for n in range(1, 9))
+    qty, src = count_acceptance_units([_report_file("报告.pdf", text)])
+    assert qty == 1 and "共 1 个不同报告编号" in src
+    qty, src = count_acceptance_units([_report_file("报告.pdf", f"{text}\n设备代码：31104401002024000001")])
+    assert qty == 1 and "可能不全" not in src
+
+
+def test_acceptance_units_space_before_bracket_in_report_number():
+    # 横杠与括号之间多出空格：不截成同一个「WJ-TJ-」
+    from app.services.extraction import count_acceptance_units
+
+    text = "\n".join(f"报告编号：WJ-TJ- (3110)-2023-0121{n}" for n in range(1, 5))
+    counted = count_acceptance_units([_report_file("报告.pdf", text)])
+    assert counted is not None and counted[0] == 4
+
+
+@pytest.mark.parametrize("blank", ["- 20230601", "- - 20230601"])
+def test_acceptance_units_blank_report_number_not_joined_with_next_value(blank):
+    # 编号栏空着、只印「-」：后面的数字不是编号
+    from app.services.extraction import count_acceptance_units
+
+    assert count_acceptance_units([_report_file("报告.pdf", f"报告编号：{blank}")]) is None
+
+
 def test_acceptance_units_hint_with_spaced_report_numbers():
     # 编号带空格时照样比得出「报告编号多于设备代码」（以前截成一个编号，漏提醒）；
     # 同一编号封面带空格、首页不带，不算两个，不误提醒
