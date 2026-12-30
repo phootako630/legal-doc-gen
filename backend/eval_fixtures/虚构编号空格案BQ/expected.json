@@ -1,0 +1,19 @@
+{
+  "title": "虚构编号空格案 BQ（四份扫描验收报告，编号横杠旁有空格或在横杠处断行 → 不截成同一个编号当重复，验收台数 4 台）",
+  "fields": {
+    "contract_no": "AH9000068",
+    "total_amount": 120000,
+    "unpaid_amount": 60000,
+    "contract_sign_date": "2024年3月12日",
+    "elevator_qty": 4,
+    "elevator_qty_by_acceptance": 4,
+    "acceptance_latest_date": "2024年9月24日",
+    "payment_cite_location": "第3.2条",
+    "payable_ratio": "100%",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "泰州市海陵区",
+      "match": "contains"
+    }
+  }
+}

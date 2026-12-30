@@ -9,7 +9,12 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from app.services.acceptance_report import has_report_label, latest_approved_date
+from app.services.acceptance_report import (
+    REPORT_NO,
+    find_report_nos,
+    has_report_label,
+    latest_approved_date,
+)
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
@@ -84,8 +89,9 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
 CODE_COUNT_MARK = "（代码计数）"
 # 验收报告里的设备代码（每台电梯唯一）与报告编号（每台一份报告）
 _EQUIPMENT_CODE_RE = re.compile(r"设备代码\s*[:：]?\s*([0-9A-Za-z]{10,})")
-# 编号里可能带括号，如「WJ-TJ(3110)-2023-01211」（检验机构代号）；不认括号会一份都数不出来
-_REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*([0-9A-Za-z\-()（）]{6,})")
+# 编号里可能带括号，如「WJ-TJ(3110)-2023-01211」（检验机构代号）；不认括号会一份都数不出来。
+# 经 find_report_nos 取值：横杠旁边的空格不算截止，取到后去掉（#607）
+_REPORT_NO_RE = re.compile(r"报告编号\s*[:：]\s*" + REPORT_NO)
 # 按设备代码计数、但有报告没认出设备代码时附在台数出处里（#209）：台数不变，出处带「待核实」，
 # 审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）
 UNCODED_REPORT_HINT = "有报告没认出设备代码，台数可能不全，待核实"
@@ -152,7 +158,7 @@ def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> 
         return ""
     flagged = []
     for name, text in texts:
-        nos = {unicodedata.normalize("NFKC", n) for n in _REPORT_NO_RE.findall(text)}
+        nos = {unicodedata.normalize("NFKC", n) for n in find_report_nos(_REPORT_NO_RE, text)}
         codes = set(_EQUIPMENT_CODE_RE.findall(text))
         if len(nos) > len(codes):
             flagged.append(f"《{name}》报告编号 {len(nos)} 个、设备代码 {len(codes)} 个")
@@ -182,7 +188,7 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
         note = uncoded_report_note(reports)
         src = f"{names}按设备代码计数：共 {len(codes)} 个不同设备代码{CODE_COUNT_MARK}"
         return len(codes), src + (f"；{note}" if note else "")
-    nos = set(_REPORT_NO_RE.findall(text))
+    nos = set(find_report_nos(_REPORT_NO_RE, text))
     if nos:
         return len(nos), f"{names}按报告编号计数：共 {len(nos)} 个不同报告编号{CODE_COUNT_MARK}"
     return None
