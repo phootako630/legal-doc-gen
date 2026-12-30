@@ -215,6 +215,13 @@ def test_unexpected_error_keeps_parsed_materials(monkeypatch, caplog):
     assert "虚构置业" not in caplog.text and "虚构条款原文" not in caplog.text
 
 
+def test_unexpected_errors_do_not_stop_the_rest(monkeypatch):
+    # 整批都是代码自己出错：不算识别服务不可用，不重读，后面的照常识别
+    calls = _stub(monkeypatch, lambda k, _call: ValueError("虚构") if k < 5 else CONTRACT)
+    assert _types(_upload(_scans(8))) == ["未知"] * 5 + ["合同"] * 3
+    assert sorted(calls) == list(range(8))
+
+
 def test_progress_counts_each_first_page_once(monkeypatch):
     # 第 0 份文件名认得出；其余 7 份分两批，第一批整批失败后重读，不重复计数
     seen: list[tuple] = []

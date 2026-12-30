@@ -1,6 +1,6 @@
-# 文件解析调度：PDF 用 PyMuPDF、Word（.docx）用 python-docx；扫描件只暂存上传材料，交给 agent 按需 OCR（文件名认不出类型的
-# 识别首页、按标题认）；
-# 文字版 PDF 在开关 TEXT_PDF_STAGING_ENABLED 打开时也暂存（#245），Word 不暂存。认材料类型的规则在 material_type
+# 文件解析调度：PDF 用 PyMuPDF、Word（.docx）用 python-docx；扫描件只暂存上传材料，交给 agent 按需 OCR，
+# 上传时只有文件名认不出类型的才识别首页、按标题认；文字版 PDF 在开关 TEXT_PDF_STAGING_ENABLED 打开时也暂存（#245），
+# Word 不暂存。认材料类型的规则在 material_type
 from __future__ import annotations
 
 import asyncio
@@ -189,10 +189,12 @@ async def _parse_pdf(
     if doc_type != "未知":
         identified = Identified(doc_type)
     elif layout == "scanned" and not scan_layer_pages:
-        title_unread = defer_title and identify(name_for_type) == Identified("未知")
-        identified = (
-            Identified("未知") if title_unread else await _identify_scanned(name_for_type, content)
-        )
+        # 先看文件名，认得出（含起诉状）就不花 OCR；认不出才看首页标题，看不成的仍为「未知」
+        identified = identify(name_for_type)
+        if identified == Identified("未知"):
+            title_unread = defer_title
+            if not defer_title:
+                identified = await identify_by_title(name_for_type, content) or identified
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
@@ -255,21 +257,12 @@ async def _parse_pdf(
     }
 
 
-async def _identify_scanned(filename: str, content: bytes) -> Identified:
-    """
-    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」「起诉状及安装合同.pdf」）时，
-    只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用
-    或失败时仍为「未知」，交给律师在材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text
-    为空是后续节点判断「还没读过」的依据）。
-    """
-    by_name = identify(filename)
-    if by_name != Identified("未知"):
-        return by_name
-    return await identify_by_title(filename, content) or by_name
-
-
 async def identify_by_title(filename: str, content: bytes) -> Identified | None:
-    """OCR 第 1 页、按标题认类型；识别失败返回 None，空白页算读到了，返回「未知」。"""
+    """
+    文件名认不出类型的扫描件（如「001.pdf」「起诉状及安装合同.pdf」）只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花
+    一页识别费用，换来材料确认页少让律师手选。OCR 不可用或失败时返回 None，类型留「未知」，交给律师选择；空白页算读到了，
+    返回「未知」。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text 为空是后续节点判断「还没读过」的依据）。
+    """
     try:
         first_page = await ocr_engine.ocr_page(content, 1)
     except (RuntimeError, TimeoutError) as exc:

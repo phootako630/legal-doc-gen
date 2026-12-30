@@ -32,26 +32,21 @@ class UntypedScan(Protocol):
 
 async def _read_title(scan: UntypedScan) -> Identified | None:
     """
-    识别一份的首页。首页识别失败返回 None，read_in_batches 据此判断识别服务是否可用；暂存的文件取不回与识别服务无关，按
-    「未知」返回，不算失败。已解析好的材料都在等这一步，所以任何异常都只算这一份没认出来。
+    识别一份的首页。识别服务超时 / 报错返回 None，read_in_batches 据此判断服务是否可用。暂存的文件取不回、代码自己出错都与
+    识别服务无关：只算这一份没认出来，按「未知」返回，不因此停下，也不让已解析好的其他材料跟着丢。
     """
-    # 轮到这一批才取回字节，识别完就放掉：一次上传的全部文件不同时留在内存里
     try:
+        # 轮到这一批才取回字节，识别完就放掉：一次上传的全部文件不同时留在内存里
         content = await asyncio.get_running_loop().run_in_executor(
             _READ_POOL, file_store.get, scan.file_id
         )
-    except Exception as exc:  # noqa: BLE001 见上
-        logger.warning("取回暂存的扫描件出错（%s）", type(exc).__name__)
-        content = None
-    if content is None:
+        if content is not None:
+            return await identify_by_title(scan.filename, content)
         logger.warning("暂存的扫描件取不回，没有识别首页，类型留给律师选择")
-        return Identified("未知")
-    try:
-        return await identify_by_title(scan.filename, content)
     except Exception as exc:  # noqa: BLE001 见上
         # 不记文件名与异常原文：案卷名常含当事人名称（#84 评审）
         logger.warning("按首页标题认类型出错（%s），类型留给律师选择", type(exc).__name__)
-        return None
+    return Identified("未知")
 
 
 async def identify_scans(scans: list[UntypedScan]) -> None:
