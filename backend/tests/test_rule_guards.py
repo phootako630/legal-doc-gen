@@ -719,24 +719,24 @@ def test_acceptance_units_report_numbers_with_spaces():
     assert qty == 3 and "共 3 个不同报告编号" in src
 
 
-def test_acceptance_units_page_numbers_after_report_number():
+@pytest.mark.parametrize("page", ["-{}", "- {}-8", "- P{}"])
+def test_acceptance_units_page_numbers_after_report_number(page):
     # 一份 8 页的报告，每页同一编号、同一行后面跟页码：页码不并进编号，数一台；有设备代码时也不误提醒「可能不全」
     from app.services.extraction import count_acceptance_units
 
-    text = "\n".join(f"报告编号：XN-TJ-2023-00036 -{n}\n检验项目及其内容" for n in range(1, 9))
+    text = "\n".join(f"报告编号：XN-TJ-2023-00036 {page.format(n)}\n检验项目及其内容" for n in range(1, 9))
     qty, src = count_acceptance_units([_report_file("报告.pdf", text)])
     assert qty == 1 and "共 1 个不同报告编号" in src
     qty, src = count_acceptance_units([_report_file("报告.pdf", f"{text}\n设备代码：31104401002024000001")])
     assert qty == 1 and "可能不全" not in src
 
 
-def test_acceptance_units_space_before_bracket_in_report_number():
-    # 横杠与括号之间多出空格：不截成同一个「WJ-TJ-」
+def test_acceptance_units_short_serials_with_several_spaces_not_counted():
+    # 几处空格、末段两位数：数不出台数、交律师核实，不截成同一个编号写 1 台
     from app.services.extraction import count_acceptance_units
 
-    text = "\n".join(f"报告编号：WJ-TJ- (3110)-2023-0121{n}" for n in range(1, 5))
-    counted = count_acceptance_units([_report_file("报告.pdf", text)])
-    assert counted is not None and counted[0] == 4
+    text = "\n".join(f"报告编号：XN - TJ - 2023 - {n}" for n in range(36, 40))
+    assert count_acceptance_units([_report_file("报告.pdf", text)]) is None
 
 
 @pytest.mark.parametrize("blank", ["- 20230601", "- - 20230601"])

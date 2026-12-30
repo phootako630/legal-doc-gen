@@ -1,6 +1,7 @@
 # 扫描验收报告 OCR 后取值（批准日期 / 安装地点 / 台数）与 report_ocr 节点单测（虚构数据）
 import asyncio
 import os
+import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -501,21 +502,37 @@ def _first_page_no(text: str) -> str | None:
     [
         *_SPACED_NOS,
         "XN-TJ-2023- 42581",
-        "XN - TJ - 2023 - 42581",
-        "WJ-TJ(3110) -2023 -\u300001211",
-        "WJ-TJ- (3110)-2023-01211",
-        "WJ-TJ -（3110） - 2023 - 01211",
-        # 短的一段：带前导 0 的、三位数的都接；中间一段是四位数（年份）也接
-        "JD2024 -009",
-        "JD2024 -036",
-        "JD2024 - 123",
-        "2024DT0123 -01",
-        "330100 -2023 -00123",
+        "WJ-TJ(3110)-2023 -\u300001211",
+        "XN-TJ-2023 - 5701",
+        "XN-TJ-2023 -000361",
     ],
 )
 def test_first_page_report_number_with_spaces_read_whole(printed):
-    # 横杠两边多出空格：编号取完整，去掉空格
+    # 4～6 位流水号前的横杠旁多出空格：编号取完整，去掉空格
     assert _first_page_no(f"报告编号：{printed}\n设备代码") == printed.replace(" ", "").replace("\u3000", "")
+
+
+@pytest.mark.parametrize(
+    ("printed", "expected"),
+    [
+        # 流水号不是 4～6 位
+        ("JD2024 -009", "JD2024"),
+        ("2024DT0123 -01", "2024DT0123"),
+        ("XN-TJ-2023 -0000361", "XN-TJ-2023"),
+        # 一个编号有几处空格
+        ("XN -TJ-2023 -42581", None),
+        ("WJ-TJ(3110) -TJ -01211", "WJ-TJ(3110)"),
+        # 空格后面是括号
+        ("WJ-TJ- (3110)-2023-01211", "WJ-TJ-"),
+        ("XN-TJ-2023 -(00036)", "XN-TJ-2023"),
+        # 第一个空格前不足 6 位：不当编号
+        ("XN - TJ - 2023 - 42581", None),
+        ("XN - TJ - 2023 - 36", None),
+    ],
+)
+def test_first_page_report_number_other_spacing_stops_at_first_space(printed, expected):
+    # 没见过的写法不猜，停在第一个空格处（与 #607 之前相同）
+    assert _first_page_no(f"报告编号：{printed}\n设备代码") == expected
 
 
 @pytest.mark.parametrize(
@@ -533,6 +550,16 @@ def test_first_page_report_number_with_spaces_read_whole(printed):
         " - 2023年6月1日",
         " - 1 - 检验结论",
         " - 1/8 -",
+        " - 1-8",
+        " - P1",
+        " - 01",
+        " - 100",
+        " - 2023-06-01",
+        " - 2023.6.1",
+        " - 2023/6/1",
+        " - 2023 年6月",
+        " - 20230601",
+        " - 31103101202400000001",
         "\n- 1 -",  # 换行后的页码
         "\n-00036",  # 换行处不接（理由见 REPORT_NO 的说明）
         "\n31103101202400000001",
@@ -547,6 +574,27 @@ def test_first_page_report_number_does_not_swallow_what_follows(no, after):
     assert _first_page_no(f"报告编号：{no}{after}") == "XN-TJ-2023-00036"
 
 
+def test_report_number_is_first_run_plus_at_most_one_serial():
+    # 不变量：取到的编号要么是第一个空格之前的那一段（与 #607 之前相同），要么只多一段 4～6 位数字；
+    # 几处空格的也只接一次（「330100 -2023 -00123」取「330100-2023」）。扫描首页与文字版取值一致
+    from itertools import product
+
+    from app.services.acceptance_report import _FIRST_PAGE_REPORT_NO_RE, find_report_nos
+    from app.services.extraction import _REPORT_NO_RE
+
+    heads = ["", "XN", "330100", "XN-TJ-2023", "XN-TJ-2023-00036", "WJ-TJ(3110)"]
+    parts = ["1", "36", "009", "2023", "42581", "000361", "20230601", "2023年", "2023.6", "2023-06-01", "P1", "(3110)", "/8"]
+    for head, gap, part, rest in product(heads, [" -", "- ", " - "], parts, ["", " - 1", " -00123", "-8"]):
+        text = f"{head}{gap}{part}{rest}"
+        run = re.match(r"[0-9A-Za-z\-()（）]*", text.lstrip())[0]
+        nos = find_report_nos(_REPORT_NO_RE, f"报告编号：{text}")
+        assert nos == find_report_nos(_FIRST_PAGE_REPORT_NO_RE, f"报告编号：{text}"), text
+        if len(run) < 6:
+            assert nos == [], text
+        else:
+            assert len(nos) == 1 and re.fullmatch(re.escape(run) + r"(-?\d{4,6})?", nos[0]), text
+
+
 def test_spaced_report_numbers_are_different_reports():
     # 设备代码都没拍到、编号带空格：三份各算一台，以前截成同一个编号只数一台
     assert _qty(*[[f"报告编号：{no}"] for no in _SPACED_NOS]) == 3
@@ -554,9 +602,15 @@ def test_spaced_report_numbers_are_different_reports():
     assert _qty(["报告编号：XN-TJ-2023 -42581"], ["报告编号：XN-TJ-2023-42581"]) == 1
 
 
-def test_same_report_number_followed_by_page_numbers_counted_once():
-    # 两张都只读到同一编号，同一行后面跟着各自的页码：一份，页码不并进编号
-    assert _qty(["报告编号：XN-TJ-2023-00036 -1"], ["报告编号：XN-TJ-2023-00036 -9"]) == 1
+@pytest.mark.parametrize("page", ["-{}", "- {}-8", "- P{}", "- 0{}"])
+def test_same_report_number_followed_by_page_numbers_counted_once(page):
+    # 8 张都只读到同一编号，同一行后面跟着各自的页码：一份，页码不并进编号
+    assert _qty(*[[f"报告编号：XN-TJ-2023-00036 {page.format(n)}"] for n in range(1, 9)]) == 1
+
+
+def test_short_serials_with_several_spaces_not_counted_as_one():
+    # 几处空格、末段两位数：不截成同一个「XN-TJ-2023」，当作没读到编号，各算一份
+    assert _qty(*[[f"报告编号：XN - TJ - 2023 - {n}"] for n in range(36, 40)]) == 4
 
 
 def test_different_device_codes_count_separately_despite_same_report_number():
