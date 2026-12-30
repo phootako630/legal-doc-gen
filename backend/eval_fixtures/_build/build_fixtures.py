@@ -3276,13 +3276,85 @@ def case_pleading_among_materials() -> None:
     })
 
 
+def case_spaced_report_numbers() -> None:
+    """
+    虚构编号空格案BQ：四份各一页的扫描验收报告，编号开头都是「XN-TJ-2024」（#607）。前两份没有设备代码、编号识别出来横杠旁多了空格
+    （「XN-TJ-2024 -42581」），后两份设备代码不同、编号在横杠处断行。编号停在空格处，或只因编号截成一样就算重复，都少数。
+    **OCR 缓存是人为改过的**（只改编号那一行的空格，见该案 NOTES.md）。
+    """
+    case = "虚构编号空格案BQ"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, seller = "泰州虚构置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
+    site = "泰州市海陵区虚构路68号虚构云庭"
+    _approval(case, f"AH9000068{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000168", "title": f"AH9000068{buyer}虚构云庭项目",
+        "contract_no": "AH9000068", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构亥", "contact_phone": "13800000068",
+        "buyer_address": "泰州市海陵区虚构路68号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-03-11", "qty": "4", "qty_actual": "4",
+        "total": "120,000.00", "paid": "60,000.00", "unpaid": "60,000.00",
+        "gov_accept": "2024-09-26", "last_pay_date": "2024-05-20", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "泰州虚构云庭项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000068
+甲方：{buyer}
+乙方：{seller}
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯4台。
+
+第二条 合同价款
+本合同安装总价为人民币120,000元（大写：壹拾贰万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，应向乙方支付合同总价5%的违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年3月12日""",
+    ])
+    reports = [
+        ("XN-TJ-2024-42581", None),
+        ("XN-TJ-2024-75045", None),
+        ("XN-TJ-2024-\n00036", "31103212202400000683"),
+        ("XN-TJ-2024-\n00071", "31103212202400000684"),
+    ]
+    for i, (no, code) in enumerate(reports, start=1):
+        device = f"\n设备代码：{code}" if code else ""
+        _scanned_pdf(os.path.join(ROOT, case, "materials", f"电梯监督检验报告{i}.pdf"), [
+            f"""曳引驱动乘客电梯监督检验报告
+
+报告编号：{no}
+
+使用单位名称：{buyer}
+施工单位名称：{seller}
+安装地点：{site}
+设备品种：曳引驱动乘客电梯{device}
+施工类别：安装
+检验结论：合格
+
+批准：虚构检验员  日期：2024年9月2{i}日
+（检验机构公章或者检验专用章）""",
+        ])
+
+
 def case_variation_quote_settlement() -> None:
     """
-    虚构签证报价结算案 BQ：安装合同的编号栏空白，另有签证资料、报价确认书、结算书（#609）。报价确认书写着与审批表
+    虚构签证报价结算案 BS：安装合同的编号栏空白，另有签证资料、报价确认书、结算书（#609）。报价确认书写着与审批表
     相同的合同编号，标题排在商标、标语、表单编号、公司名后面；结算书首行是合同名 → 三份都不算合同、不读，只有一份合同，
     扫描合同的条款照常取。认成合同时，写着编号的报价确认书会被当成本案合同。
     """
-    case = "虚构签证报价结算案BQ"
+    case = "虚构签证报价结算案BS"
     materials = os.path.join(ROOT, case, "materials")
     os.makedirs(materials, exist_ok=True)
     buyer, seller = "镇江虚构置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
@@ -3462,5 +3534,6 @@ if __name__ == "__main__":
     case_only_plaintiff_penalty()
     case_blank_page_in_scan()
     case_pleading_among_materials()
+    case_spaced_report_numbers()
     case_variation_quote_settlement()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
