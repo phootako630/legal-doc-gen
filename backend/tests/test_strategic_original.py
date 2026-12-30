@@ -97,7 +97,7 @@ def test_only_supplement_uses_it_and_reminds():
     mark_strategic_supplement(fields, files)  # 重复运行不叠加
     assert fields["dispute_clause_location"]["src"].count(STRATEGIC_ORIGINAL_NOTE) == 1
     check = next(c for c in run_all_checks(fields) if c.key == "strategic_original")
-    assert check.needs_review and not check.is_conflict and "上传原文" in check.message
+    assert check.needs_review and not check.is_conflict and "请点「补充材料」加上原文后重新分析" in check.message
 
 
 def test_only_original_unchanged():

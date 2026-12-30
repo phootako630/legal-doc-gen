@@ -16,15 +16,16 @@ from app.services import file_store, report_reads
 
 _CHECKS = (
     "1、验收报告是否齐全（有无漏传）？\n"
-    "2、是否存在补充协议更改了电梯台数？如有，请新建案件，连同补充协议重新上传全部材料。\n"
+    "2、是否存在补充协议更改了电梯台数？\n"
     "3、是否双方口头默认取消了部分电梯？\n"
+    "漏传了验收报告或补充协议的，请点「补充材料」加上后重新分析。\n"
     "确认后，请选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定的，提交时让输入框空着，该处写【待补充】。"
 )
 _LIMIT = "扫描识别页数已达上限"
 _ENOUGH = "数够台数后没有再读"
 _DOWN = "识别服务暂时不可用"
-_DOWN_SRC = f"{_DOWN}，可稍后新建案件，重新上传全部材料再分析"  # 出处里的说法
-_REUPLOAD = "建议稍后新建案件，重新上传全部材料再分析一次。"
+_DOWN_SRC = f"{_DOWN}，可稍后在「核对信息」一步点「补充材料」重新分析"  # 出处里的说法
+_RETRY = "建议稍后点「补充材料」，不用改动材料，直接重新分析一次。"
 _HEAD = "系统没有读完扫描的验收报告："
 _NOT_COUNTED = "，没有算进验收报告台数。"
 _MAY_MISS = "一份只有一台电梯的，台数一般不受影响；几台合在一份里的，没读到的可能没有算进去。"
@@ -314,7 +315,7 @@ def test_typed_reports_counted_while_all_scans_failed(monkeypatch):
     q = _question(monkeypatch, [_typed_report(90), _typed_report(91), *_reports(3)], 5)
     assert q.startswith(
         "合同约定 5 台，验收报告 2 台，两者不一致。\n"
-        f"{_HEAD}共 3 份，都没有数出台数（{_DOWN}）{_NOT_COUNTED}{_REUPLOAD}\n请核对："
+        f"{_HEAD}共 3 份，都没有数出台数（{_DOWN}）{_NOT_COUNTED}{_RETRY}\n请核对："
     )
 
 
@@ -427,7 +428,7 @@ def test_first_pages_of_all_reports_go_first(monkeypatch):
 
 @pytest.mark.parametrize("pages", [1, 3])
 def test_dead_service_stops_after_reading_one_batch_twice(monkeypatch, pages):
-    # 识别服务一直超时：第一批 5 页隔几秒再读一次就停，不逐份等满；原因写识别服务，并提示重新上传
+    # 识别服务一直超时：第一批 5 页隔几秒再读一次就停，不逐份等满；原因写识别服务，并提示稍后重新分析
     waits: list[float] = []
     real_sleep = asyncio.sleep
 
@@ -451,7 +452,7 @@ def test_dead_service_stops_after_reading_one_batch_twice(monkeypatch, pages):
     q = _question(monkeypatch, _reports(60), 60)
     assert q.startswith(
         f"已上传验收报告，但没有数出验收台数（扫描验收报告未识别（{_DOWN_SRC}，可能不全），待核实）。\n"
-        f"{_HEAD}共 60 份，一页也没读到（{_DOWN}）。{_REUPLOAD}\n合同写 60 台："
+        f"{_HEAD}共 60 份，一页也没读到（{_DOWN}）。{_RETRY}\n合同写 60 台："
     )
 
 
@@ -468,18 +469,18 @@ def test_service_dies_halfway_keeps_what_was_read(monkeypatch):
     _mock_ocr(monkeypatch, down=lambda c, *_: c > 15)
     assert _question(monkeypatch, _reports(60), 60) == (
         "合同约定 60 台，验收报告 15 台，两者不一致。\n"
-        f"{_HEAD}共 60 份，15 份数出了台数，还有 45 份没有数出（{_DOWN}）{_NOT_COUNTED}{_REUPLOAD}\n"
+        f"{_HEAD}共 60 份，15 份数出了台数，还有 45 份没有数出（{_DOWN}）{_NOT_COUNTED}{_RETRY}\n"
         "请核对：\n" + _CHECKS
     )
 
 
 def test_service_dies_inside_a_batch_is_told(monkeypatch):
-    # 服务在一批读到一半时断掉：第 2、3 份的首页在这一批里记识别失败，后面的页服务不可用，断点照样写服务并提示重新上传
+    # 服务在一批读到一半时断掉：第 2、3 份的首页在这一批里记识别失败，后面的页服务不可用，断点照样写服务并提示稍后重新分析
     _mock_ocr(monkeypatch, down=lambda _c, k, n: (k, n) != (0, 1))
     files = [*_reports(1), *_reports(3, 3)[1:]]
     assert _question(monkeypatch, files, 3) == (
         "合同约定 3 台，验收报告 1 台，两者不一致。\n"
-        f"{_HEAD}共 3 份，1 份数出了台数，还有 2 份没有数出（{_DOWN}）{_NOT_COUNTED}{_REUPLOAD}\n"
+        f"{_HEAD}共 3 份，1 份数出了台数，还有 2 份没有数出（{_DOWN}）{_NOT_COUNTED}{_RETRY}\n"
         "请核对：\n" + _CHECKS
     )
 
@@ -495,12 +496,12 @@ def test_unclear_first_page_then_service_down(monkeypatch, kind):
     assert q.startswith(
         "合同约定 5 台，验收报告 4 台，两者不一致。\n"
         f"{_HEAD}共 5 份，4 份数出了台数，还有 1 份没有数出（{_DOWN}）{_NOT_COUNTED}"
-        f"数出台数的 4 份里，还有 8 页没读到（{_DOWN}）。{_REUPLOAD}\n请核对："
+        f"数出台数的 4 份里，还有 8 页没读到（{_DOWN}）。{_RETRY}\n请核对："
     )
 
 
 def test_service_down_without_question_is_told_in_source(monkeypatch):
-    # 首页都读到、台数与合同一致，不停断点：来源说明里写明原因，并提示可以重新上传
+    # 首页都读到、台数与合同一致，不停断点：来源说明里写明原因，并提示可以重新分析
     _mock_ocr(monkeypatch, down=lambda _c, _k, n: n > 1)
     state = _analyze(monkeypatch, _reports(5, 3), 5)
     assert state.pending is None
@@ -527,7 +528,7 @@ def test_stopped_failed_and_over_limit_pages_add_up(monkeypatch):
     assert q.startswith(
         "合同约定 60 台，验收报告 59 台，两者不一致。\n"
         f"{_HEAD}共 60 份，59 份数出了台数，还有 1 份没有数出（{_DOWN}）{_NOT_COUNTED}"
-        f"数出台数的 59 份里，还有 173 页没读到（{_DOWN} 133 页，{_LIMIT} 40 页）。{_REUPLOAD}\n请核对："
+        f"数出台数的 59 份里，还有 173 页没读到（{_DOWN} 133 页，{_LIMIT} 40 页）。{_RETRY}\n请核对："
     )
 
     # 只有合并的一份时按页数说：第 3 页失败，读完 10 页后服务断了
@@ -535,18 +536,18 @@ def test_stopped_failed_and_over_limit_pages_add_up(monkeypatch):
     q = _question(monkeypatch, [_scan("验收报告合并.pdf", "验收报告", 220)], 220)
     assert (
         f"共 220 页，读了 9 页，还有 211 页没读到（{_DOWN} 190 页，{_LIMIT} 20 页，识别失败 1 页）。"
-        f"没读到的页里如果还有别的电梯，可能没有算进验收报告台数。{_REUPLOAD}\n请核对："
+        f"没读到的页里如果还有别的电梯，可能没有算进验收报告台数。{_RETRY}\n请核对："
     ) in q
 
 
 @pytest.mark.parametrize("count", [1, 6])
 def test_single_page_batch_failure_is_not_blamed_on_service(monkeypatch, count):
-    # 一批只有 1 页、重试后仍失败：分不清是服务还是这一页的问题，写识别失败，不提示重新上传
+    # 一批只有 1 页、重试后仍失败：分不清是服务还是这一页的问题，写识别失败，不提示重新分析
     read = _mock_ocr(monkeypatch, down=lambda _c, k, _n: k == count - 1)
     q = _question(monkeypatch, _reports(count), 7)
     assert read.count((count - 1, 1)) == 2
     assert "（识别失败）" in q
-    assert _DOWN not in q and "重新上传全部材料再分析" not in q
+    assert _DOWN not in q and _RETRY not in q
 
 
 def test_program_error_in_a_batch_is_raised(monkeypatch):
@@ -713,7 +714,7 @@ def test_service_dies_while_reading_on(monkeypatch):
     assert q == (
         "合同约定 60 台，验收报告 41 台，两者不一致。\n"
         f"{_HEAD}共 60 页，读了 41 页，还有 19 页没读到（{_DOWN}）。"
-        f"没读到的页里如果还有别的电梯，可能没有算进验收报告台数。{_REUPLOAD}\n"
+        f"没读到的页里如果还有别的电梯，可能没有算进验收报告台数。{_RETRY}\n"
         "请核对：\n" + _CHECKS
     )
 

@@ -1617,8 +1617,9 @@ async def qty_check_node(state: GraphState) -> dict:
     lines = [
         *([mismatched, unread, "请核对："] if unread else [f"{mismatched}请核对："]),
         "1、验收报告是否齐全（有无漏传）？",
-        "2、是否存在补充协议更改了电梯台数？如有，请新建案件，连同补充协议重新上传全部材料。",
+        "2、是否存在补充协议更改了电梯台数？",
         "3、是否双方口头默认取消了部分电梯？",
+        "漏传了验收报告或补充协议的，请点「补充材料」加上后重新分析。",
     ]
     if isinstance(vge_node, dict):
         lines.append(

@@ -203,7 +203,7 @@ def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch)
     state = {"extracted_fields": fields, "files": [_text_report("2024年1月1日"), _scanned_report(2)]}
     f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert f[key]["src"].endswith("扫描验收报告未识别（识别服务暂时不可用，可稍后新建案件，重新上传全部材料再分析，可能不全），待核实")
+        assert f[key]["src"].endswith("扫描验收报告未识别（识别服务暂时不可用，可稍后在「核对信息」一步点「补充材料」重新分析，可能不全），待核实")
         assert OCR_BUDGET_HINT not in f[key]["src"]
     assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
 

@@ -419,8 +419,8 @@ def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationC
     return ValidationCheck(
         key,
         True,
-        "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请上传战略合同，"
-        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。补材料需新建案件，重新上传全部材料。",
+        "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请点「补充材料」加上战略合同后重新分析，"
+        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。",
         related,
         needs_review=True,
     )
@@ -438,7 +438,7 @@ def check_strategic_original(from_supplement: bool) -> ValidationCheck:
     return ValidationCheck(
         key,
         True,
-        "争议条款取自战略合作协议的补充协议：律师要求引用战略合作合同原文条款，请上传原文（补材料需新建案件，重新上传全部材料）；"
+        "争议条款取自战略合作协议的补充协议：律师要求引用战略合作合同原文条款，请点「补充材料」加上原文后重新分析；"
         "补充协议只是到期后对条款的再确认，原文条款号可能不同。",
         related,
         needs_review=True,
