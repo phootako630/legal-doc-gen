@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -143,16 +143,22 @@ def _read_file(f: dict) -> _File:
     return _File(f.get("filename", "验收报告"), pages)
 
 
-def _unexplained_heads(file: _File, ids_of: Callable[[_Page], list[str]]) -> list[_Page]:
+def _heads_without_no(file: _File) -> list[_Page]:
     """
-    认出的标识比报告份数少的首页；标识可能印在封面等别的页上，只出现在非首页的标识够补上缺数时不算缺，返回空。
-    ids_of 取一页的标识（设备代码或报告编号，看按哪样计数）。
+    认出的报告编号比报告份数少的首页；编号可能印在封面等别的页上，只出现在非首页的编号够补上缺数时不算缺，返回空。
     """
-    missing = [(p, p.heads - len(set(ids_of(p)))) for p in file.pages if p.heads]
-    short = [(p, n) for p, n in missing if n > 0]
-    on_heads = {i for p in file.pages if p.heads for i in ids_of(p)}
-    elsewhere = {i for p in file.pages if not p.heads for i in ids_of(p)} - on_heads
+    short = [(p, n) for p in file.pages if (n := p.heads - len(set(_nos_of(p)))) > 0]
+    on_heads = {i for p in file.pages if p.heads for i in _nos_of(p)}
+    elsewhere = {i for p in file.pages if not p.heads for i in _nos_of(p)} - on_heads
     return [p for p, _ in short] if sum(n for _, n in short) > len(elsewhere) else []
+
+
+def _heads_without_code(file: _File) -> list[_Page]:
+    """
+    认出的设备代码比报告份数少的首页。别的页上有代码也算缺：分不清是这份报告的封面，还是另一份报告的续页，
+    当成同一份会悄悄少数一台。
+    """
+    return [p for p in file.pages if p.heads > len(set(p.codes))]
 
 
 def _pages_by_id(found: list[tuple[_Page, list[str]]]) -> Counter[str]:
@@ -196,7 +202,7 @@ def _find_missing_nos(files: list[_File]) -> None:
     """
     known = {n for f in files for p in f.pages for n in p.nos}
     found: list[tuple[_Page, list[str]]] = []
-    for page in (p for f in files for p in _unexplained_heads(f, lambda p: p.nos) if not p.nos):
+    for page in (p for f in files for p in _heads_without_no(f) if not p.nos):
         candidates = _candidates(page.text)
         sure = [n for n in candidates if n in known] or candidates
         if len(sure) == 1:
@@ -240,7 +246,7 @@ def _pair(file: _File) -> list[FirstPageIds]:
             pairs.setdefault(page.codes[0], _nos_of(page)[0])
     codes = [c for c in file.codes() if c not in pairs]
     nos = [n for n in file.nos() if n not in pairs.values()]
-    if len(nos) <= len(codes) and not _unexplained_heads(file, lambda p: p.codes):
+    if len(nos) <= len(codes) and not _heads_without_code(file):
         pairs.update(zip(codes, nos))
     return [FirstPageIds(code, pairs.get(code)) for code in file.codes()]
 
@@ -261,8 +267,8 @@ def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]
         )
         return ReportGap(file.name, "没认出设备代码和报告编号", False, True) if is_report else None
     heads = sum(p.heads for p in file.pages)
-    lacking = _unexplained_heads(file, (lambda p: p.codes) if by_code else _nos_of)
     if by_code:
+        lacking = _heads_without_code(file)
         blank = [p for p in lacking if len(set(_nos_of(p))) < p.heads]
         # 统一全角 / 半角括号后再比：同一编号在封面与首页写法不一不算两份。有设备代码的页上离开标签找到的编号不可靠，不算
         distinct = {
@@ -272,9 +278,10 @@ def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]
             detail = f"报告编号 {len(distinct)} 个、设备代码 {len(codes)} 个"
             return ReportGap(file.name, detail, True, bool(blank))
         if lacking:
-            detail = f"报告首页 {heads} 份、设备代码 {len(codes)} 个"
+            on_heads = {c for p in file.pages if p.heads for c in p.codes}
+            detail = f"报告首页 {heads} 份、首页上的设备代码 {len(on_heads)} 个"
             return ReportGap(file.name, detail, len(lacking) > len(blank), bool(blank))
-    elif lacking:
+    elif _heads_without_no(file):
         return ReportGap(file.name, f"报告首页 {heads} 份、报告编号 {len(nos)} 个", False, True)
     elif same := [n for n in nos if n in shared]:
         return ReportGap(file.name, f"报告编号 {'、'.join(same)} 印在不同的报告首页上", False, True)

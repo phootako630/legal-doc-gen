@@ -404,9 +404,11 @@ def test_report_uncounted_in_text_is_counted_from_its_scan():
     assert node["value"] == 2
 
 
-def test_scan_of_report_without_code_is_not_a_duplicate():
-    # 文字版甲页只有设备代码、乙页只有编号，另有乙的扫描件（只有编号）：乙没算进文字版台数，扫描件要算
-    text = _text_file("文字版.pdf", _id_page(code=1), _id_page(no=2))
+@pytest.mark.parametrize("jia_head", [True, False])
+def test_scan_of_report_without_code_is_not_a_duplicate(jia_head):
+    # 文字版甲页只有设备代码、乙页只有编号，另有乙的扫描件（只有编号）：乙没算进文字版台数，扫描件要算。
+    # jia_head=False：甲那一页是续页，没有「设备品种」栏
+    text = _text_file("文字版.pdf", _id_page(code=1, head=jia_head), _id_page(no=2))
     node = _count(text, _scanned_file("扫描版.pdf", _id_page(no=2)))
     assert node["value"] == 2 and "不重复计数" not in node["src"] and "可能不全，待核实" in node["src"]
 
@@ -416,7 +418,7 @@ def test_text_only_count_same_as_merged_count(monkeypatch):
     files = [_text_file("文字版.pdf", _id_page(1, 1), _id_page(2, 2), _id_page())]
     extracted = _extract(monkeypatch, {}, files)["elevator_qty_by_acceptance"]
     merged = _count(*files, _scanned_file("扫描版.pdf", _id_page(1, 1)))
-    note = "《文字版.pdf》报告首页 3 份、设备代码 2 个，有报告没认出编号，台数可能不全，待核实"
+    note = "《文字版.pdf》报告首页 3 份、首页上的设备代码 2 个，有报告没认出编号，台数可能不全，待核实"
     for node in (extracted, merged):
         assert node["value"] == 2 and node["src"].count(note) == 1 and node["src"].count("待核实") == 1
 

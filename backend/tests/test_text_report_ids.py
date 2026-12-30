@@ -10,6 +10,7 @@ _CREDIT = "91310000MA1K00000X"  # 施工单位的统一社会信用代码，每�
 _LICENCE = "TS3399999-2099"  # 施工单位的许可证号，每页都印
 _OTHER_20 = "20990000000000000009"  # 不是设备代码的 20 位数字：受理号、防伪码
 _UNNUMBERED = "有报告没认出编号，台数可能不全，待核实"
+_NO_CODE = "有报告没认出设备代码，台数可能不全，待核实"
 
 
 def _file(*pages: str, name: str = "报告.pdf") -> dict:
@@ -185,7 +186,7 @@ def test_head_without_code_flagged_when_counting_by_code():
     # 一份只认出代码、一份只认出编号，个数一样多：台数仍按设备代码（#209），出处提醒
     qty, src = count_acceptance_units([_file(f"设备品种\n设备代码：{_code(1)}", _normal(2))])
     assert qty == 1
-    assert src.endswith("；《报告.pdf》报告首页 2 份、设备代码 1 个，有报告没认出设备代码，台数可能不全，待核实")
+    assert src.endswith("；《报告.pdf》报告首页 2 份、首页上的设备代码 1 个，有报告没认出设备代码，台数可能不全，待核实")
 
 
 def test_two_reasons_share_one_reminder():
@@ -238,14 +239,25 @@ def _coded_report(n: int) -> list[str]:
 @pytest.mark.parametrize("pages, expected", [
     (_coded_report(1), 1),
     ([*_coded_report(1), *_coded_report(2)], 2),
-    # 设备代码在封面、首页只有防伪码
-    ([f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"设备品种\n设备代码\n防伪码 {_OTHER_20}\n报告编号：{_no(1)}"], 1),
     # 没有首页栏，写明设备代码的那一页够用
     ([f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"设备代码\n检验结论\n防伪码 {_OTHER_20}"], 1),
 ])
 def test_long_number_on_other_pages_is_not_a_device_code(pages, expected):
     qty, src = count_acceptance_units([_file(*pages)])
     assert qty == expected and "待核实" not in src
+
+
+@pytest.mark.parametrize("pages", [
+    # 甲报告的续页只有设备代码，乙报告的首页只有编号：应是 2 台，认不准，按认出的写
+    [f"监督检验报告\n设备代码：{_code(1)}\n检验结论 合格", _normal(2)],
+    # 同一份报告，设备代码只印在封面上：和上一种分不清，多一个提醒
+    [f"监督检验报告\n设备代码：{_code(1)}", _normal(1)],
+    [f"设备代码：{_code(1)}\n报告编号：{_no(1)}", f"设备品种\n设备代码\n防伪码 {_OTHER_20}\n报告编号：{_no(1)}"],
+])
+def test_code_on_another_page_does_not_explain_a_head_without_code(pages):
+    # 首页没有设备代码、别的页上有：不当成一定是同一份，台数照认出的写并提醒
+    qty, src = count_acceptance_units([_file(*pages)])
+    assert qty == 1 and src.endswith(f"；《报告.pdf》报告首页 1 份、首页上的设备代码 0 个，{_NO_CODE}")
 
 
 def test_table_style_code_without_head_is_counted():
@@ -268,7 +280,7 @@ def test_word_file_with_one_labelled_code_is_flagged():
     apart = "\n".join(f"设备品种\n设备代码\n施工类别\n{_code(n)}" for n in (2, 3))
     for pages in ([f"设备品种\n设备代码：{_code(1)}\n{apart}"], [f"{apart}\n设备品种\n设备代码：", f"{_code(1)}\n检验结论"]):
         qty, src = count_acceptance_units([_file(*pages, name="报告.docx")])
-        assert qty == 1 and src.endswith(f"；《报告.docx》报告首页 3 份、设备代码 1 个，{_UNNUMBERED}")
+        assert qty == 1 and src.endswith(f"；《报告.docx》报告首页 3 份、首页上的设备代码 1 个，{_UNNUMBERED}")
 
 
 @pytest.mark.parametrize("pages, shared", [
@@ -388,9 +400,6 @@ def test_two_number_styles_after_their_labels_are_both_counted():
 
 def _code_apart(n: int, code: int) -> str:
     return f"报告编号：{_no(n)}\n设备品种\n设备代码\n施工类别\n{_code(code)}\n曳引"
-
-
-_NO_CODE = "有报告没认出设备代码，台数可能不全，待核实"
 
 
 def test_different_numbers_with_the_same_code_are_flagged():
