@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import fitz
 import pytest
+from docx import Document
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
@@ -159,20 +160,20 @@ def test_scans_after_a_text_variation_are_another_material():
 
 
 # ── 上传 → 分析 ───────────────────────────────────────────────────────────────
-def _pdf(pages: list[str], scanned: bool | set[int], layer: bool = False) -> bytes:
+def _pdf(pages: list[str], scanned: bool | set[int] | str) -> bytes:
     """
     文字版直接写字；扫描件每页一张图，灰度各不相同，好按内容认出是哪一份。scanned 也可以只写哪几页是扫描图；
-    layer 为真时扫描图上再叠一层扫描仪识别出的隐形文字。
+    写 "layer" 时每页扫描图上再叠一层扫描仪识别出的隐形文字。
     """
     doc = fitz.open()
     for n, text in enumerate(pages):
         page = doc.new_page()
-        image = scanned if isinstance(scanned, bool) else n + 1 in scanned
+        image = n + 1 in scanned if isinstance(scanned, set) else bool(scanned)
         if image:
             pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), False)
             pix.clear_with(60 + (sum(map(ord, text)) + n) % 120)
             page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
-        if layer or not image:
+        if scanned == "layer" or not image:
             for i, line in enumerate(text.splitlines()):
                 page.insert_text((40, 60 + 20 * i), line, fontname="china-s", fontsize=9, render_mode=3 if image else 0)
     return doc.tobytes()
@@ -181,7 +182,7 @@ def _pdf(pages: list[str], scanned: bool | set[int], layer: bool = False) -> byt
 class _Upload:
     """按真实接口解析几份材料，再跑完整的分析；记下识别了哪些页、初次抽取的提示词、定向抽取了哪些文件。"""
 
-    def __init__(self, monkeypatch, *materials: tuple[str, list[str], bool | set[int]]):
+    def __init__(self, monkeypatch, *materials: tuple[str, list[str], bool | set[int] | str]):
         self.ocred: list[tuple[str, int]] = []
         self.prompt, self.extracted = "", []
         self.found: dict = {}
@@ -280,30 +281,53 @@ def _parse(filename: str, pdf: bytes) -> dict:
 def test_quote_scan_with_a_text_layer_needs_no_ocr(monkeypatch):
     ocr = AsyncMock()
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
-    parsed = _parse("2.pdf", _pdf([LETTERHEAD_QUOTE], True, layer=True))
+    parsed = _parse("2.pdf", _pdf([LETTERHEAD_QUOTE], "layer"))
     assert [p["page"] for p in parsed["scan_layer_pages"]] == [1] and parsed["identified_type"] == UNREAD
     assert not ocr.await_count
 
 
 # 合同封面：合同名是这一页的最后一行
-_COVER = LETTERHEAD_QUOTE.split("维护修理")[0] + "虚构小区电梯安装合同"
+_COVERS = {
+    "公司名": LETTERHEAD_QUOTE.split("维护修理")[0] + "虚构小区电梯安装合同",
+    "编号": "工程地点：虚构市虚构区虚构路1号\n合同编号：XX9000050\n虚构小区电梯安装合同",
+    "协议": LETTERHEAD_QUOTE.split("维护修理")[0] + "虚构小区电梯安装协议",
+}
 
 
-@pytest.mark.parametrize("scanned", [False, True], ids=["文字版", "扫描文字层"])
-@pytest.mark.parametrize(("pages", "expected"), [
-    ([_COVER, "报价单\n设备价 150000 安装价 50000", *INSTALL[1:]], "合同"),
-    ([_COVER, "结算书\n结算方式按实际发生", *INSTALL[1:]], "合同"),
-    ([_COVER, "现场签证单\n工程名称：虚构小区", *INSTALL[1:]], "合同"),
-    ([SETTLEMENT, "工程量明细\n增加钢梁 2 根，结算金额 8888 元"], UNREAD),
-], ids=["封面后是报价单", "封面后是结算书", "封面后是签证单", "合同名和结算书在同一页"])
-def test_title_is_read_from_the_first_page_only(monkeypatch, pages, expected, scanned):
+@pytest.mark.parametrize("scanned", [False, "layer"], ids=["文字版", "扫描文字层"])
+@pytest.mark.parametrize("title", ["报价单", "结算书", "现场签证单"])
+@pytest.mark.parametrize("cover", _COVERS)
+def test_contract_cover_and_the_next_page_are_not_one_title(monkeypatch, cover, title, scanned):
     """合同封面单独一页、第 2 页以「结算书」开头：两页连着看会当成「合同名 + 结算书」。"""
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr := AsyncMock())
-    assert _parse("001.pdf", _pdf(pages, scanned, layer=scanned))["identified_type"] == expected
+    pages = [_COVERS[cover], f"{title}\n工程名称：虚构小区，设备价 150000 安装价 50000", *INSTALL[1:]]
+    assert _parse("001.pdf", _pdf(pages, scanned))["identified_type"] == "合同"
     assert not ocr.await_count
 
 
-_QUOTES_BEHIND_SCAN = _pdf(["图", LETTERHEAD_QUOTE, TEMPORARY], {1})
+@pytest.mark.parametrize("scanned", [False, "layer"], ids=["文字版", "扫描文字层"])
+def test_settlement_title_on_the_first_page_with_more_pages(scanned):
+    pages = [SETTLEMENT, "工程量明细\n增加钢梁 2 根，结算金额 8888 元"]
+    assert _parse("001.pdf", _pdf(pages, scanned))["identified_type"] == UNREAD
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("虚构小区电梯安装合同\n结算书\n甲方：", "合同"), ("虚构小区电梯安装合同\n现场签证单\n工程名称：", "合同"),
+    ("虚构小区电梯安装合同\n报价单\n设备价 1", "合同"),
+    ("结算书\n合同编号：1", UNREAD), ("虚构小区电梯安装合同结算书\n合同编号：1", UNREAD), (LETTERHEAD_QUOTE, UNREAD),
+    (VARIATION, UNREAD),
+])
+def test_word_has_no_page_breaks_to_tell_a_cover_from_a_title(text, expected):
+    """Word 里合同名下一行的「结算书」可能在下一页：拿不准，归合同。"""
+    doc = Document()
+    for line in text.splitlines():
+        doc.add_paragraph(line)
+    doc.save(buf := io.BytesIO())
+    assert _parse("001.docx", buf.getvalue())["identified_type"] == expected
+
+
+_WATERMARK = "万象签   万象签   万象签   万象签\n" * 8
+_QUOTES_BEHIND_SCAN = _pdf(["图", LETTERHEAD_QUOTE, _WATERMARK + TEMPORARY], {1})
 
 
 @pytest.mark.parametrize(("ocr", "expected"), [
@@ -317,6 +341,21 @@ def test_quotes_behind_a_scanned_first_page_go_by_both_titles(monkeypatch, ocr, 
     """几份报价单合成一份 PDF，首页是没有文字的扫描图：首页可能是真合同，识别出来也是报价单才归这一类。"""
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
     assert _parse("签订单（7份）.pdf", _QUOTES_BEHIND_SCAN)["identified_type"] == expected
+    assert [call.args[1] for call in ocr.await_args_list] == [1]
+
+
+@pytest.mark.parametrize(("ocr", "expected"), [
+    (AsyncMock(return_value=INSTALL[0]), "合同"),
+    (AsyncMock(side_effect=RuntimeError("OCR 不可用")), "合同"),
+    (AsyncMock(return_value=_WATERMARK + REPAIR_QUOTE), UNREAD),
+], ids=["首页是合同封面", "识别失败", "首页也是报价单"])
+@pytest.mark.parametrize("title", ["报价单", "结算书"])
+def test_first_page_with_only_a_watermark_is_read(monkeypatch, title, ocr, expected):
+    """扫描的合同封面上只有签章水印是文字：不能拿第 2 页的标题当首页标题，识别首页再定。"""
+    ocr.reset_mock()
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
+    pages = [_WATERMARK, f"{title}\n工程名称：虚构小区\n合同编号：1", *INSTALL[1:]]
+    assert _parse("001.pdf", _pdf(pages, False))["identified_type"] == expected
     assert [call.args[1] for call in ocr.await_args_list] == [1]
 
 
@@ -360,6 +399,15 @@ def test_contract_with_a_quote_in_its_title_is_the_case_contract(monkeypatch):
     assert run.types["1.pdf"] == "合同"
     rate = run.analyze()["breach_interest_rate_text"]
     assert rate["value"] == "万分之三" and "1.pdf" in rate["src"]
+
+
+def test_contract_with_a_cover_page_and_a_quote_is_the_case_contract(monkeypatch):
+    install = [_COVERS["编号"], "报价单\n设备价 150000 安装价 50000，以下为各台明细", *INSTALL[1:]]
+    sales = [page.replace("安装合同", "买卖合同").replace("万分之三", "万分之八") for page in INSTALL]
+    run = _Upload(monkeypatch, ("审批表.pdf", [APPROVAL], False), ("001.pdf", install, "layer"), ("买卖合同.pdf", sales, True))
+    assert run.types["001.pdf"] == "合同"
+    rate = run.analyze()["breach_interest_rate_text"]
+    assert rate["value"] == "万分之三" and "001.pdf" in rate["src"]
 
 
 # ── 其余用到材料的地方 ────────────────────────────────────────────────────────

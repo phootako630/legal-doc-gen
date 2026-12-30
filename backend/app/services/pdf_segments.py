@@ -133,17 +133,18 @@ def _is_inner_line(line: str) -> bool:
     return bool(_INNER_PAGE_RE.search(line) or (_BODY_WORDS_RE.search(line) and not re.search(r"[：:]", line)))
 
 
-def is_unread_head(lines: Sequence[str]) -> bool:
+def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool:
     """
     开头几行（`head_lines`）里有没有签证、报价、结算资料的标题（#609）。结算书首页常先写一行合同名
     「某某电梯安装工程合同」，下一行才是「结算书」：合同名（`names_contract`）后面紧接着的一行才算，隔了别的行的、
     下一行是「报价单」的（`_WITH_CONTRACT_RE`）仍是合同；「目录」下面列着「报价单」的也不算。
+    paged：lines 确实都在同一页上。Word 看不出分页，合同名可能是单独一页的封面、「结算书」是下一页的，这时也算合同。
     """
     after_contract = False
     for i, line in enumerate(title_area(lines)):
         found = title_type(line)
         if found == UNREAD_TYPE and after_contract:
-            return not _WITH_CONTRACT_RE.search(line)
+            return paged and not _WITH_CONTRACT_RE.search(line)
         if found == UNREAD_TYPE and i < _TITLE_LINES:
             return True
         if after_contract or found not in (None, "合同") or "目录" in line or _is_inner_line(line):

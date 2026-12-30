@@ -198,12 +198,12 @@ async def _parse_pdf(
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
-        # 第一个有文字的页，只有水印行的不算
-        first_text = next((t for t, _ in traced if without_watermark_lines(t).strip()), "")
+        first_page = without_watermark_lines(traced[first - 1][0]) if first else ""
         identified = identify(
-            name_for_type, title_text, first_page=first_text, first_page_unread=first in image_pages
+            name_for_type, title_text, first_page=first_page, first_page_unread=first in image_pages
         )
-        if first in image_pages and _unread_behind_scan(name_for_type, first_text):
+        # 首页没有可读的文字（扫描图，或只有签章水印），后面是报价单
+        if first and not first_page.strip() and _unread_behind_scan(name_for_type, [t for t, _ in traced]):
             title = TitlePage(first, otherwise=identified)
     if title and not defer_title:
         identified = await identify_by_title(name_for_type, content, title) or identified
@@ -280,8 +280,8 @@ async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> 
     只 OCR 一页、按标题认类型：每份这样的材料多花一页识别费用，换来材料确认页少让律师手选。有两种：
     - 扫描件的文件名认不出类型（如「001.pdf」「起诉状及安装合同.pdf」），或写成「某某安装合同结算书」要看标题
       （`title_decides`）：连同文件名再认一次；
-    - 首页是没有文字的扫描图、后面是报价单（`_unread_behind_scan`）：首页标题也是签证、报价、结算资料才归这一类，
-      是别的、看不出的归 title.otherwise，首页可能是真合同（#609）。
+    - 首页是扫描图（没有文字，或只有签章水印）、后面是报价单（`_unread_behind_scan`）：首页标题也是签证、报价、
+      结算资料才归这一类，是别的、看不出的归 title.otherwise，首页可能是真合同（#609）。
     OCR 不可用或失败时返回 None，类型不变，交给律师在材料确认页选择；空白页算读到了。识别出的文字不保留：按需读取时
     仍从第 1 页读（扫描件 text 为空是后续节点判断「还没读过」的依据）。
     """
@@ -293,17 +293,19 @@ async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> 
         return None
     if title.otherwise is None:
         return identify(filename, text)
-    return Identified(UNREAD_TYPE) if page_title_type(text) == UNREAD_TYPE else title.otherwise
+    unread = page_title_type(without_watermark_lines(text)) == UNREAD_TYPE
+    return Identified(UNREAD_TYPE) if unread else title.otherwise
 
 
-def _unread_behind_scan(filename: str, first_text: str) -> bool:
+def _unread_behind_scan(filename: str, page_texts: list[str]) -> bool:
     """
-    首页是没有文字的扫描图时，看着是不是几份报价单合成的一份 PDF（#609）：文件名看不出类型，且第一个有文字的页
-    （first_text）标题是签证、报价、结算资料。是的才值得多识别首页。
+    首页没有可读的文字时，看着是不是几份报价单合成的一份 PDF（#609）：文件名看不出类型，且第一个有文字的页
+    （只有水印的不算）标题是签证、报价、结算资料。是的才值得多识别首页。
     """
+    texts = (without_watermark_lines(t) for t in page_texts)
     return (
         identify(filename) == Identified("未知")
-        and page_title_type(without_watermark_lines(first_text)) == UNREAD_TYPE
+        and page_title_type(next((t for t in texts if t.strip()), "")) == UNREAD_TYPE
     )
 
 
@@ -324,7 +326,7 @@ def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
 
     if not text.strip():
         raise UnsupportedFileError(f"文件《{filename}》内容为空，无法提取有效文本")
-    identified = identify(filename, text)
+    identified = identify(filename, text, paged=False)
 
     return {
         "filename": filename,

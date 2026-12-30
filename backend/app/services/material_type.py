@@ -203,20 +203,16 @@ def title_decides(filename: str) -> bool:
     return bool(_CONTRACT_THEN_UNREAD_RE.search(re.sub(r"\s+", "", filename)))
 
 
-def _is_unread_material(
-    filename: str, head: list[str], first_page: list[str], first_page_unread: bool
-) -> bool:
+def _is_unread_material(filename: str, head: list[str], titled: bool) -> bool:
     """
     是不是签证、报价、结算资料（#609）。认错会把真合同整份排除，比多认一份合同严重，拿不准的都不算：
     - 文件名写着审批、验收、补充协议、战略合同的，仍按文件名；写着合同、协议的，只有 `title_decides` 的写法且标题写明才算；
     - 文件名只写着签证、报价、结算资料，标题却是别的材料、合同名（`names_contract`）的，以标题为准。扫描件文件名认得出就
-      不识别首页（`file_parser._identify_scanned`），这时没有标题可看，按文件名；
-    - 文件名什么都没写的看标题。只看第一个有文字的页（first_page）：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看
-      会当成「合同名 + 结算书」；第一页没有文字（first_page_unread）时标题是后面页的，也不看。
-    head、first_page 都是 `head_lines`。
+      不识别首页（`file_parser._parse_pdf`），这时没有标题可看，按文件名；
+    - 文件名什么都没写的看标题。
+    head：开头几行（`head_lines`）；titled：首页标题是这一类（见 `identify`）。
     """
     name = re.sub(r"\s+", "", filename)
-    titled = not first_page_unread and is_unread_head(first_page)
     other = next((t for k, t in _TYPE_KEYWORDS.items() if k in name), None)
     if other or "协议" in name:
         return titled and other in (None, "合同") and title_decides(name)
@@ -227,10 +223,18 @@ def _is_unread_material(
 
 
 def identify(
-    filename: str, text: str = "", *, first_page: str | None = None, first_page_unread: bool = False
+    filename: str,
+    text: str = "",
+    *,
+    first_page: str | None = None,
+    first_page_unread: bool = False,
+    paged: bool = True,
 ) -> Identified:
     """
-    text 是整份文字，first_page 是其中第一个有文字的页，只用来认签证、报价、结算资料的标题；没有页边界（Word）的不传。
+    text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；Word 没有页边界，paged 为假。后两个只
+    用来认签证、报价、结算资料的标题，这个标题只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成
+    「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替；Word 里合同名下一行的
+    「结算书」也可能在下一页，拿不准，不算（`is_unread_head`）。
 
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
@@ -247,7 +251,6 @@ def identify(
     """
     text = without_watermark_lines(text)
     lines = head_lines(text)
-    first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
     if not _APPROVAL_FILENAME.search(filename):
         head = lines[:3]
         material = next((found for line in head if (found := title_type(line))), None)
@@ -259,7 +262,8 @@ def identify(
         if named:
             unsure = first_page_unread or _names_another_material(filename)
             return Identified("未知", None if unsure else named)
-    if _is_unread_material(filename, lines, first_lines, first_page_unread):
+    first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
+    if _is_unread_material(filename, lines, not first_page_unread and is_unread_head(first_lines, paged=paged)):
         return Identified(UNREAD_TYPE)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
