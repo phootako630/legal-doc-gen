@@ -18,6 +18,7 @@ from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
 from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
+from app.services.doc_types import UNREAD_TYPE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
 from app.services.provenance import (
@@ -587,7 +588,7 @@ _REGISTRY_FILE_RE = re.compile(
 )
 # 已知案卷类型（与 file_parser.DocType 除「未知」外一致，tests/test_rule_guards.py 校验两边没改岔）：
 # 这些材料不是工商登记信息，文件名里带上述关键词也不算（如检验报告文件名里写了市场监督管理局）
-_CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同"})
+_CASE_DOC_TYPES = frozenset({"审批表", "合同", "补充协议", "验收报告", "战略合同", UNREAD_TYPE})
 _SUMMARY_MARK = "AI 归纳，待核实"
 # 模型在付款条款归纳句末尾加的备注（「（合同扫描件暂未识别，其余付款节点待核实）」「（据审批表引述条款）」）：
 # 归纳句会写进起诉状，备注移到出处（#366）。只认括注里明说没读到、引述了哪条或出自审批表的；单独出现「待核实」「引述」
@@ -1128,8 +1129,8 @@ def apply_rule_guards(fields: dict, files: Sequence[dict]) -> None:
 def is_registry_file(file: dict) -> bool:
     """
     这份材料是不是工商登记信息（确认单第 5 题）：文件类型不是已知案卷类型（审批表、合同、补充协议、验收报告、
-    战略合同），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成一份 PDF 时，类型认成合同，
-    整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
+    战略合同、签证报价结算资料），且文件名命中 `_REGISTRY_FILE_RE`。按整份文件判：营业执照与合同合并成
+    一份 PDF 时，类型认成合同，整份都不算（宁可让律师补填，不把合同页上的地址当登记信息）。
     从合并文件拆出的不看文件名，看它自己的标题（正文前 3 个非空行，去掉字间空格），认不出就不算。
     """
     title = own_filename(file)

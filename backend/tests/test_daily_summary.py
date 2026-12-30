@@ -112,7 +112,7 @@ def test_run_for_writes_private_file_without_case_content(caplog):
         _line("node", node="extract", outcome="error", error_category="internal"),
         _line("lawyer_edits", fields=["defendant_name"], user="虚构律师"),
     ])
-    path = ds.run_for(DAY, with_key_check=False)
+    path = ds.run_for(DAY, with_key_check=False, now=datetime(2026, 10, 25, 9, 0, tzinfo=ds.BEIJING))
     assert path.endswith("2026-10-24.md")
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) == 0o700

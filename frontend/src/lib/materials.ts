@@ -8,6 +8,9 @@ export interface DocTypeOption {
   hint: string;
 }
 
+/** 系统不读取内容的一类：签证单、报价单、结算书（#609） */
+export const UNREAD_TYPE: DocType = '签证报价结算资料';
+
 /** 下拉框选项：顺序即显示顺序 */
 export const DOC_TYPE_OPTIONS: DocTypeOption[] = [
   { value: '审批表', label: '审批表', hint: '诉讼审批表 / 诉讼流程表' },
@@ -18,6 +21,11 @@ export const DOC_TYPE_OPTIONS: DocTypeOption[] = [
     value: '战略合同',
     label: '战略 / 框架合同',
     hint: '主合同引用的战略合同、框架协议',
+  },
+  {
+    value: UNREAD_TYPE,
+    label: '签证 / 报价 / 结算资料',
+    hint: '签证单、报价单、结算书；系统不读取',
   },
   { value: '未知', label: '其他 / 不确定', hint: '系统不会按特定材料处理' },
 ];

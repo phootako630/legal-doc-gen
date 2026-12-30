@@ -1,4 +1,4 @@
-// 上传处理进度：逐份读取时显示不确定态；识别扫描件首页（文件名认不出类型的才识别）时显示处理了几份
+// 上传处理进度：逐份读取时显示不确定态；识别扫描件首页（要看标题才能认出类型的才识别）时显示处理了几份
 import { Loader2, ScanText } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import type { UploadProgress } from '@/lib/types';

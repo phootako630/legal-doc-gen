@@ -18,7 +18,7 @@ class GraphState(TypedDict, total=False):
 
     # 输入
     files: list[dict]              # 每项含 filename/text/is_scanned/identified_type
-    #                                有几份合同时另有认本案合同的结论，读材料用 case_contract.case_files
+    #                                有几份合同时另有认本案合同的结论；读材料用 case_contract.case_files（不含不读的类型）
     internet_allowed: bool
     scanned_filenames: list[str]
 
