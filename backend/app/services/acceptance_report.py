@@ -25,7 +25,8 @@ _FIRST_PAGE_RE = re.compile(r"设备品种")
 _REPORT_LABEL_RE = re.compile(r"设\s*备\s*(?:品\s*种|代\s*码)")
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
+    """OCR 输出统一成纯文本（见 _TAG_RE）。文字层的文字不要用：「<」到「>」之间会被当成标签整段去掉。"""
     # 单元格内换行（<br>）直接拼接；其余标签当作单元格分隔符
     text = re.sub(r"<br\s*/?>", "", text or "", flags=re.IGNORECASE)
     text = _TAG_RE.sub(" | ", text).replace("**", "")
@@ -33,8 +34,11 @@ def _plain(text: str) -> str:
 
 
 def has_report_label(pages: list[dict]) -> bool:
-    """文字版材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。"""
-    return any(_REPORT_LABEL_RE.search(_plain(page.get("text") or "")) for page in pages)
+    """
+    材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。
+    直接在传入的文字上找：文字层经 plain 会丢掉「<」到「>」之间的栏目名；扫描件由调用方先经 plain 再传入。
+    """
+    return any(_REPORT_LABEL_RE.search(page.get("text") or "") for page in pages)
 
 
 # 首页上的设备代码（每台电梯唯一）/ 报告编号：合并版与单份报告同时上传时据此去重
@@ -42,7 +46,7 @@ def has_report_label(pages: list[dict]) -> bool:
 # 标签与编号之间可能夹引号：OCR 有时把首页返回成 JSON（「"报告编号": "TXSH…"」），读不到编号的首页会被
 # 当成另一份报告重复计数（新案卷核对：同一份报告的封面与第 2 页数成两台）
 _FIRST_PAGE_DEVICE_RE = re.compile(r"设备代码[\s|｜:：\"'“”‘’]*([0-9A-Za-z]{10,})(?![0-9A-Za-z])")
-# 报告编号本身，扫描首页与文字版（extraction._REPORT_NO_RE）共用，接在各自的「报告编号」标签后面，经 find_report_nos 取值。
+# 报告编号本身，扫描首页与文字版（text_report_ids._REPORT_NO_RE）共用，接在各自的「报告编号」标签后面，经 find_report_nos 取值。
 # 识别时编号末尾的流水号前常多出空格（「XN-TJ-2023 -00036」「XN-TJ-2023 - 69866」），停在空格处的话，几份不同的报告会
 # 截成同一个「XN-TJ-2023」（#607）。规则：编号遇到空格就停；只有横杠旁的空格后面是单独一段 4～6 位数字时才接上，只接一次，
 # 后面跟「年」或「.6」「/6」的是日期，不接。
@@ -55,6 +59,8 @@ REPORT_NO = (
     rf"({_NO_CHAR}{{6,}}(?:(?:{_GAP}+-{_GAP}*|(?<=-){_GAP}+)"
     rf"[0-9]{{4,6}}(?!{_NO_CHAR}|{_GAP}*年|[./]\d))?)"
 )
+# 编号停在年份（「XN-TJ-2023」）：多半是后面的流水号没读到，不同的报告会截成同一个
+_YEAR_ONLY_RE = re.compile(r"(?<![0-9])20[0-9]{2}[)）\-]*$")
 _FIRST_PAGE_REPORT_NO_RE = re.compile(r"报告编号[\s|｜:：\"'“”‘’]*" + REPORT_NO)
 
 
@@ -64,13 +70,14 @@ def find_report_nos(pattern: re.Pattern[str], text: str) -> list[str]:
 
 
 class FirstPageIds(NamedTuple):
-    """一个报告首页上读到的标识，读不到的为 None。"""
+    """一个报告首页上读到的标识（文字版是一份报告的，见 text_report_ids），读不到的为 None。"""
 
     device_code: str | None
     report_no: str | None
 
 
-def _balanced(s: str) -> bool:
+def balanced(s: str) -> bool:
+    """括号配对；不配对的编号没读完整。"""
     return s.count("(") + s.count("（") == s.count(")") + s.count("）")
 
 
@@ -81,25 +88,26 @@ def report_first_page_ids(pages: list[dict]) -> list[FirstPageIds]:
     """
     ids: list[FirstPageIds] = []
     for page in pages:
-        text = _plain(page.get("text") or "")
+        text = plain(page.get("text") or "")
         if not _FIRST_PAGE_RE.search(text):
             continue
         device = _FIRST_PAGE_DEVICE_RE.search(text)
         no = next(iter(find_report_nos(_FIRST_PAGE_REPORT_NO_RE, text)), None)
-        ids.append(FirstPageIds(device.group(1) if device else None, no if no and _balanced(no) else None))
+        ids.append(FirstPageIds(device.group(1) if device else None, no if no and balanced(no) else None))
     return ids
 
 
 def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]:
     """
-    各份扫描材料的首页里有几份此前没数过的报告（与 files 逐份对应，合计就是报告份数）。
+    各份材料的标识里有几份此前没数过的报告（与 files 逐份对应，合计就是报告份数）。扫描件一个首页一项，文字版报告、
+    认不出首页的扫描件一份报告一项（text_report_ids），放在一起数：同一份报告文字版、扫描件都上传时只算一份（#615）。
     律师新案例：「验收报告.pdf」是 5 份单份报告的合并版，与单份报告同时上传，不去重会数成 10 份。
 
     - 读到设备代码的按设备代码分：代码不同就是两份，报告编号相同也不算重复（编号可能没读全而截成一样，#607）
     - 只读到报告编号的：编号在某个读到设备代码的首页上出现过，就是那份报告的另一张照片，否则按编号分
     - 两样都没读到的照算一份
 
-    先看完全部首页再分，照片的先后不影响合计：代码 1 + 编号 X、只有编号 X、只有代码 1 三张怎么排都是一份。
+    先看完全部标识再分，照片的先后不影响合计：代码 1 + 编号 X、只有编号 X、只有代码 1 三张怎么排都是一份。
     """
     code_of_no: dict[str, str] = {}
     for ids in (ids for pages in files for ids in pages):
@@ -120,9 +128,21 @@ def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]
     return counts
 
 
+def doubtful_duplicates(files: Sequence[Sequence[FirstPageIds]]) -> list[bool]:
+    """
+    各份材料里有没有靠不住的重复（与 files 逐份对应）：只凭报告编号当成重复，编号又停在年份，可能是没读到流水号的另一份报告。
+    count_distinct_reports 照样不计数，由调用方提醒律师。做法：不用这种编号再数一遍，多出来的就是只靠它认的。
+    """
+    without = [
+        [ids._replace(report_no=None) if _YEAR_ONLY_RE.search(ids.report_no or "") else ids for ids in pages]
+        for pages in files
+    ]
+    return [n < m for n, m in zip(count_distinct_reports(files), count_distinct_reports(without))]
+
+
 def _approved_dates(page: dict) -> list[tuple[int, int, int]]:
     """一页里「批准」后的各个日期；没有这一天的（2 月 31 日）算没读到。"""
-    found = (date_from_match(m) for m in _APPROVED_DATE_RE.finditer(_plain(page.get("text") or "")))
+    found = (date_from_match(m) for m in _APPROVED_DATE_RE.finditer(plain(page.get("text") or "")))
     return [ymd for ymd in found if ymd]
 
 
@@ -142,7 +162,7 @@ def latest_approved_date(pages: list[dict]) -> tuple[str, int | None] | None:
 def first_install_address(pages: list[dict]) -> tuple[str, int | None] | None:
     """第一份报告的「安装地点」，返回 (地址, 页码)；取不到返回 None。"""
     for page in pages:
-        m = _INSTALL_ADDRESS_RE.search(_plain(page.get("text") or ""))
+        m = _INSTALL_ADDRESS_RE.search(plain(page.get("text") or ""))
         if m:
             addr = re.sub(r"\s+", "", m.group(1)).strip("：:")
             if addr and addr != "/":
@@ -155,6 +175,6 @@ def first_pages_without_date(pages: list[dict]) -> int:
     return sum(
         1
         for page in pages
-        if _FIRST_PAGE_RE.search(_plain(page.get("text") or ""))
+        if _FIRST_PAGE_RE.search(plain(page.get("text") or ""))
         and not _approved_dates(page)
     )
