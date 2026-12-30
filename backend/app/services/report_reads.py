@@ -4,11 +4,14 @@
 # 律师反馈：60 份报告只数出一部分，断点只问「有无漏传」，律师以为自己漏传，重传后还是一样。所以没读完时
 # 要在问题里直接说，并分清是页数用完、识别失败、没认全、空白页、识别服务暂时不可用还是上传材料取不到。
 # 数量一律由这里的记录算，不从出处文字里解析。
+#
+# 分批、重读与停止的规则（read_in_batches）上传时按首页标题认扫描件类型也用（title_ocr，#604）。
 from __future__ import annotations
 
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
+from typing import TypeVar
 
 from app.config import OCR_MAX_CONCURRENCY
 from app.services.derived_fields import OCR_BUDGET_HINT
@@ -32,6 +35,9 @@ REPORT_HEAD_PAGES = 2
 # 一批多页全部失败时，隔这么久把这一批再读一次：断网几秒不至于让后面几十份都没读
 RETRY_WAIT_S = 5
 
+_Target = TypeVar("_Target")
+_Result = TypeVar("_Result")
+
 # 停在台数断点上的案件没有「重新分析」，要重新识别只能重新上传
 _RETRY_HINT = "建议稍后新建案件，重新上传全部材料再分析一次。"
 
@@ -54,16 +60,16 @@ def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> list[tuple[
 
 
 async def read_in_batches(
-    targets: list[tuple[bytes, int]],
-    ocr_pages: Callable[[list[tuple[bytes, int]]], Awaitable[list[dict | None]]],
-) -> tuple[list[dict | None], int]:
+    targets: list[_Target],
+    ocr_pages: Callable[[list[_Target]], Awaitable[list[_Result | None]]],
+) -> tuple[list[_Result | None], int]:
     """
-    按 targets（上传材料，页码）的先后识别各份验收报告的页，不分是哪一份，每批 OCR_MAX_CONCURRENCY 页（#601）。ocr_pages
-    识别一批，返回与这一批逐项对应的结果，超时 / 出错的为 None。一批多页全部超时 / 出错时，隔几秒把这一批再读一次，还是全部
-    失败就停：识别服务多半不可用，逐批等满超时要几个小时。
+    按 targets 的先后识别，每项一页，不分是哪一份，每批 OCR_MAX_CONCURRENCY 页（#601）。ocr_pages 识别一批，返回与这一批
+    逐项对应的结果：超时 / 出错的为 None，读到了的（空白页也算）真值须为真，不能是空串。一批多页全部超时 / 出错时，隔几秒把
+    这一批再读一次，还是全部失败就停：识别服务多半不可用，逐批等满超时要几个小时。
     返回与 targets 逐项对应的结果（停下时最后那一批和后面没去读的不在里面）与占用的页数（重读不另占）。
     """
-    pages: list[dict | None] = []
+    pages: list[_Result | None] = []
     for start in range(0, len(targets), OCR_MAX_CONCURRENCY):
         batch = targets[start : start + OCR_MAX_CONCURRENCY]
         got = await ocr_pages(batch)

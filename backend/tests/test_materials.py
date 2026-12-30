@@ -54,7 +54,7 @@ def test_upload_endpoint_uses_same_rule(monkeypatch):
 
     kinds = iter(["审批表", "验收报告"])
 
-    async def fake_parse(upload):
+    async def fake_parse(upload, **_):
         return {
             "filename": upload.filename,
             "identified_type": next(kinds),

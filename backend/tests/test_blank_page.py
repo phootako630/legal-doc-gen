@@ -1,10 +1,12 @@
 # 扫描件的空白页（全白，或只有很淡的透印）不送识别、也不采用识别文字（#570）：识别服务会给空白页编出整段合同。空白页算读过，
 # 不算识别失败，不让「合同已全文读完」失效。页面由代码生成，识别服务与 LLM 打桩，材料为虚构数据。
 import asyncio
+import io
 import json
 
 import fitz  # PyMuPDF
 import pytest
+from fastapi import UploadFile
 
 from app.agent import nodes as nodes_mod
 from app.services import cost_summary, file_parser, file_store, ocr_engine
@@ -96,7 +98,8 @@ def test_page_that_cannot_be_judged_is_sent_as_before(service, monkeypatch):
 
 def test_blank_first_page_does_not_decide_the_file_type(service):
     # 文件名认不出类型的扫描件按首页标题认：首页空白时不能凭编出来的「电梯安装合同」认成合同
-    assert asyncio.run(file_parser._identify_scanned("001.pdf", _pdf(_WHITE, _NORMAL))).type == "未知"
+    upload = UploadFile(filename="001.pdf", file=io.BytesIO(_pdf(_WHITE, _NORMAL)))
+    assert asyncio.run(file_parser.parse_file(upload))["identified_type"] == "未知"
     assert service == []
 
 

@@ -1,4 +1,4 @@
-// 上传处理进度：扫描件 OCR 显示真实页数进度条，普通解析显示不确定态
+// 上传处理进度：逐份读取时显示不确定态；识别扫描件首页（文件名认不出类型的才识别）时显示处理了几份
 import { Loader2, ScanText } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import type { UploadProgress } from '@/lib/types';
@@ -29,8 +29,8 @@ export function UploadProgressPanel({ progress }: { progress: UploadProgress | n
         <>
           <Progress value={Math.round((progress.done_pages / progress.total_pages) * 100)} />
           <p className="text-xs text-muted-foreground tabular-nums">
-            已识别 {progress.done_pages}/{progress.total_pages} 页 （扫描件逐页识别，页数较多时约需
-            1–2 分钟）
+            已处理 {progress.done_pages}/{progress.total_pages}{' '}
+            份（只看扫描件的首页，用来判断材料类型）
           </p>
         </>
       ) : (
