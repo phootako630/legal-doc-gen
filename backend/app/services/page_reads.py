@@ -40,7 +40,10 @@ def text_pages(f: dict) -> list[dict]:
 
 
 def read_and_unread(file: dict) -> tuple[list[int], list[int]]:
-    """一份上传材料读过的页码与没读过的页码（各自升序）。页数没记时按 pages 里最大的页码算。不读的类型（#609）每页都算没读过。"""
+    """
+    一份上传材料读过的页码与没读过的页码（各自升序）。页数没记时按 pages 里最大的页码算。
+    不读的类型（#609）每页都算没读过。
+    """
     pages = [p for p in text_pages(file) if isinstance(p, dict) and isinstance(p.get("page"), int)]
     total = file.get("page_count") or max((p["page"] for p in pages), default=0)
     read = {p["page"] for p in pages if is_fully_read(p) and file.get("identified_type") != UNREAD_TYPE}

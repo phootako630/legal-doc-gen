@@ -14,7 +14,7 @@ from app.agent.runner import run_analyze
 from app.main import app
 from app.routers.analyze import FileInput
 from app.services import file_parser
-from app.services.case_contract import case_files
+from app.services.case_contract import case_files, pick_case_contract
 from app.services.extraction import is_registry_file
 from app.services.file_parser import parse_file
 from app.services.material_type import identify, identify_type
@@ -30,6 +30,17 @@ SETTLEMENT = "虚构小区电梯安装工程合同\n结\n算\n书\n施工单位�
 QUOTE = (
     "XUGOU ELEVATOR\n虚构电梯有限公司\n# **维护修理 工程业务报价确认书**\n合同编号：XX9000050\n"
     "报价 9999 元，合同签订后五日内一次付清，逾期每日按万分之八支付违约金"
+)
+# 报价确认书的真实页首：标题前有商标、标语、表单编号、公司名四行
+LETTERHEAD_QUOTE = (
+    "XUGOU\nRide the Next\nXG-XX00-GC-0000 第1版\n虚构电梯(中国)有限公司虚构分公司\n维护修理工程业务报价确认书\n"
+    "致：虚构置业有限公司\n公司的报价如下：\n首先感谢您选用我司产品，报价 9999 元，合同签订后五日内付清\n"
+    "项目名称：维护修理\n电梯型号：\nXXX-1000-C000\n报价日期：\n2099/6/24\n合同编号：XX9000050"
+)
+REPAIR_QUOTE = LETTERHEAD_QUOTE.replace("维护修理工程业务", "一般(重大)修理工程业务").replace("\n合同编号：XX9000050", "")
+TEMPORARY = (
+    "电梯临时使用协议\n甲方：虚构置业有限公司\n乙方：虚构电梯有限公司\n安装合同项下的电梯尚未移交，甲方申请临时使用电梯，"
+    "双方约定如下：\n一、甲方负责临时使用期间的安全管理，费用由甲方承担。"
 )
 INSTALL = [
     "虚构小区电梯安装合同\n合同编号：\n甲方：虚构置业有限公司\n乙方：虚构电梯有限公司，共1台电梯，签证与结算按实际发生",
@@ -49,6 +60,7 @@ APPROVAL = "诉讼审批表\n合同号\nXX9000050\n合同总额 200000 已付 15
     ("1.pdf", "虚构小区电梯安装工程合同 结算书\n施工单位：虚构电梯有限公司"),
     ("1.pdf", "增加工程现场签证单\n合同金额 200000"), ("1.pdf", "三 方 签 证 工 程 量 确 认 单\n合同编号：1"),
     ("1.pdf", "**认价签证单**（一）\n合同编号：1"),
+    ("2.pdf", LETTERHEAD_QUOTE), ("2.pdf", REPAIR_QUOTE),
     # 文件名写成「合同……结算书」、标题写明是结算书
     ("虚构小区安装合同结算书.pdf", SETTLEMENT), ("虚构小区安装合同签证资料.pdf", VARIATION),
 ])
@@ -62,6 +74,10 @@ def test_variation_quote_and_settlement_are_not_contracts(filename, text):
     ("1.pdf", "虚构小区电梯安装合同\n目录\n报价单\n结算书", "合同"),
     ("1.pdf", "虚构小区电梯安装合同\n附件一：关于设计变更、工程指令及签证的协议\n附件二：报价单", "合同"),
     ("1.pdf", "附件三\n报价单\n电梯安装合同", "合同"),
+    # 标题前的页眉不算行数，合同名、目录、正文仍算
+    ("1.pdf", "XUGOU\n虚构电梯有限公司\n电梯安装合同\n目录\n报价单", "合同"),
+    ("1.pdf", "XUGOU\n虚构电梯有限公司\n目录\n报价单\n电梯安装合同", "合同"),
+    ("1.pdf", "XUGOU\n虚构电梯有限公司\n项目名称：虚构小区\n甲方：虚构置业有限公司\n乙方：虚构电梯有限公司\n报价单\n安装合同", "合同"),
     ("1.pdf", "关于设计变更、工程指令及签证的协议\n本协议是安装合同的附件", "合同"),
     ("1.pdf", "乙方应在竣工后报送结算书\n安装合同", "合同"),
     # 文件名同时写着合同：标题看不出的、文件里还有合同的，都不排除
@@ -103,35 +119,41 @@ def test_merged_file_is_split_at_variations_and_settlements():
     assert _suggest(APPROVAL, *INSTALL, VARIATION, SETTLEMENT, "电梯监督检验报告") == [
         (1, "审批表"), (2, "合同"), (5, UNREAD), (7, "验收报告"),
     ]
-    assert _suggest(APPROVAL, QUOTE, INSTALL[0]) == [(1, "审批表"), (2, UNREAD), (3, "合同")]
+    for quote in (QUOTE, LETTERHEAD_QUOTE, REPAIR_QUOTE):
+        assert _suggest(APPROVAL, quote, INSTALL[0]) == [(1, "审批表"), (2, UNREAD), (3, "合同")]
 
 
 def test_quote_page_after_a_contract_stays_with_it():
     """合同自己的报价单附件：提示拆分的话，拆出去就不读了。"""
     assert _suggest(*INSTALL, "报价单\n设备价 150000 安装价 50000") == []
+    assert _suggest(*INSTALL, LETTERHEAD_QUOTE) == []
     assert _suggest("", "", "报价单\n设备价 150000 安装价 50000", images={1, 2}) == []
 
 
 # ── 上传 → 分析 ───────────────────────────────────────────────────────────────
-def _pdf(pages: list[str], scanned: bool) -> bytes:
-    """文字版直接写字；扫描件每页一张图，灰度各不相同，好按内容认出是哪一份。"""
+def _pdf(pages: list[str], scanned: bool | set[int], layer: bool = False) -> bytes:
+    """
+    文字版直接写字；扫描件每页一张图，灰度各不相同，好按内容认出是哪一份。scanned 也可以只写哪几页是扫描图；
+    layer 为真时扫描图上再叠一层扫描仪识别出的隐形文字。
+    """
     doc = fitz.open()
     for n, text in enumerate(pages):
         page = doc.new_page()
-        if scanned:
+        image = scanned if isinstance(scanned, bool) else n + 1 in scanned
+        if image:
             pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), False)
             pix.clear_with(60 + (sum(map(ord, text)) + n) % 120)
             page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
-        else:
+        if layer or not image:
             for i, line in enumerate(text.splitlines()):
-                page.insert_text((40, 60 + 20 * i), line, fontname="china-s", fontsize=9)
+                page.insert_text((40, 60 + 20 * i), line, fontname="china-s", fontsize=9, render_mode=3 if image else 0)
     return doc.tobytes()
 
 
 class _Upload:
     """按真实接口解析几份材料，再跑完整的分析；记下识别了哪些页、初次抽取的提示词、定向抽取了哪些文件。"""
 
-    def __init__(self, monkeypatch, *materials: tuple[str, list[str], bool]):
+    def __init__(self, monkeypatch, *materials: tuple[str, list[str], bool | set[int]]):
         self.ocred: list[tuple[str, int]] = []
         self.prompt, self.extracted = "", []
         self.found: dict = {}
@@ -219,8 +241,68 @@ def test_a_type_chosen_by_the_lawyer_wins(monkeypatch):
 ], ids=["标题是结算书", "标题是合同", "识别失败"])
 def test_scan_named_contract_settlement_goes_by_its_title(monkeypatch, ocr, expected):
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
-    parsed = asyncio.run(parse_file(UploadFile(filename="虚构小区安装合同结算书.pdf", file=io.BytesIO(_pdf(["图"], True)))))
+    parsed = _parse("虚构小区安装合同结算书.pdf", _pdf(["图"], True))
     assert parsed["identified_type"] == expected and ocr.await_count == 1
+
+
+def _parse(filename: str, pdf: bytes) -> dict:
+    return asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(pdf))))
+
+
+def test_quote_scan_with_a_text_layer_needs_no_ocr(monkeypatch):
+    ocr = AsyncMock()
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
+    parsed = _parse("2.pdf", _pdf([LETTERHEAD_QUOTE], True, layer=True))
+    assert [p["page"] for p in parsed["scan_layer_pages"]] == [1] and parsed["identified_type"] == UNREAD
+    assert not ocr.await_count
+
+
+_QUOTES_BEHIND_SCAN = _pdf(["图", LETTERHEAD_QUOTE, TEMPORARY], {1})
+
+
+@pytest.mark.parametrize(("ocr", "expected"), [
+    (AsyncMock(return_value=REPAIR_QUOTE), UNREAD),
+    (AsyncMock(return_value=INSTALL[0]), "合同"),
+    (AsyncMock(return_value=""), "合同"),
+    (AsyncMock(side_effect=RuntimeError("OCR 不可用")), "合同"),
+    (AsyncMock(side_effect=TimeoutError), "合同"),
+], ids=["首页也是报价单", "首页是合同", "首页没有字", "识别失败", "识别超时"])
+def test_quotes_behind_a_scanned_first_page_go_by_both_titles(monkeypatch, ocr, expected):
+    """几份报价单合成一份 PDF，首页是没有文字的扫描图：首页可能是真合同，识别出来也是报价单才归这一类。"""
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
+    assert _parse("签订单（7份）.pdf", _QUOTES_BEHIND_SCAN)["identified_type"] == expected
+    assert [call.args[1] for call in ocr.await_args_list] == [1]
+
+
+@pytest.mark.parametrize(("filename", "pages", "scanned", "expected"), [
+    ("安装合同.pdf", ["图", LETTERHEAD_QUOTE, TEMPORARY], {1}, "合同"),
+    ("1.pdf", ["图", TEMPORARY, LETTERHEAD_QUOTE], {1}, "合同"),
+    ("1.pdf", [LETTERHEAD_QUOTE, "图", TEMPORARY], {2}, UNREAD),
+], ids=["文件名看得出", "后面先是别的材料", "首页有文字"])
+def test_scanned_first_page_is_not_read_otherwise(monkeypatch, filename, pages, scanned, expected):
+    ocr = AsyncMock(return_value=LETTERHEAD_QUOTE)
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr)
+    assert _parse(filename, _pdf(pages, scanned))["identified_type"] == expected
+    assert not ocr.await_count
+
+
+def test_quotes_and_a_temporary_agreement_leave_the_install_contract_as_the_case(monkeypatch):
+    """报价确认书写着与审批表相同的编号：归「合同」的话认不准本案合同。临时使用协议没有编号，仍归「合同」。"""
+    install = [INSTALL[0].replace("合同编号：", "合同编号：XX9000050"), *INSTALL[1:]]
+    run = _Upload(
+        monkeypatch, ("审批表.pdf", [APPROVAL], False), ("安装合同.pdf", install, False),
+        ("2.pdf", [LETTERHEAD_QUOTE], False), ("3.pdf", [REPAIR_QUOTE], False),
+        ("签订单（7份）.pdf", [QUOTE, LETTERHEAD_QUOTE, TEMPORARY], {1}), ("临时使用协议.pdf", [TEMPORARY], False),
+    )
+    assert run.types == {
+        "审批表.pdf": "审批表", "安装合同.pdf": "合同", "2.pdf": UNREAD, "3.pdf": UNREAD,
+        "签订单（7份）.pdf": UNREAD, "临时使用协议.pdf": "合同",
+    }
+    assert run.title_pages == [("签订单（7份）.pdf", 1)]
+    picked = pick_case_contract(run.files)
+    assert picked.case and picked.case["filename"] == "安装合同.pdf"
+    run.analyze()
+    assert "万分之三" in run.prompt and "9999" not in run.prompt
 
 
 # ── 其余用到材料的地方 ────────────────────────────────────────────────────────

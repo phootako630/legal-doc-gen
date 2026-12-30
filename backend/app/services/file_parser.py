@@ -12,7 +12,7 @@ from fastapi import UploadFile
 from app import config
 from app.config import SCANNED_PAGE_TEXT_THRESHOLD, SCANNED_PDF_TEXT_THRESHOLD
 from app.services import case_snapshot, file_store, ocr_engine
-from app.services.doc_types import DocType
+from app.services.doc_types import UNREAD_TYPE, DocType
 from app.services.error_category import UnsupportedFileError
 from app.services.material_type import (
     Identified,
@@ -21,7 +21,7 @@ from app.services.material_type import (
     title_decides,
     without_watermark_lines,
 )
-from app.services.pdf_segments import suggest_segments
+from app.services.pdf_segments import page_title_type, suggest_segments
 from app.services.text_layer import PageKind, is_image_page, page_kind
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,8 @@ async def _parse_pdf(
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
         identified = identify(name_for_type, title_text, first_page_unread=first in image_pages)
+        if first in image_pages and await _is_unread_behind_scan(name_for_type, content, first, traced):
+            identified = Identified(UNREAD_TYPE)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
         # 有文字层的页先放进 pages，OCR 时直接用、不占页数预算
@@ -240,21 +242,43 @@ async def _parse_pdf(
 
 async def _identify_scanned(filename: str, content: bytes) -> Identified:
     """
-    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」「起诉状及安装合同.pdf」）时，
-    或文件名写成「某某安装合同结算书」、要看标题才知道是不是合同时（`title_decides`），只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用
-    或失败时仍为「未知」，交给律师在材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text
-    为空是后续节点判断「还没读过」的依据）。
+    扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」「起诉状及安装合同.pdf」）、
+    或写成「某某安装合同结算书」要看标题（`title_decides`）时，只 OCR 第 1 页、按标题再认一次：每份这样的
+    扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用或失败时仍按文件名（认不出的为「未知」），
+    交给律师在材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text 为空是后续节点判断
+    「还没读过」的依据）。
     """
     by_name = identify(filename)
     if by_name != Identified("未知") and not (by_name.type == "合同" and title_decides(filename)):
         return by_name
+    first_page = await _ocr_title_page(content, 1)
+    return by_name if first_page is None else identify(filename, first_page)
+
+
+async def _ocr_title_page(content: bytes, page: int) -> str | None:
+    """识别一页，只用来认类型；OCR 不可用或失败时为 None。"""
     try:
-        first_page = await ocr_engine.ocr_page(content, 1)
+        return await ocr_engine.ocr_page(content, page) or ""
     except (RuntimeError, TimeoutError) as exc:
         # 不记文件名与异常原文：案卷名常含当事人名称（#84 评审）
         logger.warning("扫描件首页识别失败（%s），类型留给律师选择", type(exc).__name__)
-        return by_name
-    return identify(filename, first_page or "")
+        return None
+
+
+async def _is_unread_behind_scan(
+    filename: str, content: bytes, first: int, traced: list[tuple[str, PageKind]]
+) -> bool:
+    """
+    几份报价单合成一份 PDF、首页（第 first 页）是没有文字的扫描图时，是不是签证、报价、结算资料（#609）。
+    文件名看不出类型，且第一个有文字的页标题就是这一类时，才识别首页；首页标题也是这一类才算，
+    是别的、看不出或识别失败的不算：首页可能是真合同。
+    """
+    if identify(filename) != Identified("未知"):
+        return False
+    texts = (without_watermark_lines(t) for t, _ in traced)
+    if page_title_type(next((t for t in texts if t.strip()), "")) != UNREAD_TYPE:
+        return False
+    return page_title_type(await _ocr_title_page(content, first) or "") == UNREAD_TYPE
 
 
 def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:

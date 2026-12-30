@@ -11,6 +11,7 @@ from app.services.pdf_segments import (
     UNREAD_NAMES,
     head_lines,
     is_unread_head,
+    title_area,
     title_type,
 )
 
@@ -167,7 +168,8 @@ def _pleading_in_filename(filename: str) -> PleadingKind | None:
 def _pleading_in_title(head: list[str]) -> PleadingKind | None:
     """
     开头几行（`head_lines`）里有没有整行就是起诉状 / 仲裁申请书的标题：「民事起诉状」「民 事 起 诉 状」
-    「民事起诉状：」。不像 `_title_lines` 遇到冒号就停：「案号：」「合同编号：」这样的栏目行常排在标题前面。「附件：起诉状」这样冒号后面还有字的是栏目，不是标题。
+    「民事起诉状：」。不像 `_title_lines` 遇到冒号就停：「案号：」「合同编号：」这样的栏目行常排在标题前面。
+    「附件：起诉状」这样冒号后面还有字的是栏目，不是标题。
     """
     for line in head:
         title = TRAILING_NOTE_RE.sub("", line.rstrip(":："))
@@ -214,7 +216,8 @@ def _is_unread_material(filename: str, head: list[str], first_page_unread: bool)
         return titled and other in (None, "合同") and title_decides(name)
     if titled:
         return True
-    return bool(_UNREAD_NAME_RE.search(name)) and all(title_type(line) in (None, UNREAD_TYPE) for line in head[:3])
+    others = {title_type(line) for line in title_area(head)} - {None, UNREAD_TYPE}
+    return bool(_UNREAD_NAME_RE.search(name)) and not others
 
 
 def identify(filename: str, text: str = "", *, first_page_unread: bool = False) -> Identified:
@@ -227,8 +230,9 @@ def identify(filename: str, text: str = "", *, first_page_unread: bool = False) 
     - 文件名除了「诉状」还写着别的材料（「起诉状及安装合同.pdf」），标题又看不出时，只归「未知」，不说像诉状；
     - 第一页是没有文字的扫描图（first_page_unread）时，text 开头其实是后面页的，前面的扫描页可能是合同：不凭这个标题
       认诉状；文件名写着「诉状」的只归「未知」，也不说像诉状。
-    再认签证、报价、结算资料（`_is_unread_material`），然后按文件名关键词（`_TYPE_KEYWORDS`），认不出时看正文标题区：标题写战略 / 框架合同的归战略合同，
-    写「补充协议」的归补充协议（先判战略合同，同 `_TYPE_KEYWORDS` 的顺序），再看正文开头。
+    再认签证、报价、结算资料（`_is_unread_material`），然后按文件名关键词（`_TYPE_KEYWORDS`），认不出时看
+    正文标题区：标题写战略 / 框架合同的归战略合同，写「补充协议」的归补充协议（先判战略合同，同
+    `_TYPE_KEYWORDS` 的顺序），再看正文开头。
     看正文前先去掉签章平台的水印行（`without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
     text = without_watermark_lines(text)
