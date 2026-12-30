@@ -63,13 +63,9 @@ from app.services.supplement_changes import (
 from app.services.word_material import find_word
 
 
-def thread_config(thread: str) -> dict:
-    return {"configurable": {"thread_id": thread}}
-
-
 async def _config(run_id: str) -> dict:
     """案件当前结果所在的 thread。"""
-    return thread_config(await checkpoint.graph_thread(run_id))
+    return checkpoint.thread_config(await checkpoint.graph_thread(run_id))
 
 
 def _interrupt_payload(snapshot) -> dict | None:
@@ -95,7 +91,7 @@ async def _stopped_at(run_id: str) -> StateSnapshot:
     """
     graph = await get_graph()
     record = await checkpoint.load_run(run_id)
-    config = thread_config(record.thread if record else run_id)
+    config = checkpoint.thread_config(record.thread if record else run_id)
     answers = (record.answers if record else None) or []
     snapshot = await graph.aget_state(config)
     if snapshot.tasks and not _asks_lawyer(snapshot, answers):
@@ -378,7 +374,7 @@ async def purge_expired_cases() -> None:
         logs = await asyncio.to_thread(run_log.purge_old)
         # 线上案件快照（#157）：调用录制与案件快照，保留期 SNAPSHOT_RETENTION_DAYS
         calls = await asyncio.to_thread(call_recorder.purge_old)
-        snapshots = await asyncio.to_thread(case_snapshot.purge_old)
+        snapshots = await asyncio.to_thread(case_snapshot.purge_old, in_use=await checkpoint.supplement_sources())
         run_log.log_event("purge", runs=runs, files=files, logs=logs, calls=calls, snapshots=snapshots)
     except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
         run_log.log_event("purge_error", error=type(exc).__name__)
@@ -386,13 +382,17 @@ async def purge_expired_cases() -> None:
 
 
 async def _settle_supplements() -> None:
-    """补充材料换好之后、收尾之前被重启打断的，在这里补上。正在跑的由它自己收尾。"""
+    """补充材料换好之后没收尾完的，在这里补上。"""
     try:
-        for run_id in await checkpoint.unsettled_supplements():
-            if not is_running(run_id):
-                await supplement_swap.settle(run_id)
+        unsettled = await checkpoint.unsettled_supplements()
     except Exception as exc:  # noqa: BLE001 — 不能挡住保留期清理，下一次再补
         run_log.log_event("supplement_settle_error", error=type(exc).__name__)
+        return
+    for run_id in unsettled:
+        try:
+            await supplement_swap.settle(run_id)
+        except Exception as exc:  # noqa: BLE001 — 一个案件出错不影响其余的
+            run_log.log_event("supplement_settle_error", run_id=run_id, error=type(exc).__name__)
 
 
 async def purge_account_links() -> None:
@@ -581,7 +581,7 @@ async def run_graph(thread: str, given: dict | Command | None, answers: Answers)
     """
     t0 = time.monotonic()
     graph = await get_graph()
-    config = thread_config(thread)
+    config = checkpoint.thread_config(thread)
     await graph.ainvoke(given, config)
     applied: Answers = []
     while payload := _interrupt_payload(await graph.aget_state(config)):

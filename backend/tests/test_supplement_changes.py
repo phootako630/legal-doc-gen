@@ -95,6 +95,13 @@ def test_answer_is_kept_only_for_the_very_same_question():
         assert kept_answer(_pending(**changed), answers) is None
 
 
+def test_answer_missing_one_of_the_fields_is_not_kept():
+    both = _pending(kind="conflict", field_keys=["elevator_qty", "elevator_qty_by_contract"])
+    assert kept_answer(both, with_answer([], both, {"elevator_qty": "3"})) is None
+    whole = {"elevator_qty": "3", "elevator_qty_by_contract": ""}
+    assert kept_answer(both, with_answer([], both, whole)) == whole
+
+
 def test_new_answer_replaces_the_one_about_the_same_fields():
     answers = with_answer([], _pending(), {"elevator_qty": "2"})
     ratio = _pending(field_keys=["payable_ratio"], field_options={})
@@ -102,7 +109,12 @@ def test_new_answer_replaces_the_one_about_the_same_fields():
     conflict = _pending(kind="conflict")
     answers = with_answer(answers, conflict, {"elevator_qty": "3"})
     answers = with_answer(answers, _pending(question="改了"), {"elevator_qty": "4"})
-    assert [e["answers"] for e in answers] == [{"payable_ratio": "95%"}, {"elevator_qty": "3"}, {"elevator_qty": "4"}]
+    # 旧的冲突答案留着，但台数刚在确认断点重新答过，那一栏不再算数，冲突断点要重新问
+    assert [e["answers"] for e in answers] == [{"payable_ratio": "95%"}, {}, {"elevator_qty": "4"}]
+    assert kept_answer(conflict, answers) is None
+    # 反过来不去：冲突断点后答，确认断点的答案照旧
+    after = with_answer(answers, conflict, {"elevator_qty": "5"})
+    assert kept_answer(_pending(question="改了"), after) == {"elevator_qty": "4"}
     keys = ["elevator_qty", "payable_ratio", "never"]
     assert previous_values(keys, {"payable_ratio": "100%"}, answers) == {"elevator_qty": "4", "payable_ratio": "100%"}
     assert previous_values(["elevator_qty"], {}, with_answer([], _pending(), {"elevator_qty": None})) == {"elevator_qty": ""}

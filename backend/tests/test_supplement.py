@@ -8,6 +8,7 @@ import time
 from unittest.mock import AsyncMock
 
 import pytest
+from langgraph.graph.state import CompiledStateGraph
 
 from app import config
 from app.agent import checkpoint, runner, supplement_swap
@@ -380,6 +381,68 @@ def test_error_after_an_automatic_answer_returns_to_the_question_the_lawyer_saw(
     assert (done["status"], done["extracted_fields"]["elevator_qty"]["value"]) == ("review", "1")
 
 
+def _same_field_asked_twice(world: World, ratio: bool = False) -> str:
+    """审批表 3 台、合同 4 台、没有报告：台数断点留空，最后的冲突断点再问到台数，答 3。返回案件。"""
+    world.fields = {"elevator_qty_by_approval": "3"} | ({"retention_ratio": "5%"} if ratio else {})
+    case = analyze([approval(), world.contract()])
+    run_id = case["run_id"]
+    case = _answer(_client(), run_id, {"elevator_qty": ""}, version=0).json()
+    if ratio:
+        case = _answer(_client(), run_id, {"payable_ratio": "95%"}, version=1).json()
+    assert case["pending"]["kind"] == "conflict" and "elevator_qty" in _asked(case)
+    known = {"elevator_qty_by_approval": "3", "elevator_qty_by_contract": "4", "elevator_qty": "3"}
+    given = {key: known.get(key, "") for key in _asked(case)}
+    case = _answer(_client(), run_id, given, version=case["version"]).json()
+    assert (case["status"], case["extracted_fields"]["elevator_qty"]["value"]) == ("review", "3")
+    return run_id
+
+
+def _illegible(world: World) -> dict:
+    return world.scan("模糊报告.pdf", "验收报告", {1: "电梯监督检验报告 模糊，看不清设备代码"})
+
+
+def _left_blank_again(run_id: str, asked: dict) -> dict:
+    """台数断点变了，律师仍留空：冲突断点要重新问，不能用旧答案把台数填回去。"""
+    assert (asked["pending"]["kind"], _asked(asked)) == ("confirm", ["elevator_qty"])
+    return _answer(_client(), run_id, {"elevator_qty": ""}, version=asked["version"]).json()
+
+
+def _asks_the_conflict_again(case: dict) -> None:
+    assert case["pending"]["kind"] == "conflict" and "elevator_qty" in _asked(case)
+    assert case["extracted_fields"]["elevator_qty"]["value"] is None
+    assert case["pending"]["previous_values"]["elevator_qty"] == ""
+
+
+def test_blank_is_not_overwritten_by_an_older_answer_to_another_question(world):
+    run_id = _same_field_asked_twice(world)
+    case = _left_blank_again(run_id, supplement(run_id, add=[_illegible(world)]))
+    _asks_the_conflict_again(case)
+    # 重新问的冲突断点作答后出错：仍停在它上面，等律师再答
+    world.last_step = _DOWN
+    given = dict.fromkeys(_asked(case), "") | {"elevator_qty": "4"}
+    assert _answer(_client(), run_id, given, version=case["version"]).status_code == 500
+    world.last_step = None
+    _asks_the_conflict_again(opened(run_id))
+
+
+def test_blank_also_holds_with_another_question_in_between(world):
+    run_id = _same_field_asked_twice(world, ratio=True)
+    world.fields["retention_ratio"] = "3%"
+    case = _left_blank_again(run_id, supplement(run_id, add=[_illegible(world)]))
+    assert _asked(case) == ["payable_ratio"]
+    _asks_the_conflict_again(_answer(_client(), run_id, {"payable_ratio": "97%"}, version=case["version"]).json())
+
+
+def test_blank_after_an_edit_on_the_review_page(world):
+    run_id = _same_field_asked_twice(world)
+    _save(_client(), run_id, 2, {"elevator_qty": "8"})
+    asked = supplement(run_id, add=[_illegible(world)])
+    assert asked["pending"]["previous_values"] == {"elevator_qty": "8"}
+    case = _left_blank_again(run_id, asked)
+    _asks_the_conflict_again(case)
+    assert case["edits"] == {}
+
+
 # ── 「补充材料后有变化」 ─────────────────────────────────────────────────────
 
 
@@ -601,19 +664,268 @@ def test_case_expiring_during_the_rerun_discards_the_new_result(world, model):
     assert [e["result"] for e in _events("supplement_done")] == ["expired"]
 
 
-def test_restart_between_swapping_and_tidying_up_is_finished_later(world, monkeypatch, drafts):
+# ── 换好之后的收尾 ───────────────────────────────────────────────────────────
+
+
+def _swapped_but_untidied(monkeypatch, run_id: str, **change) -> dict:
+    """补充成功、换好之后还没收尾就被打断。"""
+    with monkeypatch.context() as m:
+        settle = supplement_swap.settle
+
+        async def interrupted(i):
+            if runner.is_running(i):
+                raise OSError("虚构的中断")
+            await settle(i)
+
+        m.setattr(supplement_swap, "settle", interrupted)
+        return supplement(run_id, **change)
+
+
+def _generated(world: World) -> tuple[str, list[dict], list[dict]]:
+    """停过台数断点、生成过起诉状的案件。"""
     first, missing = _partial(world)
     run_id = analyze(first)["run_id"]
-    with monkeypatch.context() as m:
-        m.setattr(supplement_swap, "settle", AsyncMock(side_effect=OSError("虚构的磁盘错误")))
-        done = supplement(run_id, add=missing, drop={"1号梯报告.pdf"})
+    reviewed = _answer(_client(), run_id, {"elevator_qty": "2"}, version=0).json()
+    assert _generate(_client(), reviewed, version=1).status_code == 200
+    return run_id, first, missing
+
+
+def _snapshot_files(run_id: str) -> list[str]:
+    return [f["filename"] for f in case_snapshot.load(run_id)["files"]]
+
+
+def test_interrupted_tidying_is_finished_by_the_cleaning(world, monkeypatch, drafts):
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    done = _swapped_but_untidied(monkeypatch, run_id, add=missing, drop={"1号梯报告.pdf"})
     # 结果已经换好：不算没成功
     assert (done["status"], done["supplement_failed"], done["version"]) == ("pending", False, 1)
     assert staged(first[2]) == [True] and len(_threads()) == 2
     asyncio.run(runner.purge_expired_cases())
     assert staged(first[2]) == [False] and len(_threads()) == 1
-    assert "3号梯报告.pdf" in [f["filename"] for f in case_snapshot.load(run_id)["files"]]
+    assert "3号梯报告.pdf" in _snapshot_files(run_id)
     assert opened(run_id)["pending"] == done["pending"]
+    assert _db("SELECT * FROM supplements") == []
+
+
+def test_next_supplement_finishes_the_tidying_even_if_it_fails_itself(world, monkeypatch, drafts):
+    run_id, first, missing = _generated(world)
+    extra = world.report(5)
+    done = _swapped_but_untidied(monkeypatch, run_id, add=[*missing, extra], drop={"1号梯报告.pdf"})
+    assert done["status"] == "review"
+    failed = _fail(world, run_id, [word("说明.docx")])
+    assert (failed["status"], failed["supplement_failed"]) == ("review", True)
+    assert staged(first[2]) == [False]
+    assert _generate(_client(), failed, version=failed["version"]).status_code == 200
+    case = case_snapshot.load(run_id)
+    assert "1号梯报告.pdf" not in _snapshot_files(run_id) and "5号梯报告.pdf" in _snapshot_files(run_id)
+    assert (case["final"]["elevator_qty"]["value"], case["decisions"]) == (4, [])
+
+
+def test_cleaning_that_overlaps_the_next_supplement_leaves_the_case_alone(world, monkeypatch):
+    """清理读到上一次的登记之后停住，等第二次补充登记好再往下做：只能删上一次写明的东西。"""
+    run_id = analyze([approval(), word("甲.docx")])["run_id"]
+    extra = world.scan("附件.pdf", "未知", {1: "附件"})
+    before = _swapped_but_untidied(monkeypatch, run_id, add=[extra])
+    body = request(run_id, drop={"附件.pdf"})
+    world.last_step = _DOWN
+    registered = asyncio.Event()
+    register, load_supplement = checkpoint.register_supplement, checkpoint.load_supplement
+    delete_thread = checkpoint.delete_thread
+
+    def cleaning() -> bool:
+        return asyncio.current_task().get_name() == "清理"
+
+    async def register_then_tell(attempt):
+        await register(attempt)
+        registered.set()
+
+    async def load_attempt_late(i):
+        if cleaning():
+            await registered.wait()
+        return await load_supplement(i)
+
+    async def delete_late(thread):
+        if cleaning():
+            await registered.wait()
+        await delete_thread(thread)
+
+    monkeypatch.setattr(checkpoint, "register_supplement", register_then_tell)
+    monkeypatch.setattr(checkpoint, "load_supplement", load_attempt_late)
+    monkeypatch.setattr(checkpoint, "delete_thread", delete_late)
+
+    async def go():
+        async with _async_client() as c:
+            task = asyncio.create_task(runner._settle_supplements(), name="清理")
+            for _ in range(20):  # 让清理先走到停住的地方
+                await asyncio.sleep(0.005)
+            case = await sc.post_and_wait(c, run_id, body)
+            await task
+            return case
+
+    after = play(go())
+    assert after["supplement_failed"] and _stable(opened(run_id)) == _stable(before)
+    assert staged(extra) == [True]
+    world.last_step = None
+    assert supplement(run_id)["status"] == "review"  # 没成功的那次还能再试
+    assert staged(extra) == [False]
+
+
+def test_tidying_finished_while_being_accepted_is_not_a_conflict(world, monkeypatch):
+    run_id = analyze([approval(), word("甲.docx")])["run_id"]
+    _swapped_but_untidied(monkeypatch, run_id, add=[word("乙.docx")])
+    body = request(run_id)
+    settle, load_run = supplement_swap.settle, checkpoint.load_run
+    done = []
+
+    async def settle_only_when_asked(i):
+        """受理时那次没做成；登记为进行中之后，清理才收完尾。"""
+
+    async def tidy_first(i):
+        if runner.is_running(i) and not done:
+            done.append(i)
+            await settle(i)
+        return await load_run(i)
+
+    monkeypatch.setattr(supplement_swap, "settle", settle_only_when_asked)
+    monkeypatch.setattr(checkpoint, "load_run", tidy_first)
+
+    async def go():
+        async with _async_client() as c:
+            return await sc.post_and_wait(c, run_id, body)
+
+    assert play(go())["status"] == "review" and done == [run_id]
+
+
+def _unreadable(monkeypatch, run_id: str) -> None:
+    """这个案件的 checkpoint 读不出来。"""
+    read = CompiledStateGraph.aget_state
+
+    async def broken(self, config, **kwargs):
+        if config["configurable"]["thread_id"] == run_id:
+            raise ValueError("虚构的损坏")
+        return await read(self, config, **kwargs)
+
+    monkeypatch.setattr(CompiledStateGraph, "aget_state", broken)
+
+
+def test_another_unreadable_case_does_not_get_in_the_way(world, monkeypatch, drafts):
+    monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    _unreadable(monkeypatch, analyze([approval()])["run_id"])
+    uploaded = os.path.getmtime(os.path.join(file_store.UPLOAD_DIR, missing[0]["file_id"]))
+    _age(run_id, 1)
+    asked = supplement(run_id, add=missing, drop={"1号梯报告.pdf"})
+    assert _asked(asked) == ["elevator_qty"]
+    # 不知道别处用没用：不删、不改期限，留着登记等以后再收尾
+    assert staged(first[2]) == [True]
+    assert os.path.getmtime(os.path.join(file_store.UPLOAD_DIR, missing[0]["file_id"])) == uploaded
+    assert _answer(_client(), run_id, {"elevator_qty": "3"}, version=1).status_code == 200
+    case = opened(run_id)
+    assert _generate(_client(), case, version=case["version"]).status_code == 200
+    assert staged(first[2]) == [True] and len(_db("SELECT * FROM supplements")) == 1
+
+
+def test_failing_deletion_blocks_nothing_and_keeps_the_answer(world, monkeypatch, drafts):
+    run_id, first, missing = _generated(world)
+    with monkeypatch.context() as m:
+        def deny(_file_id):
+            raise PermissionError("虚构的权限错误")
+
+        m.setattr(file_store, "remove", deny)
+        asked = supplement(run_id, add=missing, drop={"1号梯报告.pdf"})
+        done = _answer(_client(), run_id, {"elevator_qty": "3"}, version=asked["version"])
+        assert done.status_code == 200
+        asyncio.run(runner._settle_supplements())  # 再收尾一次，不能冲掉刚记进去的答案
+        assert [d["answers"] for d in case_snapshot.load_current(run_id)["decisions"]] == [{"elevator_qty": "3"}]
+        assert _generate(_client(), done.json(), version=done.json()["version"]).status_code == 200
+        assert staged(first[2]) == [True]
+        # 还没删成又补充：不拒绝，要删的并进新的登记
+        supplement(run_id, add=[word("说明.docx")])
+    asyncio.run(runner.purge_expired_cases())
+    assert staged(first[2]) == [False]
+    assert _db("SELECT * FROM supplements") == [] and len(_threads()) == 1
+
+
+def test_snapshot_that_could_not_be_written_is_written_next_time(world, monkeypatch, drafts):
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    with monkeypatch.context() as m:
+        def full(*_args):
+            raise OSError("虚构的磁盘已满")
+
+        m.setattr(case_snapshot, "write_text", full)
+        done = supplement(run_id, add=missing)
+    assert done["status"] == "review" and "3号梯报告.pdf" not in _snapshot_files(run_id)
+    assert _generate(_client(), done, version=done["version"]).status_code == 200
+    assert "3号梯报告.pdf" in _snapshot_files(run_id)
+    assert _db("SELECT * FROM supplements") == []
+
+
+def test_one_failing_case_does_not_stop_the_others_from_being_tidied(world, monkeypatch):
+    ids = [analyze([approval(), word("甲.docx")])["run_id"] for _ in range(2)]
+    for run_id in ids:
+        _swapped_but_untidied(monkeypatch, run_id, add=[word("乙.docx")])
+    settle = supplement_swap.settle
+    [bad, good] = asyncio.run(checkpoint.unsettled_supplements())
+
+    async def fail_first(run_id):
+        if run_id == bad:
+            raise OSError("虚构的磁盘错误")
+        await settle(run_id)
+
+    monkeypatch.setattr(supplement_swap, "settle", fail_first)
+    asyncio.run(runner.purge_expired_cases())
+    assert good and asyncio.run(checkpoint.unsettled_supplements()) == [bad]
+
+
+def test_someone_elses_request_does_not_trigger_the_tidying(world, monkeypatch):
+    case = analyze([approval()])
+    settled = []
+    monkeypatch.setattr(supplement_swap, "settle", AsyncMock(side_effect=settled.append))
+    assert _generate(_client("yi"), case, version=0).status_code == 404
+    assert _generate(_client("yi"), case).status_code == 200  # 旧页面不带版本号：照常生成，不动这个案件
+    assert settled == [] and opened(case["run_id"])["generated_version"] is None
+    assert _generate(_client(), case, version=0).status_code == 200
+    assert settled == [case["run_id"]]
+
+
+def test_case_cleared_while_a_supplement_is_being_accepted_leaves_nothing(world, monkeypatch):
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    body = request(run_id, missing)
+    register = checkpoint.register_supplement
+
+    async def expire_first(attempt):
+        await checkpoint._conn.execute("UPDATE run_meta SET created_at = 0")
+        await checkpoint._conn.commit()
+        await runner.purge_expired_cases()
+        await register(attempt)
+
+    monkeypatch.setattr(checkpoint, "register_supplement", expire_first)
+    world.last_step = _DOWN
+
+    async def go():
+        async with _async_client() as c:
+            assert (await c.post(f"/api/case/{run_id}/supplement", json=body)).status_code == 204
+            await runner._running[run_id].done.wait()
+
+    play(go())
+    asyncio.run(runner.purge_expired_cases())
+    assert _db("SELECT * FROM supplements") == [] and _threads() == set()
+
+
+def test_original_added_in_a_failed_attempt_is_kept_for_the_retry(world, drafts):
+    run_id = analyze([approval()])["run_id"]
+    source = case_snapshot.put_material(b"fictional")
+    _fail(world, run_id, [{**word("乙.docx"), "source_id": source}])
+    path, yesterday = case_snapshot.material_path(source), time.time() - 1.1 * 86400
+    os.utime(path, (yesterday, yesterday))
+    asyncio.run(runner.purge_expired_cases())
+    supplement(run_id)
+    assert os.path.exists(path)
+    assert case_snapshot.load(run_id)["files"][1]["source_id"] == source
 
 
 # ── 拒绝 ─────────────────────────────────────────────────────────────────────
@@ -638,6 +950,14 @@ def test_others_expired_and_unfinished_cases_are_refused(world):
     assert (failed["can_supplement"], failed["can_reanalyze"]) == (False, True)
     assert _client().get(f"/api/case/{failed['run_id']}/materials").status_code == 422
     assert _post(failed["run_id"], {**body, "version": 0}).status_code == 422
+
+
+def test_lost_materials_are_explained(world):
+    run_id = analyze([approval()])["run_id"]
+    body = request(run_id)
+    _db("DELETE FROM checkpoints WHERE json_extract(metadata, '$.step') <= 0")
+    for refused in (_client().get(f"/api/case/{run_id}/materials"), _post(run_id, body)):
+        assert refused.status_code == 422 and "没有保存下来" in refused.json()["detail"]
 
 
 def test_stale_version_unknown_material_and_nothing_kept_are_refused(world):

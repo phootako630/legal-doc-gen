@@ -102,8 +102,9 @@ async def mark_generated(run_id: str, user: str | None, version: int | None) -> 
     记下用这个版本生成了起诉状。version 为空是升级前就开着的旧页面：记不上也照常生成，不报错。
     案件正在分析时（补充材料后重跑、断点作答还在处理）一律不能生成，旧页面也一样。
     """
-    if runner.is_running(run_id) and await checkpoint.can_access(run_id, user):
-        raise runner.CaseChanged(run_id)
-    await supplement_swap.settle(run_id)  # 起诉状要记进换好之后的那份案件快照
+    if await checkpoint.can_access(run_id, user):
+        if runner.is_running(run_id):
+            raise runner.CaseChanged(run_id)
+        await supplement_swap.settle(run_id)  # 起诉状要记进换好之后的那份案件快照
     if not await checkpoint.mark_generated(run_id, user, version) and version is not None:
         await _reject(run_id, user)

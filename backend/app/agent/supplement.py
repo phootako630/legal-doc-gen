@@ -68,9 +68,9 @@ def _material_id(run_id: str, f: dict) -> str:
 async def _first_state(thread: str) -> StateSnapshot:
     """这次分析的第一份状态：材料还是最初上传的样子（第 0 步是图的输入写下之后、第一个节点之前）。"""
     graph = await get_graph()
-    async for snapshot in graph.aget_state_history(runner.thread_config(thread), filter={"step": 0}):
+    async for snapshot in graph.aget_state_history(checkpoint.thread_config(thread), filter={"step": 0}):
         return snapshot
-    raise RuntimeError("找不到最初的材料")
+    raise runner.CannotContinue("这个案件最初上传的材料没有保存下来，不能补充材料，请新建案件")
 
 
 async def _uploaded(record: checkpoint.RunRecord) -> tuple[list[dict], bool]:
@@ -159,7 +159,7 @@ def _check_scans(files: list[dict]) -> None:
 async def _read_pages(thread: str, uploaded: list[dict]) -> ocr_reuse.DonePages:
     """这个 thread 的分析已识别的页，包括它开始时带来的。"""
     graph = await get_graph()
-    values = (await graph.aget_state(runner.thread_config(thread))).values
+    values = (await graph.aget_state(checkpoint.thread_config(thread))).values
     return ocr_reuse.collect_done(values.get("files") or [], uploaded, values.get("ocr_done"))
 
 
@@ -174,8 +174,10 @@ async def start(
     record = await _open(run_id, user)
     if version != record.version:
         raise runner.CaseChanged(run_id)
+    await supplement_swap.settle(run_id)  # 上次换好没收尾的先补上：材料的 source_id 要从换好的快照取
     uploaded, internet_allowed = await _uploaded(record)
-    attempt = await _last_attempt(record)
+    last = await checkpoint.load_supplement(run_id)
+    attempt = last if record.supplement_unfinished else None
     known = _known(run_id, uploaded, attempt)
     if kept.keys() - known.keys():
         raise runner.CaseChanged(run_id)
@@ -187,7 +189,7 @@ async def start(
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     _check_scans(files)
     in_use = {f.get("file_id") for f in files}
-    before = [*(m.file.get("file_id") for m in known.values()), *(attempt.unused if attempt else [])]
+    before = [*(m.file.get("file_id") for m in known.values()), *(last.unused if last else [])]
     rerun = checkpoint.Supplement(
         run_id=run_id,
         thread=uuid.uuid4().hex,
@@ -221,7 +223,7 @@ async def _rerun(
     run_id = rerun.run_id
     # 登记之后再看一次：受理前看完到登记之间，别处可能改过、已经又补充过
     record = await checkpoint.load_run(run_id)
-    if record is None or (record.version, record.supplement_thread) != (seen.version, seen.supplement_thread):
+    if record is None or (record.version, record.unfinished_thread) != (seen.version, seen.unfinished_thread):
         raise runner.CaseChanged(run_id)
     done = await _read_pages(record.thread, uploaded)
     if attempt:
@@ -230,7 +232,11 @@ async def _rerun(
     done = {file_id: pages for file_id, pages in done.items() if file_id in kept_ids}
 
     staged = [f["file_id"] for f in rerun.files if f.get("file_id")]
-    shared = await supplement_swap.used_elsewhere(record, staged)
+    try:
+        shared = await supplement_swap.used_elsewhere(record, staged)
+    except Exception as exc:  # noqa: BLE001 — 别的案件读不出来：当作都在用，不改期限
+        run_log.log_event("supplement_shared_error", error=type(exc).__name__)
+        shared = set(staged)
 
     await checkpoint.register_supplement(rerun)
     # 补充的文件随案件一起到期，不从各自上传时起另算 7 天
@@ -268,7 +274,7 @@ async def _swap(
 ) -> bool:
     """换成当前结果并收尾。重跑期间案件到期了的不换，丢弃新结果，返回 False。"""
     graph = await get_graph()
-    old = (await graph.aget_state(runner.thread_config(record.thread))).values
+    old = (await graph.aget_state(checkpoint.thread_config(record.thread))).values
     old_fields = system_values(old.get("extracted_fields") or {})
     if not await checkpoint.swap_in_supplement(rerun, old_fields, answers, applied):
         await checkpoint.drop_supplement(rerun.run_id, rerun.thread)

@@ -21,24 +21,32 @@ def _question(pending: Mapping[str, Any]) -> tuple:
 
 
 def kept_answer(pending: Mapping[str, Any], answers: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """上次对同一个断点的答案；没问过、或有任何变化的为 None。"""
+    """上次对同一个断点的答案；没问过、有任何变化、或断点问的字段没有答全（with_answer 去掉了几栏）的为 None。"""
     asked = _question(pending)
+    keys = set(pending.get("field_keys") or [])
     for entry in reversed(answers):
         if _question(entry["pending"]) == asked:
-            return dict(entry["answers"])
+            return dict(entry["answers"]) if keys <= set(entry["answers"]) else None
     return None
 
 
 def with_answer(
     answers: Sequence[Mapping[str, Any]], pending: Mapping[str, Any], given: Mapping[str, Any]
 ) -> Answers:
-    """加上这一次的答案，去掉它取代的：同一类断点、问的字段有重叠。"""
+    """
+    加上这一次的答案，去掉它取代的：同一类断点、问的字段有重叠。台数、质保金这类确认断点先问，冲突断点最后才问，可能问到同一栏：
+    确认断点重新答过后，旧的冲突答案里那几栏不再算数，冲突断点要重新问，不能沿用旧答案盖住刚答的。反过来不去：冲突断点的答案本来就
+    接在确认断点之后，确认断点的问题没变时照样沿用。
+    """
     keys = set(pending.get("field_keys") or [])
-    kept = [
-        dict(e)
-        for e in answers
-        if e["pending"].get("kind") != pending.get("kind") or not keys & set(e["pending"].get("field_keys") or [])
-    ]
+    kept = []
+    for e in answers:
+        if keys & set(e["pending"].get("field_keys") or []):
+            if e["pending"].get("kind") == pending.get("kind"):
+                continue
+            if e["pending"].get("kind") == "conflict":
+                e = {**e, "answers": {k: v for k, v in e["answers"].items() if k not in keys}}
+        kept.append(dict(e))
     return [*kept, {"pending": dict(pending), "answers": dict(given)}]
 
 

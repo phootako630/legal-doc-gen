@@ -109,6 +109,11 @@ class RunRecord:
         return self.supplement_thread is not None and self.supplement_thread != self.thread
 
     @property
+    def unfinished_thread(self) -> str | None:
+        """没换进来的那次补充的 thread；没有、或已换好只差收尾的为 None。"""
+        return self.supplement_thread if self.supplement_unfinished else None
+
+    @property
     def generated_before_supplement(self) -> bool:
         """生成过起诉状，但那是补充材料之前的内容。"""
         return self.first_generated_at is not None and self.generated_version is None
@@ -116,6 +121,11 @@ class RunRecord:
     @property
     def changed_since_generated(self) -> bool:
         return self.generated_version is not None and self.version > self.generated_version
+
+
+def thread_config(thread: str) -> dict:
+    """读写 LangGraph 某个 thread 时传的配置。"""
+    return {"configurable": {"thread_id": thread}}
 
 
 def _lock_for(loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
@@ -174,7 +184,8 @@ async def get_saver() -> AsyncSqliteSaver:
             await conn.execute(
                 "CREATE TABLE IF NOT EXISTS supplements "
                 "(run_id TEXT PRIMARY KEY, thread TEXT NOT NULL, replaces TEXT NOT NULL, "
-                "files TEXT NOT NULL, unused TEXT NOT NULL, applied TEXT, created_at REAL NOT NULL)"
+                "files TEXT NOT NULL, unused TEXT NOT NULL, applied TEXT, created_at REAL NOT NULL, "
+                "snapshot_saved INTEGER NOT NULL DEFAULT 0)"  # 案件快照已换好，见 supplement_swap.settle
             )
             await conn.commit()
             saver = AsyncSqliteSaver(conn)
@@ -446,6 +457,37 @@ async def load_supplement(run_id: str) -> Supplement | None:
     return Supplement(row[0], row[1], row[2], files, unused, applied)
 
 
+async def load_swapped(run_id: str) -> tuple[Supplement, bool] | None:
+    """已经换好、还没收尾的那次补充，与案件快照换过没有；用一条语句核对，读到的一定是当前结果那一次。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        "SELECT s.run_id, s.thread, s.replaces, s.files, s.unused, s.applied, s.snapshot_saved FROM supplements s "
+        "JOIN run_meta m ON m.thread_id = s.run_id WHERE s.run_id = ? AND m.graph_thread = s.thread", (run_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    files, unused, applied = (json.loads(x) if x else [] for x in row[3:6])
+    return Supplement(row[0], row[1], row[2], files, unused, applied), bool(row[6])
+
+
+async def mark_snapshot_saved(run_id: str, thread: str) -> None:
+    """这次补充的案件快照已经换好，收尾时不再换。"""
+    await get_saver()
+    assert _conn is not None
+    await _conn.execute("UPDATE supplements SET snapshot_saved = 1 WHERE run_id = ? AND thread = ?", (run_id, thread))
+    await _conn.commit()
+
+
+async def supplement_sources() -> set[str]:
+    """登记着的各次补充所用原件的 source_id：没成功的还没有案件快照引用，再试成功后要用。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute("SELECT files FROM supplements") as cur:
+        return {f["source_id"] async for row in cur for f in json.loads(row[0]) if f.get("source_id")}
+
+
 async def unsettled_supplements() -> list[str]:
     """已经换好、还没收尾的案件（换完之后服务被重启打断）。"""
     await get_saver()
@@ -535,6 +577,8 @@ async def purge_expired(retention_days: float | None = None) -> int:
         await _conn.execute("DELETE FROM analyze_keys WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
+    # 受理补充的途中案件被清除、登记写在清除之后的：案件不在了，按案件清除再也找不到它
+    await _conn.execute("DELETE FROM supplements WHERE run_id NOT IN (SELECT thread_id FROM run_meta)")
     # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
     # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._first_analysis、supplement._rerun）
     async with _conn.execute(

@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 
-from app.agent import checkpoint, runner
+from app.agent import checkpoint
 from app.agent import nodes as nodes_mod
 from app.agent.graph import get_graph
 from app.services import file_store
@@ -183,7 +183,7 @@ def graph_values(run_id: str) -> dict:
 
     async def read():
         graph = await get_graph()
-        config = runner.thread_config(await checkpoint.graph_thread(run_id))
+        config = checkpoint.thread_config(await checkpoint.graph_thread(run_id))
         return (await graph.aget_state(config)).values
 
     return asyncio.run(read())

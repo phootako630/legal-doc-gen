@@ -201,24 +201,27 @@ def _new_case(
     }
 
 
-def supplement(run_id: str, files: list[dict], applied: list[dict]) -> None:
+def supplement(run_id: str, files: list[dict], applied: list[dict]) -> bool:
     """
     补充材料的分析成功：记下新一次分析的材料与它沿用的断点答案（applied，按先后）。案件编号、发起账号、开始时间不变。
-    生成过起诉状的另存一份，重新生成时再换（finish）。重复调用结果相同。
+    生成过起诉状的另存一份，重新生成时再换（finish）。
+    没写成返回 False，由调用方再试；没开快照、这个案件没有快照的不用写，算完成。写成之后不能再调：会冲掉之后记进去的作答。
     """
     if not config.SNAPSHOT_ENABLED:
-        return
+        return True
     try:
         old = load(run_id)
         if old is None:
-            return
+            return True
         _touch_materials(files)
         now = time.time()
         decisions = [{"at": now, "answers": a["answers"], "pending": a["pending"]} for a in applied]
         case = _new_case(run_id, old.get("owner"), old["started_at"], files, old["internet_allowed"], decisions)
         _write(_supplement_path(run_id) if old.get("generated_at") else _case_path(run_id), case)
+        return True
     except Exception as exc:  # noqa: BLE001
         _warn("补充材料", exc)
+        return False
 
 
 def add_decisions(run_id: str, decisions: dict, pending: dict | None = None) -> None:
@@ -300,15 +303,15 @@ def _used_materials() -> set[str] | None:
     return used
 
 
-def _purge_unused_materials() -> int:
-    """删除没有任何案件引用、存了超过 _UNUSED_MATERIAL_DAYS 的上传材料，返回删除的个数。"""
+def _purge_unused_materials(in_use: frozenset[str] | set[str]) -> int:
+    """删除没有任何案件引用、不在 in_use 里、存了超过 _UNUSED_MATERIAL_DAYS 的上传材料，返回删除的个数。"""
     folder = _root("materials")
     used = _used_materials()
     if used is None or not os.path.isdir(folder):
         return 0
     cutoff = time.time() - _UNUSED_MATERIAL_DAYS * 86400
     removed = 0
-    for name in set(os.listdir(folder)) - used:
+    for name in set(os.listdir(folder)) - used - in_use:
         path = os.path.join(folder, name)
         try:
             if os.path.getmtime(path) < cutoff:
@@ -319,8 +322,11 @@ def _purge_unused_materials() -> int:
     return removed
 
 
-def purge_old(retention_days: float | None = None) -> int:
-    """删除超过保留期的案件快照、上传材料与原告信息表，以及没有案件引用的上传材料，返回删除的个数。"""
+def purge_old(retention_days: float | None = None, in_use: frozenset[str] | set[str] = frozenset()) -> int:
+    """
+    删除超过保留期的案件快照、上传材料与原告信息表，以及没有案件引用的上传材料，返回删除的个数。
+    in_use 是另外还要用的上传材料：补充没成功的那次加的，还没有案件快照引用（checkpoint.supplement_sources）。
+    """
     days = config.SNAPSHOT_RETENTION_DAYS if retention_days is None else retention_days
     cutoff = time.time() - days * 86400
     removed = 0
@@ -349,4 +355,4 @@ def purge_old(retention_days: float | None = None) -> int:
                     removed += 1
             except FileNotFoundError:
                 continue
-    return removed + _purge_unused_materials()
+    return removed + _purge_unused_materials(in_use)
