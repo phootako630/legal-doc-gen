@@ -80,7 +80,7 @@ DRAINING_DETAIL = "系统正在更新，请一两分钟后再试"
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
-def _log_type_overrides(files: list[FileInput]) -> None:
+def log_type_overrides(files: list[FileInput]) -> None:
     """律师在上传页改过的文件类型：只记「从什么类型改成什么类型」，不记文件名（可能含当事人名称）。"""
     changes = [
         {"from": f.detected_type, "to": f.identified_type}
@@ -133,7 +133,7 @@ async def start_analyze(
         run_id = await accept_analysis(key, files, req.internet_allowed, run_log.current_user())
     except REFUSALS as e:
         raise not_started(e) from e
-    _log_type_overrides(req.files)
+    log_type_overrides(req.files)
     return AnalyzeStarted(run_id=run_id)
 
 
@@ -144,7 +144,7 @@ async def analyze(
 ) -> CaseState:
     """等到分析结束；命中 interrupt 时返回带 pending 的 CaseState 供律师决策。"""
     files = [f.as_state() for f in req.files]
-    _log_type_overrides(req.files)
+    log_type_overrides(req.files)
     user = run_log.current_user()
     try:
         if idempotency_key is None:

@@ -14,6 +14,10 @@
 # 我的案件（#359）：run_meta 除创建时间、发起账号外，还存律师在审核页的修改、版本号、上次生成起诉状时的版本号与时间。
 # 修改含案件内容，按案件数据处理：同库同权限、随登记一起到期删除，不进运行日志。
 #
+# 补充材料（#598，docs/adr/0004-supplement-reruns-whole-case.md）：重跑用另一个 thread，成功后把 run_meta.graph_thread 改指过去；
+# 没补充过的为空，thread 就是会话编号。进行中、没成功的那一次登记在 supplements 表（一个案件一行）。两处的 thread 都算登记过，
+# 随案件一起到期删除；换下来的旧 thread 没人登记，来不及删的由 purge_expired 兜底。
+#
 # 律师反馈：feedback 表存律师在审核页提交的字段反馈（分类 + 可选文字说明）；general_feedback 表存
 # 页头「意见反馈」按钮提交的意见反馈（#324：分类、所在步骤、账号、可空的会话号、说明）。文字说明可能
 # 含案件内容，属案件数据：与 checkpoint 同库同权限，随会话一起过期清除（没有会话号的按提交时间），
@@ -25,7 +29,9 @@ import json
 import os
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
 
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -43,7 +49,9 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
-# generated_version 为空即还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392）
+# generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
+# 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
+# before_supplement 是上一次补充之前的系统值与律师的修改 {"fields", "edits"}，没补充过为空
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
@@ -51,7 +59,22 @@ _ADDED_COLUMNS = {
     "generated_version": "INTEGER",
     "generated_at": "REAL",
     "first_generated_at": "REAL",
+    "graph_thread": "TEXT",
+    "answers": "TEXT",
+    "before_supplement": "TEXT",
 }
+
+
+@dataclass(frozen=True)
+class Supplement:
+    """一次补充材料的尝试。留着没删的：没成功，再试时列出这次的材料、复用已识别的页；或已换好、还没收尾。"""
+
+    run_id: str
+    thread: str
+    replaces: str  # 开始时案件当前结果所在的 thread，换好后删掉
+    files: list[dict]  # 这次的全部材料，同上传时的样子，带 source_id
+    unused: list[str]  # 换好后要删的暂存文件：原案件的、以前没成功的那几次加过的，这次都没用
+    applied: list[dict[str, Any]] = field(default_factory=list)  # 这次沿用的断点答案，按先后；换之前才写
 
 
 @dataclass(frozen=True)
@@ -65,6 +88,10 @@ class RunRecord:
     edits: dict[str, str]  # 律师的修改：字段 key → 改后的值
     generated_version: int | None
     first_generated_at: float | None = None
+    thread: str = ""  # 当前结果所在的 LangGraph thread
+    answers: list[dict[str, Any]] | None = None
+    before_supplement: dict[str, dict[str, Any]] | None = None
+    supplement_thread: str | None = None  # supplements 表里登记的那次补充；没有登记为 None
 
     def shown(self, fields: dict, key: str) -> str | None:
         """列表上显示的字段值：律师改过的优先，空白算没有。fields 是 checkpoint 里的 extracted_fields。"""
@@ -75,6 +102,16 @@ class RunRecord:
     @property
     def expires_at(self) -> float:
         return self.created_at + config.CASE_RETENTION_DAYS * 86400
+
+    @property
+    def supplement_unfinished(self) -> bool:
+        """有一次补充材料的分析还没换进来：正在跑，或没成功。两个 thread 相同是已经换好、只差收尾（supplement_swap.settle）。"""
+        return self.supplement_thread is not None and self.supplement_thread != self.thread
+
+    @property
+    def generated_before_supplement(self) -> bool:
+        """生成过起诉状，但那是补充材料之前的内容。"""
+        return self.first_generated_at is not None and self.generated_version is None
 
     @property
     def changed_since_generated(self) -> bool:
@@ -133,6 +170,11 @@ async def get_saver() -> AsyncSqliteSaver:
                 "(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, "
                 "step TEXT NOT NULL, username TEXT, run_id TEXT, comment TEXT NOT NULL, "
                 "created_at REAL NOT NULL)"
+            )
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS supplements "
+                "(run_id TEXT PRIMARY KEY, thread TEXT NOT NULL, replaces TEXT NOT NULL, "
+                "files TEXT NOT NULL, unused TEXT NOT NULL, applied TEXT, created_at REAL NOT NULL)"
             )
             await conn.commit()
             saver = AsyncSqliteSaver(conn)
@@ -219,14 +261,26 @@ async def accessible(run_id: str, user: str | None) -> bool:
 
 
 _RECORD_COLUMNS = (
-    "thread_id, created_at, owner, version, edits, generated_version, first_generated_at"
+    "thread_id, created_at, owner, version, edits, generated_version, first_generated_at, "
+    "COALESCE(graph_thread, thread_id), answers, before_supplement, "
+    "(SELECT thread FROM supplements WHERE run_id = run_meta.thread_id)"
 )
 
 
 def _record(row: tuple) -> RunRecord:
-    run_id, created_at, owner, version, edits, *generated = row
+    run_id, created_at, owner, version, edits, generated_version, first, thread, answers, before, attempt = row
     return RunRecord(
-        run_id, created_at, owner, version, json.loads(edits) if edits else {}, *generated
+        run_id=run_id,
+        created_at=created_at,
+        owner=owner,
+        version=version,
+        edits=json.loads(edits) if edits else {},
+        generated_version=generated_version,
+        first_generated_at=first,
+        thread=thread,
+        answers=json.loads(answers) if answers else None,
+        before_supplement=json.loads(before) if before else None,
+        supplement_thread=attempt,
     )
 
 
@@ -314,9 +368,131 @@ async def mark_generated(run_id: str, user: str | None, version: int | None) -> 
     )
 
 
-async def bump_version(run_id: str) -> None:
-    """断点作答已被接受：版本加一，别处还停在旧断点的页面随之失效（调用方已核对版本，见 runner.run_resume）。"""
-    await _update_run(run_id, None, None, "version = version + 1", ())
+async def graph_thread(run_id: str) -> str:
+    """案件当前结果所在的 LangGraph thread；没补充过材料、或没登记过的就是会话编号。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        "SELECT COALESCE(graph_thread, thread_id) FROM run_meta WHERE thread_id = ?", (run_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return row[0] if row else run_id
+
+
+async def _update_latest(run_id: str, change: Callable[[RunRecord], tuple[str, tuple]]) -> bool:
+    """
+    按最新的登记算出要写什么，再连同版本一起核对着写：读和写之间插进了别处的保存就重来，不会盖掉它。
+    change 返回 UPDATE 的赋值与参数。案件已到期或清除的不写，返回 False。
+    """
+    while (record := await load_run(run_id)) is not None and record.created_at >= _cutoff(None):
+        assignments, args = change(record)
+        if await _update_run(run_id, None, record.version, assignments, args):
+            return True
+    return False
+
+
+def _json(value: object) -> str | None:
+    return None if value is None else json.dumps(value, ensure_ascii=False)
+
+
+async def bump_version(run_id: str, answers: list[dict[str, Any]], decided: Iterable[str]) -> None:
+    """
+    断点作答已被接受（调用方已核对版本，见 runner.run_resume）：版本加一，别处还停在旧断点的页面随之失效；存下答案；删掉审核页
+    对这几栏（decided）的旧修改，否则旧修改会盖住新答案。
+    """
+    keys = set(decided)
+
+    def without(edits: dict[str, str]) -> dict[str, str]:
+        return {k: v for k, v in edits.items() if k not in keys}
+
+    def change(record: RunRecord) -> tuple[str, tuple]:
+        before = record.before_supplement
+        if before is not None:
+            before = {**before, "edits": without(before["edits"])}
+        edits = without(record.edits) if record.edits else None
+        return (
+            "version = version + 1, answers = ?, edits = COALESCE(?, edits), before_supplement = ?",
+            (_json(answers), _json(edits), _json(before)),
+        )
+
+    await _update_latest(run_id, change)
+
+
+async def register_supplement(attempt: Supplement) -> None:
+    """登记一次补充，换掉上次没成功的那一次。要先于这个 thread 的第一份 checkpoint，否则清理会把它当成没人要的删掉。"""
+    await get_saver()
+    assert _conn is not None
+    await _conn.execute(
+        "INSERT OR REPLACE INTO supplements (run_id, thread, replaces, files, unused, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            attempt.run_id, attempt.thread, attempt.replaces,
+            _json(attempt.files), _json(attempt.unused), time.time(),
+        ),
+    )
+    await _conn.commit()
+
+
+async def load_supplement(run_id: str) -> Supplement | None:
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        "SELECT run_id, thread, replaces, files, unused, applied FROM supplements WHERE run_id = ?", (run_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    files, unused, applied = (json.loads(x) if x else [] for x in row[3:])
+    return Supplement(row[0], row[1], row[2], files, unused, applied)
+
+
+async def unsettled_supplements() -> list[str]:
+    """已经换好、还没收尾的案件（换完之后服务被重启打断）。"""
+    await get_saver()
+    assert _conn is not None
+    async with _conn.execute(
+        "SELECT s.run_id FROM supplements s JOIN run_meta m ON m.thread_id = s.run_id "
+        "WHERE m.graph_thread = s.thread"
+    ) as cur:
+        return [row[0] async for row in cur]
+
+
+async def swap_in_supplement(
+    attempt: Supplement,
+    old_fields: dict[str, str | None],
+    answers: list[dict[str, Any]],
+    applied: list[dict[str, Any]],
+) -> bool:
+    """
+    补充材料的分析成功，一条 UPDATE 换成当前结果：版本加一（别处打开的旧页面、登记表抄下的内容随之失效），回到「待审核」
+    （generated_version 置空，生成过的时间保留），记下补充前的系统值与此刻律师的修改。案件已到期或清除的不换，返回 False。
+    """
+    await get_saver()
+    assert _conn is not None
+    # 收尾（supplement_swap.settle）要用；先写，免得换完之后、写它之前被重启打断。没换成时留着也无妨，不会用到
+    await _conn.execute(
+        "UPDATE supplements SET applied = ? WHERE run_id = ? AND thread = ?",
+        (_json(applied), attempt.run_id, attempt.thread),
+    )
+    return await _update_latest(
+        attempt.run_id,
+        lambda record: (
+            "graph_thread = ?, version = version + 1, generated_version = NULL, answers = ?, before_supplement = ?",
+            (attempt.thread, _json(answers), _json({"fields": old_fields, "edits": record.edits})),
+        ),
+    )
+
+
+async def drop_supplement(run_id: str, thread: str) -> None:
+    """删掉这次补充的登记；登记的已经是另一次的不动。"""
+    await get_saver()
+    assert _conn is not None
+    await _conn.execute("DELETE FROM supplements WHERE run_id = ? AND thread = ?", (run_id, thread))
+    await _conn.commit()
+
+
+async def delete_thread(thread: str) -> None:
+    await (await get_saver()).adelete_thread(thread)
 
 
 async def is_expired(run_id: str, retention_days: float | None = None) -> bool:
@@ -347,22 +523,24 @@ async def expired_run_ids(retention_days: float | None = None) -> list[str]:
 
 
 async def purge_expired(retention_days: float | None = None) -> int:
-    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
+    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 补充材料的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
     saver = await get_saver()
     assert _conn is not None
     cutoff = _cutoff(retention_days)
     expired = await expired_run_ids(retention_days)
     for thread_id in expired:
-        await saver.adelete_thread(thread_id)
+        # 案件自己的、补充过的各个 thread 随登记删掉后都成了没有登记的，由下面一并删除
+        await _conn.execute("DELETE FROM supplements WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM run_meta WHERE thread_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM analyze_keys WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM feedback WHERE run_id = ?", (thread_id,))
         await _conn.execute("DELETE FROM general_feedback WHERE run_id = ?", (thread_id,))
     # 清除时正在处理作答的会话，登记删掉之后流程还会写 checkpoint，按登记再也找不到它，所以没有登记的一并删除。
-    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._first_analysis）
+    # 不会误删正常案件：登记总是先于第一份 checkpoint 写入（见 runner._first_analysis、supplement._rerun）
     async with _conn.execute(
         "SELECT thread_id FROM checkpoints UNION SELECT thread_id FROM writes "
-        "EXCEPT SELECT thread_id FROM run_meta"
+        "EXCEPT SELECT COALESCE(graph_thread, thread_id) FROM run_meta "
+        "EXCEPT SELECT thread FROM supplements"
     ) as cur:
         unregistered = [row[0] async for row in cur]
     for thread_id in unregistered:

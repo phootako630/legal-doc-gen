@@ -65,6 +65,7 @@ def isolated_case_storage(tmp_path, monkeypatch):
     runner._inflight.clear()
     runner._running.clear()
     runner._failures.clear()
+    runner.supplement_failures.clear()
     # 每个测试可能用过不同的事件循环；关闭连接放到新循环里做
     asyncio.run(reset_graph())
     assert checkpoint._saver is None

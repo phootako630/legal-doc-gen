@@ -31,7 +31,7 @@ async def _read(record: checkpoint.RunRecord, unchanged: bool) -> SyncedCase:
     if unchanged:
         return synced
     graph = await get_graph()
-    snapshot = await graph.aget_state({"configurable": {"thread_id": record.run_id}})
+    snapshot = await graph.aget_state({"configurable": {"thread_id": record.thread}})
     if snapshot.values:  # 为空：刚登记还没写下第一份 checkpoint，或读的途中被清除，保留已抄的
         fields = snapshot.values.get("extracted_fields") or {}
         # 读到了、只是没有值的写成空串：律师清空了合同编号，不能还留着旧的

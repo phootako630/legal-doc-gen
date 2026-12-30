@@ -4,6 +4,7 @@
 #   上传时不再整份 OCR 扫描件，只把原始 PDF 字节存到 UPLOAD_DIR，返回一个 file_id；
 #   agent 在缺条款字段时凭 file_id 取回字节，对需要的页调用 ocr_page。
 #   落盘（而非内存）使服务重启后仍可 resume；超过保留期的文件由 purge_expired 清除。
+#   保留期按修改时间算：上传时就是上传时间，补充进案件的改成案件的发起时间（set_time）。
 #   文字版 PDF 在开关 TEXT_PDF_STAGING_ENABLED 打开时也存在这里（#245，供审核时查看），保留期与清除方式相同；
 #   有 file_id 不等于是扫描件，按需 OCR 一律同时看 is_scanned。
 #   file_id 来自客户端请求，读取前必须校验格式，防止路径穿越。
@@ -69,6 +70,21 @@ def get(file_id: str | None) -> bytes | None:
             return f.read()
     except OSError:
         return None
+
+
+def set_time(file_id: str | None, at: float) -> None:
+    """改暂存文件的修改时间，保留期从 at 算起：补充的材料要随案件一起到期（#598）。取不到、已过期的不管，不会因此延长。"""
+    if full := path(file_id):
+        os.utime(full, (at, at))
+
+
+def remove(file_id: str) -> None:
+    """立即删除一份暂存文件；不存在的不报错。"""
+    if full := path(file_id):
+        try:
+            os.remove(full)
+        except FileNotFoundError:
+            pass
 
 
 def purge_expired(retention_days: float = CASE_RETENTION_DAYS) -> int:

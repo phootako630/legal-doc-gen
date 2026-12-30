@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import asyncio
 
-from app.agent import checkpoint, register_sync, runner
+from app.agent import checkpoint, register_sync, runner, supplement_swap
 from app.agent.state import CaseSummary
 from app.services import final_draft, register_store, run_log
 from app.services.register_store import ExpiredCase
 
 
-async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
+async def _summary(record: checkpoint.RunRecord, was_running: bool) -> CaseSummary:
     summary = CaseSummary(
         run_id=record.run_id,
         status="unreadable",
@@ -25,7 +25,10 @@ async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
     except Exception as exc:  # noqa: BLE001 — 一个案件读不出来（多半是一时的），不能让其余案件都打不开
         run_log.log_event("case_unreadable", run_id=record.run_id, error=type(exc).__name__)
         return summary
+    if was_running:  # 列登记的途中恰好跑完的，登记是旧的，见 runner._collect
+        summary.status = "analyzing"
     summary.can_reanalyze = runner.can_reanalyze(snapshot, summary.status)
+    summary = summary.model_copy(update=runner.supplement_state(record, summary.status))
     fields = snapshot.values.get("extracted_fields") or {}
     files = snapshot.values.get("files") or []
     summary.defendant_name = record.shown(fields, "defendant_name")
@@ -36,7 +39,8 @@ async def _summary(record: checkpoint.RunRecord) -> CaseSummary:
 
 async def list_cases(user: str | None) -> list[CaseSummary]:
     """该账号发起、还没到期的案件，最新的在前。"""
-    cases = [await _summary(record) for record in await checkpoint.list_runs(user)]
+    running = runner.running_cases()
+    cases = [await _summary(record, record.run_id in running) for record in await checkpoint.list_runs(user)]
     if final_draft.enabled():
         # 每个案件读两个小文件，用默认线程池
         await asyncio.to_thread(_add_final_drafts, cases, user)
@@ -94,6 +98,12 @@ async def save_edits(run_id: str, user: str | None, version: int, edits: dict[st
 
 
 async def mark_generated(run_id: str, user: str | None, version: int | None) -> None:
-    """记下用这个版本生成了起诉状。version 为空是升级前就开着的旧页面：记不上也照常生成，不报错。"""
+    """
+    记下用这个版本生成了起诉状。version 为空是升级前就开着的旧页面：记不上也照常生成，不报错。
+    案件正在分析时（补充材料后重跑、断点作答还在处理）一律不能生成，旧页面也一样。
+    """
+    if runner.is_running(run_id) and await checkpoint.can_access(run_id, user):
+        raise runner.CaseChanged(run_id)
+    await supplement_swap.settle(run_id)  # 起诉状要记进换好之后的那份案件快照
     if not await checkpoint.mark_generated(run_id, user, version) and version is not None:
         await _reject(run_id, user)
