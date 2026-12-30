@@ -15,15 +15,18 @@ from app import config
 from app.agent import checkpoint, runner, supplement_swap
 from app.agent.graph import reset_graph
 from app.services import case_snapshot, derived_fields, file_store, run_log
+from app.services.doc_types import UNREAD_TYPE
 from tests import supplement_case as sc
 from tests.supplement_case import (
     DEFENDANT,
     World,
     analyze,
     approval,
+    contract_pages,
     materials,
     opened,
     play,
+    report_text,
     request,
     result,
     staged,
@@ -145,6 +148,70 @@ def test_changing_a_type_reruns_without_reading_the_pages_again(world):
     assert ("1号梯报告.pdf", 1) not in world.take_calls()
     full = analyze([approval(), world.contract(qty=1), world.report(1)])
     assert result(done) == result(full)
+
+
+_MARK = "结算书独有的虚构字样"
+
+
+def _settlement(world: World, kind: str) -> dict:
+    """一份结算资料，先被当成别的类型：扫描的验收报告（数得出 1 台）、扫描的合同（编号是另一份的），或文字版的其他材料。"""
+    if kind == "未知":
+        return word("结算书.docx", text=f"{_MARK}，审定台数 9 台")
+    pages = {1: report_text(9)} if kind == "验收报告" else contract_pages(qty=9, no="XX9000059", total=4)
+    return world.scan("结算书.pdf", kind, {n: f"{text}{_MARK}" for n, text in pages.items()})
+
+
+def _never_read(world: World, case: dict) -> None:
+    """提示词、案件详情、图里的材料文字都没有它的内容。Word 的文字是上传时就有的，仍留在材料里，只是不取用。"""
+    shown, files = result(case)
+    scanned = [f for f in files if f.get("is_scanned")]
+    assert _MARK not in "".join(world.prompts) + json.dumps([shown, scanned], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("kind", ["验收报告", "合同", "未知"])
+def test_material_changed_to_the_unread_type_and_back(world, kind):
+    settlement = _settlement(world, kind)
+    first = analyze([approval(), world.contract(qty=2), world.report(1), settlement])
+    run_id, name, at_first = first["run_id"], settlement["filename"], result(first)
+    recognized = {page for page in world.take_calls() if page[0] == name}
+    assert bool(recognized) == settlement.get("is_scanned", False)
+    first_prompts = list(world.prompts)
+    assert kind != "未知" or _MARK in first_prompts[0]
+
+    # 改成不读的一类：与一次传齐时就是这一类相同，它的内容哪里都没有
+    world.prompts.clear()
+    unread = supplement(run_id, retype={name: UNREAD_TYPE})
+    prompts = list(world.prompts)
+    _never_read(world, unread)
+    assert not {page for page in world.take_calls() if page[0] == name}
+    unread_at_once = {**_settlement(world, kind), "identified_type": UNREAD_TYPE}
+    world.prompts.clear()
+    full = analyze([approval(), world.contract(qty=2), world.report(1), unread_at_once])
+    assert (result(unread), prompts) == (result(full), world.prompts)
+    assert result(unread) != at_first
+
+    # 改回来：与最初相同，以前识别过的页还记着，不再送识别
+    world.take_calls()
+    world.prompts.clear()
+    back = supplement(run_id, retype={name: kind})
+    assert (result(back), world.prompts) == (at_first, first_prompts)
+    assert not recognized & set(world.take_calls())
+
+
+@pytest.mark.parametrize("kind", ["验收报告", "合同", "未知"])
+def test_added_material_of_the_unread_type_is_not_read(world, kind):
+    added = {**_settlement(world, kind), "identified_type": UNREAD_TYPE}
+    run_id = analyze([approval(), world.contract(qty=1), world.report(1)])["run_id"]
+    world.take_calls()
+    world.prompts.clear()
+    done = supplement(run_id, add=[added])
+    prompts = list(world.prompts)
+    _never_read(world, done)
+    assert world.take_calls() == [] and done["extracted_fields"]["elevator_qty"]["value"] == 1
+    world.prompts.clear()
+    again = {**_settlement(world, kind), "identified_type": UNREAD_TYPE}
+    full = analyze([approval(), world.contract(qty=1), world.report(1), again])
+    assert (result(done), prompts) == (result(full), world.prompts)
 
 
 def test_same_name_is_numbered_and_the_kept_one_keeps_its_name(world):
