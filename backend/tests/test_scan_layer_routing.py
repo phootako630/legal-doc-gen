@@ -97,7 +97,7 @@ def test_upload_warns_about_unread_pages_of_text_pdf(monkeypatch):
 
     monkeypatch.setattr(config, "AUTH_ENABLED", False)
 
-    async def fake_parse(upload):
+    async def fake_parse(upload, **_):
         return {"filename": upload.filename, "identified_type": "合同", "text": "虚构",
                 "is_scanned": False, "page_count": 3, "unread_pages": [2, 3], "image_pages": [5, 6, 7, 9]}
 

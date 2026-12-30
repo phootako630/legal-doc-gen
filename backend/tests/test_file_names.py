@@ -28,7 +28,7 @@ def test_upload_response_numbers_duplicates(monkeypatch):
 
     monkeypatch.setattr(config, "AUTH_ENABLED", False)
 
-    async def fake_parse(upload):
+    async def fake_parse(upload, **_):
         return {"filename": upload.filename, "identified_type": "合同", "text": "虚构", "is_scanned": False,
                 "page_count": 1}
 
