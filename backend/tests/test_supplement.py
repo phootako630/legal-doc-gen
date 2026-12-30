@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import time
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -480,7 +480,7 @@ _PENALTY = {
 
 
 def _penalty_contract() -> dict:
-    return word("安装合同.docx", "合同", "虚构安装合同\n" + "\n".join(_PENALTY.values()))
+    return word("安装合同.docx", "合同", "虚构安装合同\n质保期满一年支付5%\n" + "\n".join(_PENALTY.values()))
 
 
 def _listed_changes(case: dict) -> dict:
@@ -506,7 +506,7 @@ def test_amounts_that_appear_with_the_added_contract_are_listed(world):
 def test_days_passing_between_two_runs_lists_nothing(world, monkeypatch):
     world.fields = _PENALTY
     case = analyze([approval(), _penalty_contract(), *(world.report(k) for k in (1, 2, 3, 4))])
-    later = date.today() + timedelta(days=3)
+    later = derived_fields._today() + timedelta(days=3)
     monkeypatch.setattr(derived_fields, "_today", lambda: later)
     done = supplement(case["run_id"])
     was, now = (c["extracted_fields"]["penalty_amount"]["value"] for c in (case, done))
@@ -530,6 +530,81 @@ def test_blanks_before_a_question_was_answered_are_not_changes(world):
     listed = _listed_changes(done)
     assert not {"plaintiff_name_final", "plaintiff_phone"} & listed.keys()
     assert listed["contract_title"] == ("虚构安装合同", "虚构买卖合同")
+
+
+def _edited_then_stopped(world: World, **extra) -> tuple[str, dict]:
+    """只传审批表跑完、律师改过标题；补合同（4 台）和 2 份报告，停在台数断点。返回案件编号与停住的案件。"""
+    world.fields = {"contract_title": "旧标题"}
+    run_id = analyze([approval()])["run_id"]
+    _save(_client(), run_id, 0, {"contract_title": "律师标题", "elevator_qty": "8"})
+    world.fields = _PENALTY | {"contract_title": "新标题", "defendant_name": EDITED} | extra
+    asked = supplement(run_id, add=[_penalty_contract(), world.report(1), world.report(2)])
+    assert _asked(asked) == ["elevator_qty"]
+    return run_id, asked
+
+
+def test_supplementing_again_at_a_question_still_lists_the_earlier_changes(world):
+    run_id, _ = _edited_then_stopped(world)
+    twice = supplement(run_id, add=[world.report(3), world.report(4)])
+
+    world.fields = {"contract_title": "旧标题"}
+    other = analyze([approval()])["run_id"]
+    _save(_client(), other, 0, {"contract_title": "律师标题", "elevator_qty": "8"})
+    world.fields = _PENALTY | {"contract_title": "新标题", "defendant_name": EDITED}
+    once = supplement(other, add=[_penalty_contract(), *(world.report(k) for k in (1, 2, 3, 4))])
+    assert twice["supplement_changes"] == once["supplement_changes"]
+    listed = {c["key"]: (c["old"], c["new"], c["lawyer_value"]) for c in twice["supplement_changes"]}
+    assert listed["contract_title"] == ("旧标题", "新标题", "律师标题")
+    assert listed["defendant_name"] == (DEFENDANT, EDITED, None) and listed["penalty_amount"][1]
+    assert _listed_changes(supplement(run_id)) == {}  # 列过了，下次从这次比起
+
+
+def test_supplementing_again_after_answering_one_of_two_questions(world):
+    run_id, asked = _edited_then_stopped(world, retention_ratio="5%", retention_clause_text="质保期满一年支付5%")
+    case = _answer(_client(), run_id, {"elevator_qty": "2"}, version=asked["version"]).json()
+    assert _asked(case) == ["payable_ratio"] and case["edits"] == {"contract_title": "律师标题"}
+    case = supplement(run_id, add=[word("说明.docx")])
+    assert _asked(case) == ["payable_ratio"]
+    done = _answer(_client(), run_id, {"payable_ratio": "95%"}, version=case["version"]).json()
+    listed = {c["key"]: c["lawyer_value"] for c in done["supplement_changes"]}
+    assert listed["contract_title"] == "律师标题" and {"defendant_name", "penalty_amount"} <= listed.keys()
+    assert listed["elevator_qty"] is None  # 答断点时已删掉那条审核页修改
+
+
+def test_taking_the_new_materials_out_again_lists_nothing(world):
+    run_id, _ = _edited_then_stopped(world)
+    world.fields = {"contract_title": "旧标题"}
+    done = supplement(run_id, drop={"安装合同.docx", "1号梯报告.pdf", "2号梯报告.pdf"})
+    assert _listed_changes(done) == {}
+
+
+def test_case_that_never_finished_keeps_the_first_values_over_two_stops(world):
+    world.fields = _PENALTY | {"contract_title": "旧标题"}
+    run_id = analyze([approval(), _penalty_contract(), world.report(1)])["run_id"]
+    world.fields = world.fields | {"contract_title": "新标题"}
+    assert _asked(supplement(run_id, add=[world.report(2)])) == ["elevator_qty"]
+    done = supplement(run_id, add=[world.report(3), world.report(4)])
+    assert _listed_changes(done)["contract_title"] == ("旧标题", "新标题")
+
+
+def test_clause_numbers_rewritten_at_the_last_step_are_not_changes(world):
+    """条款用「5.1」编号，抽取写「第五条」、最后一步才统一成「第5.1条」：补充前停在断点的，不能说它变了。"""
+    text = (
+        "虚构安装合同\n5.1 验收合格后30日内支付合同总价的95%\n6.1 甲方逾期付款的，每逾期一日支付违约金500元\n"
+        "7.1 向工程所在地人民法院提起诉讼\n签订日期：2022年2月26日\n4台"
+    )
+    world.fields = _PENALTY | {"dispute_clause_location": "第七条", "paid_amount": 200000}
+    reports = [world.report(k) for k in (1, 2, 3, 4)]
+    case = analyze([approval(), word("安装合同.docx", "合同", text), *reports])
+    assert case["pending"]["kind"] == "conflict"
+    assert case["extracted_fields"]["payment_clause_location"]["value"] == "第五条"
+    asked = supplement(case["run_id"], add=[word("说明.docx")])
+    # 只用来比，断点页上的字段不动
+    assert asked["extracted_fields"]["payment_clause_location"]["value"] == "第五条"
+    answer = {"total_amount": "400000", "paid_amount": "200000", "unpaid_amount": "200000"}
+    done = _answer(_client(), case["run_id"], answer, version=asked["version"]).json()
+    assert done["extracted_fields"]["payment_clause_location"]["value"] == "第5.1条"
+    assert not {k for k in _listed_changes(done) if k.endswith("_location")}
 
 
 def test_answer_that_never_took_effect_is_not_shown_as_the_old_value(world):

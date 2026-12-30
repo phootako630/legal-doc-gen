@@ -72,7 +72,7 @@ def system_values(fields: Mapping[str, Any]) -> dict[str, str | None]:
 
 
 def filled_later(fields: Mapping[str, Any]) -> set[str]:
-    """停在断点时还空着、跑完才会有值的字段：派生字段那时没算，断点问的那时没答。"""
+    """停在断点时空着、多半只是还没轮到的字段：派生字段那时没算，断点问的那时没答。只用来判断旧值为空的。"""
     return {k for k, node in fields.items() if isinstance(node, dict) and (node.get("derived") or is_lawyer_confirmed(node))}
 
 
@@ -134,7 +134,10 @@ def supplement_changes(
     补充前已经跑完的（later 为 None），没有的 key 就是当时没有值，现在有了要列。补充前停在断点的，字段还没算全，现在才有不等于
     变了：没有的 key 不列；有 key 但空着的，在 later（filled_later）里的也不列。
     """
-    daily_only = bool(new.get(_UNTIL)) and all(_same(k, old.get(k), new.get(k)) for k in _DAILY_TERMS)
+    # 前后都是按日违约金、条件也没变；一次性违约金改成按日的没有旧的暂计日，不算
+    daily_only = bool(old.get(_UNTIL) and new.get(_UNTIL)) and all(
+        _same(k, old.get(k), new.get(k)) for k in _DAILY_TERMS
+    )
     if later is None:
         keys = list(dict.fromkeys([*old, *new]))
     else:

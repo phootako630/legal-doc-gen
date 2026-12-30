@@ -60,6 +60,12 @@ def test_lawyer_values_decide_what_is_listed():
     assert listed == [("b", "1", "2", "3"), ("e", "1", "2", ""), ("a", "1", "2", None), ("new", None, "9", None)]
 
 
+def test_lump_sum_penalty_turning_into_an_uncomputable_daily_one_is_listed():
+    old = {"penalty_amount": "20000"}
+    new = {"penalty_until_date": "2026-12-30", "penalty_amount": None, "penalty_daily_text": None, "penalty_start_date": None}
+    assert [(c.key, c.old, c.new) for c in supplement_changes(old, new, {})] == [("penalty_amount", "20000", None)]
+
+
 def test_before_the_run_was_finished_blanks_are_not_changes():
     """补充前停在断点：没有的 key、空着的派生字段和断点问的都是还没轮到，不列；抽取时就空着的、有旧值的照常比。"""
     fields = {

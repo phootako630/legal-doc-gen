@@ -51,7 +51,8 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
 # generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
 # 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
-# before_supplement 是上一次补充之前的系统值、流程是否已跑完、律师的修改 {"fields", "finished", "edits"}，没补充过为空
+# before_supplement 是「补充材料后有变化」拿来比的旧值：{"fields": 系统值, "finished": 那时流程是否已跑完, "edits": 最近一次替换时律师的
+# 修改}，没补充过为空。旧值一般是上一次补充之前的；停在断点又补充的，是更早那一次的，见 swap_in_supplement
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
@@ -509,8 +510,16 @@ async def swap_in_supplement(
 ) -> bool:
     """
     补充材料的分析成功，一条 UPDATE 换成当前结果：版本加一（别处打开的旧页面、登记表抄下的内容随之失效），回到「待审核」
-    （generated_version 置空，生成过的时间保留），记下补充前的系统值、那时是否已跑完（old_finished）与此刻律师的修改。案件已到期或清除的不换，返回 False。
+    （generated_version 置空，生成过的时间保留），记下拿来比变化的旧值与此刻律师的修改。案件已到期或清除的不换，返回 False。
+
+    old_fields、old_finished 是当前结果的系统值与是否已跑完。没跑完、之前又补充过的，上一次的变化还没列给律师看过，仍从上一次的旧值
+    比起，不记这一次的。
     """
+
+    def before(record: RunRecord) -> dict[str, Any]:
+        kept = None if old_finished else record.before_supplement
+        return {**(kept or {"fields": old_fields, "finished": old_finished}), "edits": record.edits}
+
     await get_saver()
     assert _conn is not None
     # 收尾（supplement_swap.settle）要用；先写，免得换完之后、写它之前被重启打断。没换成时留着也无妨，不会用到
@@ -522,10 +531,7 @@ async def swap_in_supplement(
         attempt.run_id,
         lambda record: (
             "graph_thread = ?, version = version + 1, generated_version = NULL, answers = ?, before_supplement = ?",
-            (
-                attempt.thread, _json(answers),
-                _json({"fields": old_fields, "finished": old_finished, "edits": record.edits}),
-            ),
+            (attempt.thread, _json(answers), _json(before(record))),
         ),
     )
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import time
@@ -44,7 +45,8 @@ from app.services.breakpoint_answers import (
     previous_values,
     with_answer,
 )
-from app.services.case_contract import unclear_reason
+from app.services.case_contract import case_files, unclear_reason
+from app.services.clause_location import refine_clause_locations
 from app.services.derived_fields import contract_unclear_fields
 from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
@@ -115,7 +117,12 @@ async def system_result(run_id: str) -> tuple[dict[str, str | None], bool]:
     律师此刻看到的系统值，与流程是不是已经跑完。按 _stopped_at 取：作答后出错、退回断点的，最新那份快照里有没生效的答案。
     """
     snapshot = await _stopped_at(run_id)
-    return system_values(snapshot.values.get("extracted_fields") or {}), _finished(snapshot)
+    fields, finished = snapshot.values.get("extracted_fields") or {}, _finished(snapshot)
+    if not finished:
+        # 条款位置的写法到最后的校验才统一（nodes.validate_node）：不先统一，会把「第五条」与「第5.1条」当成有变化
+        fields = copy.deepcopy(fields)
+        refine_clause_locations(fields, case_files(snapshot.values.get("files") or []))
+    return system_values(fields), finished
 
 
 def _broken_off(snapshot: StateSnapshot) -> bool:
