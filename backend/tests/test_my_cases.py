@@ -536,6 +536,38 @@ def test_answer_to_the_previous_breakpoint_is_refused(model):
         assert case["extracted_fields"]["elevator_qty"]["value"] == "8"
 
 
+def test_answer_replaces_the_older_edit_of_the_same_field_only(model):
+    """停在断点时先在审核页改过这一栏，后来答的断点才算数：旧修改不能盖住新答案。"""
+    c = _client()
+    run_id = _analyze(c, model, _conflict())["run_id"]
+    _save(c, run_id, 0, {"total_amount": "1", "defendant_name": EDITED})
+    model.replies = [CHECKED]
+    done = _answer(c, run_id, version=1).json()
+    assert (done["version"], done["edits"]) == (2, {"defendant_name": EDITED})
+
+
+def test_complaint_cannot_be_generated_while_the_case_is_being_processed(model):
+    """包括不带版本号的旧页面：结果马上要变，生成的会对不上。"""
+    case = _analyze(_client(), model, _conflict())
+    run_id = case["run_id"]
+    model.replies = [CHECKED]
+
+    async def scenario():
+        model.hold()
+        async with _async_client() as c:
+            body = {"run_id": run_id, "decisions": {"total_amount": 894934}, "version": 0}
+            answering = asyncio.create_task(c.post("/api/resume", json=body))
+            await _until(lambda: model.waiting)
+            generate = {"validated_json": case["extracted_fields"], "run_id": run_id}
+            refused = [await c.post("/api/generate", json=generate | extra) for extra in ({"version": 0}, {})]
+            model.release()
+            await answering
+            return [(r.status_code, r.json()["case"]["status"]) for r in refused]
+
+    assert _play(scenario()) == [(409, "analyzing")] * 2
+    assert _listed(_client())[0]["status"] == "review"
+
+
 def test_answer_is_not_taken_for_the_next_question_when_the_version_was_not_bumped(model, monkeypatch):
     c = _client()
     run_id = _analyze(c, model, _qty_then_retention())["run_id"]
