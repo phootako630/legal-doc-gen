@@ -2,6 +2,7 @@
 import asyncio
 import io
 import json
+from itertools import cycle, product
 from unittest.mock import AsyncMock
 
 import fitz
@@ -58,13 +59,11 @@ APPROVAL = "诉讼审批表\n合同号\nXX9000050\n合同总额 200000 已付 15
     ("1.pdf", VARIATION), ("1.pdf", SETTLEMENT), ("1.pdf", QUOTE), ("签订单（7份）.pdf", QUOTE),
     ("1.pdf", QUOTE.replace("维护修理 工程业务报价确认书", "电梯工程业务报价单")),
     ("1.pdf", SETTLEMENT.replace("结\n算\n书", "# 结\n\n# 算\n\n# 书")),
-    ("1.pdf", "虚构小区电梯安装工程合同 结算书\n施工单位：虚构电梯有限公司"),
     ("1.pdf", "增加工程现场签证单\n合同金额 200000"), ("1.pdf", "三 方 签 证 工 程 量 确 认 单\n合同编号：1"),
     ("1.pdf", "**认价签证单**（一）\n合同编号：1"),
     ("2.pdf", LETTERHEAD_QUOTE), ("2.pdf", REPAIR_QUOTE),
     # 文件名写成「合同……结算书」、标题写明是结算书
     ("虚构小区安装合同结算书.pdf", SETTLEMENT), ("虚构小区安装合同签证资料.pdf", VARIATION),
-    ("1.pdf", "虚构小区电梯安装协议\n结算书"), ("1.pdf", "虚构小区电梯安装合同\n现场签证单"),
     ("1.pdf", "虚构小区电梯供应及安装合同结算书"), ("1.pdf", "虚构小区安装合同签证单及结算书"),
     # 栏目里写着合同的编号、名称、金额，不是合同名
     ("报价单.pdf", "合同编号：1\n合同总价 1"), ("签证资料.pdf", "工程变更说明\n合同名称：虚构小区电梯安装合同\n合同金额 1"),
@@ -95,8 +94,7 @@ def test_variation_quote_and_settlement_are_not_contracts(filename, text):
     ("安装合同暨报价单.pdf", QUOTE, "合同"),
     # 标题写着合同，另带报价单、结算书
     *(("1.pdf", f"虚构小区电梯安装{title}\n合同编号：\n合同总价 1", "合同") for title in (
-        "合同及报价单", "合同暨报价单", "合同、报价单", "合同附报价单", "合同及结算书",
-        "合同\n报价单", "合同\n及报价单", "协议\n报价单", "合同文件\n报价单",
+        "合同及报价单", "合同暨报价单", "合同、报价单", "合同附报价单", "合同及结算书", "合同\n及报价单",
     )),
     *(("报价单.pdf", f"虚构小区电梯安装{title}\n甲方：虚构置业有限公司\n合同总价 1", "合同") for title in (
         "协议", "合同文件", "合同条款", "合同 合同编号：1", "合同及报价单",
@@ -111,7 +109,7 @@ def test_anything_unsure_keeps_its_type(filename, text, expected):
 
 
 def test_title_behind_an_unread_first_page_does_not_exclude_the_file():
-    assert identify("1.pdf", QUOTE, first_page_unread=True).type == "合同"
+    assert identify("1.pdf", QUOTE, first_page="", first_page_unread=True).type == "合同"
 
 
 def test_pleading_named_with_a_quote_is_not_suggested_for_removal():
@@ -136,6 +134,12 @@ def test_merged_file_is_split_at_variations_and_settlements():
     ]
     for quote in (QUOTE, LETTERHEAD_QUOTE, REPAIR_QUOTE):
         assert _suggest(APPROVAL, quote, INSTALL[0]) == [(1, "审批表"), (2, UNREAD), (3, "合同")]
+
+
+def test_pages_with_an_unsure_title_are_not_split_out():
+    """「报价单」下面是合同名的、目录里列着结算书的，说不准，不建议拆成不读的一类。"""
+    assert _suggest(APPROVAL, "报价单\n" + INSTALL[0], *INSTALL[1:]) == [(1, "审批表"), (2, "合同")]
+    assert _suggest(*INSTALL, "目录\n结算书\n现场签证单") == []
 
 
 def test_quote_page_after_a_contract_stays_with_it():
@@ -186,7 +190,9 @@ class _Upload:
         self.ocred: list[tuple[str, int]] = []
         self.prompt, self.extracted = "", []
         self.found: dict = {}
-        pdfs = {name: _pdf(pages, scanned) for name, pages, scanned in materials}
+        pdfs = {
+            name: _docx("\n".join(pages)) if name.endswith(".docx") else _pdf(pages, scanned) for name, pages, scanned in materials
+        }
         pages_of = {pdfs[name]: (name, pages) for name, pages, _ in materials}
 
         async def ocr(pdf: bytes, page: int) -> str:
@@ -274,8 +280,16 @@ def test_scan_named_contract_settlement_goes_by_its_title(monkeypatch, ocr, expe
     assert parsed["identified_type"] == expected and ocr.await_count == 1
 
 
-def _parse(filename: str, pdf: bytes) -> dict:
-    return asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(pdf))))
+def _parse(filename: str, content: bytes) -> dict:
+    return asyncio.run(parse_file(UploadFile(filename=filename, file=io.BytesIO(content))))
+
+
+def _docx(text: str) -> bytes:
+    doc = Document()
+    for line in text.splitlines():
+        doc.add_paragraph(line)
+    doc.save(buf := io.BytesIO())
+    return buf.getvalue()
 
 
 def test_quote_scan_with_a_text_layer_needs_no_ocr(monkeypatch):
@@ -311,19 +325,72 @@ def test_settlement_title_on_the_first_page_with_more_pages(scanned):
     assert _parse("001.pdf", _pdf(pages, scanned))["identified_type"] == UNREAD
 
 
-@pytest.mark.parametrize(("text", "expected"), [
-    ("虚构小区电梯安装合同\n结算书\n甲方：", "合同"), ("虚构小区电梯安装合同\n现场签证单\n工程名称：", "合同"),
-    ("虚构小区电梯安装合同\n报价单\n设备价 1", "合同"),
-    ("结算书\n合同编号：1", UNREAD), ("虚构小区电梯安装合同结算书\n合同编号：1", UNREAD), (LETTERHEAD_QUOTE, UNREAD),
-    (VARIATION, UNREAD),
+@pytest.mark.parametrize("text", ["结算书\n合同编号：1", LETTERHEAD_QUOTE, VARIATION], ids=["结算书", "报价确认书", "联系单"])
+def test_word_titles_without_a_contract_name(text):
+    assert _parse("001.docx", _docx(text))["identified_type"] == UNREAD
+
+
+# ── 文件名 × 标题写法 × 形态：标题写明的按标题；说不准的看文件名，文件名只写着这一类的才算 ──────────────
+_OWN = ("报价确认书", "结算书", "现场签证单", "工程施工联系单")  # 「报价单」常附在合同里，另算
+_CONTRACT_NAMES = ("安装合同", "安装协议", "安装合同文件")
+_SAME_LINE = ("{c} {x}", "{c}{x}", "{c}-{x}")
+_NEXT_LINE = ("{c}\n{x}", "{c}\n合同编号：XX9000050\n{x}")
+
+
+def _by_form(form: str, filename: str, title: str, monkeypatch) -> str:
+    text = f"虚构小区电梯{title}\n甲方：虚构置业有限公司\n合同总价 200000 元，工程地点在虚构市虚构区虚构路一号，共一台电梯"
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=text))
+    if form == "Word":
+        return _parse(f"{filename}.docx", _docx(text))["identified_type"]
+    return _parse(f"{filename}.pdf", _pdf([text], {"文字版": False, "扫描文字层": "layer", "扫描件": True}[form]))["identified_type"]
+
+
+@pytest.mark.parametrize("form", ["文字版", "扫描文字层", "扫描件", "Word"])
+@pytest.mark.parametrize(("filename", "titles", "names", "expected"), [
+    # 文件名看不出，或同时写着合同：标题写明才算；写着「报价单」的说不准，归合同
+    ("001", _SAME_LINE, _OWN, UNREAD), ("安装合同{x}", _SAME_LINE, _OWN, UNREAD),
+    ("001", (*_SAME_LINE, *_NEXT_LINE), ["报价单"], "合同"), ("安装合同{x}", (*_SAME_LINE, *_NEXT_LINE), ["报价单"], "合同"),
+    # 文件名只写着这一类，标题里也有
+    ("{x}", (*_SAME_LINE, *_NEXT_LINE), ("报价单", *_OWN), UNREAD),
+    # 文件名写着合同的，标题写着什么都按文件名
+    ("安装合同", (*_SAME_LINE, *_NEXT_LINE), ("报价单", *_OWN), "合同"), ("安装合同及{x}", _SAME_LINE, ("报价单", *_OWN), "合同"),
+], ids=["看不出", "两者都写", "看不出-报价单", "两者都写-报价单", "只写这一类", "合同", "合同及"])
+def test_name_title_and_form_agree(monkeypatch, form, filename, titles, names, expected):
+    wrong = [
+        (c, title, x) for c, (title, x) in zip(cycle(_CONTRACT_NAMES), product(titles, names))
+        if _by_form(form, filename.format(x=x), title.format(c=c, x=x), monkeypatch) != expected
+    ]
+    assert not wrong
+
+
+@pytest.mark.parametrize(("form", "expected"), [("文字版", UNREAD), ("扫描文字层", UNREAD), ("扫描件", UNREAD), ("Word", "合同")])
+def test_settlement_below_the_contract_name(monkeypatch, form, expected):
+    """文件名看不出、合同名下一行才写「结算书」：同一页上的算，Word 看不出是不是同一页，归合同。"""
+    assert {
+        _by_form(form, "001", title.format(c=c, x=x), monkeypatch)
+        for c, (title, x) in zip(cycle(_CONTRACT_NAMES), product(_NEXT_LINE, _OWN))
+    } == {expected}
+
+
+@pytest.mark.parametrize(("filename", "text", "expected"), [
+    # 先写「报价单」、再写合同名的，也说不准
+    ("1.pdf", "报价单\n虚构小区电梯安装合同", "合同"), ("1.pdf", "报价单编号：XX-1\n虚构小区电梯安装合同", "合同"),
+    ("报价单.pdf", "报价单\n虚构小区电梯安装合同", UNREAD), ("1.pdf", "结算书\n虚构小区电梯安装工程合同", UNREAD),
+    ("1.pdf", "工程业务报价单\n项目名称：虚构小区电梯安装合同", UNREAD),
+    # 文件名写着这一类，标题区里却有单独的合同名：前面有正文句、目录的也一样
+    ("报价单.pdf", "根据双方签订的文件，说明如下\n虚构小区电梯安装合同\n甲方：", "合同"),
+    ("报价单.pdf", "目录\n报价单\n虚构小区电梯安装合同", "合同"), ("结算书.pdf", "虚构小区电梯安装合同\n及结算书", "合同"),
+    ("结算书.pdf", "虚构小区电梯安装合同\n甲方：虚构置业有限公司\n结算书", "合同"),
+    ("签证资料.pdf", "目录\n现场签证单\n工程施工联系单", UNREAD),
 ])
-def test_word_has_no_page_breaks_to_tell_a_cover_from_a_title(text, expected):
-    """Word 里合同名下一行的「结算书」可能在下一页：拿不准，归合同。"""
-    doc = Document()
-    for line in text.splitlines():
-        doc.add_paragraph(line)
-    doc.save(buf := io.BytesIO())
-    assert _parse("001.docx", buf.getvalue())["identified_type"] == expected
+def test_contract_name_and_unread_name_in_one_title(filename, text, expected):
+    assert identify_type(filename, text) == expected
+
+
+def test_later_pages_only_rule_out_a_name(monkeypatch):
+    """文件名写着「报价单」，首页是扫描图：第 2 页是合同正文的，仍是合同。"""
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock())
+    assert _parse("报价单.pdf", _pdf(["图", *INSTALL], {1}))["identified_type"] == "合同"
 
 
 _WATERMARK = "万象签   万象签   万象签   万象签\n" * 8
@@ -390,9 +457,24 @@ def test_quotes_and_a_temporary_agreement_leave_the_install_contract_as_the_case
     assert "万分之三" in run.prompt and "9999" not in run.prompt
 
 
-def test_contract_with_a_quote_in_its_title_is_the_case_contract(monkeypatch):
-    """标题写「安装合同及报价单」的归入不读的一类时，违约金会取自买卖合同。"""
-    title = "虚构小区电梯安装合同及报价单\n合同编号：XX9000050"
+@pytest.mark.parametrize(("filename", "title", "scanned"), [
+    ("结算书.docx", "结算书", False), ("现场签证单.docx", "现场签证单", False), ("报价确认书.docx", "报价确认书", False),
+    ("1.pdf", "报价确认书", True), ("报价确认书.pdf", "报价确认书", False), ("结算书.pdf", "合同编号：XX9000050\n结算书", False),
+])
+def test_contract_name_above_the_title_does_not_replace_the_contract(monkeypatch, filename, title, scanned):
+    """首行是合同名、写着审批表上的编号：归「合同」的话，会顶掉编号栏空白的真合同，违约金取自这一份。"""
+    text = f"虚构小区电梯安装工程合同\n{title}\n合同编号：XX9000050\n金额 8888 元\n付款方式：签订后五日内付清，逾期每日按万分之八支付违约金"
+    run = _Upload(monkeypatch, *_CASE, (filename, [text], scanned))
+    assert run.types[filename] == UNREAD
+    rate = run.analyze()["breach_interest_rate_text"]
+    assert rate["value"] == "万分之三" and "安装合同.pdf" in rate["src"]
+    assert run.extracted == ["安装合同.pdf"] and "万分之八" not in run.prompt and "8888" not in run.prompt
+
+
+@pytest.mark.parametrize("title", ["合同及报价单", "合同 报价单", "合同-报价单", "合同报价单", "合同\n报价单"])
+def test_contract_with_a_quote_in_its_title_is_the_case_contract(monkeypatch, title):
+    """标题写「安装合同及报价单」「安装合同 报价单」的归入不读的一类时，违约金会取自买卖合同。"""
+    title = f"虚构小区电梯安装{title}\n合同编号：XX9000050"
     install = [INSTALL[0].replace("虚构小区电梯安装合同\n合同编号：", title), *INSTALL[1:]]
     sales = [page.replace("安装合同", "买卖合同").replace("万分之三", "万分之八") for page in INSTALL]
     run = _Upload(monkeypatch, ("审批表.pdf", [APPROVAL], False), ("1.pdf", install, True), ("买卖合同.pdf", sales, True))

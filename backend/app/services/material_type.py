@@ -12,8 +12,6 @@ from app.services.pdf_segments import (
     UNREAD_NAMES,
     head_lines,
     is_unread_head,
-    names_contract,
-    title_area,
     title_type,
 )
 
@@ -203,23 +201,17 @@ def title_decides(filename: str) -> bool:
     return bool(_CONTRACT_THEN_UNREAD_RE.search(re.sub(r"\s+", "", filename)))
 
 
-def _is_unread_material(filename: str, head: list[str], titled: bool) -> bool:
+def _is_unread_material(filename: str, title: bool | None) -> bool:
     """
-    是不是签证、报价、结算资料（#609）。认错会把真合同整份排除，比多认一份合同严重，拿不准的都不算：
-    - 文件名写着审批、验收、补充协议、战略合同的，仍按文件名；写着合同、协议的，只有 `title_decides` 的写法且标题写明才算；
-    - 文件名只写着签证、报价、结算资料，标题却是别的材料、合同名（`names_contract`）的，以标题为准。扫描件文件名认得出就
-      不识别首页（`file_parser._parse_pdf`），这时没有标题可看，按文件名；
-    - 文件名什么都没写的看标题。
-    head：开头几行（`head_lines`）；titled：首页标题是这一类（见 `identify`）。
+    是不是签证、报价、结算资料（#609）。标题（title，见 `is_unread_head`）写明的按标题，看不出、说不准的看文件名，文件名
+    只写着这一类的才算；其余都不算：认错会把真合同整份排除，比多认一份合同严重。
+    文件名写着别的材料的按文件名，只有「某某安装合同结算书」（`title_decides`）标题写明了才算。
     """
     name = re.sub(r"\s+", "", filename)
     other = next((t for k, t in _TYPE_KEYWORDS.items() if k in name), None)
     if other or "协议" in name:
-        return titled and other in (None, "合同") and title_decides(name)
-    if titled:
-        return True
-    others = any(title_type(line) not in (None, UNREAD_TYPE) or names_contract(line) for line in title_area(head))
-    return bool(_UNREAD_NAME_RE.search(name)) and not others
+        return bool(title) and other in (None, "合同") and title_decides(name)
+    return bool(title) or (title is None and bool(_UNREAD_NAME_RE.search(name)))
 
 
 def identify(
@@ -233,8 +225,7 @@ def identify(
     """
     text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；Word 没有页边界，paged 为假。后两个只
     用来认签证、报价、结算资料的标题，这个标题只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成
-    「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替；Word 里合同名下一行的
-    「结算书」也可能在下一页，拿不准，不算（`is_unread_head`）。
+    「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替。
 
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
@@ -263,7 +254,10 @@ def identify(
             unsure = first_page_unread or _names_another_material(filename)
             return Identified("未知", None if unsure else named)
     first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
-    if _is_unread_material(filename, lines, not first_page_unread and is_unread_head(first_lines, paged=paged)):
+    title = is_unread_head(first_lines, paged=paged)
+    if title is None and is_unread_head(lines) is False:  # 首页看不出：后面页的标题只用来排除
+        title = False
+    if _is_unread_material(filename, title):
         return Identified(UNREAD_TYPE)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:

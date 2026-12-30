@@ -23,7 +23,10 @@ _READ_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="title-read")
 
 
 class UntypedScan(Protocol):
-    """等着看首页标题的扫描件（上传接口的 ParsedFile）；认出后直接写回 identified_type 与 pleading。"""
+    """
+    等着看首页标题的材料（上传接口的 ParsedFile）：多是扫描件，也可能是首页为扫描图的文字版 PDF，可能已有按文件名、文字
+    认出的类型。认出后直接写回 identified_type 与 pleading。
+    """
 
     filename: str
     file_id: str | None

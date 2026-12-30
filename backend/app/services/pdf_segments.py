@@ -21,13 +21,13 @@ class Segment(BaseModel):
 
 
 # 签证、报价、结算资料的名称（#609）：文件名里含有、或整行标题以它结尾。
-# 「签证的协议」「结算方式补充协议」不是
-UNREAD_NAMES = (
-    r"(?:(?:工程(?:施工)?|施工)联系单|签证(?:工程量)?(?:确认)?[单书]|签证资料|报价(?:确认)?[单书]|结算(?:[单书]|资料))"
-)
+# 「签证的协议」「结算方式补充协议」不是。合同常附「报价单」，和合同名写在一起时说不准是哪一种，单独列出
+_OWN_NAMES = r"(?:工程(?:施工)?|施工)联系单|签证(?:工程量)?(?:确认)?[单书]|签证资料|报价确认[单书]|结算(?:[单书]|资料)"
+UNREAD_NAMES = rf"(?:{_OWN_NAMES}|报价[单书])"
 # 「某某安装合同结算书」是一份材料的名称；「安装合同及报价单」「安装合同暨报价单」里还有合同，不算。文件名、标题同一口径
 _JOINED = "及和与暨兼含附、,，+＋&/／"
-CONTRACT_THEN_UNREAD = rf"(?:合同|协议)[^{_JOINED}]*{UNREAD_NAMES}"
+_CONTRACT_THEN = rf"(?:合同|协议)[^{_JOINED}]*"
+CONTRACT_THEN_UNREAD = rf"{_CONTRACT_THEN}{UNREAD_NAMES}"
 # 合同正文折行后也会以这些名称结尾（「竣工验收合格后30日内递交结算资料」）：带这些用语的不算标题
 _UNREAD_BODY = r"报送|递交|上报|编制|办理|审核|审定|收到|凭|[日天]内|(?:合格|完成|完工|竣工)后|以(?:现场|工程|签证|结算|报价)"
 # 整行就是标题才算。认单个文件类型的口径（开头 300 字含关键词）太宽：合同正文页常提到「验收报告」「合同」，
@@ -40,7 +40,7 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
     (re.compile(r"(?:检验|验收|检测)报告(?:书)?$"), "验收报告"),
     (
         re.compile(
-            rf"^(?!.*(?:{_UNREAD_BODY}))(?:(?!.*(?:合同|协议))|(?=.*{CONTRACT_THEN_UNREAD}))"
+            rf"^(?!.*(?:{_UNREAD_BODY}))(?:(?!.*(?:合同|协议))|(?=.*{_CONTRACT_THEN}(?:{_OWN_NAMES})))"
             rf".*{UNREAD_NAMES}[一二三四五六七八九十\d]*$"
         ),
         UNREAD_TYPE,
@@ -52,8 +52,6 @@ _UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES})(?:编号|N[oO][.．]?)[：:]?[^�
 # 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」也算，后面跟着的编号先去掉
 _CONTRACT_NAME_RE = re.compile(rf"(?:合同|协议)(?:(?:书|文件|文本|条款)?$|.*[{_JOINED}].*{UNREAD_NAMES}$)")
 _CONTRACT_NO_RE = re.compile(r"[（(]?(?:合同)?(?:编号|号)[：:][^：:]*$")
-# 合同名的下一行写着「报价单」「及结算资料」：可能是合同附的，仍是合同；「结算书」「签证单」才是另一种材料
-_WITH_CONTRACT_RE = re.compile(rf"^[{_JOINED}]|报价")
 # 标题后常跟的括注（「安装合同（正本）」）去掉再比；material_type 认起诉状标题也用
 TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
 # 附件页的标题（「附件三 电梯验收报告」）是所在材料的一部分；目录行带点线和页码
@@ -133,24 +131,34 @@ def _is_inner_line(line: str) -> bool:
     return bool(_INNER_PAGE_RE.search(line) or (_BODY_WORDS_RE.search(line) and not re.search(r"[：:]", line)))
 
 
-def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool:
+def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool | None:
     """
-    开头几行（`head_lines`）里有没有签证、报价、结算资料的标题（#609）。结算书首页常先写一行合同名
-    「某某电梯安装工程合同」，下一行才是「结算书」：合同名（`names_contract`）后面紧接着的一行才算，隔了别的行的、
-    下一行是「报价单」的（`_WITH_CONTRACT_RE`）仍是合同；「目录」下面列着「报价单」的也不算。
-    paged：lines 确实都在同一页上。Word 看不出分页，合同名可能是单独一页的封面、「结算书」是下一页的，这时也算合同。
+    开头几行（`head_lines`）的标题是不是签证、报价、结算资料（#609）：是为真；是合同或别的材料为假；看不出、说不准为 None，
+    由文件名定（`material_type`）。合同名和紧接着的名称当成一个标题看，写在一行、换行、中间隔着「合同编号：」都一样。
+
+    说不准的只有两种：标题里既有合同名又有「报价单」（合同常附报价单）；paged 为假（Word 看不出分页，合同名可能是
+    单独一页的封面）时，合同名换行后才写「结算书」。目录、附件编号、正文句子下面列着的名称不是标题。
     """
-    after_contract = False
-    for i, line in enumerate(title_area(lines)):
+    area = title_area(lines)
+    listed = False  # 前面出现过目录、附件编号、正文句子
+    for i, line in enumerate(area):
         found = title_type(line)
-        if found == UNREAD_TYPE and after_contract:
-            return paged and not _WITH_CONTRACT_RE.search(line)
-        if found == UNREAD_TYPE and i < _TITLE_LINES:
-            return True
-        if after_contract or found not in (None, "合同") or "目录" in line or _is_inner_line(line):
+        if found == UNREAD_TYPE and not listed and i < _TITLE_LINES:
+            return True if _clear_after_contract(line) or not any(map(names_contract, area)) else None
+        if found not in (None, UNREAD_TYPE, "合同"):
             return False
-        after_contract = names_contract(line)
-    return False
+        if names_contract(line):
+            after = next((ln for ln in area[i + 1 :] if _CONTRACT_NO_RE.sub("", ln)), "")
+            if title_type(after) != UNREAD_TYPE or names_contract("合同" + after):  # 「及结算资料」里还有合同
+                return False
+            return True if _clear_after_contract(after) and paged and not listed else None
+        listed = listed or "目录" in line or _is_inner_line(line)
+    return None
+
+
+def _clear_after_contract(line: str) -> bool:
+    """这一行接在合同名后面，仍写明是签证、报价、结算资料：「结算书」是，「报价单」说不准。"""
+    return title_type("合同" + line) == UNREAD_TYPE
 
 
 def page_title_type(text: str) -> DocType | None:
@@ -159,7 +167,7 @@ def page_title_type(text: str) -> DocType | None:
         return UNREAD_TYPE
     lines = [re.sub(r"\s+", "", ln) for ln in text.splitlines() if ln.strip()][:_TITLE_LINES]
     for line in lines:
-        if found := title_type(line):
+        if (found := title_type(line)) and found != UNREAD_TYPE:  # 这一类上面已经判过，说不准的不算
             return found
         if _is_inner_line(line):
             return None
