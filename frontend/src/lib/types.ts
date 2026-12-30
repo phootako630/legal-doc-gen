@@ -8,7 +8,7 @@ export interface PageText {
 
 /** 后端返回的单个文件解析结果 */
 /** 文件类型（上传页律师可改） */
-export type DocType = '审批表' | '合同' | '补充协议' | '验收报告' | '战略合同' | '未知';
+export type DocType = '审批表' | '合同' | '补充协议' | '验收报告' | '战略合同' | '签证报价结算资料' | '未知';
 
 /** 合并文件里的一段：第 start–end 页（1 起、两端都含）是一份 type 类材料 */
 export interface Segment {

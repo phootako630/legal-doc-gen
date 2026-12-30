@@ -1,12 +1,14 @@
 # Agent 运行封装：启动/恢复图，把图状态或 interrupt 收敛成对外的 CaseState。
 #
-# run_id 即 LangGraph 的 thread_id；SQLite checkpointer 按此隔离每次会话。
+# run_id 是会话编号；LangGraph 的 thread 一般就是它，补充过材料的是换进来的那次重跑的 thread（checkpoint.graph_thread，#598）。
 # 分析在后台任务里跑：accept_analysis 受理后立即返回会话编号，run_analyze / run_analyze_once 等到跑完；同一请求编号
 # （前端每次上传生成一个）只真正分析一次。reanalyze 让分析失败的案件从中断处接着跑（#373）。
+# 补充材料后重新分析见 agent/supplement.py：在这里登记、放进后台（start_work），用同一套跑图的函数（run_graph）。
 # read_case 推出案件状态（分析中 / 等您选择 / 失败……）；「我的案件」的列表与保存修改见 agent/cases.py。
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import time
@@ -20,7 +22,7 @@ from functools import partial
 from langgraph.types import Command, StateSnapshot
 
 from app import config
-from app.agent import checkpoint, register_sync
+from app.agent import checkpoint, register_sync, supplement_swap
 from app.agent.graph import get_graph
 from app.agent.state import (
     CaseState,
@@ -37,7 +39,14 @@ from app.services import (
     llm_progress,
     run_log,
 )
-from app.services.case_contract import unclear_reason
+from app.services.breakpoint_answers import (
+    Answers,
+    kept_answer,
+    previous_values,
+    with_answer,
+)
+from app.services.case_contract import case_files, unclear_reason
+from app.services.clause_location import refine_clause_locations
 from app.services.derived_fields import contract_unclear_fields
 from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
@@ -48,11 +57,18 @@ from app.services.material_location import (
     locate_noted_fields,
     merged_materials,
 )
+from app.services.supplement_changes import (
+    SupplementChange,
+    filled_later,
+    supplement_changes,
+    system_values,
+)
 from app.services.word_material import find_word
 
 
-def _config(run_id: str) -> dict:
-    return {"configurable": {"thread_id": run_id}}
+async def _config(run_id: str) -> dict:
+    """案件当前结果所在的 thread。"""
+    return checkpoint.thread_config(await checkpoint.graph_thread(run_id))
 
 
 def _interrupt_payload(snapshot) -> dict | None:
@@ -63,17 +79,27 @@ def _interrupt_payload(snapshot) -> dict | None:
     return None
 
 
+def _asks_lawyer(snapshot: StateSnapshot, answers: Answers) -> bool:
+    """停在要律师回答的断点上。问题没变、会沿用上次答案的断点（补充材料后）律师没见过，不算。"""
+    payload = _interrupt_payload(snapshot)
+    return payload is not None and kept_answer(payload["pending"], answers) is None
+
+
 async def _stopped_at(run_id: str) -> StateSnapshot:
     """
     案件停在哪：正常就是最新的快照；没跑完又没有断点时，退回最近一份带断点的，让律师从那里重新作答。
     质保金、台数断点各在自己的节点里，作答后节点已经跑完，之后的步骤出错或被重启打断，最新快照里就没有断点了；
-    只看它，前几分钟的识别会白费。从没停过断点的（首次分析就失败）仍返回最新的那份。
+    只看它，前几分钟的识别会白费。补充材料后律师重新答了一个断点、后面的断点自动沿用上次的答案时出错，同样退回律师答的那个。
+    从没停过断点的（首次分析就失败）仍返回最新的那份。
     """
     graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
-    if snapshot.tasks and not _interrupt_payload(snapshot):
-        async for past in graph.aget_state_history(_config(run_id)):
-            if _interrupt_payload(past):
+    record = await checkpoint.load_run(run_id)
+    config = checkpoint.thread_config(record.thread if record else run_id)
+    answers = (record.answers if record else None) or []
+    snapshot = await graph.aget_state(config)
+    if snapshot.tasks and not _asks_lawyer(snapshot, answers):
+        async for past in graph.aget_state_history(config):
+            if _asks_lawyer(past, answers):
                 return past
     return snapshot
 
@@ -84,6 +110,19 @@ def _finished(snapshot: StateSnapshot) -> bool:
     但 tasks 还在。登记过却连第一份 checkpoint 都没写下的（进程很早就被杀），values 为空。
     """
     return bool(snapshot.values) and not snapshot.tasks
+
+
+async def system_result(run_id: str) -> tuple[dict[str, str | None], bool]:
+    """
+    律师此刻看到的系统值（没跑完的，条款位置先统一写法），与流程是不是已经跑完。按 _stopped_at 取：作答后出错、退回断点的，最新那份快照里有没生效的答案。
+    """
+    snapshot = await _stopped_at(run_id)
+    fields, finished = snapshot.values.get("extracted_fields") or {}, _finished(snapshot)
+    if not finished:
+        # 条款位置的写法到最后的校验才统一（nodes.validate_node）：不先统一，会把「第五条」与「第5.1条」当成有变化
+        fields = copy.deepcopy(fields)
+        refine_clause_locations(fields, case_files(snapshot.values.get("files") or []))
+    return system_values(fields), finished
 
 
 def _broken_off(snapshot: StateSnapshot) -> bool:
@@ -166,6 +205,8 @@ _running: dict[str, _Running] = {}
 
 # 会话编号 → 上次分析失败的原因，给律师看。只留在内存：重启后没有了，页面照样能重新分析
 _failures: dict[str, str] = {}
+# 会话编号 → 上次补充材料没有分析成功的原因，另放一份：原案件的结果还在，不算「分析失败」
+supplement_failures: dict[str, str] = {}
 
 
 @contextmanager
@@ -183,6 +224,10 @@ def _mark_running(run_id: str, progress_id: str | None) -> Iterator[None]:
 
 def is_running(run_id: str) -> bool:
     return run_id in _running
+
+
+def running_cases() -> frozenset[str]:
+    return frozenset(_running)
 
 
 def _status(run_id: str, snapshot: StateSnapshot, record: checkpoint.RunRecord) -> CaseStatus:
@@ -231,6 +276,17 @@ def can_reanalyze(snapshot: StateSnapshot, status: CaseStatus) -> bool:
     return status == "failed" and _cannot_continue(snapshot) is None
 
 
+def supplement_state(record: checkpoint.RunRecord, status: CaseStatus) -> dict:
+    """补充材料相关的几项，案件详情与「我的案件」共用。"""
+    failed = record.supplement_unfinished and status != "analyzing"
+    return {
+        "can_supplement": status in ("pending", "review", "generated"),
+        "supplement_failed": failed,
+        "supplement_failure": supplement_failures.get(record.run_id) if failed else None,
+        "generated_before_supplement": record.generated_before_supplement,
+    }
+
+
 def _contract_unclear(values: dict) -> ContractUnclear | None:
     """分不清本案合同时，是哪几份、为什么、影响哪些字段。"""
     files = values.get("files") or []
@@ -244,12 +300,34 @@ def _contract_unclear(values: dict) -> ContractUnclear | None:
     )
 
 
+def _pending_decision(pending: dict, record: checkpoint.RunRecord) -> PendingDecision:
+    """补充材料后重新问的断点，附上律师之前给这几栏定的值。"""
+    previous = (
+        previous_values(pending.get("field_keys") or [], record.edits, record.answers or [])
+        if record.before_supplement
+        else {}
+    )
+    return PendingDecision(**pending, previous_values=previous)
+
+
+def _changes(record: checkpoint.RunRecord, status: CaseStatus, fields: dict) -> list[SupplementChange]:
+    """「补充材料后有变化」。停在断点时派生字段还没算出来，跑完才列。"""
+    before = record.before_supplement
+    if before is None or status not in ("review", "generated"):
+        return []
+    later = None if before["finished"] else filled_later(fields)
+    return supplement_changes(before["fields"], system_values(fields), before["edits"], later)
+
+
 async def _collect(run_id: str) -> CaseState:
+    was_running = is_running(run_id)
     # 登记先于图读出：中途别处改过时，交出去的是旧版本号配新内容，下次提交会被拒绝；反过来则会放过旧内容
     record = await checkpoint.load_run(run_id)
     if record is None:
         raise KeyError(run_id)
     snapshot, status = await read_case(record)
+    if was_running:  # 读登记的途中恰好跑完：登记是旧的，补充材料的会被当成没成功。这次仍算分析中，页面稍后再取
+        status = "analyzing"
     base = {
         "run_id": run_id,
         "status": status,
@@ -259,6 +337,7 @@ async def _collect(run_id: str) -> CaseState:
         "expires_at": record.expires_at,
         "can_reanalyze": can_reanalyze(snapshot, status),
         "failure": _failures.get(run_id) if status == "failed" else None,
+        **supplement_state(record, status),
     }
     if status in ("analyzing", "failed"):
         return CaseState(**base)
@@ -274,7 +353,8 @@ async def _collect(run_id: str) -> CaseState:
         validations=validations,
         contract_unclear=_contract_unclear(values),
         readiness=source.get("readiness") or 0,
-        pending=PendingDecision(**pending) if pending else None,
+        pending=_pending_decision(pending, record) if pending else None,
+        supplement_changes=_changes(record, status, values.get("extracted_fields") or {}),
         material_locations=await _material_locations(run_id, values, validations, pending),
         merged_materials=[
             MergedMaterial(**m) for m in merged_materials(run_id, values.get("files") or [])
@@ -302,6 +382,7 @@ async def purge_expired_cases() -> None:
         await _log_abandoned()
     except Exception as exc:  # noqa: BLE001 — 统计失败不能挡住保留期清理
         run_log.log_event("abandoned_scan_error", error=type(exc).__name__)
+    await _settle_supplements()
     # 起诉登记表（#392）：先抄下到期案件最后的状态，再清除案件；抄不下来也照常清除，保留期优先
     await register_sync.sync()
     try:
@@ -310,11 +391,25 @@ async def purge_expired_cases() -> None:
         logs = await asyncio.to_thread(run_log.purge_old)
         # 线上案件快照（#157）：调用录制与案件快照，保留期 SNAPSHOT_RETENTION_DAYS
         calls = await asyncio.to_thread(call_recorder.purge_old)
-        snapshots = await asyncio.to_thread(case_snapshot.purge_old)
+        snapshots = await asyncio.to_thread(case_snapshot.purge_old, in_use=await checkpoint.supplement_sources())
         run_log.log_event("purge", runs=runs, files=files, logs=logs, calls=calls, snapshots=snapshots)
     except Exception as exc:  # noqa: BLE001 — 清理是尽力而为
         run_log.log_event("purge_error", error=type(exc).__name__)
     await register_sync.purge()
+
+
+async def _settle_supplements() -> None:
+    """补充材料换好之后没收尾完的，在这里补上。"""
+    try:
+        unsettled = await checkpoint.unsettled_supplements()
+    except Exception as exc:  # noqa: BLE001 — 不能挡住保留期清理，下一次再补
+        run_log.log_event("supplement_settle_error", error=type(exc).__name__)
+        return
+    for run_id in unsettled:
+        try:
+            await supplement_swap.settle(run_id)
+        except Exception as exc:  # noqa: BLE001 — 一个案件出错不影响其余的
+            run_log.log_event("supplement_settle_error", run_id=run_id, error=type(exc).__name__)
 
 
 async def purge_account_links() -> None:
@@ -390,7 +485,7 @@ def _end_run() -> None:
 
 
 # ── 发起分析 ──────────────────────────────────────────────────────────────────
-# 首次分析与重新分析都由 _start 登记、放进后台任务：请求断开、律师离开页面都不影响它。
+# 首次分析、重新分析与补充材料都由 start_work 登记、放进后台任务：请求断开、律师离开页面都不影响它。
 # 每个账号同时最多两个，免得一人占满模型与 OCR；断点作答不占名额。未开启登录（本地开发、eval）没有账号，不限制。
 MAX_ANALYSES_PER_USER = 2
 
@@ -403,14 +498,15 @@ class TooManyAnalyses(Exception):
 _Work = Callable[[Callable[[], None]], Awaitable[None]]
 
 
-def _start(
+def start_work(
     run_id: str,
     work: _Work,
     owner: str | None,
     progress_id: str | None = None,
+    failures: dict[str, str] = _failures,
 ) -> _Running:
     """
-    查排空、名额、是否已在跑，登记并放到后台执行。
+    查排空、名额、是否已在跑，登记并放到后台执行；没成功时把给律师看的原因记进 failures。
     整个函数没有 await：查与登记之间不会被插队，/busy 也不会漏掉刚受理的。
     """
     if run_id in _running:
@@ -419,7 +515,7 @@ def _start(
     if owner is not None and len(mine) >= MAX_ANALYSES_PER_USER:
         raise TooManyAnalyses()
     _begin_run()
-    _failures.pop(run_id, None)
+    failures.pop(run_id, None)
     accepted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     entry = _running[run_id] = _Running(progress_id or run_id, owner=owner, accepted=accepted)
 
@@ -436,7 +532,7 @@ def _start(
         if exc is None:
             return
         if reason := lawyer_reason(exc):
-            _failures[run_id] = reason
+            failures[run_id] = reason
         if accepted.done():
             # 发起的页面可能早已离开，没有人收到这个错误；写进度库失败这类不在节点里的，也没有节点的出错记录
             run_log.log_event("analyze_failed", run_id=run_id, **error_types(exc))
@@ -467,35 +563,52 @@ def _first_analysis(
         # 上传接口已给同名材料编号；直接调用分析接口的旧客户端、eval 也在这里兜底（#121）
         names = unique_filenames([f.get("filename", "") for f in files])
         named = [{**f, "filename": name} for f, name in zip(files, names)]
-        # 线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上
         case_snapshot.start(run_id, named, internet_allowed, owner)
-        materials = [{k: v for k, v in f.items() if k != "source_id"} for f in named]
-        scanned = [f["filename"] for f in materials if f.get("is_scanned")]
+        materials = without_source_ids(named)
         run_log.log_event(
             "run_start",
             files=len(materials),
-            scanned=len(scanned),
+            scanned=sum(bool(f.get("is_scanned")) for f in materials),
             internet_allowed=internet_allowed,
         )
-        await _run_graph(
-            run_id,
-            {
-                "files": materials,
-                "internet_allowed": internet_allowed,
-                "scanned_filenames": scanned,
-                "pending": None,
-            },
-        )
+        await run_graph(run_id, graph_input(materials, internet_allowed), [])
 
     return work
 
 
-async def _run_graph(run_id: str, given: dict | None) -> None:
-    """跑到断点或跑完；given 为 None 是从中断处接着跑。"""
+def without_source_ids(files: list[dict]) -> list[dict]:
+    """线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上。"""
+    return [{k: v for k, v in f.items() if k != "source_id"} for f in files]
+
+
+def graph_input(materials: list[dict], internet_allowed: bool) -> dict:
+    """从头分析一组材料时，图的初始状态。"""
+    return {
+        "files": materials,
+        "internet_allowed": internet_allowed,
+        "scanned_filenames": [f["filename"] for f in materials if f.get("is_scanned")],
+        "pending": None,
+    }
+
+
+async def run_graph(thread: str, given: dict | Command | None, answers: Answers) -> Answers:
+    """
+    跑到要律师回答的断点或跑完；given 为 None 是从中断处接着跑。途中的断点，问题与候选值和上次（answers）一样的，沿用上次
+    的答案接着跑；返回沿用了的，按先后。
+    """
     t0 = time.monotonic()
     graph = await get_graph()
-    await graph.ainvoke(given, _config(run_id))
+    config = checkpoint.thread_config(thread)
+    await graph.ainvoke(given, config)
+    applied: Answers = []
+    while payload := _interrupt_payload(await graph.aget_state(config)):
+        kept = kept_answer(payload["pending"], answers)
+        if kept is None:
+            break
+        await graph.ainvoke(Command(resume=kept), config)
+        applied.append({"pending": payload["pending"], "answers": kept})
     run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
+    return applied
 
 
 async def run_analyze(
@@ -503,7 +616,7 @@ async def run_analyze(
 ) -> CaseState:
     """启动一次 agent 会话，等到结果（可能带 pending 断点）。owner 为发起的登录账号。"""
     run_id = uuid.uuid4().hex
-    entry = _start(run_id, _first_analysis(run_id, files, internet_allowed, owner), owner)
+    entry = start_work(run_id, _first_analysis(run_id, files, internet_allowed, owner), owner)
     await asyncio.shield(entry.task)  # 请求断开时只放弃等待，分析照常跑完
     return await _collect(run_id)
 
@@ -524,7 +637,7 @@ async def _continue_analysis(run_id: str, accepted: Callable[[], None]) -> None:
     snapshot = await _failed_at(run_id)  # 登记之后再看一次：受理前的那次看完到登记之间，别处可能已经分析完
     accepted()
     run_log.log_event("reanalyze", step=[task.name for task in snapshot.tasks])
-    await _run_graph(run_id, None)
+    await run_graph(await checkpoint.graph_thread(run_id), None, [])
 
 
 async def reanalyze(run_id: str, user: str | None = None) -> None:
@@ -540,7 +653,7 @@ async def reanalyze(run_id: str, user: str | None = None) -> None:
         raise CaseChanged(run_id)
     if reason := _cannot_continue(await _failed_at(run_id)):
         raise CannotContinue(reason)
-    entry = _start(run_id, partial(_continue_analysis, run_id), user)
+    entry = start_work(run_id, partial(_continue_analysis, run_id), user)
     await asyncio.shield(entry.accepted)
 
 
@@ -599,6 +712,7 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     record = await checkpoint.load_run(run_id)
     if record is None:
         raise KeyError(run_id)
+    await supplement_swap.settle(run_id)  # 断点答案要记进换好之后的那份案件快照
     snapshot = await _stopped_at(run_id)
     answered = _already_answered(snapshot, decisions)
     if version is None and answered:
@@ -609,15 +723,29 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     run_log.set_run_id(run_id)
     # 只记律师本次决定了哪些字段，不记取值；wait_s = 停在断点到律师作答的秒数（#75）
     run_log.log_event("resume", decided_keys=sorted(decisions), wait_s=_waited_s(snapshot))
-    t0 = time.monotonic()
     graph = await get_graph()
     await graph.aupdate_state(snapshot.config, None, as_node="__copy__")
-    await graph.ainvoke(Command(resume=decisions), _config(run_id))
-    await checkpoint.bump_version(run_id)
+    answers = with_answer(prior_answers(record), payload["pending"], decisions)
+    applied = await run_graph(record.thread, Command(resume=decisions), answers)
+    await checkpoint.bump_version(run_id, answers, decisions)
     # 恢复成功才记入快照：失败重试不留下没被 agent 接受的回答（#159 评审）；
     # 连同这一轮断点当时问的问题与候选项，统计律师选了哪个候选（#74）
     case_snapshot.add_decisions(run_id, decisions, payload.get("pending"))
-    run_log.log_event("run_pass", duration_ms=round((time.monotonic() - t0) * 1000))
+    for entry in applied:  # 补充材料后，律师答完这一个、后面没变的断点沿用了上次的答案
+        case_snapshot.add_decisions(run_id, entry["answers"], entry["pending"])
+
+
+def prior_answers(record: checkpoint.RunRecord) -> Answers:
+    """律师以前在断点处的答案。登记里还没有的（升级前答的）退回看案件快照，形状相同；没开快照的取不到，断点会重新问。"""
+    if record.answers is not None:
+        return record.answers
+    try:
+        case = case_snapshot.load(record.run_id) or {}
+    except (OSError, ValueError):  # 读不出就当没有：多问一次，不影响作答
+        return []
+    return [
+        {"pending": d["pending"], "answers": d.get("answers") or {}} for d in case.get("decisions") or [] if d.get("pending")
+    ]
 
 
 # ── 幂等：同一请求编号只分析一次 ──────────────────────────────────────────────
@@ -710,7 +838,7 @@ async def review_materials(run_id: str, user: str | None = None) -> tuple[list[d
     if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
         return None
     graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
+    snapshot = await graph.aget_state(await _config(run_id))
     values = snapshot.values or {}
     files = values.get("files")
     if not isinstance(files, list):
@@ -733,7 +861,7 @@ async def case_material(run_id: str, ref: str, user: str | None = None) -> str |
     if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
         return None
     graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
+    snapshot = await graph.aget_state(await _config(run_id))
     return find_material(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
@@ -745,7 +873,7 @@ async def case_word_text(run_id: str, ref: str, user: str | None = None) -> str 
     if await checkpoint.is_expired(run_id) or not await checkpoint.can_access(run_id, user):
         return None
     graph = await get_graph()
-    snapshot = await graph.aget_state(_config(run_id))
+    snapshot = await graph.aget_state(await _config(run_id))
     return find_word(run_id, ref, (snapshot.values or {}).get("files") or [])
 
 
@@ -802,7 +930,7 @@ async def _accept(
     known = run_id is not None and not is_running(run_id)
     snapshot = await _stopped_at(run_id) if known else None
 
-    # 上面有 await，期间同编号的另一个请求可能已经受理：再查一次。从这里到 _start 登记完没有 await，不会再被插队
+    # 上面有 await，期间同编号的另一个请求可能已经受理：再查一次。从这里到 start_work 登记完没有 await，不会再被插队
     if key in _inflight:
         inflight_fp, run_id = _inflight[key]
         if inflight_fp != fingerprint:
@@ -822,7 +950,7 @@ async def _accept(
     else:
         work = partial(_continue_analysis, run_id)
     # 进度以请求编号为 id：升级前打开的处理页按它查
-    entry = _start(run_id, work, owner, progress_id=key)
+    entry = start_work(run_id, work, owner, progress_id=key)
     _inflight[key] = (fingerprint, run_id)
     entry.task.add_done_callback(lambda _: _inflight.pop(key, None))
     return await _registered(run_id, entry)

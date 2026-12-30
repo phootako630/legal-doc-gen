@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Container, Iterable
 from typing import TypeVar
 
 from app.config import OCR_MAX_CONCURRENCY
 from app.services.derived_fields import OCR_BUDGET_HINT
+from app.services.ocr_reuse import cost, within_budget
 from app.services.page_reads import is_fully_read, known_pages
 
 # 记在材料上的键：没读到的页 → 原因，[[页码, 原因], ...]，按页码升序；读完的不记
@@ -43,13 +44,21 @@ _Result = TypeVar("_Result")
 _RETRY_HINT = "建议稍后新建案件，重新上传全部材料再分析一次。"
 
 
-def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> list[tuple[int, int]]:
+def plan_pages(
+    unread: list[list[int]],
+    left: int,
+    rest_cap: int,
+    reused: Container[tuple[int, int]] = (),
+    cap_counts_reused: bool = True,
+) -> list[tuple[int, int]]:
     """
     各份扫描报告（没读过的页码，升序，按份排）这次读哪些页，按读的先后排：（第几份，页码）。先读各份第 1 页，只受全案剩余页数
     left 约束：台数按首页数，60 份报告就要读 60 页。再读各份的第 2 页，最后读其余页，这两类合计不超过 rest_cap，也不超过 left。
     第 1 页已有文字的报告，剩下的页不算首页，排在别的报告首页之后。
+    reused 是补充材料之前识别过的页，不占 left；cap_counts_reused 决定它们占不占 rest_cap（什么时候占见 read_reports）。
     """
-    heads = [(i, n) for i, pages in enumerate(unread) for n in pages if n == 1][:left]
+    heads = within_budget([(i, n) for i, pages in enumerate(unread) for n in pages if n == 1], reused, left)
+    left -= cost(heads, reused)
     # 第几轮读（前 REPORT_HEAD_PAGES 页各算一轮，其余页都在最后一轮）、第几份、页码
     others = sorted(
         (min(turn, REPORT_HEAD_PAGES), i, n)
@@ -57,7 +66,10 @@ def plan_pages(unread: list[list[int]], left: int, rest_cap: int) -> list[tuple[
         for turn, n in enumerate(pages)
         if n != 1
     )
-    return [*heads, *((i, n) for _, i, n in others[: min(rest_cap, left - len(heads))])]
+    rest = [(i, n) for _, i, n in others]
+    if cap_counts_reused:
+        return [*heads, *within_budget(rest[:rest_cap], reused, left)]
+    return [*heads, *within_budget(rest, reused, min(rest_cap, left))]
 
 
 async def read_reports(
@@ -66,31 +78,43 @@ async def read_reports(
     rest_cap: int,
     reserve: int,
     ocr_pages: Callable[[list[tuple[int, int]]], Awaitable[list[dict | None]]],
-    enough: Callable[[list[tuple[int, int]], list[dict | None]], bool],
+    enough: Callable[[list[tuple[int, int]], list[dict | None]], bool] | None,
+    reused: Container[tuple[int, int]] = (),
 ) -> tuple[list[tuple[int, int]], list[dict | None], int, str]:
     """
     读各份扫描报告的页。先读 plan_pages 排的那些；读完台数还不够、又有因页数上限没读的页，就照同样的先后接着往后读，每批
     之后数一次，够了、读完或页数用完就停（#610：60 份报告合并成一个扫描 PDF，首页只算 1 页，按 rest_cap 读只数出 31 台）。
     接着读不受 rest_cap 约束，只受全案剩余页数 left 约束，并给后面的步骤留 reserve 页；第一段读的页不因此变少。
-    enough(计划, 结果) 判断已读到的台数够不够。
+    enough(计划, 结果) 判断已读到的台数够不够；没有台数可比时为 None，读完第一段就停。
+
+    reused 是补充材料之前识别过的页：ocr_pages 直接取用，不占页数。第一段仍按它们占 rest_cap 来排，读完才问 enough，
+    停下的位置就与一次传齐相同；没有台数可比、只因 rest_cap 停下的，再用这次的新额度往后读到用满 rest_cap（#598）。
 
     返回计划读的页、逐项对应的结果（识别服务不可用、停下时没读到的不在里面，见 read_in_batches）、占用的页数，以及计划以外的页
     为什么没读：接着读时数够了就停的写 ENOUGH，其余写 OVER_LIMIT（第一段读完就够了的也是，那时停在 rest_cap）。服务不可用而
     停下的，本来还要接着读的页都算在计划里，记成服务不可用。
     """
-    plan = plan_pages(unread, left, rest_cap)
-    results, asked = await read_in_batches(plan, ocr_pages)
-    if enough(plan, results):
-        return plan, results, asked, OVER_LIMIT
-    room = max(left - reserve, 0)
-    full = [*plan, *plan_pages(unread, room, room)[len(plan) :]]
+    plan = plan_pages(unread, left, rest_cap, reused)
+    results, tried = await read_in_batches(plan, ocr_pages)
+    if enough is None:
+        wanted = plan_pages(unread, left, rest_cap, reused, cap_counts_reused=False)
+    elif enough(plan, results):
+        return plan, results, cost(plan[:tried], reused), OVER_LIMIT
+    else:
+        room = max(left - reserve, 0)
+        wanted = plan_pages(unread, room, room, reused, cap_counts_reused=False)
+    planned = set(plan)
+    full = [*plan, *(page for page in wanted if page not in planned)]
     if len(results) < len(plan):
-        return full, results, asked, OVER_LIMIT
-    more, more_asked = await read_in_batches(
-        full[len(plan) :], ocr_pages, lambda pages: enough(full, [*results, *pages])
-    )
-    results, asked = [*results, *more], asked + more_asked
-    if len(more) == more_asked and len(results) < len(full):
+        return full, results, cost(plan[:tried], reused), OVER_LIMIT
+
+    def reached(pages: list[dict | None]) -> bool:
+        return enough is not None and enough(full, [*results, *pages])
+
+    more, more_tried = await read_in_batches(full[len(plan) :], ocr_pages, reached)
+    asked = cost(full[: len(plan) + more_tried], reused)
+    results = [*results, *more]
+    if len(more) == more_tried and len(results) < len(full):
         return full[: len(results)], results, asked, ENOUGH
     return full, results, asked, OVER_LIMIT
 
@@ -105,8 +129,8 @@ async def read_in_batches(
     逐项对应的结果：超时 / 出错的为 None，读到了的（空白页也算）真值须为真，不能是空串。一批多页全部超时 / 出错时，隔几秒把
     这一批再读一次，还是全部失败就停：识别服务多半不可用，逐批等满超时要几个小时。每批之后问一次 enough（到目前为止的结果），
     够了也停；不传就一直读完。
-    返回与 targets 逐项对应的结果（停下时后面没去读的不在里面）与占用的页数（重读不另占）。因识别失败停下的，最后那一批占页数
-    但不在结果里，结果比页数少。
+    返回与 targets 逐项对应的结果（停下时后面没去读的不在里面）与读到第几页为止（重读不另算）。因识别失败停下的，最后那一批算
+    读过、但不在结果里，结果比页数少。
     """
     pages: list[_Result | None] = []
     for start in range(0, len(targets), OCR_MAX_CONCURRENCY):

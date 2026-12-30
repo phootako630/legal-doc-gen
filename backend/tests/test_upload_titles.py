@@ -9,6 +9,7 @@ import pytest
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
+from app import config
 from app.main import app
 from app.services import file_parser, file_store, upload_progress
 
@@ -259,3 +260,63 @@ def test_parse_file_alone_still_reads_the_title(monkeypatch):
     _stub(monkeypatch, lambda *_: CONTRACT)
     out = asyncio.run(file_parser.parse_file(UploadFile(filename="001.pdf", file=io.BytesIO(_scan(0)))))
     assert out["identified_type"] == "合同" and "title_unread" not in out
+
+
+# ── 签证、报价、结算资料多识别的首页（#609）：与「001.pdf」走同一套分批与提前停 ──────────────────
+UNREAD = "签证报价结算资料"
+SETTLEMENT = "虚构小区电梯安装工程合同\n结算书"
+QUOTE = "维护修理工程业务报价确认书\n致：虚构置业有限公司\n合同编号：XX9000050\n报价 9999 元，合同签订后五日内付清"
+
+
+def _quotes(k: int) -> bytes:
+    """第 k 份：几份报价单合成的 PDF，首页是没有文字的扫描图，后面是文字版。"""
+    doc = fitz.open()
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80), False)
+    pix.clear_with(120)
+    page = doc.new_page()
+    page.insert_image(page.rect, pixmap=pix, keep_proportion=False)
+    for _ in range(2):
+        doc.new_page().insert_text((40, 60), QUOTE, fontname="china-s", fontsize=9)
+    doc.set_metadata({"title": f"scan-{k}"})
+    return doc.tobytes()
+
+
+def _mixed() -> list[tuple[str, bytes]]:
+    """「某某安装合同结算书」、几份报价单、5 份普通扫描件；第 6 份起在第二批。"""
+    return [
+        ("虚构安装合同结算书.pdf", _scan(0)), ("签订单.pdf", _quotes(1)),
+        *((f"{k:03}.pdf", _scan(k)) for k in range(2, 7)),
+        ("虚构安装合同签证资料.pdf", _scan(7)), ("签订单（2）.pdf", _quotes(8)),
+    ]
+
+
+@pytest.mark.parametrize("staging", [True, False], ids=["文字版也暂存", "文字版不暂存"])
+def test_unread_material_titles_are_read_in_the_same_batches(monkeypatch, staging):
+    monkeypatch.setattr(config, "TEXT_PDF_STAGING_ENABLED", staging)
+    titles = {0: SETTLEMENT, 1: QUOTE, 7: CONTRACT, 8: CONTRACT}
+    seen = []
+    real = upload_progress.reading_titles
+    monkeypatch.setattr(upload_progress, "reading_titles", lambda *a: seen.append(a[2:]) or real(*a))
+    calls = _stub(monkeypatch, lambda k, _call: titles.get(k, REPORT))
+    body = _upload(_mixed())
+    # 首页标题是合同的，仍归「合同」
+    assert _types(body) == [UNREAD, UNREAD, *["验收报告"] * 5, "合同", "合同"]
+    assert sorted(calls) == list(range(9)) and set(calls[:5]) == set(range(5))
+    assert seen[0] == (0, 9) and seen[-1] == (9, 9)
+    # 为认类型多识别首页，不改变文字版要不要暂存
+    assert [f["file_id"] is not None for f in body["files"]] == [True, staging, *[True] * 6, staging]
+
+
+def test_unread_material_titles_stop_with_the_rest_when_the_service_is_dead(monkeypatch):
+    """识别不成的：文件名写着合同的仍归「合同」；几份报价单维持按后面文字认的「合同」；轮不到识别的也一样。"""
+    calls = _stub(monkeypatch, lambda *_: DOWN)
+    body = _upload(_mixed())
+    assert len(calls) == 10 and set(calls) == set(range(5))
+    assert _types(body) == ["合同", "合同", *["未知"] * 5, "合同", "合同"]
+    assert body["warnings"] == []
+
+
+def test_unexpected_error_keeps_the_type_known_from_the_name(monkeypatch):
+    calls = _stub(monkeypatch, lambda *_: ValueError("虚构"))
+    assert _types(_upload(_mixed())) == ["合同", "合同", *["未知"] * 5, "合同", "合同"]
+    assert len(calls) == 9  # 代码出错不算识别服务不可用：不重读、不停
