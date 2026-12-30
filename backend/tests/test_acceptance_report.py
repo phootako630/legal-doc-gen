@@ -125,7 +125,7 @@ def test_mixed_text_and_scanned_reports_aggregate_all(monkeypatch):
     f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
     assert f["acceptance_latest_date"]["value"] == "2025年5月1日"
     assert f["elevator_qty_by_acceptance"]["value"] == 4
-    assert "文本报告 1 台 + 《验收报告.pdf》按报告首页计数 3 份" in f["elevator_qty_by_acceptance"]["src"]
+    assert "文字版报告 1 台 + 《验收报告.pdf》按报告首页计数 3 份" in f["elevator_qty_by_acceptance"]["src"]
 
 
 def test_scanned_report_later_than_text_report_wins(monkeypatch):
@@ -580,7 +580,7 @@ def test_report_number_is_first_run_plus_at_most_one_serial():
     from itertools import product
 
     from app.services.acceptance_report import _FIRST_PAGE_REPORT_NO_RE, find_report_nos
-    from app.services.extraction import _REPORT_NO_RE
+    from app.services.text_report_ids import _REPORT_NO_RE
 
     heads = ["", "XN", "330100", "XN-TJ-2023", "XN-TJ-2023-00036", "WJ-TJ(3110)"]
     parts = ["1", "36", "009", "2023", "42581", "000361", "20230601", "2023年", "2023.6", "2023-06-01", "P1", "(3110)", "/8"]

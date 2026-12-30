@@ -28,6 +28,7 @@ from app.config import (
 from app.services import file_store, llm_progress, run_log
 from app.services.acceptance_report import (
     count_distinct_reports,
+    doubtful_duplicates,
     first_install_address,
     first_pages_without_date,
     latest_approved_date,
@@ -76,6 +77,7 @@ from app.services.equipment_list import count_vge_units
 from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.extraction import (
     CODE_COUNT_MARK,
+    DOUBTFUL_DUPLICATE_NOTE,
     STRATEGIC_CLAUSE_KEYS,
     STRATEGIC_LABEL,
     apply_acceptance_count,
@@ -96,8 +98,9 @@ from app.services.extraction import (
     mark_supplement_agreements,
     pop_uncounted_hint,
     prefer_strategic_original,
+    report_gap_note,
+    single_incomplete_note,
     src_with_piece_types,
-    uncoded_report_note,
     unread_scan_note,
 )
 from app.services.extraction import (
@@ -142,6 +145,7 @@ from app.services.report_reads import (
     unread_reports_note,
 )
 from app.services.review_checks import case_checks
+from app.services.text_report_ids import read_text_reports
 from app.services.validators import (
     ValidationCheck,
     check_to_dict,
@@ -1190,8 +1194,8 @@ async def report_ocr_node(state: GraphState) -> dict:
     扫描验收报告按需 OCR（新案卷核对：报告常是手机拍照，没有文本层）：还有没读过的扫描报告就
     逐页 OCR（读哪些页、先后、两个上限怎么管见 report_reads.plan_pages，台数不够时怎么接着读见
     report_reads.read_reports、_qty_to_reach），再按**全部**验收报告汇总
-    ——文本报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
-    台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
+    ——文字版报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
+    台数 = 文字版报告与扫描报告去重后的份数（_merge_acceptance_qty、_count_acceptance）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
     预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
     不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、接着读时数够台数就停的注明 report_reads.ENOUGH、
@@ -1340,7 +1344,7 @@ def _note_incomplete(fields: dict, key: str, note: str) -> None:
         node["value"] = None
         node["src"] = note
     else:
-        node["src"] = f"{node.get('src') or ''}；{note}".lstrip("；")
+        node["src"] = single_incomplete_note(f"{node.get('src') or ''}；{note}".lstrip("；"))
     fields[key] = node
 
 
@@ -1348,7 +1352,7 @@ def _merge_acceptance_date(
     fields: dict, ocr_reports: list[tuple[str, list[dict]]], partial: str
 ) -> None:
     """
-    OCR 读到的批准日期与文本报告已抽到的日期取最晚（确认单第 10 题；审批表兜底的日期不参与比较，
+    OCR 读到的批准日期与文字版报告已抽到的日期取最晚（确认单第 10 题；审批表兜底的日期不参与比较，
     见 _acceptance_from_approval）。扫描报告没读全、或有报告首页没读到批准日期时，最晚日期可能漏掉：
     已有日期也标待核实，出处写「可能不全」/「可能不是最晚」（宁缺勿造）。
     """
@@ -1389,44 +1393,42 @@ def _mark_counted_by_extraction(reports: list[dict]) -> None:
 def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, list[str], bool]:
     """
     数验收台数，返回（台数，出处各项，有没有报告数不出台数）。
-    验收台数 = 文本报告计数（设备代码 / 报告编号）+ 扫描报告计数。扫描报告先按首页（「设备品种」栏）
-    数——手机拍照常把报告编号裁掉，按编号去重会少数；同一份报告的首页只算一份（律师新案例：
-    合并版与单份报告同时上传，怎么算同一份见 acceptance_report.count_distinct_reports），读不到标识的首页照算。
-    某份扫描报告数不出首页时，退回按设备代码 / 报告编号计数（extraction.count_acceptance_units）；
-    仍数不出的不算进台数，第三项为真。
+    文字版报告按设备代码 / 报告编号认（text_report_ids），扫描报告先按首页（「设备品种」栏）认——手机拍照常把报告编号
+    裁掉，按编号去重会少数；某份扫描报告认不出首页时，退回按设备代码 / 报告编号认。各份材料的标识放在一起数，同一份报告
+    只算一份（合并版与单份、文字版与扫描件同时上传，怎么算同一份见 acceptance_report.count_distinct_reports），
+    读不到标识的首页照算；只凭停在年份的编号当成重复的，出处提醒。什么都认不出的报告不算进台数，第三项为真。
     数出台数的扫描报告就地标记（report_reads.mark_counted），台数断点据此说明哪几份没算进去。
     """
-    parts: list[str] = []
-    total = 0
-    uncounted = False
     text_reports = [f for f in reports if not f.get("is_scanned") and f.get("text")]
-    if text_reports:
-        counted = count_acceptance_units(text_reports)
-        if counted is None:
-            uncounted = True
-        else:
-            total += counted[0]
-            parts.append(f"文本报告 {counted[0]} 台{uncoded_report_note(text_reports, parenthesized=True)}")
-    first_pages = [report_first_page_ids(f.get("pages") or []) for f in ocr_files]
-    for f, ids, distinct in zip(ocr_files, first_pages, count_distinct_reports(first_pages)):
-        name = f"《{f.get('filename', '验收报告')}》"
-        if ids:
-            mark_counted(f)
-            total += distinct
-            dup = len(ids) - distinct
-            note = f"（另有 {dup} 页与已计数的报告设备代码 / 报告编号相同，不重复计数）" if dup else ""
-            parts.append(f"{name}按报告首页计数 {distinct} 份{note}")
+    typed = read_text_reports(text_reports)
+    ids, gaps = [typed.ids], []
+    by_head = []
+    for f in ocr_files:
+        heads = report_first_page_ids(f.get("pages") or [])
+        by_head.append(bool(heads))
+        read = None if heads else read_text_reports([f])
+        ids.append(read.ids if read else heads)
+        gaps.append(read.gaps if read else [])
+    text_qty, *scan_qty = count_distinct_reports(ids)
+    parts: list[str] = []
+    if text_qty:
+        parts.append(f"文字版报告 {text_qty} 台{report_gap_note(typed.gaps, parenthesized=True)}")
+    doubtful = doubtful_duplicates(ids)[1:]
+    for f, found, has_head, gap, qty, doubt in zip(ocr_files, ids[1:], by_head, gaps, scan_qty, doubtful):
+        if not found:
             continue
-        counted = count_acceptance_units([f])
-        if counted is None:
-            uncounted = True
+        mark_counted(f)
+        name = f"《{f.get('filename', '验收报告')}》"
+        dup = (len(found) if has_head else sum(count_distinct_reports([found]))) - qty
+        why = DOUBTFUL_DUPLICATE_NOTE if doubt else ""
+        unit = "页" if has_head else "台"
+        note = f"（另有 {dup} {unit}与已计数的报告设备代码 / 报告编号相同，不重复计数{why}）" if dup else ""
+        if has_head:
+            parts.append(f"{name}按报告首页计数 {qty} 份{note}")
         else:
-            mark_counted(f)
-            total += counted[0]
-            parts.append(
-                f"{name}按设备代码 / 报告编号计数 {counted[0]} 台{uncoded_report_note([f], parenthesized=True)}"
-            )
-    return total, parts, uncounted
+            parts.append(f"{name}按设备代码 / 报告编号计数 {qty} 台{note}{report_gap_note(gap, parenthesized=True)}")
+    uncounted = bool(text_reports and not ids[0]) or not all(ids[1:])
+    return text_qty + sum(scan_qty), parts, uncounted
 
 
 def _merge_acceptance_qty(
@@ -1447,12 +1449,16 @@ def _merge_acceptance_qty(
             # 文字版报告数不出台数时抽取阶段已注明（extraction.apply_acceptance_count）：去掉后并进下面这句
             uncounted = pop_uncounted_hint(fields, "elevator_qty_by_acceptance") or uncounted
             node = dict(fields["elevator_qty_by_acceptance"])
-            node["src"] = f"{node.get('src') or ''}（扫描报告未数出台数{incomplete_tail(missed, uncounted)}）"
+            node["src"] = single_incomplete_note(
+                f"{node.get('src') or ''}（扫描报告未数出台数{incomplete_tail(missed, uncounted)}）"
+            )
             fields["elevator_qty_by_acceptance"] = node
         return
     fields["elevator_qty_by_acceptance"] = {
         "value": total,
-        "src": f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{incomplete_tail(missed, uncounted)}）",
+        "src": single_incomplete_note(
+            f"{' + '.join(parts)}，共 {total} 台（OCR识别，请核实{incomplete_tail(missed, uncounted)}）"
+        ),
         "channel": "ocr",
     }
 

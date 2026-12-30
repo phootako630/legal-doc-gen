@@ -3540,6 +3540,147 @@ XG-XX00-GC-0000 第1版
     })
 
 
+def _install_case_with_reports(case: str, v: dict) -> str:
+    """文字版安装合同 + 审批表（虚构编号错位案BT、虚构文字扫描重复案BU 共用），台数由 v["qty"] 定；报告由调用方另加。返回材料目录。"""
+    materials = os.path.join(ROOT, case, "materials")
+    os.makedirs(materials, exist_ok=True)
+    buyer, seller, no = v["buyer"], "日立电梯（中国）有限公司梧桐分公司", v["contract_no"]
+    _approval(case, f"{no}{buyer}诉讼审批表.pdf", {
+        "serial": v["serial"], "title": f"{no}{buyer}{v['project']}项目",
+        "contract_no": no, "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": v["contact"], "contact_phone": v["phone"],
+        "buyer_address": v["address"], "site": f"{v['address']}{v['project']}",
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-03-11",
+        "qty": str(v["qty"]), "qty_actual": str(v["qty"]),
+        "total": "120,000.00", "paid": "60,000.00", "unpaid": "60,000.00",
+        "gov_accept": "2024-09-26", "last_pay_date": "2024-05-20", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(materials, f"{v['project']}项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：{no}
+甲方：{buyer}
+乙方：{seller}
+
+第一条 工程概况
+工程地点：{v['address']}{v['project']}。乙方负责安装电梯{v['qty']}台。
+
+第二条 合同价款
+本合同安装总价为人民币120,000元（大写：壹拾贰万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，应向乙方支付合同总价5%的违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年3月12日""",
+    ])
+    return materials
+
+
+def case_report_ids_away_from_labels() -> None:
+    """
+    虚构编号错位案 BT：文字版检验报告的文字层不按版面顺序，标签和值分开，没有设备代码（#611）。曳引梯两台（一页一台）的报告编号
+    排在页首、标签在页末；扶梯两台（一页一台）的「报告编号：」后面接的是产品型号。每页都印使用单位的信用代码和施工单位的许可证号。
+    """
+    v = {
+        "buyer": "宿迁虚构置业有限公司", "contract_no": "AH9000069", "serial": "SS2099-000169", "project": "虚构星城",
+        "address": "宿迁市宿城区虚构路69号", "contact": "虚构鼠", "phone": "13800000069", "qty": 4,
+    }
+    materials = _install_case_with_reports("虚构编号错位案BT", v)
+    values = f"{v['buyer']}\n91999900MA1K00069F\n日立电梯（中国）有限公司梧桐分公司\nTS3399999-2099"
+    _text_pdf(os.path.join(materials, "曳引电梯监督检验报告.pdf"), [
+        f"""TJ20240009{n}
+设备品种
+产品型号
+使用单位名称
+使用单位统一社会信用代码
+施工单位名称
+曳引驱动乘客电梯
+HGE-1050-CO105
+{values}
+检验结论：合格
+批准：虚构检验员  日期：2024年9月{day}日
+曳引驱动乘客电梯监督检验报告
+报告编号："""
+        for n, day in ((11, 18), (12, 19))
+    ])
+    _text_pdf(os.path.join(materials, "自动扶梯监督检验报告.pdf"), [
+        f"""自动扶梯监督检验报告
+报告编号：
+1000XX-EN
+设备品种
+产品型号
+使用单位名称
+使用单位统一社会信用代码
+施工单位名称
+自动扶梯
+TJ20240009{n}
+{values}
+检验结论：合格
+批准：虚构检验员  日期：2024年9月{day}日"""
+        for n, day in ((21, 23), (22, 24))
+    ])
+
+
+def case_text_and_scan_of_same_report() -> None:
+    """
+    虚构文字扫描重复案 BU：3 台电梯的验收报告，1、2 号是文字版（设备代码、报告编号都离开了标签），2 号另有扫描件、只拍到报告编号；
+    3 号只有扫描件，「设备品种」栏没拍到，同一张又上传了一遍（#615）。去重后 3 台。
+    """
+    v = {
+        "buyer": "盐城虚构置业有限公司", "contract_no": "AH9000070", "serial": "SS2099-000170", "project": "虚构月城",
+        "address": "盐城市亭湖区虚构路70号", "contact": "虚构牛", "phone": "13800000070", "qty": 3,
+    }
+    materials = _install_case_with_reports("虚构文字扫描重复案BU", v)
+    seller = "日立电梯（中国）有限公司梧桐分公司"
+    _text_pdf(os.path.join(materials, "1-2号梯监督检验报告.pdf"), [
+        f"""TJ20240007{n}
+设备品种
+设备代码
+使用单位名称
+使用单位统一社会信用代码
+施工单位名称
+曳引驱动乘客电梯
+{v['buyer']}
+91999900MA1K00070L
+{seller}
+311032092024000007{n}
+检验结论：合格
+批准：虚构检验员  日期：2024年9月{day}日
+曳引驱动乘客电梯监督检验报告
+报告编号："""
+        for n, day in ((11, 18), (12, 19))
+    ])
+    _scanned_pdf(os.path.join(materials, "2号梯监督检验报告（扫描）.pdf"), [
+        f"""曳引驱动乘客电梯监督检验报告
+
+报告编号：TJ2024000712
+设备品种：曳引驱动乘客电梯
+使用单位名称：{v['buyer']}
+检验结论：合格
+批准：虚构检验员  日期：2024年9月19日""",
+    ])
+    for name in ("3号梯监督检验报告（扫描）.pdf", "3号梯监督检验报告（扫描）副本.pdf"):
+        _scanned_pdf(os.path.join(materials, name), [
+            f"""曳引驱动乘客电梯监督检验报告
+
+报告编号：TJ2024000713
+设备代码：31103209202400000713
+使用单位名称：{v['buyer']}
+检验结论：合格
+批准：虚构检验员  日期：2024年9月24日""",
+        ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3610,4 +3751,6 @@ if __name__ == "__main__":
     case_spaced_report_numbers()
     case_merged_report_scan()
     case_variation_quote_settlement()
+    case_report_ids_away_from_labels()
+    case_text_and_scan_of_same_report()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

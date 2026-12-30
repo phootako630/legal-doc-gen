@@ -686,16 +686,18 @@ def test_acceptance_units_hint_names_report_without_code():
     assert "报告1.pdf》报告编号" not in src
 
 
-def test_uncoded_report_note_parenthesized():
+def test_report_gap_note_parenthesized():
     # 汇总出处里括在对应那一项后面用（nodes._count_acceptance）：有提示加全角括号，没提示仍是空串
-    from app.services.extraction import uncoded_report_note
+    from app.services.extraction import report_gap_note
+    from app.services.text_report_ids import read_text_reports
 
     uncoded = [_report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001\n报告编号：XX-2024-00002")]
-    plain = uncoded_report_note(uncoded)
+    gaps = read_text_reports(uncoded).gaps
+    plain = report_gap_note(gaps)
     assert plain.endswith("台数可能不全，待核实")
-    assert uncoded_report_note(uncoded, parenthesized=True) == f"（{plain}）"
+    assert report_gap_note(gaps, parenthesized=True) == f"（{plain}）"
     matched = [_report_file("报告1.pdf", "报告编号：XX-2024-00001\n设备代码：31104401002024000001")]
-    assert uncoded_report_note(matched, parenthesized=True) == ""
+    assert report_gap_note(read_text_reports(matched).gaps, parenthesized=True) == ""
 
 
 def test_acceptance_units_hint_ignores_bracket_width():
