@@ -123,14 +123,15 @@ from app.services.page_reads import (
 from app.services.prompt_loader import load_prompt
 from app.services.report_reads import (
     BLANK,
-    FAILED,
     LOST,
-    OVER_LIMIT,
-    PARTIAL,
+    UNAVAILABLE,
+    UNAVAILABLE_SRC,
     mark_counted,
     plan_pages,
+    read_in_batches,
     record_lost,
     record_unread,
+    unread_reasons,
     unread_reports_note,
 )
 from app.services.review_checks import case_checks
@@ -511,47 +512,55 @@ async def _timed_ocr(pdf: bytes, page_num: int) -> tuple[str | BaseException, fl
     t0 = time.monotonic()
     try:
         res: str | BaseException = await ocr_page(pdf, page_num)
-    except Exception as exc:  # noqa: BLE001 — 交给 _ocr_batch 分类处理
+    except Exception as exc:  # noqa: BLE001 — 交给 _ocr_pages 分类处理
         res = exc
     return res, (time.monotonic() - t0) * 1000
 
 
 async def _ocr_unread(pdf: bytes, page_num: int, res: str | BaseException) -> bool:
-    """这一页没读到：超时、识别出错，或没认全（`page_under_read`）。程序出错的异常不归这里管，由 `_ocr_batch` 照原样抛出。"""
+    """这一页没读到：超时、识别出错，或没认全（`page_under_read`）。程序出错的异常不归这里管，由 `_ocr_pages` 照原样抛出。"""
     if isinstance(res, BaseException):
         return isinstance(res, (RuntimeError, TimeoutError))
     return await page_under_read(pdf, page_num, res)
 
 
 async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
+    """并发 OCR 同一份文件的一批页，返回成功的页；重试与标记见 `_ocr_pages`。"""
+    return [p for p in await _ocr_pages([(pdf, n) for n in page_nums]) if p]
+
+
+async def _ocr_pages(targets: list[tuple[bytes, int]]) -> list[dict | None]:
     """
-    并发 OCR 一批页，返回成功的页；没读到的页（`_ocr_unread`）自动重试一次，仍超时 / 出错的跳过（实测密集表格页偶发超时），
-    仍没认全的带 partial 标记返回；空白页没送识别（`ocr_page`）、不重试，带 blank 标记返回（#570）。
-    一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。重试不另占页数预算：调用方按 page_nums 计。
+    并发 OCR 一批页（每项是哪份文件、第几页，可以来自几份文件），结果与 targets 逐项对应。没读到的页（`_ocr_unread`）
+    自动重试一次，仍超时 / 出错的为 None（实测密集表格页偶发超时），仍没认全的带 partial 标记返回；空白页没送识别
+    （`ocr_page`）、不重试，带 blank 标记返回（#570）。
+    一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。重试不另占页数预算：调用方按 targets 计。
     """
-    results = dict(zip(page_nums, await asyncio.gather(*(_timed_ocr(pdf, n) for n in page_nums))))
-    durations = [ms for _, ms in results.values()]
-    unread = {n for n, (res, _) in results.items() if await _ocr_unread(pdf, n, res)}
-    dead = len(results) > 1 and all(isinstance(res, BaseException) for res, _ in results.values())
+    timed = await asyncio.gather(*(_timed_ocr(*t) for t in targets))
+    results = [res for res, _ in timed]
+    durations = [ms for _, ms in timed]
+    unread = {i for i, res in enumerate(results) if await _ocr_unread(*targets[i], res)}
+    dead = len(results) > 1 and all(isinstance(res, BaseException) for res in results)
     retry = [] if dead else sorted(unread)
-    for page_num, (res, ms) in zip(retry, await asyncio.gather(*(_timed_ocr(pdf, n) for n in retry))):
+    for i, (res, ms) in zip(retry, await asyncio.gather(*(_timed_ocr(*targets[i]) for i in retry))):
         durations.append(ms)
-        first = results[page_num][0]
+        first = results[i]
         # 第一次认出过几个字、重试反而抛错或更少的，留第一次的
         if isinstance(first, BaseException) or isinstance(res, str) and len(res) > len(first):
-            results[page_num] = (res, ms)
-            if not await _ocr_unread(pdf, page_num, res):
-                unread.discard(page_num)
-    pages: list[dict] = []
+            results[i] = res
+            if not await _ocr_unread(*targets[i], res):
+                unread.discard(i)
+    pages: list[dict | None] = []
     failed: list[str] = []
-    for page_num, (res, _) in results.items():
+    for i, res in enumerate(results):
         if isinstance(res, (RuntimeError, TimeoutError)):
             failed.append(categorize(res))
+            pages.append(None)
             continue
         if isinstance(res, BaseException):
             raise res
-        page: dict = {"page": page_num, "text": res}
-        if page_num in unread:
+        page: dict = {"page": targets[i][1], "text": res}
+        if i in unread:
             page["partial"] = True
         elif not res.strip():
             page["blank"] = True
@@ -560,9 +569,9 @@ async def _ocr_batch(pdf: bytes, page_nums: list[int]) -> list[dict]:
     durations.sort()
     run_log.log_event(
         "ocr_batch",
-        requested=len(page_nums),
-        ok=len(pages),
-        blank=sum("blank" in p for p in pages),
+        requested=len(targets),
+        ok=len(targets) - len(failed),
+        blank=sum("blank" in p for p in pages if p),
         p50_ms=round(statistics.median(durations)) if durations else None,
         max_ms=round(durations[-1]) if durations else None,
         timeouts=failed.count(OCR_TIMEOUT),
@@ -1143,13 +1152,13 @@ async def signature_ocr_node(state: GraphState) -> dict:
 async def report_ocr_node(state: GraphState) -> dict:
     """
     扫描验收报告按需 OCR（新案卷核对：报告常是手机拍照，没有文本层）：还有没读过的扫描报告就
-    逐页 OCR（读哪些页、两个上限怎么管见 report_reads.plan_pages），再按**全部**验收报告汇总
+    逐页 OCR（读哪些页、先后、两个上限怎么管见 report_reads.plan_pages），再按**全部**验收报告汇总
     ——文本报告已抽到的批准日期与 OCR 读到的取最晚（确认单第 10 题，_merge_acceptance_date），
     台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
     预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
-    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、材料取不到的点名哪几份（与签署栏复核的
-    「合同上传材料取不到」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
+    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、识别服务不可用而停下的写明原因、
+    材料取不到的点名哪几份（与签署栏复核的「合同上传材料取不到」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
     每份没读到的页和原因、数出台数没有都记在材料上（report_reads.record_unread / mark_counted），台数断点据此告诉律师
     哪些没读到、哪些没算进台数。
     """
@@ -1177,35 +1186,20 @@ async def report_ocr_node(state: GraphState) -> dict:
     used = state.get("ocr_pages_used") or 0
     left = _total_left(used)
     incomplete = bool(lost)
-    budget_hit = False  # 因页数上限没读完（区别于 OCR 本身失败）
     ocr_reports: list[tuple[str, list[dict]]] = []
     ocr_files: list[dict] = []
     # 逐份读到底时，8 份 7 页的报告读到第 5 份就用完 30 页，后 3 份一页没读、台数少数
     # （新案卷核对：8 台数成 6 台）；先读哪些页见 report_reads.plan_pages
     unread_pages = [_unread_pages(f, pdfs[i]) for i, f in enumerate(scanned)]
     plan = plan_pages(unread_pages, left, AGENT_MAX_REPORT_OCR_PAGES)
-    if sum(map(len, plan.values())) < sum(map(len, unread_pages)):
-        incomplete = budget_hit = True  # 预算不够读完全部报告页
-    for i, f in enumerate(scanned):
-        pdf = pdfs[i]
-        todo = plan.get(i, [])
-        pages: list[dict] = []
-        for start in range(0, len(todo), OCR_MAX_CONCURRENCY):
-            batch = todo[start : start + OCR_MAX_CONCURRENCY]
-            got = await _ocr_batch(pdf, batch)
-            used += len(batch)
-            if sum(map(is_fully_read, got)) < len(batch):
-                incomplete = True  # 有页超时 / 失败 / 没认全
-            if not got:
-                break  # 整批失败 → OCR 不可用，优雅降级
-            pages.extend(got)
-        done = {p["page"] for p in pages if is_fully_read(p)}
-        partial = {p["page"] for p in pages} - done
-        unread = {
-            n: PARTIAL if n in partial else FAILED if n in todo else OVER_LIMIT
-            for n in _unread_pages(f, pdf)
-            if n not in done
-        }
+    budget_hit = len(plan) < sum(map(len, unread_pages))  # 因页数上限没读完（区别于 OCR 本身失败）
+    results, asked = await read_in_batches([(pdfs[i], n) for i, n in plan], _ocr_pages)
+    used += asked
+    still_unread = unread_reasons(unread_pages, plan, results)
+    for i, (f, unread) in enumerate(zip(scanned, still_unread)):
+        pages = [page for (k, _), page in zip(plan, results) if k == i and page]
+        if unread:
+            incomplete = True  # 有页超时 / 失败 / 没认全，或因页数上限、识别服务不可用没去读
         record_unread(f, unread)
         # 最终没读到的扫描文字层页退回去用（#202；页数上限、识别失败都一样）
         rest = _scan_layer_rest(f, {p["page"] for p in pages})
@@ -1217,9 +1211,11 @@ async def report_ocr_node(state: GraphState) -> dict:
             record_unread(f, {**{p["page"]: BLANK for p in f["pages"]}, **unread})
         ocr_reports.append((f.get("filename", "验收报告"), f["pages"]))
         ocr_files.append(f)
-    # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），原件取不到的点名哪几份；
-    # 识别失败没有更具体的原因可写
+    # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），识别服务不可用而停下的也写明，原件取不到的
+    # 点名哪几份；识别失败没有更具体的原因可写
     reasons = [OCR_BUDGET_HINT] if budget_hit else []
+    if any(UNAVAILABLE in unread.values() for unread in still_unread):
+        reasons.append(UNAVAILABLE_SRC)
     if lost:
         reasons.append(f"{'、'.join(lost)}{LOST}")
     if not ocr_reports:

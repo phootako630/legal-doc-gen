@@ -68,7 +68,7 @@ LLM_FALLBACK_ENABLE_THINKING = os.getenv("LLM_FALLBACK_ENABLE_THINKING", "0") ==
 LLM_FALLBACK_COOLDOWN_S = 600
 
 OCR_PAGE_TIMEOUT = 60  # 秒——单页请求的超时（原先误用整份文件的超时给单页，太宽松）
-OCR_MAX_CONCURRENCY = 5  # 单份文件内并发 OCR 请求数上限，避免触发 DashScope 限流
+OCR_MAX_CONCURRENCY = 5  # 分析时一个案件同时识别的页数上限（各份验收报告的页合在一起分批），避免触发 DashScope 限流
 # 全服务同时在识别的页数上限（所有律师的所有分析共用，超出的排队）。OCR 用专用线程池，
 # 不再挤占登录校验等请求共用的默认线程池（2 核服务器只有 6 个线程）。
 # 依据：qwen3.8-flash 等级 1 限额 250 万 TPM，每页约 3,000–5,000 Token、每页 5–15 秒，

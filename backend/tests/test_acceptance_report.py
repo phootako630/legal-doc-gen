@@ -191,7 +191,7 @@ def test_page_timed_out_then_barely_recognized_marks_incomplete(monkeypatch):
 
 
 def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch):
-    # OCR 整体不可用、一页没读到：已有日期 / 台数只来自其余材料，注明可能不全；不是页数上限，不写上限提示
+    # OCR 整体不可用、一页没读到：已有日期 / 台数只来自其余材料，注明可能不全；原因写识别服务，不写页数上限
     from app.services.complaint_renderer import OCR_BUDGET_HINT
 
     monkeypatch.setattr(nodes_mod, "ocr_page", AsyncMock(side_effect=RuntimeError("OCR 不可用")))
@@ -202,7 +202,7 @@ def test_all_pages_failed_marks_existing_values_without_budget_hint(monkeypatch)
     state = {"extracted_fields": fields, "files": [_text_report("2024年1月1日"), _scanned_report(2)]}
     f = asyncio.run(nodes_mod.report_ocr_node(state))["extracted_fields"]
     for key in ("acceptance_latest_date", "elevator_qty_by_acceptance"):
-        assert f[key]["src"].endswith("扫描验收报告未识别（可能不全），待核实")
+        assert f[key]["src"].endswith("扫描验收报告未识别（识别服务暂时不可用，可稍后新建案件，重新上传全部材料再分析，可能不全），待核实")
         assert OCR_BUDGET_HINT not in f[key]["src"]
     assert f["acceptance_latest_date"]["value"] == "2024年1月1日"
 
