@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 from app.services.derived_fields import DerivedSource, RuleSource
 from app.services.final_draft import FinalDraft
 from app.services.material_highlight import NoBoxReason
+from app.services.supplement_changes import SupplementChange
 
 
 class GraphState(TypedDict, total=False):
@@ -29,6 +30,9 @@ class GraphState(TypedDict, total=False):
     readiness: int                 # 起诉状就绪度 0–100
     pending: dict | None           # 命中的待决断点（None 表示无）
     ocr_pages_used: int            # 本次分析已送 OCR 的页数（各 OCR 节点共用总上限）
+
+    # 补充材料后重跑才有（services/ocr_reuse）：之前识别过的页 {暂存编号: [页, …]}，只有识别那一层取用
+    ocr_done: dict[str, list[dict]]
 
 
 # ── 对外 API 契约（Pydantic）─────────────────────────────────────────────────
@@ -55,6 +59,9 @@ class PendingDecision(BaseModel):
     field_keys: list[str] = []     # 涉及的字段 key
     # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
     field_options: dict[str, list[ConflictOption]] = {}
+    # 补充材料后重新问的断点（#598）：律师之前给这几栏定的值 {字段 key: 取值}，取审核页的修改，没有改过的取上次断点答案。
+    # 没定过的不在里面，当时留空的为空串。只供显示，不当作这次的答案
+    previous_values: dict[str, str] = {}
 
 
 class HighlightBox(BaseModel):
@@ -298,6 +305,10 @@ class CaseSummary(BaseModel):
     changed_since_generated: bool = False
     # 分析失败、可以从中断处接着跑；失败而为 False 的只能重新上传
     can_reanalyze: bool = False
+    can_supplement: bool = False  # 以下四项同 CaseState
+    supplement_failed: bool = False
+    supplement_failure: str | None = None
+    generated_before_supplement: bool = False
     # 定稿状态（#452）；为空时不显示入口：功能没开，或这个案件不能交（还没生成起诉状、没有快照）
     final_draft: FinalDraft | None = None
 
@@ -325,6 +336,15 @@ class CaseState(BaseModel):
     expires_at: float | None = None  # 到期清除时间（秒级时间戳）
     can_reanalyze: bool = False  # 同 CaseSummary.can_reanalyze
     failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
+    # 补充材料（#598）。能不能补充：正在分析的、第一次分析就失败的不能
+    can_supplement: bool = False
+    # 上次补充的材料没有分析成功：案件仍是补充之前的样子，可以再试；原因说不清、服务重启过的，supplement_failure 为 None
+    supplement_failed: bool = False
+    supplement_failure: str | None = None
+    # 生成过起诉状，但那是补充材料之前的内容，要重新生成
+    generated_before_supplement: bool = False
+    # 「补充材料后有变化」，律师改过的排最前；停在断点时为空，一直显示到下次补充
+    supplement_changes: list[SupplementChange] = []
     extracted_fields: dict[str, Any] = {}
     validations: list[dict[str, Any]] = []
     # 分不清本案合同（#369）时给：审核页把受影响的字段合成一件事（#586）；认准了、只有一份合同的为 None
