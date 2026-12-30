@@ -335,6 +335,15 @@ _OWN = ("报价确认书", "结算书", "现场签证单", "工程施工联系�
 _CONTRACT_NAMES = ("安装合同", "安装协议", "安装合同文件")
 _SAME_LINE = ("{c} {x}", "{c}{x}", "{c}-{x}")
 _NEXT_LINE = ("{c}\n{x}", "{c}\n合同编号：XX9000050\n{x}")
+_CONTRACT_TITLES = (  # 合同名带编号、版本、「的」，都要认得出
+    "安装合同 编号：XX9000050", "安装合同 编号GC-001", "安装合同 合同编号GC-001", "安装合同（合同编号：GC-001）", "安装合同 No.GC-001",
+    "安装合同 No：GC-001", "安装合同 2024版", "安装合同 2024年版", "安装协议 编号：1", "安装合同书 编号：1", "供应及安装合同 编号：1",
+    "的电梯安装合同", "的电梯安装合同 编号：1",
+)
+_NOT_CONTRACT_TITLES = (  # 栏目行，不是合同名
+    "合同编号：1", "合同编号GC-001", "合同编号", "安装合同编号", "合同号：1", "合同号", "所属合同编号：1", "虚构小区 合同编号：1", "本合同编号：1",
+    "合同名称：虚构小区电梯安装合同", "合同金额 1", "合同总价 200000 元",
+)
 
 
 def _by_form(form: str, filename: str, title: str, monkeypatch) -> str:
@@ -382,9 +391,37 @@ def test_settlement_below_the_contract_name(monkeypatch, form, expected):
     ("报价单.pdf", "目录\n报价单\n虚构小区电梯安装合同", "合同"), ("结算书.pdf", "虚构小区电梯安装合同\n及结算书", "合同"),
     ("结算书.pdf", "虚构小区电梯安装合同\n甲方：虚构置业有限公司\n结算书", "合同"),
     ("签证资料.pdf", "目录\n现场签证单\n工程施工联系单", UNREAD),
+    ("结算书.pdf", "虚构小区的电梯安装合同签证单及结算书", UNREAD), ("1.pdf", "虚构小区的电梯安装合同\n结算书", UNREAD),
+    # 编号夹在中间，也是一个标题
+    ("结算书.pdf", "虚构小区电梯安装合同 编号：1 结算书", UNREAD), ("1.pdf", "虚构小区电梯安装合同 编号：1 报价单", "合同"),
 ])
 def test_contract_name_and_unread_name_in_one_title(filename, text, expected):
     assert identify_type(filename, text) == expected
+
+
+@pytest.mark.parametrize("title", _CONTRACT_TITLES)
+def test_numbered_contract_names_are_contracts(monkeypatch, title):
+    """合同名认不出的话，真合同整份不读（#609）。"""
+    kept = {
+        form: [_by_form(form, name, text, monkeypatch) for name, text in (
+            ("1", f"{title}\n报价单"), ("结算书", title), ("报价单", title),
+        )] for form in ("文字版", "扫描文字层")
+    } | {"扫描件": [_by_form("扫描件", "1", f"{title}\n报价单", monkeypatch)]}
+    assert {found for types in kept.values() for found in types} == {"合同"}, kept
+
+
+@pytest.mark.parametrize("line", _NOT_CONTRACT_TITLES)
+def test_contract_fields_do_not_turn_a_quote_into_a_contract(line):
+    assert identify_type("1.pdf", f"虚构小区报价单\n{line}\n报价日期") == UNREAD
+    assert identify_type("报价单.pdf", f"{line}\n报价日期") == UNREAD
+
+
+@pytest.mark.parametrize("names", ["签证单及结算书", "结算书、签证单", "结算书及结算资料"])
+@pytest.mark.parametrize("gap", ["", " ", "\n", "\n合同编号：XX9000050\n"], ids=["连写", "空格", "换行", "隔编号"])
+def test_joined_unread_names_after_the_contract_name(names, gap):
+    """下一行以「及」开头的，里面还有合同；名称中间有「及」的不是。"""
+    assert identify_type("1.pdf", f"虚构小区电梯安装工程合同{gap}{names}\n甲方：") == UNREAD
+    assert identify_type("1.pdf", f"虚构小区电梯安装工程合同{gap}及{names}\n甲方：") == "合同"
 
 
 def test_later_pages_only_rule_out_a_name(monkeypatch):
@@ -460,6 +497,7 @@ def test_quotes_and_a_temporary_agreement_leave_the_install_contract_as_the_case
 @pytest.mark.parametrize(("filename", "title", "scanned"), [
     ("结算书.docx", "结算书", False), ("现场签证单.docx", "现场签证单", False), ("报价确认书.docx", "报价确认书", False),
     ("1.pdf", "报价确认书", True), ("报价确认书.pdf", "报价确认书", False), ("结算书.pdf", "合同编号：XX9000050\n结算书", False),
+    ("1.pdf", "签证单及结算书", True), ("1.pdf", "结算书、签证单", True),
 ])
 def test_contract_name_above_the_title_does_not_replace_the_contract(monkeypatch, filename, title, scanned):
     """首行是合同名、写着审批表上的编号：归「合同」的话，会顶掉编号栏空白的真合同，违约金取自这一份。"""
@@ -481,6 +519,22 @@ def test_contract_with_a_quote_in_its_title_is_the_case_contract(monkeypatch, ti
     assert run.types["1.pdf"] == "合同"
     rate = run.analyze()["breach_interest_rate_text"]
     assert rate["value"] == "万分之三" and "1.pdf" in rate["src"]
+
+
+@pytest.mark.parametrize(("filename", "title", "scanned", "expected"), [
+    ("1.pdf", "电梯安装合同 编号：XX9000050\n报价单\n合同编号：XX9000050", True, "万分之三"),
+    ("1.pdf", "的电梯安装合同 2024版\n报价单\n合同编号：XX9000050", True, "万分之三"),
+    # 文字版的合同与扫描的买卖合同分不清哪份是本案合同，留空交律师
+    ("结算书.pdf", "电梯安装合同 编号：XX9000050", False, None), ("报价单.pdf", "电梯安装合同 No.GC-001", False, None),
+])
+def test_numbered_contract_is_not_replaced_by_another(monkeypatch, filename, title, scanned, expected):
+    """合同名和编号写在同一行的真合同归入不读的一类时，违约金会取自买卖合同。"""
+    install = [INSTALL[0].replace("电梯安装合同\n合同编号：", title), *INSTALL[1:]]
+    sales = [page.replace("安装合同", "买卖合同").replace("万分之三", "万分之八") for page in INSTALL]
+    run = _Upload(monkeypatch, ("审批表.pdf", [APPROVAL], False), (filename, install, scanned), ("买卖合同.pdf", sales, True))
+    assert run.types[filename] == "合同"
+    rate = run.analyze()["breach_interest_rate_text"]
+    assert rate["value"] == expected and (expected is None or "1.pdf" in rate["src"])
 
 
 def test_contract_with_a_cover_page_and_a_quote_is_the_case_contract(monkeypatch):

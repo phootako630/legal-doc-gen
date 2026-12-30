@@ -49,9 +49,18 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
 ]
 # 「工程施工联系单 编号：XXXX-011」：编号与标题印在同一行，去掉再比
 _UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES})(?:编号|N[oO][.．]?)[：:]?[^：:]*$")
-# 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」也算，后面跟着的编号先去掉
-_CONTRACT_NAME_RE = re.compile(rf"(?:合同|协议)(?:(?:书|文件|文本|条款)?$|.*[{_JOINED}].*{UNREAD_NAMES}$)")
-_CONTRACT_NO_RE = re.compile(r"[（(]?(?:合同)?(?:编号|号)[：:][^：:]*$")
+# 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」「安装合同 2024版」
+# 「安装合同 No.GC-001」也算，「安装合同签证单及结算书」不算
+_CONTRACT_NAME_RE = re.compile(
+    r"(?:合同|协议)(?:(?:书|文件|文本|条款)?(?:第?[^一-鿿]+(?:年?版|号)?)?$"
+    rf"|(?!-?(?:{_OWN_NAMES})).*[{_JOINED}].*{UNREAD_NAMES}$)"
+)
+# 后面跟着的编号先去掉。「安装合同 编号：1」的「合同」是合同名的，留下；「合同编号：1」「虚构小区 合同编号：1」的是栏目名。
+# 编号后面还写着「结算书」的，不去掉
+_CONTRACT_NO_RE = re.compile(
+    r"[（(]?(?:(?<!安装|买卖|采购|供应|供货|销售|购销|订货|承揽|承包|分包|施工|工程|设备|电梯|改造|维修|维保|保养)合同)?"
+    rf"(?!.*{UNREAD_NAMES}$)(?:(?:编号|号|N[oO][.．]?)[：:][^：:]*|编号[^一-鿿：:]+)$"
+)
 # 标题后常跟的括注（「安装合同（正本）」）去掉再比；material_type 认起诉状标题也用
 TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
 # 附件页的标题（「附件三 电梯验收报告」）是所在材料的一部分；目录行带点线和页码
@@ -81,8 +90,11 @@ def _title_text(line: str) -> str:
 
 
 def names_contract(line: str) -> bool:
-    """一行（`head_lines`）是不是合同、协议的名称。只用来挡住归入签证、报价、结算资料，不用来认「合同」（#609）。"""
-    return bool(_CONTRACT_NAME_RE.search(_title_text(_CONTRACT_NO_RE.sub("", line))))
+    """
+    一行（`head_lines`）是不是合同、协议的名称。只用来挡住归入签证、报价、结算资料，不用来认「合同」（#609），所以比
+    `title_type` 宽：「虚构小区的电梯安装合同」也算。
+    """
+    return bool(_CONTRACT_NAME_RE.search(_title_text(_CONTRACT_NO_RE.sub("", line).replace("的", ""))))
 
 
 def title_type(line: str) -> DocType | None:
@@ -136,8 +148,9 @@ def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool | None:
     开头几行（`head_lines`）的标题是不是签证、报价、结算资料（#609）：是为真；是合同或别的材料为假；看不出、说不准为 None，
     由文件名定（`material_type`）。合同名和紧接着的名称当成一个标题看，写在一行、换行、中间隔着「合同编号：」都一样。
 
-    说不准的只有两种：标题里既有合同名又有「报价单」（合同常附报价单）；paged 为假（Word 看不出分页，合同名可能是
-    单独一页的封面）时，合同名换行后才写「结算书」。目录、附件编号、正文句子下面列着的名称不是标题。
+    说不准的有三种：标题里既有合同名又有「报价单」（合同常附报价单）；paged 为假（Word 看不出分页，合同名可能是
+    单独一页的封面）时，合同名换行后才写「结算书」；「合同名 + 结算书」排在目录、附件编号、正文句子下面。这些行下面
+    只列着「结算书」、没有合同名的，不是标题，算看不出。
     """
     area = title_area(lines)
     listed = False  # 前面出现过目录、附件编号、正文句子
@@ -149,7 +162,7 @@ def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool | None:
             return False
         if names_contract(line):
             after = next((ln for ln in area[i + 1 :] if _CONTRACT_NO_RE.sub("", ln)), "")
-            if title_type(after) != UNREAD_TYPE or names_contract("合同" + after):  # 「及结算资料」里还有合同
+            if title_type(after) != UNREAD_TYPE or after[0] in _JOINED:  # 「及结算资料」里还有合同
                 return False
             return True if _clear_after_contract(after) and paged and not listed else None
         listed = listed or "目录" in line or _is_inner_line(line)

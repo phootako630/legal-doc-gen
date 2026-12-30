@@ -254,10 +254,10 @@ def identify(
             unsure = first_page_unread or _names_another_material(filename)
             return Identified("未知", None if unsure else named)
     first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
-    title = is_unread_head(first_lines, paged=paged)
-    if title is None and is_unread_head(lines) is False:  # 首页看不出：后面页的标题只用来排除
-        title = False
-    if _is_unread_material(filename, title):
+    unread_title = is_unread_head(first_lines, paged=paged)
+    if unread_title is None and is_unread_head(lines) is False:  # 首页看不出：后面页的标题只用来排除
+        unread_title = False
+    if _is_unread_material(filename, unread_title):
         return Identified(UNREAD_TYPE)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
