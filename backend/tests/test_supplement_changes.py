@@ -2,7 +2,11 @@
 import pytest
 
 from app.services.breakpoint_answers import kept_answer, previous_values, with_answer
-from app.services.supplement_changes import supplement_changes, system_values
+from app.services.supplement_changes import (
+    filled_later,
+    supplement_changes,
+    system_values,
+)
 
 
 def _changed(key: str, old, new) -> bool:
@@ -53,7 +57,22 @@ def test_lawyer_values_decide_what_is_listed():
     new = {"a": "2", "b": "2", "c": "1", "d": "2", "e": "2", "new": "9"}
     edits = {"b": "3", "c": "3", "d": "2", "e": ""}
     listed = [(c.key, c.old, c.new, c.lawyer_value) for c in supplement_changes(old, new, edits)]
-    assert listed == [("b", "1", "2", "3"), ("e", "1", "2", ""), ("a", "1", "2", None)]
+    assert listed == [("b", "1", "2", "3"), ("e", "1", "2", ""), ("a", "1", "2", None), ("new", None, "9", None)]
+
+
+def test_before_the_run_was_finished_blanks_are_not_changes():
+    """补充前停在断点：没有的 key、空着的派生字段和断点问的都是还没轮到，不列；抽取时就空着的、有旧值的照常比。"""
+    fields = {
+        "derived_blank": {"value": "推出的", "src": "", "derived": True},
+        "derived_had": {"value": "新", "src": "", "derived": True},
+        "answered": {"value": "3", "src": "律师确认"},
+        "extracted": {"value": "抽到的", "src": "《合同》"},
+        "new": {"value": "9", "src": ""},
+        "contacts": [],
+    }
+    old = {"derived_blank": "", "derived_had": "旧", "answered": None, "extracted": None}
+    changes = supplement_changes(old, system_values(fields), {}, filled_later(fields))
+    assert [(c.key, c.old, c.new) for c in changes] == [("derived_had", "旧", "新"), ("extracted", None, "抽到的")]
 
 
 def test_days_passing_is_not_a_change():

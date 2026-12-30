@@ -51,7 +51,7 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
 # generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
 # 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
-# before_supplement 是上一次补充之前的系统值与律师的修改 {"fields", "edits"}，没补充过为空
+# before_supplement 是上一次补充之前的系统值、流程是否已跑完、律师的修改 {"fields", "finished", "edits"}，没补充过为空
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
@@ -75,6 +75,7 @@ class Supplement:
     files: list[dict]  # 这次的全部材料，同上传时的样子，带 source_id
     unused: list[str]  # 换好后要删的暂存文件：原案件的、以前没成功的那几次加过的，这次都没用
     applied: list[dict[str, Any]] = field(default_factory=list)  # 这次沿用的断点答案，按先后；换之前才写
+    snapshot_saved: bool = False  # 案件快照已换好，收尾时不再换（supplement_swap.settle）
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,7 @@ class RunRecord:
     first_generated_at: float | None = None
     thread: str = ""  # 当前结果所在的 LangGraph thread
     answers: list[dict[str, Any]] | None = None
-    before_supplement: dict[str, dict[str, Any]] | None = None
+    before_supplement: dict[str, Any] | None = None
     supplement_thread: str | None = None  # supplements 表里登记的那次补充；没有登记为 None
 
     def shown(self, fields: dict, key: str) -> str | None:
@@ -185,7 +186,7 @@ async def get_saver() -> AsyncSqliteSaver:
                 "CREATE TABLE IF NOT EXISTS supplements "
                 "(run_id TEXT PRIMARY KEY, thread TEXT NOT NULL, replaces TEXT NOT NULL, "
                 "files TEXT NOT NULL, unused TEXT NOT NULL, applied TEXT, created_at REAL NOT NULL, "
-                "snapshot_saved INTEGER NOT NULL DEFAULT 0)"  # 案件快照已换好，见 supplement_swap.settle
+                "snapshot_saved INTEGER NOT NULL DEFAULT 0)"
             )
             await conn.commit()
             saver = AsyncSqliteSaver(conn)
@@ -444,32 +445,32 @@ async def register_supplement(attempt: Supplement) -> None:
     await _conn.commit()
 
 
-async def load_supplement(run_id: str) -> Supplement | None:
-    await get_saver()
-    assert _conn is not None
-    async with _conn.execute(
-        "SELECT run_id, thread, replaces, files, unused, applied FROM supplements WHERE run_id = ?", (run_id,)
-    ) as cur:
-        row = await cur.fetchone()
-    if row is None:
-        return None
-    files, unused, applied = (json.loads(x) if x else [] for x in row[3:])
-    return Supplement(row[0], row[1], row[2], files, unused, applied)
+_SUPPLEMENT_COLUMNS = "s.run_id, s.thread, s.replaces, s.files, s.unused, s.applied, s.snapshot_saved"
 
 
-async def load_swapped(run_id: str) -> tuple[Supplement, bool] | None:
-    """已经换好、还没收尾的那次补充，与案件快照换过没有；用一条语句核对，读到的一定是当前结果那一次。"""
+async def _supplement(sql: str, run_id: str) -> Supplement | None:
+    """按 _SUPPLEMENT_COLUMNS 查出的一条补充登记。"""
     await get_saver()
     assert _conn is not None
-    async with _conn.execute(
-        "SELECT s.run_id, s.thread, s.replaces, s.files, s.unused, s.applied, s.snapshot_saved FROM supplements s "
-        "JOIN run_meta m ON m.thread_id = s.run_id WHERE s.run_id = ? AND m.graph_thread = s.thread", (run_id,)
-    ) as cur:
+    async with _conn.execute(sql, (run_id,)) as cur:
         row = await cur.fetchone()
     if row is None:
         return None
     files, unused, applied = (json.loads(x) if x else [] for x in row[3:6])
-    return Supplement(row[0], row[1], row[2], files, unused, applied), bool(row[6])
+    return Supplement(row[0], row[1], row[2], files, unused, applied, bool(row[6]))
+
+
+async def load_supplement(run_id: str) -> Supplement | None:
+    return await _supplement(f"SELECT {_SUPPLEMENT_COLUMNS} FROM supplements s WHERE s.run_id = ?", run_id)
+
+
+async def load_swapped(run_id: str) -> Supplement | None:
+    """已经换好、还没收尾的那次补充；用一条语句核对，读到的一定是当前结果那一次。"""
+    return await _supplement(
+        f"SELECT {_SUPPLEMENT_COLUMNS} FROM supplements s JOIN run_meta m ON m.thread_id = s.run_id "
+        "WHERE s.run_id = ? AND m.graph_thread = s.thread",
+        run_id,
+    )
 
 
 async def mark_snapshot_saved(run_id: str, thread: str) -> None:
@@ -489,7 +490,7 @@ async def supplement_sources() -> set[str]:
 
 
 async def unsettled_supplements() -> list[str]:
-    """已经换好、还没收尾的案件（换完之后服务被重启打断）。"""
+    """已经换好、还没收尾的案件，原因见 supplement_swap.settle。"""
     await get_saver()
     assert _conn is not None
     async with _conn.execute(
@@ -502,12 +503,13 @@ async def unsettled_supplements() -> list[str]:
 async def swap_in_supplement(
     attempt: Supplement,
     old_fields: dict[str, str | None],
+    old_finished: bool,
     answers: list[dict[str, Any]],
     applied: list[dict[str, Any]],
 ) -> bool:
     """
     补充材料的分析成功，一条 UPDATE 换成当前结果：版本加一（别处打开的旧页面、登记表抄下的内容随之失效），回到「待审核」
-    （generated_version 置空，生成过的时间保留），记下补充前的系统值与此刻律师的修改。案件已到期或清除的不换，返回 False。
+    （generated_version 置空，生成过的时间保留），记下补充前的系统值、那时是否已跑完（old_finished）与此刻律师的修改。案件已到期或清除的不换，返回 False。
     """
     await get_saver()
     assert _conn is not None
@@ -520,7 +522,10 @@ async def swap_in_supplement(
         attempt.run_id,
         lambda record: (
             "graph_thread = ?, version = version + 1, generated_version = NULL, answers = ?, before_supplement = ?",
-            (attempt.thread, _json(answers), _json({"fields": old_fields, "edits": record.edits})),
+            (
+                attempt.thread, _json(answers),
+                _json({"fields": old_fields, "finished": old_finished, "edits": record.edits}),
+            ),
         ),
     )
 

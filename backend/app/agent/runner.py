@@ -57,6 +57,7 @@ from app.services.material_location import (
 )
 from app.services.supplement_changes import (
     SupplementChange,
+    filled_later,
     supplement_changes,
     system_values,
 )
@@ -107,6 +108,14 @@ def _finished(snapshot: StateSnapshot) -> bool:
     但 tasks 还在。登记过却连第一份 checkpoint 都没写下的（进程很早就被杀），values 为空。
     """
     return bool(snapshot.values) and not snapshot.tasks
+
+
+async def system_result(run_id: str) -> tuple[dict[str, str | None], bool]:
+    """
+    律师此刻看到的系统值，与流程是不是已经跑完。按 _stopped_at 取：作答后出错、退回断点的，最新那份快照里有没生效的答案。
+    """
+    snapshot = await _stopped_at(run_id)
+    return system_values(snapshot.values.get("extracted_fields") or {}), _finished(snapshot)
 
 
 def _broken_off(snapshot: StateSnapshot) -> bool:
@@ -299,7 +308,8 @@ def _changes(record: checkpoint.RunRecord, status: CaseStatus, fields: dict) -> 
     before = record.before_supplement
     if before is None or status not in ("review", "generated"):
         return []
-    return supplement_changes(before["fields"], system_values(fields), before["edits"])
+    later = None if before["finished"] else filled_later(fields)
+    return supplement_changes(before["fields"], system_values(fields), before["edits"], later)
 
 
 async def _collect(run_id: str) -> CaseState:

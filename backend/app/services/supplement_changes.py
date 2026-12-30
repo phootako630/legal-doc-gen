@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +22,7 @@ from app.services.anchoring import (
     _to_number,
     field_value_kind,
 )
+from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.validators import DATE_PATTERN, date_from_match, parse_date
 
 _DASHES_RE = re.compile(r"[‐‑‒–—―−]")
@@ -68,6 +69,11 @@ def system_values(fields: Mapping[str, Any]) -> dict[str, str | None]:
         elif isinstance(node, dict) and "value" in node and not isinstance(node["value"], (list, dict)):
             values[key] = None if node["value"] is None else str(node["value"])
     return values
+
+
+def filled_later(fields: Mapping[str, Any]) -> set[str]:
+    """停在断点时还空着、跑完才会有值的字段：派生字段那时没算，断点问的那时没答。"""
+    return {k for k, node in fields.items() if isinstance(node, dict) and (node.get("derived") or is_lawyer_confirmed(node))}
 
 
 def _date_text(m: re.Match[str]) -> str:
@@ -117,16 +123,25 @@ def _same(key: str, a: str | None, b: str | None) -> bool:
 
 
 def supplement_changes(
-    old: Mapping[str, str | None], new: Mapping[str, str | None], edits: Mapping[str, str]
+    old: Mapping[str, str | None],
+    new: Mapping[str, str | None],
+    edits: Mapping[str, str],
+    later: Container[str] | None = None,
 ) -> list[SupplementChange]:
     """
-    old、new 是补充前后的 system_values，edits 是替换那一刻律师在审核页的修改。补充前没有的 key 不列：停在断点时派生字段还没
-    算出来，不是变了。律师改过的，新的系统值与旧的、与律师的都不同才列。
+    old、new 是补充前后的 system_values，edits 是替换那一刻律师在审核页的修改。律师改过的，新的系统值与旧的、与律师的都不同才列。
+
+    补充前已经跑完的（later 为 None），没有的 key 就是当时没有值，现在有了要列。补充前停在断点的，字段还没算全，现在才有不等于
+    变了：没有的 key 不列；有 key 但空着的，在 later（filled_later）里的也不列。
     """
     daily_only = bool(new.get(_UNTIL)) and all(_same(k, old.get(k), new.get(k)) for k in _DAILY_TERMS)
+    if later is None:
+        keys = list(dict.fromkeys([*old, *new]))
+    else:
+        keys = [key for key, before in old.items() if (before or "").strip() or key not in later]
     changes = []
-    for key, before in old.items():
-        after = new.get(key)
+    for key in keys:
+        before, after = old.get(key), new.get(key)
         if key == _UNTIL or (key == _DAILY_AMOUNT and daily_only) or _same(key, before, after):
             continue
         edited = edits.get(key)

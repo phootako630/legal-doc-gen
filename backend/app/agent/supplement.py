@@ -24,7 +24,6 @@ from app.services.doc_types import DocType
 from app.services.error_category import error_types
 from app.services.file_names import unique_filenames
 from app.services.pdf_split import MergedOrigin
-from app.services.supplement_changes import system_values
 
 
 class CaseMaterial(BaseModel):
@@ -255,7 +254,7 @@ async def _rerun(
         try:
             answers = runner.prior_answers(record)
             applied = await runner.run_graph(rerun.thread, given, answers)
-            swapped = await _swap(record, rerun, answers, applied)
+            swapped = await _swap(rerun, answers, applied)
         except BaseException as exc:
             _log_done("failed", tally, **error_types(exc))
             raise
@@ -267,16 +266,13 @@ def _log_done(result: str, tally: ocr_reuse.PageTally, **more: str | None) -> No
 
 
 async def _swap(
-    record: checkpoint.RunRecord,
     rerun: checkpoint.Supplement,
     answers: runner.Answers,
     applied: runner.Answers,
 ) -> bool:
     """换成当前结果并收尾。重跑期间案件到期了的不换，丢弃新结果，返回 False。"""
-    graph = await get_graph()
-    old = (await graph.aget_state(checkpoint.thread_config(record.thread))).values
-    old_fields = system_values(old.get("extracted_fields") or {})
-    if not await checkpoint.swap_in_supplement(rerun, old_fields, answers, applied):
+    old_fields, finished = await runner.system_result(rerun.run_id)
+    if not await checkpoint.swap_in_supplement(rerun, old_fields, finished, answers, applied):
         await checkpoint.drop_supplement(rerun.run_id, rerun.thread)
         await checkpoint.delete_thread(rerun.thread)
         return False

@@ -15,10 +15,10 @@ async def settle(run_id: str) -> None:
     收尾；没有换好的补充时什么也不做。换快照只做一次：之后的作答、生成都记在换好的那份里，再换会冲掉。
     快照没写成、删除出错都不挡住律师，留着登记下次再做。
     """
-    found = await checkpoint.load_swapped(run_id)
-    if found is None:
+    done = await checkpoint.load_swapped(run_id)
+    if done is None:
         return
-    done, saved = found
+    saved = done.snapshot_saved
     if not saved and (saved := case_snapshot.supplement(run_id, done.files, done.applied)):
         await checkpoint.mark_snapshot_saved(run_id, done.thread)
     if await _delete_replaced(done) and saved:

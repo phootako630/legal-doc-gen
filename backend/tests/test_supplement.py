@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import time
+from datetime import date, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,7 +14,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app import config
 from app.agent import checkpoint, runner, supplement_swap
 from app.agent.graph import reset_graph
-from app.services import case_snapshot, file_store, run_log
+from app.services import case_snapshot, derived_fields, file_store, run_log
 from tests import supplement_case as sc
 from tests.supplement_case import (
     DEFENDANT,
@@ -460,13 +461,85 @@ def test_only_real_changes_are_listed_and_edited_fields_come_first(world):
     assert done["extracted_fields"]["project_site"]["value"] == "虚构市 梧桐路１号。"
     assert done["extracted_fields"]["delivery_place"]["value"] == "虚构仓库"
     changes = [(c["key"], c["old"], c["new"], c["lawyer_value"]) for c in done["supplement_changes"]]
-    # 被告没变、合同编号的新值与律师的一样、地点和金额只是写法不同：都不列；以前没有这一栏的不列
+    # 被告没变、合同编号的新值与律师的一样、地点和金额只是写法不同：都不列；以前没有这一栏的列
     assert changes == [
         ("contract_title", "虚构安装合同", "虚构买卖合同", "李四改的标题"), ("contract_sign_place", "虚构市", None, None),
+        ("delivery_place", None, "虚构仓库", None),
     ]
     assert opened(run_id)["supplement_changes"] == done["supplement_changes"]
     # 下次补充后重新算
     assert supplement(run_id)["supplement_changes"] == []
+
+
+_PENALTY = {
+    "breach_clause_text": "甲方逾期付款的，每逾期一日支付违约金500元", "breach_interest_rate_text": "每逾期一日支付违约金500元",
+    "breach_interest_clause_location": "第六条", "payment_clause_text": "验收合格后30日内支付合同总价的95%",
+    "payment_clause_location": "第五条", "dispute_clause_text": "向工程所在地人民法院提起诉讼",
+    "contract_sign_date": "2022年2月26日", "elevator_qty_by_contract": "4",
+}
+
+
+def _penalty_contract() -> dict:
+    return word("安装合同.docx", "合同", "虚构安装合同\n" + "\n".join(_PENALTY.values()))
+
+
+def _listed_changes(case: dict) -> dict:
+    assert case["status"] == "review"
+    return {c["key"]: (c["old"], c["new"]) for c in case["supplement_changes"]}
+
+
+def test_amounts_that_appear_with_the_added_contract_are_listed(world):
+    """先只传审批表、跑完；补合同后诉请多出违约金：以前没有这几栏，也要列出来。"""
+    run_id = analyze([approval()])["run_id"]
+    assert _listed_changes(supplement(run_id, add=[word("说明.docx")])) == {}  # 只加无关材料
+    assert _listed_changes(supplement(run_id)) == {}
+    world.fields = _PENALTY
+    reports = [world.report(k) for k in (1, 2, 3, 4)]
+    agreement = word("补充协议.docx", "补充协议", "虚构补充协议：总价不变，工期顺延。")
+    done = supplement(run_id, add=[_penalty_contract(), agreement, *reports])
+    listed = _listed_changes(done)
+    for key in ("penalty_amount", "penalty_daily_text", "penalty_start_date", "supplement_agreement"):
+        assert listed[key] == (None, str(done["extracted_fields"][key]["value"])) and listed[key][1] != "None"
+    assert "penalty_until_date" not in listed
+
+
+def test_days_passing_between_two_runs_lists_nothing(world, monkeypatch):
+    world.fields = _PENALTY
+    case = analyze([approval(), _penalty_contract(), *(world.report(k) for k in (1, 2, 3, 4))])
+    later = date.today() + timedelta(days=3)
+    monkeypatch.setattr(derived_fields, "_today", lambda: later)
+    done = supplement(case["run_id"])
+    was, now = (c["extracted_fields"]["penalty_amount"]["value"] for c in (case, done))
+    assert now == was + 1500
+    assert _listed_changes(done) == {}
+
+
+def test_blanks_before_a_question_was_answered_are_not_changes(world):
+    """停在冲突断点时派生字段还空着：只加无关材料、答完断点，不能说它们变了；真的变了的照列。"""
+    world.fields = _PENALTY | {
+        "paid_amount": 200000, "plaintiff_name_final": None, "plaintiff_phone": None, "contract_title": "虚构安装合同",
+    }
+    files = [approval(), _penalty_contract(), *(world.report(k) for k in (1, 2, 3, 4))]
+    case = analyze(files)
+    assert case["pending"]["kind"] == "conflict"
+    world.fields = world.fields | {"contract_title": "虚构买卖合同"}
+    asked = supplement(case["run_id"], add=[word("说明.docx")])
+    answer = {"total_amount": "400000", "paid_amount": "200000", "unpaid_amount": "200000"}
+    done = _answer(_client(), case["run_id"], answer, version=asked["version"]).json()
+    assert done["extracted_fields"]["plaintiff_phone"]["value"]
+    listed = _listed_changes(done)
+    assert not {"plaintiff_name_final", "plaintiff_phone"} & listed.keys()
+    assert listed["contract_title"] == ("虚构安装合同", "虚构买卖合同")
+
+
+def test_answer_that_never_took_effect_is_not_shown_as_the_old_value(world):
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    world.last_step = _DOWN
+    assert _answer(_client(), run_id, {"elevator_qty": "9"}, version=0).status_code == 500
+    world.last_step = None
+    assert (opened(run_id)["extracted_fields"].get("elevator_qty") or {}).get("value") is None
+    assert "elevator_qty" not in _listed_changes(supplement(run_id, add=missing))
 
 
 def test_changes_wait_until_the_run_is_finished(world):
