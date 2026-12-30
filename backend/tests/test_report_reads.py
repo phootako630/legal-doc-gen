@@ -679,6 +679,18 @@ def test_repeated_reports_do_not_stop_reading_early(monkeypatch):
     assert out["ocr_pages_used"] == 80
 
 
+def test_text_copies_of_scanned_reports_do_not_stop_reading_early(monkeypatch):
+    # 前 19 份另有文字版：按去重后的台数判断够不够。以前文字版 19 台 + 扫描件 41 页就停，后 19 页不读，
+    # 台数还恰好等于合同台数、不停断点，最晚批准日期也漏掉
+    read = _mock_ocr(monkeypatch, merged=True)
+    out = _run_with([*(_typed_report(k) for k in range(19)), _merged_scan(60)], _qty(contract=60))
+    f = out["extracted_fields"]
+    assert len(read) == 60
+    assert f["elevator_qty_by_acceptance"]["value"] == 60
+    assert "（另有 19 页与已计数的报告设备代码 / 报告编号相同，不重复计数）" in f["elevator_qty_by_acceptance"]["src"]
+    assert f["acceptance_latest_date"]["value"] == _approved(59)
+
+
 @pytest.mark.parametrize(("contract", "merged_pages"), [(40, 41), (60, 60)])
 def test_enough_is_judged_with_spaced_and_cut_report_numbers(monkeypatch, contract, merged_pages):
     # 合并的 60 页：前 20 页只有编号、横杠旁多了空格，后 40 页设备代码不同、编号断行截成一样（#607），都各算一份；

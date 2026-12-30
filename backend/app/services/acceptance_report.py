@@ -42,7 +42,7 @@ def has_report_label(pages: list[dict]) -> bool:
 # 标签与编号之间可能夹引号：OCR 有时把首页返回成 JSON（「"报告编号": "TXSH…"」），读不到编号的首页会被
 # 当成另一份报告重复计数（新案卷核对：同一份报告的封面与第 2 页数成两台）
 _FIRST_PAGE_DEVICE_RE = re.compile(r"设备代码[\s|｜:：\"'“”‘’]*([0-9A-Za-z]{10,})(?![0-9A-Za-z])")
-# 报告编号本身，扫描首页与文字版（extraction._REPORT_NO_RE）共用，接在各自的「报告编号」标签后面，经 find_report_nos 取值。
+# 报告编号本身，扫描首页与文字版（text_report_ids._REPORT_NO_RE）共用，接在各自的「报告编号」标签后面，经 find_report_nos 取值。
 # 识别时编号末尾的流水号前常多出空格（「XN-TJ-2023 -00036」「XN-TJ-2023 - 69866」），停在空格处的话，几份不同的报告会
 # 截成同一个「XN-TJ-2023」（#607）。规则：编号遇到空格就停；只有横杠旁的空格后面是单独一段 4～6 位数字时才接上，只接一次，
 # 后面跟「年」或「.6」「/6」的是日期，不接。
@@ -64,13 +64,14 @@ def find_report_nos(pattern: re.Pattern[str], text: str) -> list[str]:
 
 
 class FirstPageIds(NamedTuple):
-    """一个报告首页上读到的标识，读不到的为 None。"""
+    """一个报告首页上读到的标识（文字版是一份报告的，见 text_report_ids），读不到的为 None。"""
 
     device_code: str | None
     report_no: str | None
 
 
-def _balanced(s: str) -> bool:
+def balanced(s: str) -> bool:
+    """括号配对；不配对的编号没读完整。"""
     return s.count("(") + s.count("（") == s.count(")") + s.count("）")
 
 
@@ -86,20 +87,21 @@ def report_first_page_ids(pages: list[dict]) -> list[FirstPageIds]:
             continue
         device = _FIRST_PAGE_DEVICE_RE.search(text)
         no = next(iter(find_report_nos(_FIRST_PAGE_REPORT_NO_RE, text)), None)
-        ids.append(FirstPageIds(device.group(1) if device else None, no if no and _balanced(no) else None))
+        ids.append(FirstPageIds(device.group(1) if device else None, no if no and balanced(no) else None))
     return ids
 
 
 def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]:
     """
-    各份扫描材料的首页里有几份此前没数过的报告（与 files 逐份对应，合计就是报告份数）。
+    各份材料的标识里有几份此前没数过的报告（与 files 逐份对应，合计就是报告份数）。扫描件一个首页一项，文字版报告、
+    认不出首页的扫描件一份报告一项（text_report_ids），放在一起数：同一份报告文字版、扫描版都上传时只算一份（#615）。
     律师新案例：「验收报告.pdf」是 5 份单份报告的合并版，与单份报告同时上传，不去重会数成 10 份。
 
     - 读到设备代码的按设备代码分：代码不同就是两份，报告编号相同也不算重复（编号可能没读全而截成一样，#607）
     - 只读到报告编号的：编号在某个读到设备代码的首页上出现过，就是那份报告的另一张照片，否则按编号分
     - 两样都没读到的照算一份
 
-    先看完全部首页再分，照片的先后不影响合计：代码 1 + 编号 X、只有编号 X、只有代码 1 三张怎么排都是一份。
+    先看完全部标识再分，照片的先后不影响合计：代码 1 + 编号 X、只有编号 X、只有代码 1 三张怎么排都是一份。
     """
     code_of_no: dict[str, str] = {}
     for ids in (ids for pages in files for ids in pages):

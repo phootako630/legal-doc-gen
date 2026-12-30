@@ -784,7 +784,7 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
 def elevator_qty_field(fields: dict) -> dict | None:
     """
     「N 台电梯均于……验收合格」：取验收报告台数（确认单第 3 题）。验收台数怎么数见
-    extraction.count_acceptance_units（文字版报告）与 nodes._count_acceptance（扫描报告）。
+    extraction.count_acceptance_units（只看带文字的报告）与 nodes._count_acceptance（文字版、扫描报告一起汇总）。
     没有验收报告台数时清空（宁缺勿造，#168 复审）：抽取模型预填的值多是签约台数，不能证明已验收。
     出处只写为什么留空，不写「待律师确认」「待补充」（#581）：律师在审核页自己填了台数后，来源一栏显示的仍是这一句
     （review_checks.recheck_edited）；填没填看「状态」一栏。审批表 / 合同写了台数时，出处另写明签约台数不能代替，
@@ -796,7 +796,7 @@ def elevator_qty_field(fields: dict) -> dict | None:
     合同台数没读到（约定台数暂取审批表）而审批表与报告不一致时，同样只附审批表台数：不暂停、不核对
     VGE、验收台数不标待核实（nodes._qty_mismatch 要求有合同台数）。律师未明确，待确认单（十一）第 11 题，
     答复不同时改这里、nodes._qty_mismatch 与 validators.check_elevator_qty。
-    验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全、有报告没认出设备代码、
+    验收台数来自扫描报告 OCR 计数时沿用 OCR 通道与「请核实」，扫描报告没读全、有报告没认出设备代码或编号、
     或文字版报告数不出台数时沿用「可能不全」。
     """
     acceptance = parse_qty(_str_value(fields, "elevator_qty_by_acceptance"))
@@ -829,7 +829,7 @@ def elevator_qty_field(fields: dict) -> dict | None:
         node["channel"] = "ocr"
         node["src"] = f"{src}（{base.get('src') or '扫描验收报告'}；OCR识别，请核实）"
     elif isinstance(base, dict) and "可能不全" in str(base.get("src") or ""):
-        # 扫描报告没读到、台数只来自文字版报告（#85 评审），文字版报告有报告没认出设备代码（#209），
+        # 扫描报告没读到、台数只来自文字版报告（#85 评审），文字版报告有的没认出设备代码或编号（#209、#611），
         # 或文字版报告数不出台数、保留了抽取的台数：沿用「可能不全，待核实」
         node["src"] = f"{src}（{base.get('src')}）"
     return node
