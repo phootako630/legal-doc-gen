@@ -11,6 +11,8 @@ import type { CaseSummary, GeneratedComplaint } from '@/lib/types';
 
 interface PreviewStepProps {
   complaint: GeneratedComplaint;
+  /** 律师在审核页改过的字段，据此写明【待补充】的原因 */
+  edits: Record<string, string>;
   onBack: () => void;
   /** 新建案件：当前案件仍在「我的案件」里 */
   onNewCase: () => void;
@@ -21,7 +23,7 @@ interface PreviewStepProps {
 }
 
 export function PreviewStep(props: PreviewStepProps) {
-  const { complaint, onBack, onNewCase, caseSummary, onDraftChanged } = props;
+  const { complaint, edits, onBack, onNewCase, caseSummary, onDraftChanged } = props;
   const marks = countComplaintMarks(complaint.text);
 
   return (
@@ -63,7 +65,7 @@ export function PreviewStep(props: PreviewStepProps) {
           </CardContent>
         </Card>
 
-        <PreviewMarksPanel marks={marks} missing={missingNotes(complaint.missingFields)} />
+        <PreviewMarksPanel marks={marks} missing={missingNotes(complaint.missingFields, edits)} />
       </aside>
     </div>
   );

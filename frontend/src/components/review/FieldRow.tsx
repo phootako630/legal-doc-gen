@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useImperativeHandle, type Ref } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { changedDraft } from '@/lib/draft';
+import { sourceText } from '@/lib/source-text';
 import { cn } from '@/lib/utils';
 import type { ReviewField, FieldStatus } from '@/lib/types';
 import { MessageSquareWarning, Pencil } from 'lucide-react';
@@ -165,13 +166,13 @@ export function FieldRow({
               <TooltipTrigger
                 render={<span className="min-w-0 flex-1 truncate cursor-default text-xs text-muted-foreground" />}
               >
-                {field.src}
+                {sourceText(field.src)}
               </TooltipTrigger>
               <TooltipContent
                 side="left"
                 className="max-w-72 whitespace-pre-wrap break-words text-xs leading-relaxed"
               >
-                {field.src}
+                {sourceText(field.src)}
               </TooltipContent>
             </Tooltip>
             {field.page != null && (

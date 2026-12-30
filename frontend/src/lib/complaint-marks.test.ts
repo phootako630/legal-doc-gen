@@ -54,6 +54,13 @@ describe('【待补充】是哪一栏、为什么留空', () => {
     ]);
   });
 
+  it('联系人清空后没有出处：律师改过的写明改过，本来就没有的仍写没有原因', () => {
+    const reasonOf = (edits: Record<string, string>) =>
+      missingNotes([{ key: 'contacts', src: '' }], edits)[0].reason;
+    expect(reasonOf({ contacts: '' })).toBe(EDITED_BUT_MISSING);
+    expect(reasonOf({ contract_no: '1' })).toBe(NO_MISSING_REASON);
+  });
+
   it('提醒面板在「缺失」下列出；旧后端没有返回时只显示处数', () => {
     const html = panel([{ key: 'jurisdiction_text', src }]);
     expect(html).toContain('管辖段落');

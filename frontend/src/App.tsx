@@ -337,6 +337,7 @@ function Workspace({ auth }: { auth: AuthState }) {
         {flow.step === 'preview' && flow.complaint && (
           <PreviewStep
             complaint={flow.complaint}
+            edits={flow.edits}
             onBack={flow.backToReview}
             onNewCase={() => void leaveCase()}
             caseSummary={watch.cases?.find((c) => c.run_id === flow.runId)}
