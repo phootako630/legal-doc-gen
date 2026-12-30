@@ -1,8 +1,10 @@
 # 认材料类型：按文件名关键词、正文标题区和开头文字判断一份材料是审批表、合同还是验收报告等；起诉状、仲裁申请书归「未知」并注明，
-# 签证、报价、结算资料单独归一类；签章平台的水印行先去掉再认。纯规则，不读文件、不调 OCR / LLM；解析与扫描件首页 OCR 在 file_parser
+# 签证、报价、结算资料单独归一类；标题写明的移交清单归「未知」并注明；签章平台的水印行先去掉再认。
+# 纯规则，不读文件、不调 OCR / LLM；解析与扫描件首页 OCR 在 file_parser
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from app.services.doc_types import UNREAD_TYPE, DocType, PleadingKind
@@ -11,6 +13,7 @@ from app.services.pdf_segments import (
     TRAILING_NOTE_RE,
     UNREAD_NAMES,
     head_lines,
+    is_handover_head,
     is_unread_head,
     title_type,
 )
@@ -181,10 +184,14 @@ def _pleading_in_title(head: list[str]) -> PleadingKind | None:
 
 
 class Identified(NamedTuple):
-    """认出的材料类型；pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。"""
+    """
+    认出的材料类型。pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。handover_list：标题写明是移交
+    清单，类型归「未知」；不可能是本案合同，分析时不当成「类型不明的材料」提醒（`clause_source.mark_unknown_materials`，#621）。
+    """
 
     type: DocType
     pleading: PleadingKind | None = None
+    handover_list: bool = False
 
 
 def _names_another_material(filename: str) -> bool:
@@ -220,12 +227,14 @@ def identify(
     *,
     first_page: str | None = None,
     first_page_unread: bool = False,
+    later_pages: Sequence[str] = (),
     paged: bool = True,
 ) -> Identified:
     """
-    text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；Word 没有页边界，paged 为假。后两个只
-    用来认签证、报价、结算资料的标题，这个标题只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成
-    「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替。
+    text 是整份文字；first_page 是第一个非空白页的文字，later_pages 是它后面各页的，text 本来就是一页的都不传；Word 没有
+    页边界，paged 为假。这几个只用来认签证、报价、结算资料和移交清单的标题，这两种标题只看首页：第 1 页是合同封面、
+    第 2 页是「报价单」的，两页连着看会当成「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页
+    的顶替。
 
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
@@ -238,30 +247,35 @@ def identify(
     再认签证、报价、结算资料（`_is_unread_material`），然后按文件名关键词（`_TYPE_KEYWORDS`），认不出时看
     正文标题区：标题写战略 / 框架合同的归战略合同，写「补充协议」的归补充协议（先判战略合同，同
     `_TYPE_KEYWORDS` 的顺序），再看正文开头。
+    标题写明是移交清单的（`is_handover_head`，#621），文件名没写别的材料就归「未知」：标题下面列着的材料名称不用来认类型。
     看正文前先去掉签章平台的水印行（`without_watermark_lines`），免得水印把标题挤出标题区和正文开头。
     """
     text = without_watermark_lines(text)
     lines = head_lines(text)
+    first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
+    handover = is_handover_head(first_lines, later_pages)
     if not _APPROVAL_FILENAME.search(filename):
         head = lines[:3]
         material = next((found for line in head if (found := title_type(line))), None)
         named = _pleading_in_filename(filename)
-        if not first_page_unread and material is None and (titled := _pleading_in_title(head)):
+        if not (first_page_unread or handover) and material is None and (titled := _pleading_in_title(head)):
             return Identified("未知", titled)
         if named and material:
             return Identified(material)
         if named:
             unsure = first_page_unread or _names_another_material(filename)
             return Identified("未知", None if unsure else named)
-    first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
-    unread_title = is_unread_head(first_lines, paged=paged)
-    if unread_title is None and is_unread_head(lines) is False:  # 首页看不出：后面页的标题只用来排除
+    # 移交清单里列着的「报价单」「安装合同」不是标题，只看文件名
+    unread_title = None if handover else is_unread_head(first_lines, paged=paged)
+    if unread_title is None and not handover and is_unread_head(lines) is False:  # 首页看不出：后面页的标题只用来排除
         unread_title = False
     if _is_unread_material(filename, unread_title):
         return Identified(UNREAD_TYPE)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
             return Identified(doc_type)
+    if handover:
+        return Identified("未知", handover_list=True)
     title = _title_lines(text)
     if _STRATEGIC_TITLE.search(title):
         return Identified("战略合同")

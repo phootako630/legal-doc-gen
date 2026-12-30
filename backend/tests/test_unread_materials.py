@@ -19,7 +19,7 @@ from app.services import file_parser
 from app.services.case_contract import case_files, pick_case_contract
 from app.services.extraction import is_registry_file
 from app.services.file_parser import parse_file
-from app.services.material_type import identify, identify_type
+from app.services.material_type import Identified, identify, identify_type
 from app.services.page_reads import read_and_unread
 from app.services.pdf_segments import suggest_segments, title_type
 
@@ -113,7 +113,7 @@ def test_title_behind_an_unread_first_page_does_not_exclude_the_file():
 
 
 def test_pleading_named_with_a_quote_is_not_suggested_for_removal():
-    assert identify("起诉状及报价单.pdf") == ("未知", None)
+    assert identify("起诉状及报价单.pdf") == Identified("未知")
 
 
 @pytest.mark.parametrize("line", [

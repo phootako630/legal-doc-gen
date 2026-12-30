@@ -198,9 +198,13 @@ async def _parse_pdf(
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
-        first_page = without_watermark_lines(traced[first - 1][0]) if first else ""
+        first_page, *later_pages = [without_watermark_lines(t) for t, _ in traced[first - 1 :]] if first else [""]
         identified = identify(
-            name_for_type, title_text, first_page=first_page, first_page_unread=first in image_pages
+            name_for_type,
+            title_text,
+            first_page=first_page,
+            first_page_unread=first in image_pages,
+            later_pages=later_pages,
         )
         # 首页没有可读的文字（扫描图，或只有签章水印），后面是报价单
         if first and not first_page.strip() and _unread_behind_scan(name_for_type, [t for t, _ in traced]):
@@ -216,6 +220,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
+            "handover_list": identified.handover_list,
             "text": text,
             "is_scanned": True,
             "page_count": page_count,
@@ -232,6 +237,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
+            "handover_list": identified.handover_list,
             "text": "",  # 暂无文本；build_combined_text 会以占位文案呈现
             "is_scanned": True,
             "page_count": page_count,
@@ -253,6 +259,7 @@ async def _parse_pdf(
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
+        "handover_list": identified.handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": page_count,
@@ -332,6 +339,7 @@ def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
+        "handover_list": identified.handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": 1,

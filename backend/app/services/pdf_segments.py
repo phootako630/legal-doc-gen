@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Sequence
+from itertools import takewhile
 
 from pydantic import BaseModel, Field
 
@@ -48,7 +49,17 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
     (re.compile(r"合同(?:书)?$"), "合同"),
 ]
 # 「工程施工联系单 编号：XXXX-011」：编号与标题印在同一行，去掉再比
-_UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES})(?:编号|N[oO][.．]?)[：:]?[^：:]*$")
+_NO_TAIL = r"(?:编号|N[oO][.．]?)[：:]?[^：:]*$"
+_UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES}){_NO_TAIL}")
+# 移交清单的名称（#621），见 `is_handover_head`。「验收移交单」「验收及交接单」可能就是验收材料，说不准，不算
+_HANDOVER_NAMES = r"(?:移交|交接)清?单"
+_HANDOVER_NO_RE = re.compile(rf"({_HANDOVER_NAMES}){_NO_TAIL}")
+_HANDOVER_TITLE_RE = re.compile(
+    rf"^(?!.*(?:{_UNREAD_BODY}))(?!.*(?:验收|检验)(?:合格|[{_JOINED}])?{_HANDOVER_NAMES})"
+    rf".*{_HANDOVER_NAMES}[一二三四五六七八九十\d]*$"
+)
+# 移交清单标题下面出现这样的行，就到了表格或栏目：再往下写的「电梯监督检验报告」「安装合同」是列着的材料，不是标题
+_LISTING_RE = re.compile(r"[：:]|^\d|序号|名称|数量|份数|备注")
 # 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」「安装合同 2024版」
 # 「安装合同 No.GC-001」也算，「安装合同签证单及结算书」不算
 _CONTRACT_NAME_RE = re.compile(
@@ -172,6 +183,33 @@ def is_unread_head(lines: Sequence[str], *, paged: bool = True) -> bool | None:
 def _clear_after_contract(line: str) -> bool:
     """这一行接在合同名后面，仍写明是签证、报价、结算资料：「结算书」是，「报价单」说不准。"""
     return title_type("合同" + line) == UNREAD_TYPE
+
+
+def _names_material(line: str) -> bool:
+    """一行是不是某类材料的标题，或合同、协议的名称。「安装合同编号：1」是栏目，不算。"""
+    return title_type(line) is not None or (names_contract(line) and not re.search(r"[：:]", line))
+
+
+def is_handover_head(lines: Sequence[str], later_pages: Sequence[str] = ()) -> bool:
+    """
+    开头几行（`head_lines`）的标题是不是移交清单（#621）：整行以「移交清单」「移交单」「交接清单」「交接单」结尾。清单里
+    列着「电梯监督检验报告」「安装合同」，按正文开头的关键词会认成验收报告、合同（`material_type.identify`）。
+
+    认错会把真的验收报告、合同排除掉，下列说不准的都不算：
+    - 标题前面有别的材料标题、目录、附件编号、正文句子（「附件三 移交清单」是合同的一页）；
+    - 标题后面、表格和栏目（`_LISTING_RE`）之前还有别的材料标题；
+    - 后面的页（later_pages，扫描页看不到）另有材料标题：清单可能只是首页，后面附着检验报告。
+    """
+    area = title_area(lines)
+    for i, line in enumerate(area[:_TITLE_LINES]):
+        title = _HANDOVER_NO_RE.sub(r"\1", line.rstrip("：:")).replace("的", "")
+        if _HANDOVER_TITLE_RE.search(_title_text(title)):
+            before_table = takewhile(lambda ln: not _LISTING_RE.search(ln), area[i + 1 :])
+            attached = any(page_title_type(text) and not _continues_previous(text) for text in later_pages)
+            return not attached and not any(map(_names_material, before_table))
+        if _names_material(line) or "目录" in line or _is_inner_line(line):
+            return False
+    return False
 
 
 def page_title_type(text: str) -> DocType | None:

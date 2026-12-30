@@ -191,6 +191,7 @@ export async function startAnalysis(
         file_id: f.file_id ?? null,
         source_id: f.source_id ?? null,
         origin: f.origin ?? null,
+        handover_list: f.handover_list ?? false,
       })),
       // 系统没有联网查询：固定为 false，模型才不会在说明里写「需联网补全」
       internet_allowed: false,

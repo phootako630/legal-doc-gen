@@ -34,6 +34,7 @@ export interface ParsedFile {
   identified_type: DocType;
   detected_type?: DocType; // 系统原先识别的类型；与 identified_type 不同说明律师改过
   pleading?: '起诉状' | '仲裁申请书' | null; // 看着是律师写的文书、不是案件材料；旧数据没有
+  handover_list?: boolean; // 标题写明是移交清单（#621），原样带回分析接口；旧数据没有
   text: string;
   is_scanned: boolean;
   page_count: number;
