@@ -368,6 +368,17 @@ def test_same_scan_without_head_uploaded_twice_counts_once():
     assert _count(*pair)["value"] == _count(*pair[::-1])["value"] == 1
 
 
+@pytest.mark.parametrize("page", [
+    f"| 设备代码 | {_CODES[1]} |\n| 报告编号 | TJ2099000001 |",
+    f"<table><tr><td>设备代码</td><td>{_CODES[1]}</td></tr><tr><td>报告编号</td><td>TJ2099000001</td></tr></table>",
+])
+def test_scan_without_head_in_table_style_is_deduplicated(page):
+    # 认不出首页的扫描件，设备代码在表格里：重复上传、或另有文字版，都只算一台
+    scan = _scanned_file("甲.pdf", page)
+    assert _count(scan, _scanned_file("乙.pdf", page))["value"] == 1
+    assert _count(_text_file("文字版.pdf", _id_page(1, 1)), scan)["value"] == 1
+
+
 def test_text_report_ids_on_different_pages_match_cropped_scans():
     # 文字版的设备代码、报告编号印在不同页；扫描件一张只拍到编号、一张只拍到代码：都认得出是同一份
     text = _text_file("文字版.pdf", _id_page(code=1), _id_page(no=1, head=False), _id_page(code=2), _id_page(no=2, head=False))
@@ -405,7 +416,7 @@ def test_text_only_count_same_as_merged_count(monkeypatch):
     files = [_text_file("文字版.pdf", _id_page(1, 1), _id_page(2, 2), _id_page())]
     extracted = _extract(monkeypatch, {}, files)["elevator_qty_by_acceptance"]
     merged = _count(*files, _scanned_file("扫描版.pdf", _id_page(1, 1)))
-    note = "《文字版.pdf》报告首页 3 页、设备代码 2 个，有报告没认出编号，台数可能不全，待核实"
+    note = "《文字版.pdf》报告首页 3 份、设备代码 2 个，有报告没认出编号，台数可能不全，待核实"
     for node in (extracted, merged):
         assert node["value"] == 2 and node["src"].count(note) == 1 and node["src"].count("待核实") == 1
 

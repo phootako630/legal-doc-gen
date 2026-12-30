@@ -25,7 +25,8 @@ _FIRST_PAGE_RE = re.compile(r"设备品种")
 _REPORT_LABEL_RE = re.compile(r"设\s*备\s*(?:品\s*种|代\s*码)")
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
+    """OCR 输出统一成纯文本（见 _TAG_RE）。文字层的文字不要用：「<」到「>」之间会被当成标签整段去掉。"""
     # 单元格内换行（<br>）直接拼接；其余标签当作单元格分隔符
     text = re.sub(r"<br\s*/?>", "", text or "", flags=re.IGNORECASE)
     text = _TAG_RE.sub(" | ", text).replace("**", "")
@@ -34,7 +35,7 @@ def _plain(text: str) -> str:
 
 def has_report_label(pages: list[dict]) -> bool:
     """文字版材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。"""
-    return any(_REPORT_LABEL_RE.search(_plain(page.get("text") or "")) for page in pages)
+    return any(_REPORT_LABEL_RE.search(plain(page.get("text") or "")) for page in pages)
 
 
 # 首页上的设备代码（每台电梯唯一）/ 报告编号：合并版与单份报告同时上传时据此去重
@@ -82,7 +83,7 @@ def report_first_page_ids(pages: list[dict]) -> list[FirstPageIds]:
     """
     ids: list[FirstPageIds] = []
     for page in pages:
-        text = _plain(page.get("text") or "")
+        text = plain(page.get("text") or "")
         if not _FIRST_PAGE_RE.search(text):
             continue
         device = _FIRST_PAGE_DEVICE_RE.search(text)
@@ -124,7 +125,7 @@ def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]
 
 def _approved_dates(page: dict) -> list[tuple[int, int, int]]:
     """一页里「批准」后的各个日期；没有这一天的（2 月 31 日）算没读到。"""
-    found = (date_from_match(m) for m in _APPROVED_DATE_RE.finditer(_plain(page.get("text") or "")))
+    found = (date_from_match(m) for m in _APPROVED_DATE_RE.finditer(plain(page.get("text") or "")))
     return [ymd for ymd in found if ymd]
 
 
@@ -144,7 +145,7 @@ def latest_approved_date(pages: list[dict]) -> tuple[str, int | None] | None:
 def first_install_address(pages: list[dict]) -> tuple[str, int | None] | None:
     """第一份报告的「安装地点」，返回 (地址, 页码)；取不到返回 None。"""
     for page in pages:
-        m = _INSTALL_ADDRESS_RE.search(_plain(page.get("text") or ""))
+        m = _INSTALL_ADDRESS_RE.search(plain(page.get("text") or ""))
         if m:
             addr = re.sub(r"\s+", "", m.group(1)).strip("：:")
             if addr and addr != "/":
@@ -157,6 +158,6 @@ def first_pages_without_date(pages: list[dict]) -> int:
     return sum(
         1
         for page in pages
-        if _FIRST_PAGE_RE.search(_plain(page.get("text") or ""))
+        if _FIRST_PAGE_RE.search(plain(page.get("text") or ""))
         and not _approved_dates(page)
     )

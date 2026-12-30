@@ -691,12 +691,16 @@ def test_text_copies_of_scanned_reports_do_not_stop_reading_early(monkeypatch):
     assert f["acceptance_latest_date"]["value"] == _approved(59)
 
 
-def test_long_numbers_on_later_pages_do_not_stop_reading_early(monkeypatch):
-    # 20 份文字版的续页有「设备代码」栏、各印一个 20 位防伪码：不算台数。以前文字版数成 40 台，扫描件读到第 41 页就停，写 81 台
+@pytest.mark.parametrize("same_page", [False, True])
+def test_long_numbers_do_not_stop_reading_early(monkeypatch, same_page):
+    # 20 份文字版各印一个 20 位防伪码（在续页上，或在有两处「设备品种」的同一页上）：不算台数。
+    # 以前文字版数成 40 台，扫描件读到第 41 页就停，写 81 台
     def typed(k: int) -> dict:
-        later = f"检验项目\n设备代码\n检验结论\n防伪码 2099000000000000{k:04d}"
-        texts = [_typed_text(100 + k), later]
-        return {**_typed_report(100 + k), "page_count": 2, "text": "\n\n".join(texts),
+        code = f"防伪码 2099000000000000{k:04d}"
+        texts = [_typed_text(100 + k), f"检验项目\n设备代码\n检验结论\n{code}"]
+        if same_page:
+            texts = [f"{texts[0]}\n设备品种\n{code}"]
+        return {**_typed_report(100 + k), "page_count": len(texts), "text": "\n\n".join(texts),
                 "pages": [{"page": i, "text": t} for i, t in enumerate(texts, 1)]}
 
     read = _mock_ocr(monkeypatch, merged=True)
