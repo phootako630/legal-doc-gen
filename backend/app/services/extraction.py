@@ -151,7 +151,7 @@ def uncoded_report_note(reports: list[dict], *, parenthesized: bool = False) -> 
     逐份比而不是全部报告合起来比：甲文件只认出设备代码、乙文件只认出报告编号时，合起来一样多却少数了一台。
     报告编号按 NFKC 统一全角 / 半角括号后去重，同一编号在封面与首页写法不一不算两份。
 
-    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._merge_acceptance_qty 汇总文本报告与
+    parenthesized：把提示括在汇总出处里对应那一项后面用（nodes._count_acceptance 汇总文本报告与
     扫描报告时只取台数、不整句拼 count_acceptance_units 的出处，不另附就丢了），有提示时加全角括号。
     """
     texts = [(f.get("filename", "验收报告"), f.get("text") or "") for f in reports]
@@ -174,7 +174,7 @@ def count_acceptance_units(files: list[dict]) -> tuple[int, str] | None:
     数验收报告覆盖的电梯台数（确定性代码；验收口径：每台电梯一份监督检验报告，台数按不同设备代码计数，取不到再按报告编号计数）。
     文本里只要有设备代码就只按设备代码数，台数不取报告编号数；某份文件的报告编号多于设备代码时，
     出处末尾附「……有报告没认出设备代码，台数可能不全，待核实」（uncoded_report_note，#209），台数照旧。
-    扫描报告先按首页计数，数不出首页时也由本函数按设备代码 / 报告编号计数，见 nodes._merge_acceptance_qty。
+    扫描报告先按首页计数，数不出首页时也由本函数按设备代码 / 报告编号计数，见 nodes._count_acceptance。
     返回 (台数, 出处说明)；都取不到返回 None。
     """
     reports = [
