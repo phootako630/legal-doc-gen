@@ -18,6 +18,7 @@ from app.services.page_reads import is_fully_read, known_pages
 _KEY = "report_unread"
 _COUNTED = "report_counted"  # 这份报告数出了台数、已算进验收报告台数（nodes._merge_acceptance_qty）
 OVER_LIMIT = OCR_BUDGET_HINT
+ENOUGH = "数够台数后没有再读"  # 台数不够、接着读时数够了就停，后面没再读的页（#610）；不是到了页数上限
 FAILED = "识别失败"
 UNAVAILABLE = "识别服务暂时不可用"  # 一批多页隔几秒重读后仍全部失败：那一批和后面没再去读的页（#601）
 # 写进验收日期 / 台数出处的说法：台数对得上时不停断点，律师只在出处里看得到
@@ -60,30 +61,32 @@ async def read_reports(
     reserve: int,
     ocr_pages: Callable[[list[tuple[int, int]]], Awaitable[list[dict | None]]],
     enough: Callable[[list[tuple[int, int]], list[dict | None]], bool],
-) -> tuple[list[tuple[int, int]], list[dict | None], int]:
+) -> tuple[list[tuple[int, int]], list[dict | None], int, str]:
     """
     读各份扫描报告的页。先读 plan_pages 排的那些；读完台数还不够、又有因页数上限没读的页，就照同样的先后接着往后读，每批
     之后数一次，够了、读完或页数用完就停（#610：60 份报告合并成一个扫描 PDF，首页只算 1 页，按 rest_cap 读只数出 31 台）。
     接着读不受 rest_cap 约束，只受全案剩余页数 left 约束，并给后面的步骤留 reserve 页；第一段读的页不因此变少。
     enough(计划, 结果) 判断已读到的台数够不够。
 
-    返回计划读的页、逐项对应的结果（识别服务不可用、停下时没读到的不在里面，见 read_in_batches）与占用的页数。台数够了就停的，
-    没再读的页不算在计划里，照页数上限没读记；服务不可用而停下的，本来还要接着读的页都算在计划里，记成服务不可用。
+    返回计划读的页、逐项对应的结果（识别服务不可用、停下时没读到的不在里面，见 read_in_batches）、占用的页数，以及计划以外的页
+    为什么没读：接着读时数够了就停的写 ENOUGH，其余写 OVER_LIMIT（第一段读完就够了的也是，那时停在 rest_cap）。服务不可用而
+    停下的，本来还要接着读的页都算在计划里，记成服务不可用。
     """
     plan = plan_pages(unread, left, rest_cap)
     results, asked = await read_in_batches(plan, ocr_pages)
     if enough(plan, results):
-        return plan, results, asked
+        return plan, results, asked, OVER_LIMIT
     room = max(left - reserve, 0)
     full = [*plan, *plan_pages(unread, room, room)[len(plan) :]]
     if len(results) < len(plan):
-        return full, results, asked
+        return full, results, asked, OVER_LIMIT
     more, more_asked = await read_in_batches(
         full[len(plan) :], ocr_pages, lambda pages: enough(full, [*results, *pages])
     )
-    if len(more) == more_asked:
-        full = full[: len(plan) + more_asked]
-    return full, [*results, *more], asked + more_asked
+    results, asked = [*results, *more], asked + more_asked
+    if len(more) == more_asked and len(results) < len(full):
+        return full[: len(results)], results, asked, ENOUGH
+    return full, results, asked, OVER_LIMIT
 
 
 async def read_in_batches(
@@ -113,11 +116,12 @@ async def read_in_batches(
 
 
 def unread_reasons(
-    unread: list[list[int]], plan: list[tuple[int, int]], results: list[dict | None]
+    unread: list[list[int]], plan: list[tuple[int, int]], results: list[dict | None], beyond: str
 ) -> list[dict[int, str]]:
     """
     读完后各份报告仍没读到的页：页码 → 原因，按份排。unread 是读之前没读过的页，plan 是计划读的页（read_reports）。results 是
-    读的结果，与 plan 逐项对应，识别失败的为 None；比 plan 短的，后面那些是识别服务不可用、停下时没读到的。
+    读的结果，与 plan 逐项对应，识别失败的为 None；比 plan 短的，后面那些是识别服务不可用、停下时没读到的。beyond 是
+    计划以外的页没读的原因（read_reports）。
     """
     read = dict(zip(plan, results))
     stopped = set(plan[len(results) :])
@@ -126,7 +130,7 @@ def unread_reasons(
         if key in read:
             page = read[key]
             return FAILED if page is None else None if is_fully_read(page) else PARTIAL
-        return UNAVAILABLE if key in stopped else OVER_LIMIT
+        return UNAVAILABLE if key in stopped else beyond
 
     return [{n: reason for n in pages if (reason := why((i, n)))} for i, pages in enumerate(unread)]
 

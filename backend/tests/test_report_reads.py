@@ -21,6 +21,7 @@ _CHECKS = (
     "确认后，请选择起诉状「N 台电梯均于……验收合格」写几台；暂不确定的，提交时让输入框空着，该处写【待补充】。"
 )
 _LIMIT = "扫描识别页数已达上限"
+_ENOUGH = "数够台数后没有再读"
 _DOWN = "识别服务暂时不可用"
 _DOWN_SRC = f"{_DOWN}，可稍后新建案件，重新上传全部材料再分析"  # 出处里的说法
 _REUPLOAD = "建议稍后新建案件，重新上传全部材料再分析一次。"
@@ -605,7 +606,54 @@ def test_stops_at_the_batch_that_reaches_contract_qty(monkeypatch, contract, rea
     read = _mock_ocr(monkeypatch, merged=True)
     out = _run_with([_merged_scan(60)], _qty(contract=contract))
     assert len(read) == out["ocr_pages_used"] == read_pages
-    assert out["files"][0]["report_unread"] == [[n, _LIMIT] for n in range(read_pages + 1, 61)]
+    assert out["files"][0]["report_unread"] == [[n, _ENOUGH] for n in range(read_pages + 1, 61)]
+
+
+def test_stopped_when_enough_is_not_told_as_over_limit(monkeypatch):
+    # 60 页合并、合同 40 台：读到 41 页数出 41 台就停，剩下 19 页不是到了页数上限，断点和来源说明都照实写
+    _mock_ocr(monkeypatch, merged=True)
+    state = _analyze(monkeypatch, [_merged_scan(60)], 40)
+    assert state.pending.question == (
+        "合同约定 40 台，验收报告 41 台，两者不一致。\n"
+        f"{_HEAD}共 60 页，读了 41 页，还有 19 页没读到（{_ENOUGH}）。"
+        "没读到的页里如果还有别的电梯，可能没有算进验收报告台数。\n"
+        "请核对：\n" + _CHECKS
+    )
+    for key in ("elevator_qty_by_acceptance", "acceptance_latest_date"):
+        src = state.extracted_fields[key]["src"]
+        assert f"部分扫描报告未识别（{_ENOUGH}），可能不全，待核实" in src
+        assert _LIMIT not in src
+
+    # 其中一页识别失败：两种原因各写各的页数
+    _mock_ocr(monkeypatch, merged=True, fail={(0, 5)})
+    q = _question(monkeypatch, [_merged_scan(60)], 39)
+    assert f"共 60 页，读了 40 页，还有 20 页没读到（{_ENOUGH} 19 页，识别失败 1 页）。" in q
+
+
+def test_stopped_when_enough_across_several_reports(monkeypatch):
+    # 60 份各 4 页、首页是封面，按审批表接着读到第 45 份的第 2 页时够了：后 15 份没数出，写数够了没有再读
+    _mock_ocr(monkeypatch, page_text=lambda k, n: {1: _COVER, 2: _first_page(k)}.get(n))
+    out = _run_with(_reports(60, 4), _qty(approval=45))
+    assert out["extracted_fields"]["elevator_qty_by_acceptance"]["value"] == 45
+    note = report_reads.unread_reports_note(out["files"])
+    assert note == (
+        f"{_HEAD}共 60 份，45 份数出了台数，还有 15 份没有数出（{_ENOUGH}）{_NOT_COUNTED}"
+        f"数出台数的 45 份里，还有 90 页没读到（{_ENOUGH}）。"
+    )
+
+
+def test_enough_after_first_part_keeps_old_wording(monkeypatch):
+    # 第一段就数够了（没有接着读）：断点与来源说明照旧写页数上限
+    _mock_ocr(monkeypatch, merged=True)
+    state = _analyze(monkeypatch, [_merged_scan(60)], 30)
+    assert state.pending.question == (
+        "合同约定 30 台，验收报告 31 台，两者不一致。\n"
+        f"{_HEAD}共 60 页，读了 31 页，还有 29 页没读到（{_LIMIT}）。"
+        "没读到的页里如果还有别的电梯，可能没有算进验收报告台数。\n"
+        "请核对：\n" + _CHECKS
+    )
+    for key in ("elevator_qty_by_acceptance", "acceptance_latest_date"):
+        assert f"部分扫描报告未识别（{_LIMIT}），可能不全，待核实" in state.extracted_fields[key]["src"]
 
 
 @pytest.mark.parametrize(("qty", "counted"), [

@@ -1166,8 +1166,8 @@ async def report_ocr_node(state: GraphState) -> dict:
     台数 = 文本报告计数 + 扫描报告首页计数（_merge_acceptance_qty）；
     安装地点还没有时取第一份读到「安装地点」的扫描报告（OCR 待核实）。
     预算用尽、有页识别失败或扫描报告的上传材料取不到时在日期 / 台数出处里注明可能不全、待核实（宁缺勿造：
-    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、识别服务不可用而停下的写明原因、
-    材料取不到的点名哪几份（与签署栏复核的「合同上传材料取不到」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
+    不把子集当全案结论），页数用完的注明 OCR_BUDGET_HINT、接着读时数够台数就停的注明 report_reads.ENOUGH、
+    识别服务不可用而停下的写明原因、材料取不到的点名哪几份（与签署栏复核的「合同上传材料取不到」一致）；一页扫描报告都没读到时，已有日期 / 台数只来自其余材料，同样注明。
     每份没读到的页和原因、数出台数没有都记在材料上（report_reads.record_unread / mark_counted），台数断点据此告诉律师
     哪些没读到、哪些没算进台数。
     """
@@ -1201,7 +1201,7 @@ async def report_ocr_node(state: GraphState) -> dict:
     # （新案卷核对：8 台数成 6 台）；先读哪些页见 report_reads.plan_pages
     unread_pages = [_unread_pages(f, pdfs[i]) for i, f in enumerate(scanned)]
     target = _qty_to_reach(fields)
-    plan, results, asked = await read_reports(
+    plan, results, asked, beyond = await read_reports(
         unread_pages,
         left,
         AGENT_MAX_REPORT_OCR_PAGES,
@@ -1210,13 +1210,13 @@ async def report_ocr_node(state: GraphState) -> dict:
         lambda plan, results: target is None
         or _counted_so_far(fields, reports, scanned, plan, results) >= target,
     )
-    budget_hit = len(plan) < sum(map(len, unread_pages))  # 因页数上限没读完（区别于 OCR 本身失败）
+    cut_short = len(plan) < sum(map(len, unread_pages))  # 有页不去读，原因是 beyond（区别于 OCR 本身失败）
     used += asked
-    still_unread = unread_reasons(unread_pages, plan, results)
+    still_unread = unread_reasons(unread_pages, plan, results, beyond)
     for i, (f, unread) in enumerate(zip(scanned, still_unread)):
         pages = [page for (k, _), page in zip(plan, results) if k == i and page]
         if unread:
-            incomplete = True  # 有页超时 / 失败 / 没认全，或因页数上限、识别服务不可用没去读
+            incomplete = True  # 有页超时 / 失败 / 没认全，或因页数上限、台数已够、识别服务不可用没去读
         record_unread(f, unread)
         if not _merge_report_pages(f, pages):
             continue
@@ -1225,9 +1225,9 @@ async def report_ocr_node(state: GraphState) -> dict:
             record_unread(f, {**{p["page"]: BLANK for p in f["pages"]}, **unread})
         ocr_reports.append((f.get("filename", "验收报告"), f["pages"]))
         ocr_files.append(f)
-    # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），识别服务不可用而停下的也写明，原件取不到的
-    # 点名哪几份；识别失败没有更具体的原因可写
-    reasons = [OCR_BUDGET_HINT] if budget_hit else []
+    # 没读全的原因写进出处：页数上限触发要注明（成本上限不静默降级），数够台数就停的、识别服务不可用而停下的
+    # 也写明，原件取不到的点名哪几份；识别失败没有更具体的原因可写
+    reasons = [beyond] if cut_short else []
     if any(UNAVAILABLE in unread.values() for unread in still_unread):
         reasons.append(UNAVAILABLE_SRC)
     if lost:
