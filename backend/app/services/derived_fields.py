@@ -784,7 +784,7 @@ def elevator_qty_contract_field(fields: dict) -> dict | None:
 def elevator_qty_field(fields: dict) -> dict | None:
     """
     「N 台电梯均于……验收合格」：取验收报告台数（确认单第 3 题）。验收台数怎么数见
-    extraction.count_acceptance_units（文字版报告）与 nodes._merge_acceptance_qty（扫描报告）。
+    extraction.count_acceptance_units（文字版报告）与 nodes._count_acceptance（扫描报告）。
     没有验收报告台数时清空（宁缺勿造，#168 复审）：抽取模型预填的值多是签约台数，不能证明已验收。
     出处只写为什么留空，不写「待律师确认」「待补充」（#581）：律师在审核页自己填了台数后，来源一栏显示的仍是这一句
     （review_checks.recheck_edited）；填没填看「状态」一栏。审批表 / 合同写了台数时，出处另写明签约台数不能代替，

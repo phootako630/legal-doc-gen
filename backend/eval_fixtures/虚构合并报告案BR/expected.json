@@ -1,0 +1,25 @@
+{
+  "title": "虚构合并报告案 BR（34 份验收报告合并成一个扫描 PDF → 台数不够时接着往后读，数出 34 台、最晚批准日期在第 33 页）",
+  "fields": {
+    "contract_no": "AH9000068",
+    "total_amount": 1700000,
+    "unpaid_amount": 340000,
+    "contract_sign_date": "2024年2月20日",
+    "elevator_qty_contract": 34,
+    "elevator_qty": 34,
+    "elevator_qty_by_acceptance": 34,
+    "acceptance_latest_date": {
+      "value": "2024年11月26日",
+      "source": "电梯监督检验报告合并",
+      "page": 33
+    },
+    "payment_cite_location": "第3.3条",
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "徐州市云龙区",
+      "match": "contains"
+    }
+  }
+}

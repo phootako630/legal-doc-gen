@@ -3348,6 +3348,79 @@ def case_spaced_report_numbers() -> None:
         ])
 
 
+def case_merged_report_scan() -> None:
+    """
+    虚构合并报告案 BR：34 份验收报告合并成一个 34 页的扫描 PDF，每页一台电梯的报告首页，合同 34 台（#610）。
+    首页算 1 页、其余最多 30 页时只数出 31 台、停在台数断点；最晚批准日期在第 33 页，只读 31 页取不到。
+    """
+    case = "虚构合并报告案BR"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, seller = "徐州虚构置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
+    site = "徐州市云龙区虚构路68号虚构新城"
+    _approval(case, f"AH9000068{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000168",
+        "title": f"AH9000068{buyer}虚构新城项目",
+        "contract_no": "AH9000068",
+        "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer,
+        "contact": "虚构亥",
+        "contact_phone": "13800000068",
+        "buyer_address": "徐州市云龙区虚构路68号",
+        "site": site,
+        "contract_type": "安装合同",
+        "amount_label": "安装",
+        "sign_date": "2024-02-20",
+        "qty": "34",
+        "qty_actual": "34",
+        "total": "1,700,000.00",
+        "paid": "1,360,000.00",
+        "unpaid": "340,000.00",
+        "gov_accept": "2024-11-26",
+        "last_pay_date": "2024-08-15",
+        "reason": "电梯已检验合格，买方未支付验收款，多次催收未果。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "徐州虚构新城项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000068
+甲方：{buyer}
+乙方：{seller}
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯共34台。
+
+第二条 合同价款
+本合同安装总价为人民币1,700,000元（大写：壹佰柒拾万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯安装完毕后10日内，甲方支付至合同价款的80%。
+3.3 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年2月20日""",
+    ])
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "电梯监督检验报告合并.pdf"), [
+        f"""电梯监督检验报告
+
+报告编号：HB2024{100 + 7 * k}
+设备品种：曳引驱动乘客电梯
+设备代码：3110{100000 + 7919 * k}2024{1000 + 37 * k}
+安装地点：虚构新城{k}号梯
+检验结论：合格
+批准：虚构检验员  日期：2024年{'11月26' if k == 33 else f'10月{8 + k % 20}'}日"""
+        for k in range(1, 35)
+    ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3416,4 +3489,5 @@ if __name__ == "__main__":
     case_blank_page_in_scan()
     case_pleading_among_materials()
     case_spaced_report_numbers()
+    case_merged_report_scan()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
