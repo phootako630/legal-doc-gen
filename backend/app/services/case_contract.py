@@ -9,6 +9,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.services.doc_types import UNREAD_TYPE
 from app.services.page_reads import format_page_ranges, is_read, known_pages, text_pages
 
 # 合同自己的编号只在开头这几页里找（封面、目录、正文首页）；后面各页多是引用别的合同
@@ -237,8 +238,9 @@ def case_files(files: list[dict]) -> list[dict]:
     """
     抽取、回原文核对、把关和之后各步看的材料。认准本案合同的，去掉其余合同；认不准的，扫描合同只留名字、没有文字
     （同还没识别的扫描件），战略合同也不给（不拿它代替）。只有一份合同、或几份都是文字版（初次抽取由模型自己选，不在 #369
-    范围）时原样返回。留下的是原对象，可以就地更新。
+    范围）时合同都留下。签证、报价、结算资料一律不给（#609）。留下的是原对象，可以就地更新。
     """
+    files = [f for f in files if f.get("identified_type") != UNREAD_TYPE]
     if not unclear_reason(files):
         return [f for f in files if not f.get("other_contract")]
     blank = {"text": "", "pages": [], "head_pages": [], "scan_layer_pages": []}

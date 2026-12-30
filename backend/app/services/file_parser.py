@@ -18,6 +18,7 @@ from app.services.material_type import (
     Identified,
     identify,
     identify_type,
+    title_decides,
     without_watermark_lines,
 )
 from app.services.pdf_segments import suggest_segments
@@ -240,12 +241,12 @@ async def _parse_pdf(
 async def _identify_scanned(filename: str, content: bytes) -> Identified:
     """
     扫描件先看文件名，认得出（含起诉状）就不花 OCR；认不出（如「001.pdf」「起诉状及安装合同.pdf」）时，
-    只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用
+    或文件名写成「某某安装合同结算书」、要看标题才知道是不是合同时（`title_decides`），只 OCR 第 1 页、按标题再认一次：每份这样的扫描件多花一页识别费用，换来材料确认页少让律师手选。OCR 不可用
     或失败时仍为「未知」，交给律师在材料确认页选择。识别出的文字不保留：按需读取时仍从第 1 页读（扫描件 text
     为空是后续节点判断「还没读过」的依据）。
     """
     by_name = identify(filename)
-    if by_name != Identified("未知"):
+    if by_name != Identified("未知") and not (by_name.type == "合同" and title_decides(filename)):
         return by_name
     try:
         first_page = await ocr_engine.ocr_page(content, 1)

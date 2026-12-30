@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Sequence
 
 from pydantic import BaseModel, Field
 
-from app.services.doc_types import DocType
+from app.services.doc_types import UNREAD_TYPE, DocType
 
 
 class Segment(BaseModel):
@@ -19,6 +19,12 @@ class Segment(BaseModel):
     type: DocType = "未知"
 
 
+# 签证、报价、结算资料的名称（#609）：文件名里含有、或整行标题以它结尾。「签证的协议」「结算方式补充协议」不是
+UNREAD_NAMES = (
+    r"(?:(?:工程(?:施工)?|施工)联系单|签证(?:工程量)?(?:确认)?[单书]|签证资料|报价(?:确认)?[单书]|结算(?:[单书]|资料))"
+)
+# 合同正文折行后也会以这些名称结尾（「竣工验收合格后30日内递交结算资料」）：带这些用语的不算标题
+_UNREAD_BODY = r"报送|递交|上报|编制|办理|审核|审定|收到|凭|[日天]内|(?:合格|完成|完工|竣工)后|以(?:现场|工程|签证|结算|报价)"
 # 整行就是标题才算。认单个文件类型的口径（开头 300 字含关键词）太宽：合同正文页常提到「验收报告」「合同」，
 # 逐页套用会把一份合同切碎。顺序有意义：「战略合同补充协议」归战略合同，「安装合同补充协议」归补充协议
 _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
@@ -27,8 +33,11 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
     (re.compile(r"(?:战略|框架)(?:合作)?(?:合同|协议)(?:书|文件)?(?:之?补充(?:协议|合同)[一二三四五六七八九十\d]*)?$"), "战略合同"),
     (re.compile(r"(?:补充协议|合同修改单|变更协议)[一二三四五六七八九十\d]*$"), "补充协议"),
     (re.compile(r"(?:检验|验收|检测)报告(?:书)?$"), "验收报告"),
+    (re.compile(rf"^(?!.*(?:{_UNREAD_BODY})).*{UNREAD_NAMES}[一二三四五六七八九十\d]*$"), UNREAD_TYPE),
     (re.compile(r"合同(?:书)?$"), "合同"),
 ]
+# 「工程施工联系单 编号：XXXX-011」：编号与标题印在同一行，去掉再比
+_UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES})(?:编号|N[oO][.．]?)[：:]?[^：:]*$")
 # 标题后常跟的括注（「安装合同（正本）」）去掉再比；material_type 认起诉状标题也用
 TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
 # 附件页的标题（「附件三 电梯验收报告」）是所在材料的一部分；目录行带点线和页码
@@ -50,7 +59,7 @@ _FILE_EXT_RE = re.compile(r"\.(?:pdf|docx?|jpe?g|png)$", re.IGNORECASE)
 
 def title_type(line: str) -> DocType | None:
     """一行文字是不是某类材料的标题。"""
-    text = re.sub(r"\s+", "", line)
+    text = _UNREAD_NO_RE.sub(r"\1", re.sub(r"\s+", "", line))
     if not text or len(text) > _MAX_TITLE_CHARS or _NOT_A_TITLE_RE.search(text):
         return None
     if _BODY_WORDS_RE.search(text):
@@ -62,16 +71,59 @@ def title_type(line: str) -> DocType | None:
     return None
 
 
+def head_lines(text: str) -> list[str]:
+    """各非空行，去掉空白和首页 OCR 带的 markdown 记号；字距拉得很开、一字一行的标题（「结\\n算\\n书」，中间可能有空行）合成一行。"""
+    lines: list[str] = []
+    in_run = False
+    for raw in text.splitlines():
+        line = re.sub(r"[\s#*]+", "", raw)
+        if not line:
+            continue
+        single = re.fullmatch(r"[\u4e00-\u9fff]", line) is not None
+        if single and in_run:
+            lines[-1] += line
+        else:
+            lines.append(line)
+        in_run = single
+    return lines
+
+
+def _is_inner_line(line: str) -> bool:
+    """标题前出现这样的行，下面的就不是标题。「甲方：某某公司」这样的栏目行可以排在标题前面，不算正文。"""
+    return bool(_INNER_PAGE_RE.search(line) or (_BODY_WORDS_RE.search(line) and not re.search(r"[：:]", line)))
+
+
+def is_unread_head(lines: Sequence[str]) -> bool:
+    """
+    开头几行（`head_lines`）里有没有签证、报价、结算资料的标题（#609）。结算书首页常先写一行合同名「某某电梯安装工程合同」，
+    下一行才是「结算书」：合同名后面紧接着的一行才算，隔了别的行的（合同目录里列着「报价单」）仍是合同。
+    """
+    after_contract = False
+    for i, line in enumerate(lines[: _TITLE_LINES + 1]):
+        found = title_type(line)
+        if found == UNREAD_TYPE and (i < _TITLE_LINES or after_contract):
+            return True
+        if after_contract or found not in (None, "合同") or _is_inner_line(line):
+            return False
+        after_contract = found == "合同"
+    return False
+
+
 def page_title_type(text: str) -> DocType | None:
     """一页开头几行里有没有材料标题；返回第一个认出的类型。"""
+    if is_unread_head(head_lines(text)):
+        return UNREAD_TYPE
     lines = [re.sub(r"\s+", "", ln) for ln in text.splitlines() if ln.strip()][:_TITLE_LINES]
     for line in lines:
         if found := title_type(line):
             return found
-        # 「甲方：某某公司」这样的栏目行可以排在标题前面，不算正文
-        if _INNER_PAGE_RE.search(line) or (_BODY_WORDS_RE.search(line) and not re.search(r"[：:]", line)):
+        if _is_inner_line(line):
             return None
     return None
+
+
+def _is_quote(text: str) -> bool:
+    return any("报价" in line for line in head_lines(text)[:_TITLE_LINES])
 
 
 def _continues_previous(text: str) -> bool:
@@ -119,6 +171,8 @@ def suggest_segments(
     审批表是审批系统导出的文字版：它后面第一张扫描图页多半是另一份扫描材料，另起一段「未知」，免得把几十页
     扫描合同算进审批表。别的类型不这样切——文字版合同里夹着扫描的签字页很常见。空白页、字很少的末页也不切。
 
+    合同后面（或看不出类型的页后面）标题是「报价单」的一页，常是合同自己的附件，不另起一段：拆出去就不读了（#609）。
+
     page_texts：逐页文字（乱码页给空串）；outline：PDF 书签（层级, 标题, 页码）；
     file_type：按文件名关键词认类型的函数；image_pages：没有文字层的扫描图页（空白页不算）。
     """
@@ -132,6 +186,9 @@ def suggest_segments(
     bounds: list[tuple[int, DocType]] = []
     for page in range(1, total + 1):
         found = starts.get(page)
+        after_contract = bounds[-1][1] in ("合同", "未知") if bounds else page > 1
+        if found == UNREAD_TYPE and after_contract and page not in marked and _is_quote(page_texts[page - 1]):
+            found = None
         if found is None:
             in_text_approval = bounds and bounds[-1][1] == "审批表" and bounds[-1][0] not in image_pages
             if in_text_approval and page in image_pages:

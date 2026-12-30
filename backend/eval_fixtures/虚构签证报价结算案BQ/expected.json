@@ -1,0 +1,39 @@
+{
+  "title": "虚构签证报价结算案 BQ（签证资料、报价确认书、结算书和合同一起上传，合同编号栏空白 → 三份都不算合同、不读，条款仍取自扫描合同）",
+  "fields": {
+    "contract_no": "AH9000067",
+    "total_amount": 300000,
+    "unpaid_amount": 60000,
+    "contract_party_a": {
+      "value": "镇江虚构置业有限公司",
+      "source": "合同"
+    },
+    "contract_party_b": {
+      "value": "日立电梯（中国）有限公司梧桐分公司",
+      "source": "合同"
+    },
+    "contract_sign_date": "2024年5月10日",
+    "payment_clause_text": {
+      "value": "检验合格后15个日历日内，甲方支付合同总价的20%",
+      "match": "contains",
+      "source": "安装合同"
+    },
+    "payment_cite_location": "第3.3条",
+    "payable_ratio": "100%",
+    "interest_term": "违约金",
+    "interest_rate_basis": {
+      "value": "万分之三",
+      "match": "contains"
+    },
+    "dispute_clause_location": {
+      "value": "第五条",
+      "match": "contains",
+      "source": "安装合同"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": {
+      "value": "镇江市京口区",
+      "match": "contains"
+    }
+  }
+}
