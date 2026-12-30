@@ -1,6 +1,7 @@
 # 合并文件的分段建议：客户把整案材料合成一份 PDF 传来时，按每页开头的标题与 PDF 书签猜各份材料的分界，
 # 在材料确认页预先填好，由律师核对后再拆分（services/pdf_split）。纯规则，不调 OCR / LLM；没有文字的扫描页看不出标题，
 # 不猜类型（宁缺勿造），由律师看缩略图划分。
+# 认标题的规则（`title_type`、`is_unread_head` 等）也放在这里，认单份材料类型（services/material_type）共用。
 from __future__ import annotations
 
 import re
@@ -24,6 +25,9 @@ class Segment(BaseModel):
 UNREAD_NAMES = (
     r"(?:(?:工程(?:施工)?|施工)联系单|签证(?:工程量)?(?:确认)?[单书]|签证资料|报价(?:确认)?[单书]|结算(?:[单书]|资料))"
 )
+# 「某某安装合同结算书」是一份材料的名称；「安装合同及报价单」「安装合同暨报价单」里还有合同，不算。文件名、标题同一口径
+_JOINED = "及和与暨兼含附、,，+＋&/／"
+CONTRACT_THEN_UNREAD = rf"(?:合同|协议)[^{_JOINED}]*{UNREAD_NAMES}"
 # 合同正文折行后也会以这些名称结尾（「竣工验收合格后30日内递交结算资料」）：带这些用语的不算标题
 _UNREAD_BODY = r"报送|递交|上报|编制|办理|审核|审定|收到|凭|[日天]内|(?:合格|完成|完工|竣工)后|以(?:现场|工程|签证|结算|报价)"
 # 整行就是标题才算。认单个文件类型的口径（开头 300 字含关键词）太宽：合同正文页常提到「验收报告」「合同」，
@@ -34,11 +38,22 @@ _TITLE_RULES: list[tuple[re.Pattern[str], DocType]] = [
     (re.compile(r"(?:战略|框架)(?:合作)?(?:合同|协议)(?:书|文件)?(?:之?补充(?:协议|合同)[一二三四五六七八九十\d]*)?$"), "战略合同"),
     (re.compile(r"(?:补充协议|合同修改单|变更协议)[一二三四五六七八九十\d]*$"), "补充协议"),
     (re.compile(r"(?:检验|验收|检测)报告(?:书)?$"), "验收报告"),
-    (re.compile(rf"^(?!.*(?:{_UNREAD_BODY})).*{UNREAD_NAMES}[一二三四五六七八九十\d]*$"), UNREAD_TYPE),
+    (
+        re.compile(
+            rf"^(?!.*(?:{_UNREAD_BODY}))(?:(?!.*(?:合同|协议))|(?=.*{CONTRACT_THEN_UNREAD}))"
+            rf".*{UNREAD_NAMES}[一二三四五六七八九十\d]*$"
+        ),
+        UNREAD_TYPE,
+    ),
     (re.compile(r"合同(?:书)?$"), "合同"),
 ]
 # 「工程施工联系单 编号：XXXX-011」：编号与标题印在同一行，去掉再比
 _UNREAD_NO_RE = re.compile(rf"({UNREAD_NAMES})(?:编号|N[oO][.．]?)[：:]?[^：:]*$")
+# 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」也算，后面跟着的编号先去掉
+_CONTRACT_NAME_RE = re.compile(rf"(?:合同|协议)(?:(?:书|文件|文本|条款)?$|.*[{_JOINED}].*{UNREAD_NAMES}$)")
+_CONTRACT_NO_RE = re.compile(r"[（(]?(?:合同)?(?:编号|号)[：:][^：:]*$")
+# 合同名的下一行写着「报价单」「及结算资料」：可能是合同附的，仍是合同；「结算书」「签证单」才是另一种材料
+_WITH_CONTRACT_RE = re.compile(rf"^[{_JOINED}]|报价")
 # 标题后常跟的括注（「安装合同（正本）」）去掉再比；material_type 认起诉状标题也用
 TRAILING_NOTE_RE = re.compile(r"[（(][^（）()]*[）)]$")
 # 附件页的标题（「附件三 电梯验收报告」）是所在材料的一部分；目录行带点线和页码
@@ -53,21 +68,30 @@ _BODY_WORDS_RE = re.compile(
 # 标题前面出现过附件编号（「附件三」单独一行）、条款号或写完的正文句子：这一页是某份材料的中间页，下面的不算标题
 _INNER_PAGE_RE = re.compile(r"^(?:附件|附表|附录|第[一二三四五六七八九十百\d]+条)|[。；，]")
 _PAGE_NO_RE = re.compile(r"^(\d{1,3})/(\d{1,3})$")  # 审批系统导出的页首第一行是「3/5」这样的页码
-# 标题上面的页眉：没有汉字的行（商标、标语）、表单编号「FM-XX00-GC-0000 第1版」、单独一行公司名
+# 标题上面的页眉：没有汉字的行（商标、标语）、表单编号「XG-XX00-GC-0000 第1版」、单独一行公司名
 _LETTERHEAD_RE = re.compile(r"^[^一-鿿]*(?:第[\d一二三四五六七八九十]+版)?$|^[^：:。；;，,]+公司$")
 _TITLE_LINES = 3  # 标题在页首；前面最多有公司名、编号这样的短行
 _MAX_TITLE_CHARS = 40
 _FILE_EXT_RE = re.compile(r"\.(?:pdf|docx?|jpe?g|png)$", re.IGNORECASE)
 
 
+def _title_text(line: str) -> str:
+    """一行标题去掉末尾的括注；不像标题的返回空串。"""
+    if len(line) > _MAX_TITLE_CHARS or _NOT_A_TITLE_RE.search(line) or _BODY_WORDS_RE.search(line):
+        return ""
+    return TRAILING_NOTE_RE.sub("", line)
+
+
+def names_contract(line: str) -> bool:
+    """一行（`head_lines`）是不是合同、协议的名称。只用来挡住归入签证、报价、结算资料，不用来认「合同」（#609）。"""
+    return bool(_CONTRACT_NAME_RE.search(_title_text(_CONTRACT_NO_RE.sub("", line))))
+
+
 def title_type(line: str) -> DocType | None:
     """一行文字是不是某类材料的标题。"""
-    text = _UNREAD_NO_RE.sub(r"\1", re.sub(r"\s+", "", line))
-    if not text or len(text) > _MAX_TITLE_CHARS or _NOT_A_TITLE_RE.search(text):
+    text = _title_text(_UNREAD_NO_RE.sub(r"\1", re.sub(r"\s+", "", line)))
+    if not text:
         return None
-    if _BODY_WORDS_RE.search(text):
-        return None
-    text = TRAILING_NOTE_RE.sub("", text)
     for pattern, doc_type in _TITLE_RULES:
         if pattern.search(text):
             return doc_type
@@ -112,17 +136,19 @@ def _is_inner_line(line: str) -> bool:
 def is_unread_head(lines: Sequence[str]) -> bool:
     """
     开头几行（`head_lines`）里有没有签证、报价、结算资料的标题（#609）。结算书首页常先写一行合同名
-    「某某电梯安装工程合同」，下一行才是「结算书」：合同名后面紧接着的一行才算，隔了别的行的仍是合同；
-    「目录」下面列着「报价单」的也不算。
+    「某某电梯安装工程合同」，下一行才是「结算书」：合同名（`names_contract`）后面紧接着的一行才算，隔了别的行的、
+    下一行是「报价单」的（`_WITH_CONTRACT_RE`）仍是合同；「目录」下面列着「报价单」的也不算。
     """
     after_contract = False
     for i, line in enumerate(title_area(lines)):
         found = title_type(line)
-        if found == UNREAD_TYPE and (i < _TITLE_LINES or after_contract):
+        if found == UNREAD_TYPE and after_contract:
+            return not _WITH_CONTRACT_RE.search(line)
+        if found == UNREAD_TYPE and i < _TITLE_LINES:
             return True
         if after_contract or found not in (None, "合同") or "目录" in line or _is_inner_line(line):
             return False
-        after_contract = found == "合同"
+        after_contract = names_contract(line)
     return False
 
 
@@ -137,10 +163,6 @@ def page_title_type(text: str) -> DocType | None:
         if _is_inner_line(line):
             return None
     return None
-
-
-def _is_quote(text: str) -> bool:
-    return any("报价" in line for line in title_area(head_lines(text)))
 
 
 def _continues_previous(text: str) -> bool:
@@ -178,6 +200,7 @@ def suggest_segments(
     outline: Sequence[tuple[int, str, int]],
     file_type: Callable[[str], DocType],
     image_pages: Collection[int] = (),
+    scan_layer_pages: Collection[int] = (),
 ) -> list[Segment]:
     """
     猜各份材料的分界。类型变了才另起一段：合同每页页眉都印着合同名、一份份检验报告连着放，都不切碎；
@@ -186,13 +209,15 @@ def suggest_segments(
     或分界是文件名书签，才算合并文件：前面是空白页或有文字的页（哪怕只有几个字），多半是同一份材料的封面，不提示。
 
     审批表是审批系统导出的文字版：它后面第一张扫描图页多半是另一份扫描材料，另起一段「未知」，免得把几十页
-    扫描合同算进审批表。别的类型不这样切——文字版合同里夹着扫描的签字页很常见。空白页、字很少的末页也不切。
+    扫描合同算进审批表；中间夹着文字版签证、报价、结算资料的也切，免得扫描合同跟着不读（#609）。别的类型不这样切：
+    文字版合同里夹着扫描的签字页、扫描的结算书里有认不出字的附图都很常见。空白页、字很少的末页也不切。
 
-    合同后面（或看不出类型的页后面）标题是「报价单」的一页，常是合同自己的附件，不另起一段：
-    拆出去就不读了（#609）。
+    合同后面（或看不出类型的页后面）标题或书签是「报价单」的一页，常是合同自己的附件，不另起一段：
+    拆出去就不读了（#609）。书签是文件名（「报价单.pdf」）的除外。
 
     page_texts：逐页文字（乱码页给空串）；outline：PDF 书签（层级, 标题, 页码）；
-    file_type：按文件名关键词认类型的函数；image_pages：没有文字层的扫描图页（空白页不算）。
+    file_type：按文件名关键词认类型的函数；image_pages：没有文字层的扫描图页（空白页不算）；
+    scan_layer_pages：文字是扫描仪识别出来的页。
     """
     total = len(page_texts)
     titles = {
@@ -201,14 +226,19 @@ def suggest_segments(
     }
     marked, whole_files = _bookmark_starts(outline, file_type)
     starts = titles | {p: titles.get(p, t) if t == "未知" else t for p, t in marked.items() if p <= total}
+    quotes = {i for i in titles if any("报价" in line for line in title_area(head_lines(page_texts[i - 1])))}
+    quotes |= {page for level, title, page in outline if level == 1 and "报价" in title}
     bounds: list[tuple[int, DocType]] = []
     for page in range(1, total + 1):
         found = starts.get(page)
         after_contract = bounds[-1][1] in ("合同", "未知") if bounds else page > 1
-        if found == UNREAD_TYPE and after_contract and page not in marked and _is_quote(page_texts[page - 1]):
+        if found == UNREAD_TYPE and after_contract and page in quotes - whole_files:
             found = None
         if found is None:
-            in_text_approval = bounds and bounds[-1][1] == "审批表" and bounds[-1][0] not in image_pages
+            last = bounds[-1:]
+            if last and last[0][1] == UNREAD_TYPE and last[0][0] not in {*image_pages, *scan_layer_pages}:
+                last = bounds[-2:-1]
+            in_text_approval = last and last[0][1] == "审批表" and last[0][0] not in image_pages
             if in_text_approval and page in image_pages:
                 bounds.append((page, "未知"))
         elif not bounds or bounds[-1][1] != found or (found == "未知" and page in whole_files):

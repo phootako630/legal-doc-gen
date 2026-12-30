@@ -169,6 +169,7 @@ async def _parse_pdf(
         outline,
         identify_type,
         image_pages,
+        [p["page"] for p in scan_layer_pages],
     )
     # 扫描件暂存原始字节，供 agent 按需 OCR；文字版只供审核时查看（#245），由开关决定。写盘放线程池（同上传快照）
     file_id = None
@@ -181,8 +182,12 @@ async def _parse_pdf(
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
-        identified = identify(name_for_type, title_text, first_page_unread=first in image_pages)
-        if first in image_pages and await _is_unread_behind_scan(name_for_type, content, first, traced):
+        # 第一个有文字的页，只有水印行的不算
+        first_text = next((t for t, _ in traced if without_watermark_lines(t).strip()), "")
+        identified = identify(
+            name_for_type, title_text, first_page=first_text, first_page_unread=first in image_pages
+        )
+        if first in image_pages and await _is_unread_behind_scan(name_for_type, content, first, first_text):
             identified = Identified(UNREAD_TYPE)
     if layout == "partial":
         # 大部分页是扫描页、少数页有文字层（如合同正文扫描、附件是电子版）：按扫描件交给 agent 按需 OCR，
@@ -265,18 +270,15 @@ async def _ocr_title_page(content: bytes, page: int) -> str | None:
         return None
 
 
-async def _is_unread_behind_scan(
-    filename: str, content: bytes, first: int, traced: list[tuple[str, PageKind]]
-) -> bool:
+async def _is_unread_behind_scan(filename: str, content: bytes, first: int, first_text: str) -> bool:
     """
     几份报价单合成一份 PDF、首页（第 first 页）是没有文字的扫描图时，是不是签证、报价、结算资料（#609）。
-    文件名看不出类型，且第一个有文字的页标题就是这一类时，才识别首页；首页标题也是这一类才算，
+    文件名看不出类型，且第一个有文字的页（first_text）标题就是这一类时，才识别首页；首页标题也是这一类才算，
     是别的、看不出或识别失败的不算：首页可能是真合同。
     """
     if identify(filename) != Identified("未知"):
         return False
-    texts = (without_watermark_lines(t) for t, _ in traced)
-    if page_title_type(next((t for t in texts if t.strip()), "")) != UNREAD_TYPE:
+    if page_title_type(without_watermark_lines(first_text)) != UNREAD_TYPE:
         return False
     return page_title_type(await _ocr_title_page(content, first) or "") == UNREAD_TYPE
 

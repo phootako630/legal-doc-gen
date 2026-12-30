@@ -31,7 +31,7 @@ QUOTE = (
     "XUGOU ELEVATOR\n虚构电梯有限公司\n# **维护修理 工程业务报价确认书**\n合同编号：XX9000050\n"
     "报价 9999 元，合同签订后五日内一次付清，逾期每日按万分之八支付违约金"
 )
-# 报价确认书的真实页首：标题前有商标、标语、表单编号、公司名四行
+# 报价确认书的页首（仿真实版式，文字虚构）：标题前有商标、标语、表单编号、公司名四行
 LETTERHEAD_QUOTE = (
     "XUGOU\nRide the Next\nXG-XX00-GC-0000 第1版\n虚构电梯(中国)有限公司虚构分公司\n维护修理工程业务报价确认书\n"
     "致：虚构置业有限公司\n公司的报价如下：\n首先感谢您选用我司产品，报价 9999 元，合同签订后五日内付清\n"
@@ -63,6 +63,10 @@ APPROVAL = "诉讼审批表\n合同号\nXX9000050\n合同总额 200000 已付 15
     ("2.pdf", LETTERHEAD_QUOTE), ("2.pdf", REPAIR_QUOTE),
     # 文件名写成「合同……结算书」、标题写明是结算书
     ("虚构小区安装合同结算书.pdf", SETTLEMENT), ("虚构小区安装合同签证资料.pdf", VARIATION),
+    ("1.pdf", "虚构小区电梯安装协议\n结算书"), ("1.pdf", "虚构小区电梯安装合同\n现场签证单"),
+    ("1.pdf", "虚构小区电梯供应及安装合同结算书"), ("1.pdf", "虚构小区安装合同签证单及结算书"),
+    # 栏目里写着合同的编号、名称、金额，不是合同名
+    ("报价单.pdf", "合同编号：1\n合同总价 1"), ("签证资料.pdf", "工程变更说明\n合同名称：虚构小区电梯安装合同\n合同金额 1"),
 ])
 def test_variation_quote_and_settlement_are_not_contracts(filename, text):
     assert identify_type(filename, text) == UNREAD
@@ -87,6 +91,16 @@ def test_variation_quote_and_settlement_are_not_contracts(filename, text):
     ("安装协议及报价单.pdf", "", "未知"),
     # 文件名是签证资料，标题却是合同
     ("签证资料.pdf", INSTALL[0], "合同"),
+    ("安装合同暨报价单.pdf", QUOTE, "合同"),
+    # 标题写着合同，另带报价单、结算书
+    *(("1.pdf", f"虚构小区电梯安装{title}\n合同编号：\n合同总价 1", "合同") for title in (
+        "合同及报价单", "合同暨报价单", "合同、报价单", "合同附报价单", "合同及结算书",
+        "合同\n报价单", "合同\n及报价单", "协议\n报价单", "合同文件\n报价单",
+    )),
+    *(("报价单.pdf", f"虚构小区电梯安装{title}\n甲方：虚构置业有限公司\n合同总价 1", "合同") for title in (
+        "协议", "合同文件", "合同条款", "合同 合同编号：1", "合同及报价单",
+    )),
+    ("1.pdf", "补充协议及报价单\n原安装合同", "补充协议"), ("1.pdf", "虚构集团战略合同及报价单", "战略合同"),
     # 其他类型照旧
     ("结算方式补充协议.pdf", "", "补充协议"), ("1.pdf", "结算方式补充协议\n原安装合同", "补充协议"),
     ("虚构集团战略合同报价单.pdf", QUOTE, "战略合同"), ("报价审批表.pdf", QUOTE, "审批表"), ("验收及结算资料.pdf", "", "验收报告"),
@@ -111,8 +125,8 @@ def test_wrapped_contract_sentences_are_not_titles(line):
 
 
 # ── 合并文件的分段建议 ──────────────────────────────────────────────────────────
-def _suggest(*texts: str, images=()) -> list[tuple[int, str]]:
-    return [(s.start, s.type) for s in suggest_segments(texts, [], identify_type, images)]
+def _suggest(*texts: str, images=(), layers=(), outline=()) -> list[tuple[int, str]]:
+    return [(s.start, s.type) for s in suggest_segments(texts, outline, identify_type, images, layers)]
 
 
 def test_merged_file_is_split_at_variations_and_settlements():
@@ -128,6 +142,20 @@ def test_quote_page_after_a_contract_stays_with_it():
     assert _suggest(*INSTALL, "报价单\n设备价 150000 安装价 50000") == []
     assert _suggest(*INSTALL, LETTERHEAD_QUOTE) == []
     assert _suggest("", "", "报价单\n设备价 150000 安装价 50000", images={1, 2}) == []
+    # 书签也一样；书签是文件名的，说明是另一份材料
+    pages = (*INSTALL, "设备价 150000 安装价 50000")
+    assert _suggest(*pages, outline=[(1, "电梯安装合同", 1), (1, "报价单", 4)]) == []
+    assert _suggest(*pages, outline=[(1, "报价单.pdf", 4)]) == [(1, "合同"), (4, UNREAD)]
+
+
+def test_scans_after_a_text_variation_are_another_material():
+    """审批表后面夹着文字版签证单：后面的扫描页可能是合同，不能跟着不读。扫描的结算书里没有文字的附图不切开。"""
+    scans = {"images": {3, 4, 5}}
+    assert _suggest(APPROVAL, VARIATION, "", "", "", **scans) == [(1, "审批表"), (2, UNREAD), (3, "未知")]
+    assert _suggest(APPROVAL, SETTLEMENT, "", "", "", **scans, layers={2}) == [(1, "审批表"), (2, UNREAD)]
+    assert _suggest(*INSTALL, SETTLEMENT, "工程量明细", "", images={6}) == [(1, "合同"), (4, UNREAD)]
+    named = [(1, "审批表.pdf", 1), (1, "签证资料.pdf", 2)]
+    assert _suggest(APPROVAL, "", "", "", images={2, 3, 4}, outline=named) == [(1, "审批表"), (2, UNREAD)]
 
 
 # ── 上传 → 分析 ───────────────────────────────────────────────────────────────
@@ -257,6 +285,24 @@ def test_quote_scan_with_a_text_layer_needs_no_ocr(monkeypatch):
     assert not ocr.await_count
 
 
+# 合同封面：合同名是这一页的最后一行
+_COVER = LETTERHEAD_QUOTE.split("维护修理")[0] + "虚构小区电梯安装合同"
+
+
+@pytest.mark.parametrize("scanned", [False, True], ids=["文字版", "扫描文字层"])
+@pytest.mark.parametrize(("pages", "expected"), [
+    ([_COVER, "报价单\n设备价 150000 安装价 50000", *INSTALL[1:]], "合同"),
+    ([_COVER, "结算书\n结算方式按实际发生", *INSTALL[1:]], "合同"),
+    ([_COVER, "现场签证单\n工程名称：虚构小区", *INSTALL[1:]], "合同"),
+    ([SETTLEMENT, "工程量明细\n增加钢梁 2 根，结算金额 8888 元"], UNREAD),
+], ids=["封面后是报价单", "封面后是结算书", "封面后是签证单", "合同名和结算书在同一页"])
+def test_title_is_read_from_the_first_page_only(monkeypatch, pages, expected, scanned):
+    """合同封面单独一页、第 2 页以「结算书」开头：两页连着看会当成「合同名 + 结算书」。"""
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", ocr := AsyncMock())
+    assert _parse("001.pdf", _pdf(pages, scanned, layer=scanned))["identified_type"] == expected
+    assert not ocr.await_count
+
+
 _QUOTES_BEHIND_SCAN = _pdf(["图", LETTERHEAD_QUOTE, TEMPORARY], {1})
 
 
@@ -303,6 +349,17 @@ def test_quotes_and_a_temporary_agreement_leave_the_install_contract_as_the_case
     assert picked.case and picked.case["filename"] == "安装合同.pdf"
     run.analyze()
     assert "万分之三" in run.prompt and "9999" not in run.prompt
+
+
+def test_contract_with_a_quote_in_its_title_is_the_case_contract(monkeypatch):
+    """标题写「安装合同及报价单」的归入不读的一类时，违约金会取自买卖合同。"""
+    title = "虚构小区电梯安装合同及报价单\n合同编号：XX9000050"
+    install = [INSTALL[0].replace("虚构小区电梯安装合同\n合同编号：", title), *INSTALL[1:]]
+    sales = [page.replace("安装合同", "买卖合同").replace("万分之三", "万分之八") for page in INSTALL]
+    run = _Upload(monkeypatch, ("审批表.pdf", [APPROVAL], False), ("1.pdf", install, True), ("买卖合同.pdf", sales, True))
+    assert run.types["1.pdf"] == "合同"
+    rate = run.analyze()["breach_interest_rate_text"]
+    assert rate["value"] == "万分之三" and "1.pdf" in rate["src"]
 
 
 # ── 其余用到材料的地方 ────────────────────────────────────────────────────────

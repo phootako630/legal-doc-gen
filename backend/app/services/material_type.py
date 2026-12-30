@@ -7,10 +7,12 @@ from typing import NamedTuple
 
 from app.services.doc_types import UNREAD_TYPE, DocType, PleadingKind
 from app.services.pdf_segments import (
+    CONTRACT_THEN_UNREAD,
     TRAILING_NOTE_RE,
     UNREAD_NAMES,
     head_lines,
     is_unread_head,
+    names_contract,
     title_area,
     title_type,
 )
@@ -61,8 +63,7 @@ _CONTENT_HEAD_CHARS = 300  # 只看开头：正文后文提到「验收报告」
 _STRATEGIC_TITLE = re.compile("|".join(re.escape(k) for k, t in _TYPE_KEYWORDS.items() if t == "战略合同"))
 _SUPPLEMENT_TITLE = "补充协议"
 _UNREAD_NAME_RE = re.compile(UNREAD_NAMES)
-# 「某某安装合同结算书」是一份材料的名称；「安装合同及报价单」「安装合同（含报价单）」里还有合同，不算
-_CONTRACT_THEN_UNREAD_RE = re.compile(rf"(?:合同|协议)[^及和与含附、,，+＋&]*{UNREAD_NAMES}")
+_CONTRACT_THEN_UNREAD_RE = re.compile(CONTRACT_THEN_UNREAD)
 _WATERMARK_MIN_REPEATS = 3  # 完整的水印单元一行里至少出现几次
 _HAS_WORD_CHAR = re.compile(r"[\u4e00-\u9fffA-Za-z]")
 
@@ -202,26 +203,35 @@ def title_decides(filename: str) -> bool:
     return bool(_CONTRACT_THEN_UNREAD_RE.search(re.sub(r"\s+", "", filename)))
 
 
-def _is_unread_material(filename: str, head: list[str], first_page_unread: bool) -> bool:
+def _is_unread_material(
+    filename: str, head: list[str], first_page: list[str], first_page_unread: bool
+) -> bool:
     """
     是不是签证、报价、结算资料（#609）。认错会把真合同整份排除，比多认一份合同严重，拿不准的都不算：
     - 文件名写着审批、验收、补充协议、战略合同的，仍按文件名；写着合同、协议的，只有 `title_decides` 的写法且标题写明才算；
-    - 文件名只写着签证、报价、结算资料，标题却是别的材料的，以标题为准；
-    - 文件名什么都没写的看标题；第一页没有文字（first_page_unread）时标题是后面页的，不看。
+    - 文件名只写着签证、报价、结算资料，标题却是别的材料、合同名（`names_contract`）的，以标题为准。扫描件文件名认得出就
+      不识别首页（`file_parser._identify_scanned`），这时没有标题可看，按文件名；
+    - 文件名什么都没写的看标题。只看第一个有文字的页（first_page）：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看
+      会当成「合同名 + 结算书」；第一页没有文字（first_page_unread）时标题是后面页的，也不看。
+    head、first_page 都是 `head_lines`。
     """
     name = re.sub(r"\s+", "", filename)
-    titled = not first_page_unread and is_unread_head(head)
+    titled = not first_page_unread and is_unread_head(first_page)
     other = next((t for k, t in _TYPE_KEYWORDS.items() if k in name), None)
     if other or "协议" in name:
         return titled and other in (None, "合同") and title_decides(name)
     if titled:
         return True
-    others = {title_type(line) for line in title_area(head)} - {None, UNREAD_TYPE}
+    others = any(title_type(line) not in (None, UNREAD_TYPE) or names_contract(line) for line in title_area(head))
     return bool(_UNREAD_NAME_RE.search(name)) and not others
 
 
-def identify(filename: str, text: str = "", *, first_page_unread: bool = False) -> Identified:
+def identify(
+    filename: str, text: str = "", *, first_page: str | None = None, first_page_unread: bool = False
+) -> Identified:
     """
+    text 是整份文字，first_page 是其中第一个有文字的页，只用来认签证、报价、结算资料的标题；没有页边界（Word）的不传。
+
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
     - 文件名写明是审批表的不看这一步；
@@ -237,6 +247,7 @@ def identify(filename: str, text: str = "", *, first_page_unread: bool = False) 
     """
     text = without_watermark_lines(text)
     lines = head_lines(text)
+    first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
     if not _APPROVAL_FILENAME.search(filename):
         head = lines[:3]
         material = next((found for line in head if (found := title_type(line))), None)
@@ -248,7 +259,7 @@ def identify(filename: str, text: str = "", *, first_page_unread: bool = False) 
         if named:
             unsure = first_page_unread or _names_another_material(filename)
             return Identified("未知", None if unsure else named)
-    if _is_unread_material(filename, lines, first_page_unread):
+    if _is_unread_material(filename, lines, first_lines, first_page_unread):
         return Identified(UNREAD_TYPE)
     for keyword, doc_type in _TYPE_KEYWORDS.items():
         if keyword in filename:
