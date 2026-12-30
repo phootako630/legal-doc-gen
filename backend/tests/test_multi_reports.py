@@ -379,10 +379,20 @@ def test_scan_without_head_in_table_style_is_deduplicated(page):
     assert _count(_text_file("文字版.pdf", _id_page(1, 1)), scan)["value"] == 1
 
 
-def test_text_report_ids_on_different_pages_match_cropped_scans():
-    # 文字版的设备代码、报告编号印在不同页；扫描件一张只拍到编号、一张只拍到代码：都认得出是同一份
+@pytest.mark.parametrize("jia_head, yi_head", [(True, False), (False, False)])
+def test_scan_matching_a_number_on_another_page_is_counted(jia_head, yi_head):
+    # 文字版一页只有设备代码、另一页只有报告编号，另有只拍到这个编号的扫描件。甲首页加乙续页，或两页都没有「设备品种」栏：
+    # 可能是两份报告，扫描件要算，以前当成重复少数一台。有意的取舍：如果其实是同一份报告，会多算一台，出处带「请核实」
+    text = _text_file("文字版.pdf", _id_page(code=1, head=jia_head), _id_page(no=2, head=yi_head))
+    node = _count(text, _scanned_file("扫描版.pdf", _id_page(no=2)))
+    assert node["value"] == 2 and "不重复计数" not in node["src"] and "请核实" in node["src"]
+
+
+def test_text_report_ids_on_different_pages_match_scans_by_code_only():
+    # 文字版两份，设备代码、报告编号印在不同页：只拍到代码的扫描件认得出是同一份；只拍到编号的认不出，多算一台（有意的取舍）
     text = _text_file("文字版.pdf", _id_page(code=1), _id_page(no=1, head=False), _id_page(code=2), _id_page(no=2, head=False))
-    assert _count(text, _scanned_file("扫描1.pdf", _id_page(no=2)), _scanned_file("扫描2.pdf", _id_page(code=1)))["value"] == 2
+    assert _count(text, _scanned_file("扫描1.pdf", _id_page(code=1)))["value"] == 2
+    assert _count(text, _scanned_file("扫描1.pdf", _id_page(code=1)), _scanned_file("扫描2.pdf", _id_page(no=2)))["value"] == 3
 
 
 def test_different_text_and_scanned_reports_all_counted():

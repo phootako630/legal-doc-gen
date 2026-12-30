@@ -171,11 +171,11 @@ def test_multi_page_reports_counted_once_each():
     assert qty == 2 and "待核实" not in src
 
 
-def test_code_and_number_on_different_pages_are_paired():
-    # 设备代码在首页、报告编号在后一页：台数按代码，编号配给代码，供与扫描件比对
+def test_code_and_number_on_different_pages_are_not_paired():
+    # 设备代码在首页、报告编号在后一页：台数按代码，不提醒；编号可能是另一份报告的，不配给代码
     pages = [t for n in (1, 2) for t in (f"设备品种\n设备代码：{_code(n)}", f"检验结论\n报告编号：{_no(n)}")]
     read = read_text_reports([_file(*pages)])
-    assert [tuple(i) for i in read.ids] == [(_code(1), _no(1)), (_code(2), _no(2))] and read.gaps == []
+    assert [tuple(i) for i in read.ids] == [(_code(1), None), (_code(2), None)] and read.gaps == []
 
 
 def test_code_label_at_page_end_and_value_on_next_page():

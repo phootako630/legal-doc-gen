@@ -1,6 +1,7 @@
 # 文字版验收报告的标识：逐页取设备代码、报告编号，归成「一份报告一项」，并指出哪几份文件里有报告没认出标识。
 # 扫描报告退回按代码 / 编号计数时也用。扫描首页的标识见 acceptance_report.report_first_page_ids；
-# 两边的标识放在一起用 acceptance_report.count_distinct_reports 数（#615）。确定性代码，可单测。
+# 两边的标识放在一起用 acceptance_report.count_distinct_reports 数（#615）。设备代码、报告编号在同一页上才算同一份报告的。
+# 确定性代码，可单测。
 from __future__ import annotations
 
 import re
@@ -153,14 +154,6 @@ def _heads_without_no(file: _File) -> list[_Page]:
     return [p for p, _ in short] if sum(n for _, n in short) > len(elsewhere) else []
 
 
-def _heads_without_code(file: _File) -> list[_Page]:
-    """
-    认出的设备代码比报告份数少的首页。别的页上有代码也算缺：分不清是这份报告的封面，还是另一份报告的续页，
-    当成同一份会悄悄少数一台。
-    """
-    return [p for p in file.pages if p.heads > len(set(p.codes))]
-
-
 def _pages_by_id(found: list[tuple[_Page, list[str]]]) -> Counter[str]:
     """
     每个标识出现在几张内容不同的页上。内容只比字母数字串和其余单字，不计先后和空白：同一份报告重复上传，
@@ -237,17 +230,13 @@ def _same_code_groups(files: list[_File]) -> list[list[str]]:
 def _pair(file: _File) -> list[FirstPageIds]:
     """
     按设备代码计数时，一个代码一项，配上同一份报告的编号：只拍到编号的扫描件靠它认出是哪一份。
-    同一页上各有一个的配成一对。代码、编号印在不同页的，每张首页都有代码、剩下的编号又不比剩下的代码多时按先后配
-    （这些编号都属于已计数的报告，配错了次序不影响台数）；否则剩下的编号可能属于没认出代码的那份，不配。
+    只有同一页上各有一个的才配。代码、编号印在不同页的分不清是不是同一份，配错会把另一份报告的扫描件当成重复、
+    悄悄少数一台；不配时，同一份报告只拍到编号的扫描件会多算一台，出处带「请核实」。
     """
     pairs: dict[str, str] = {}
     for page in file.pages:
         if len(page.codes) == 1 and len(_nos_of(page)) == 1:
             pairs.setdefault(page.codes[0], _nos_of(page)[0])
-    codes = [c for c in file.codes() if c not in pairs]
-    nos = [n for n in file.nos() if n not in pairs.values()]
-    if len(nos) <= len(codes) and not _heads_without_code(file):
-        pairs.update(zip(codes, nos))
     return [FirstPageIds(code, pairs.get(code)) for code in file.codes()]
 
 
@@ -268,7 +257,8 @@ def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]
         return ReportGap(file.name, "没认出设备代码和报告编号", False, True) if is_report else None
     heads = sum(p.heads for p in file.pages)
     if by_code:
-        lacking = _heads_without_code(file)
+        # 别的页上有代码也算缺：分不清是这份报告的封面，还是另一份报告的续页，当成同一份会悄悄少数一台
+        lacking = [p for p in file.pages if p.heads > len(set(p.codes))]
         blank = [p for p in lacking if len(set(_nos_of(p))) < p.heads]
         # 统一全角 / 半角括号后再比：同一编号在封面与首页写法不一不算两份。有设备代码的页上离开标签找到的编号不可靠，不算
         distinct = {
