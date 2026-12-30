@@ -114,7 +114,7 @@ def _finished(snapshot: StateSnapshot) -> bool:
 
 async def system_result(run_id: str) -> tuple[dict[str, str | None], bool]:
     """
-    律师此刻看到的系统值，与流程是不是已经跑完。按 _stopped_at 取：作答后出错、退回断点的，最新那份快照里有没生效的答案。
+    律师此刻看到的系统值（没跑完的，条款位置先统一写法），与流程是不是已经跑完。按 _stopped_at 取：作答后出错、退回断点的，最新那份快照里有没生效的答案。
     """
     snapshot = await _stopped_at(run_id)
     fields, finished = snapshot.values.get("extracted_fields") or {}, _finished(snapshot)

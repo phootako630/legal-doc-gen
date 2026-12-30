@@ -559,6 +559,15 @@ def test_supplementing_again_at_a_question_still_lists_the_earlier_changes(world
     assert _listed_changes(supplement(run_id)) == {}  # 列过了，下次从这次比起
 
 
+def test_edit_saved_at_the_question_is_the_lawyers_value(world):
+    """停在断点时又改了一次标题，再补充：旧值仍从更早那次比起，律师的值用后存的。"""
+    run_id, asked = _edited_then_stopped(world)
+    assert _save(_client(), run_id, asked["version"], {"contract_title": "后来改的标题"}).status_code == 200
+    done = supplement(run_id, add=[world.report(3), world.report(4)])
+    [title] = [c for c in done["supplement_changes"] if c["key"] == "contract_title"]
+    assert (title["old"], title["new"], title["lawyer_value"]) == ("旧标题", "新标题", "后来改的标题")
+
+
 def test_supplementing_again_after_answering_one_of_two_questions(world):
     run_id, asked = _edited_then_stopped(world, retention_ratio="5%", retention_clause_text="质保期满一年支付5%")
     case = _answer(_client(), run_id, {"elevator_qty": "2"}, version=asked["version"]).json()
@@ -871,44 +880,52 @@ def test_next_supplement_finishes_the_tidying_even_if_it_fails_itself(world, mon
 
 
 def test_cleaning_that_overlaps_the_next_supplement_leaves_the_case_alone(world, monkeypatch):
-    """清理读到上一次的登记之后停住，等第二次补充登记好再往下做：只能删上一次写明的东西。"""
+    """
+    受理第二次补充时上一次没能收尾完；登记第二次之前，清理读到上一次的登记、停住，等第二次登记好再往下做：只能删上一次写明的东西。
+    """
     run_id = analyze([approval(), word("甲.docx")])["run_id"]
     extra = world.scan("附件.pdf", "未知", {1: "附件"})
     before = _swapped_but_untidied(monkeypatch, run_id, add=[extra])
     body = request(run_id, drop={"附件.pdf"})
     world.last_step = _DOWN
-    registered = asyncio.Event()
+    reading, registered = asyncio.Event(), asyncio.Event()
+    tasks = []
     register, load_supplement = checkpoint.register_supplement, checkpoint.load_supplement
     delete_thread = checkpoint.delete_thread
 
     def cleaning() -> bool:
         return asyncio.current_task().get_name() == "清理"
 
-    async def register_then_tell(attempt):
+    async def wait_if_cleaning():
+        if cleaning():
+            reading.set()
+            await registered.wait()
+
+    async def register_during_cleaning(attempt):
+        if not tasks:
+            tasks.append(asyncio.create_task(runner._settle_supplements(), name="清理"))
+            await reading.wait()
         await register(attempt)
         registered.set()
 
     async def load_attempt_late(i):
-        if cleaning():
-            await registered.wait()
+        await wait_if_cleaning()
         return await load_supplement(i)
 
     async def delete_late(thread):
-        if cleaning():
-            await registered.wait()
+        await wait_if_cleaning()
+        if not tasks:
+            raise OSError("虚构的删除失败")  # 受理时的那次收尾没做完
         await delete_thread(thread)
 
-    monkeypatch.setattr(checkpoint, "register_supplement", register_then_tell)
+    monkeypatch.setattr(checkpoint, "register_supplement", register_during_cleaning)
     monkeypatch.setattr(checkpoint, "load_supplement", load_attempt_late)
     monkeypatch.setattr(checkpoint, "delete_thread", delete_late)
 
     async def go():
         async with _async_client() as c:
-            task = asyncio.create_task(runner._settle_supplements(), name="清理")
-            for _ in range(20):  # 让清理先走到停住的地方
-                await asyncio.sleep(0.005)
             case = await sc.post_and_wait(c, run_id, body)
-            await task
+            await tasks[0]
             return case
 
     after = play(go())
@@ -917,6 +934,41 @@ def test_cleaning_that_overlaps_the_next_supplement_leaves_the_case_alone(world,
     world.last_step = None
     assert supplement(run_id)["status"] == "review"  # 没成功的那次还能再试
     assert staged(extra) == [False]
+
+
+def test_two_tidyings_at_once_do_not_wipe_an_answer(world, monkeypatch, drafts):
+    """清理读到「快照还没换」之后停住；律师这时作答，自己也要收尾。清理再往下走，不能用没有答案的快照盖掉。"""
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    asked = _swapped_but_untidied(monkeypatch, run_id, add=missing[:1])
+    load, read, answered = checkpoint.load_swapped, asyncio.Event(), asyncio.Event()
+
+    def lawyer_is_waiting() -> bool:
+        lock = getattr(supplement_swap, "_locks", {}).get(run_id)
+        return bool(lock and lock._waiters)
+
+    async def stop_after_reading(i):
+        done = await load(i)
+        if asyncio.current_task().get_name() == "清理":
+            read.set()
+            await _until(lambda: answered.is_set() or lawyer_is_waiting())
+        return done
+
+    monkeypatch.setattr(checkpoint, "load_swapped", stop_after_reading)
+
+    async def go():
+        cleaning = asyncio.create_task(runner._settle_supplements(), name="清理")
+        await read.wait()
+        body = {"run_id": run_id, "decisions": {"elevator_qty": "3"}, "version": asked["version"]}
+        async with _async_client() as c:
+            res = await c.post("/api/resume", json=body)
+        answered.set()
+        await cleaning
+        return res.status_code
+
+    assert play(go()) == 200
+    assert [d["answers"] for d in case_snapshot.load_current(run_id)["decisions"]] == [{"elevator_qty": "3"}]
+    assert _db("SELECT * FROM supplements") == [] and not supplement_swap._locks
 
 
 def test_tidying_finished_while_being_accepted_is_not_a_conflict(world, monkeypatch):
@@ -1159,6 +1211,36 @@ def test_nothing_else_can_change_the_case_while_it_reruns(world, model):
     assert (row["status"], row["supplement_failed"], row["can_supplement"]) == ("analyzing", False, False)
     assert [r.status_code for r in refused] == [409] * 6
     assert (done["status"], done["edits"], done["version"], done["generated_version"]) == ("review", {}, 1, None)
+
+
+def test_supplement_accepted_while_a_complaint_is_being_generated(world, model, monkeypatch):
+    """生成先查过没有在跑，收尾的途中补充才受理：不能把就要换掉的结果记成已生成。"""
+    case = analyze([approval()])
+    run_id, body = case["run_id"], request(case["run_id"], [word("说明.docx")])
+    settle, accepted = supplement_swap.settle, []
+
+    async def go():
+        model.hold()
+        async with _async_client() as c:
+
+            async def accept_meanwhile(i):
+                await settle(i)
+                if not accepted:  # 受理补充时自己也要收尾，只在生成这一次插进去
+                    accepted.append(None)
+                    accepted[0] = (await c.post(f"/api/case/{run_id}/supplement", json=body)).status_code
+
+            monkeypatch.setattr(supplement_swap, "settle", accept_meanwhile)
+            generate = {"validated_json": case["extracted_fields"], "run_id": run_id, "version": 0}
+            refused = await c.post("/api/generate", json=generate)
+            record = await checkpoint.load_run(run_id)
+            model.release()
+            return refused, record, await sc.wait(c, run_id)
+
+    refused, record, done = play(go())
+    assert accepted == [204]
+    assert refused.status_code == 409 and refused.json()["case"]["status"] == "analyzing"
+    assert (record.generated_version, record.first_generated_at) == (None, None)
+    assert (done["status"], done["generated_before_supplement"]) == ("review", False)
 
 
 def test_supplement_takes_a_place_and_waits_for_an_update(world, model, monkeypatch):

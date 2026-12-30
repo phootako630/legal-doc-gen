@@ -5,16 +5,30 @@
 # 写明的旧 thread 和文件。
 from __future__ import annotations
 
+import asyncio
+from weakref import WeakValueDictionary
+
 from app.agent import checkpoint
 from app.agent.graph import get_graph
 from app.services import case_snapshot, file_store, run_log
+
+# 会话编号 → 收尾用的锁；没有人拿着、等着时自动去掉
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 async def settle(run_id: str) -> None:
     """
     收尾；没有换好的补充时什么也不做。换快照只做一次：之后的作答、生成都记在换好的那份里，再换会冲掉。
     快照没写成、删除出错都不挡住律师，留着登记下次再做。
+
+    同一案件一次只有一处在收尾，拿到锁才读登记：每小时的清理与作答、生成同时进来，都读到「快照还没换」的话，后换的会冲掉
+    前一处换好之后记进去的答案。
     """
+    async with _locks.setdefault(run_id, asyncio.Lock()):
+        await _settle(run_id)
+
+
+async def _settle(run_id: str) -> None:
     done = await checkpoint.load_swapped(run_id)
     if done is None:
         return

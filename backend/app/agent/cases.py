@@ -106,5 +106,9 @@ async def mark_generated(run_id: str, user: str | None, version: int | None) -> 
         if runner.is_running(run_id):
             raise runner.CaseChanged(run_id)
         await supplement_swap.settle(run_id)  # 起诉状要记进换好之后的那份案件快照
+        # 收尾的途中可能刚受理了一次补充。从这里到 UPDATE 排进数据库线程之间不会让出（checkpoint 的连接已打开、锁没人占），
+        # 之后才受理的，读写都排在它后面，等于先生成、再补充
+        if runner.is_running(run_id):
+            raise runner.CaseChanged(run_id)
     if not await checkpoint.mark_generated(run_id, user, version) and version is not None:
         await _reject(run_id, user)
