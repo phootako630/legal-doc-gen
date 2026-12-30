@@ -25,6 +25,7 @@ from tests.supplement_case import (
     analyze,
     approval,
     graph_values,
+    report_text,
     supplement,
     word,
 )
@@ -211,6 +212,19 @@ def test_adding_a_handover_list_changes_nothing(monkeypatch, world, scanned, tex
     assert FROM_CONTRACT <= {k for k in case["extracted_fields"] if "安装合同.pdf" in _src(case, k)}
     assert _hinted(case) == set() and "数不出台数" not in _src(case, "elevator_qty_by_acceptance")
     assert _written(case) == _written(alone)
+
+
+@pytest.mark.parametrize("scanned", [False, True], ids=["清单文字版", "清单扫描件"])
+@pytest.mark.parametrize("second_scanned", [False, True], ids=["报告都是文字版", "报告一份文字版一份扫描"])
+def test_list_is_not_counted_with_text_reports(monkeypatch, world, scanned, second_scanned):
+    """文字版报告在各份之间比对编号、和扫描报告一起去重（#611、#615）：清单不参加，台数和出处都和没有清单时一样。"""
+    text = REPORT_LIST.replace("钥匙  ", "设备代码 31101234202400099 钥匙")
+    files = [approval(), world.contract(qty=2), word("1号梯报告.docx", "验收报告", report_text(1))]
+    files.append(world.report(2) if second_scanned else word("2号梯报告.docx", "验收报告", report_text(2)))
+    alone = analyze(files)
+    assert alone["extracted_fields"]["elevator_qty_by_acceptance"]["value"] == 2
+    case = analyze([*files, _handover(monkeypatch, world, text, scanned)])
+    assert _written(case) == _written(alone) and "可能不全" not in _src(case, "elevator_qty_by_acceptance")
 
 
 @pytest.mark.parametrize("scanned", [False, True], ids=["文字版", "扫描件"])
