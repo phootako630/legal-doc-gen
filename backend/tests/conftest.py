@@ -1,4 +1,4 @@
-# 测试隔离：checkpoint 库、上传目录与运行日志指向临时目录，并在每个测试后重置图缓存，
+# 测试隔离：checkpoint 库、上传目录、案件快照与运行日志指向临时目录，并在每个测试后重置图缓存，
 # 避免测试写进真实的 backend/data，也避免测试间串状态。
 # 另有经 HTTP 测案件的几个文件共用的夹具：model（可控制放行的假模型）、accounts（登录账号）。
 import asyncio
@@ -42,6 +42,8 @@ def isolated_case_storage(tmp_path, monkeypatch):
     # 运行日志也写临时目录，不往真实 backend/data 里追加（也不触发按天切分）
     monkeypatch.setattr(run_log, "RUN_LOG_PATH", str(tmp_path / "run_log.jsonl"))
     monkeypatch.setattr(config, "REGISTER_DB_PATH", str(tmp_path / "register.sqlite"))
+    # 案件快照默认关；有的用例打开它，清理时还会删没人引用的原件，不能碰真实目录
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", str(tmp_path / "snapshots"))
     # 账号库同样隔离；登录默认关闭（与本地开发一致），登录相关测试自行开启
     monkeypatch.setattr(config, "AUTH_DB_PATH", str(tmp_path / "auth.sqlite"))
     monkeypatch.setattr(config, "AUTH_ENABLED", False)
@@ -65,6 +67,7 @@ def isolated_case_storage(tmp_path, monkeypatch):
     runner._inflight.clear()
     runner._running.clear()
     runner._failures.clear()
+    runner.supplement_failures.clear()
     # 每个测试可能用过不同的事件循环；关闭连接放到新循环里做
     asyncio.run(reset_graph())
     assert checkpoint._saver is None

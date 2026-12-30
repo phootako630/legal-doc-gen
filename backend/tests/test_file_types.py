@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.routers.analyze import FileInput, _log_type_overrides
+from app.routers.analyze import FileInput, log_type_overrides
 from app.services import run_log
 from app.services.material_type import identify_type
 
@@ -41,7 +41,7 @@ def test_type_override_logged_without_filename(tmp_path, monkeypatch):
     log_path = tmp_path / "run_log.jsonl"
     monkeypatch.setattr(run_log, "RUN_LOG_PATH", str(log_path))
     monkeypatch.setattr(run_log, "RUN_LOG_ENABLED", True)
-    _log_type_overrides(
+    log_type_overrides(
         [
             FileInput(filename="某被告公司战略合同.pdf", text="", identified_type="战略合同", detected_type="合同"),
             FileInput(filename="审批表.pdf", text="", identified_type="审批表", detected_type="审批表"),

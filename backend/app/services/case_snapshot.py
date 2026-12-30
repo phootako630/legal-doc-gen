@@ -12,6 +12,9 @@
 #                   final（律师确认后的字段）、branch_table；定稿功能开着时另有 system_text（当时生成的全文，
 #                   带 ⟦⟧ 填空标记）
 #       同一目录里还有律师交的定稿，见 final_draft.py
+#   cases/<run_id>/case_supplement.json  生成过起诉状的案件补充材料后（#598），新一次分析的材料、运行条件与断点答案先放
+#       这里，重新生成时才整份换进 case.json：case.json 里的材料、答案、字段始终属于同一次分析，换之前仍能按上次生成的
+#       内容交定稿。没生成过的案件，补充后直接换掉 case.json。补充没有成功的，快照不留痕迹。
 #   LLM / OCR 调用的返回另由 call_recorder 录在 calls/。
 #
 # - 开关 SNAPSHOT_ENABLED；保留 SNAPSHOT_RETENTION_DAYS（默认 180 天，律所同意），超期由定时清理循环删除。
@@ -39,6 +42,8 @@ from app.services.snapshot_store import write_bytes, write_text
 logger = logging.getLogger(__name__)
 SOURCE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_CASE = "case.json"
+_SUPPLEMENT = "case_supplement.json"
 # 快照里每个材料记录的项：与回放有关的（文件名、律师确认的类型、是不是拆出来的）和溯源用的
 _FILE_KEYS = (
     "filename", "identified_type", "detected_type", "is_scanned", "page_count", "source_id", "origin",
@@ -60,7 +65,11 @@ def case_dir(run_id: str) -> str:
 
 
 def _case_path(run_id: str) -> str | None:
-    return os.path.join(case_dir(run_id), "case.json") if _RUN_ID_RE.match(run_id or "") else None
+    return os.path.join(case_dir(run_id), _CASE) if _RUN_ID_RE.match(run_id or "") else None
+
+
+def _supplement_path(run_id: str) -> str | None:
+    return os.path.join(case_dir(run_id), _SUPPLEMENT) if _RUN_ID_RE.match(run_id or "") else None
 
 
 def _warn(step: str, exc: Exception) -> None:
@@ -132,7 +141,10 @@ def _touch_materials(files: list[dict]) -> None:
 
 def load(run_id: str) -> dict[str, Any] | None:
     """没有这个案件的快照时为 None。读不出、内容损坏照常抛出：先问在不在的话，磁盘出错时也会答不在。"""
-    path = _case_path(run_id)
+    return _read(_case_path(run_id))
+
+
+def _read(path: str | None) -> dict[str, Any] | None:
     if not path:
         return None
     try:
@@ -142,8 +154,16 @@ def load(run_id: str) -> dict[str, Any] | None:
         return None
 
 
+def load_current(run_id: str) -> dict[str, Any] | None:
+    """当前这次分析的快照：补充材料后还没重新生成的，是等着换进来的那一份。"""
+    return _read(_supplement_path(run_id)) or load(run_id)
+
+
 def _save(run_id: str, case: dict[str, Any]) -> None:
-    path = _case_path(run_id)
+    _write(_case_path(run_id), case)
+
+
+def _write(path: str | None, case: dict[str, Any]) -> None:
     if path:
         write_text(path, json.dumps(case, ensure_ascii=False, indent=1))
 
@@ -154,24 +174,54 @@ def start(run_id: str, files: list[dict], internet_allowed: bool, owner: str | N
         return
     try:
         _touch_materials(files)
-        _save(run_id, {
-            "run_id": run_id,
-            "owner": owner,
-            "started_at": time.time(),
-            "internet_allowed": internet_allowed,
-            "code_version": code_version(),
-            "prompts": prompts_digest(),
-            "models": {"llm": config.DEEPSEEK_MODEL, "ocr": config.QWEN_OCR_MODEL},
-            "files": [{k: f.get(k) for k in _FILE_KEYS} for f in files],
-            "decisions": [],
-            "delivered": None,
-            "delivered_review": None,
-            "final": None,
-            "branch_table": None,
-            "generated_at": None,
-        })
+        _save(run_id, _new_case(run_id, owner, time.time(), files, internet_allowed, []))
     except Exception as exc:  # noqa: BLE001
         _warn("开始", exc)
+
+
+def _new_case(
+    run_id: str, owner: str | None, started_at: float, files: list[dict], internet_allowed: bool, decisions: list[dict]
+) -> dict[str, Any]:
+    """一次分析的快照，还没生成起诉状。"""
+    return {
+        "run_id": run_id,
+        "owner": owner,
+        "started_at": started_at,
+        "internet_allowed": internet_allowed,
+        "code_version": code_version(),
+        "prompts": prompts_digest(),
+        "models": {"llm": config.DEEPSEEK_MODEL, "ocr": config.QWEN_OCR_MODEL},
+        "files": [{k: f.get(k) for k in _FILE_KEYS} for f in files],
+        "decisions": decisions,
+        "delivered": None,
+        "delivered_review": None,
+        "final": None,
+        "branch_table": None,
+        "generated_at": None,
+    }
+
+
+def supplement(run_id: str, files: list[dict], applied: list[dict]) -> bool:
+    """
+    补充材料的分析成功：记下新一次分析的材料与它沿用的断点答案（applied，按先后）。案件编号、发起账号、开始时间不变。
+    生成过起诉状的另存一份，重新生成时再换（finish）。
+    没写成返回 False，由调用方再试；没开快照、这个案件没有快照的不用写，算完成。写成之后不能再调：会冲掉之后记进去的作答。
+    """
+    if not config.SNAPSHOT_ENABLED:
+        return True
+    try:
+        old = load(run_id)
+        if old is None:
+            return True
+        _touch_materials(files)
+        now = time.time()
+        decisions = [{"at": now, "answers": a["answers"], "pending": a["pending"]} for a in applied]
+        case = _new_case(run_id, old.get("owner"), old["started_at"], files, old["internet_allowed"], decisions)
+        _write(_supplement_path(run_id) if old.get("generated_at") else _case_path(run_id), case)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _warn("补充材料", exc)
+        return False
 
 
 def add_decisions(run_id: str, decisions: dict, pending: dict | None = None) -> None:
@@ -183,11 +233,12 @@ def add_decisions(run_id: str, decisions: dict, pending: dict | None = None) -> 
     if not config.SNAPSHOT_ENABLED:
         return
     try:
-        case = load(run_id)
+        waiting = _read(_supplement_path(run_id))
+        case = waiting or load(run_id)
         if case is None:
             return
         case["decisions"].append({"at": time.time(), "answers": decisions, "pending": pending})
-        _save(run_id, case)
+        _write(_supplement_path(run_id) if waiting else _case_path(run_id), case)
     except Exception as exc:  # noqa: BLE001
         _warn("断点作答", exc)
 
@@ -199,12 +250,12 @@ def finish(run_id: str | None, delivered: dict | None, final: dict, user: str | 
     review 是交付时审核页的其余状态：validations（确定性校验结论，审核页据此把字段标为冲突）、
     readiness（就绪度），统计「系统标正常、律师却改了」时按审核页口径还原字段状态（#74）。
     system_text 是这次生成的全文，只在定稿功能开着时传（#452）；没传就把上一次的去掉，免得与这次的字段对不上。
-    只更新这个账号自己发起的案件（别人的 run_id 不能改写别人的快照）。
+    只更新这个账号自己发起的案件（别人的 run_id 不能改写别人的快照）。补充材料后第一次生成时，整份换成新一次分析的。
     """
     if not config.SNAPSHOT_ENABLED or not run_id:
         return
     try:
-        case = load(run_id)
+        case = load_current(run_id)
         if case is None or case.get("owner") != user:
             return
         case.update(delivered=delivered, final=final, generated_at=time.time(),
@@ -213,6 +264,9 @@ def finish(run_id: str | None, delivered: dict | None, final: dict, user: str | 
         if system_text is not None:
             case["system_text"] = system_text
         _save(run_id, case)
+        waiting = _supplement_path(run_id)
+        if waiting and os.path.exists(waiting):
+            os.remove(waiting)
         _touch_materials(case.get("files") or [])
     except Exception as exc:  # noqa: BLE001
         _warn("导出", exc)
@@ -235,10 +289,12 @@ def _snapshot_branch_table() -> str | None:
 
 
 def _used_materials() -> set[str] | None:
-    """所有案件快照引用着的上传材料编号；有读不了的 case.json 时返回 None（不知道它引用了哪些，不能当作没人用）。"""
+    """
+    所有案件快照引用着的上传材料编号，补充材料后等着换进来的也算；有读不了的快照时返回 None（不知道它引用了哪些，不能当作没人用）。
+    """
     used: set[str] = set()
     try:
-        for path in Path(_root("cases")).glob("*/case.json"):
+        for path in [p for name in (_SUPPLEMENT, _CASE) for p in Path(_root("cases")).glob(f"*/{name}")]:
             files = json.loads(path.read_text(encoding="utf-8")).get("files") or []
             used |= {f["source_id"] for f in files if f.get("source_id")}
     except (OSError, ValueError, TypeError, AttributeError) as exc:
@@ -247,15 +303,15 @@ def _used_materials() -> set[str] | None:
     return used
 
 
-def _purge_unused_materials() -> int:
-    """删除没有任何案件引用、存了超过 _UNUSED_MATERIAL_DAYS 的上传材料，返回删除的个数。"""
+def _purge_unused_materials(in_use: frozenset[str] | set[str]) -> int:
+    """删除没有任何案件引用、不在 in_use 里、存了超过 _UNUSED_MATERIAL_DAYS 的上传材料，返回删除的个数。"""
     folder = _root("materials")
     used = _used_materials()
     if used is None or not os.path.isdir(folder):
         return 0
     cutoff = time.time() - _UNUSED_MATERIAL_DAYS * 86400
     removed = 0
-    for name in set(os.listdir(folder)) - used:
+    for name in set(os.listdir(folder)) - used - in_use:
         path = os.path.join(folder, name)
         try:
             if os.path.getmtime(path) < cutoff:
@@ -266,15 +322,18 @@ def _purge_unused_materials() -> int:
     return removed
 
 
-def purge_old(retention_days: float | None = None) -> int:
-    """删除超过保留期的案件快照、上传材料与原告信息表，以及没有案件引用的上传材料，返回删除的个数。"""
+def purge_old(retention_days: float | None = None, in_use: frozenset[str] | set[str] = frozenset()) -> int:
+    """
+    删除超过保留期的案件快照、上传材料与原告信息表，以及没有案件引用的上传材料，返回删除的个数。
+    in_use 是另外还要用的上传材料：补充没成功的那次加的，还没有案件快照引用（checkpoint.supplement_sources）。
+    """
     days = config.SNAPSHOT_RETENTION_DAYS if retention_days is None else retention_days
     cutoff = time.time() - days * 86400
     removed = 0
     cases = _root("cases")
     if os.path.isdir(cases):
         for run_id in os.listdir(cases):
-            path = os.path.join(cases, run_id, "case.json")
+            path = os.path.join(cases, run_id, _CASE)
             if not os.path.exists(path):
                 path = os.path.join(cases, run_id)  # 写了一半没有 case.json：按目录时间清
             with CASES_LOCK:
@@ -296,4 +355,4 @@ def purge_old(retention_days: float | None = None) -> int:
                     removed += 1
             except FileNotFoundError:
                 continue
-    return removed + _purge_unused_materials()
+    return removed + _purge_unused_materials(in_use)
