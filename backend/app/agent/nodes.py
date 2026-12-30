@@ -28,6 +28,7 @@ from app.config import (
 from app.services import file_store, llm_progress, run_log
 from app.services.acceptance_report import (
     count_distinct_reports,
+    doubtful_duplicates,
     first_install_address,
     first_pages_without_date,
     latest_approved_date,
@@ -76,6 +77,7 @@ from app.services.equipment_list import count_vge_units
 from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
 from app.services.extraction import (
     CODE_COUNT_MARK,
+    DOUBTFUL_DUPLICATE_NOTE,
     STRATEGIC_CLAUSE_KEYS,
     STRATEGIC_LABEL,
     apply_acceptance_count,
@@ -1360,8 +1362,8 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
     数验收台数，返回（台数，出处各项，有没有报告数不出台数）。
     文字版报告按设备代码 / 报告编号认（text_report_ids），扫描报告先按首页（「设备品种」栏）认——手机拍照常把报告编号
     裁掉，按编号去重会少数；某份扫描报告认不出首页时，退回按设备代码 / 报告编号认。各份材料的标识放在一起数，同一份报告
-    只算一份（合并版与单份、文字版与扫描版同时上传，怎么算同一份见 acceptance_report.count_distinct_reports），
-    读不到标识的首页照算。什么都认不出的报告不算进台数，第三项为真。
+    只算一份（合并版与单份、文字版与扫描件同时上传，怎么算同一份见 acceptance_report.count_distinct_reports），
+    读不到标识的首页照算；只凭停在年份的编号当成重复的，出处提醒。什么都认不出的报告不算进台数，第三项为真。
     数出台数的扫描报告就地标记（report_reads.mark_counted），台数断点据此说明哪几份没算进去。
     """
     text_reports = [f for f in reports if not f.get("is_scanned") and f.get("text")]
@@ -1378,13 +1380,16 @@ def _count_acceptance(reports: list[dict], ocr_files: list[dict]) -> tuple[int, 
     parts: list[str] = []
     if text_qty:
         parts.append(f"文字版报告 {text_qty} 台{report_gap_note(typed.gaps, parenthesized=True)}")
-    for f, found, has_head, gap, qty in zip(ocr_files, ids[1:], by_head, gaps, scan_qty):
+    doubtful = doubtful_duplicates(ids)[1:]
+    for f, found, has_head, gap, qty, doubt in zip(ocr_files, ids[1:], by_head, gaps, scan_qty, doubtful):
         if not found:
             continue
         mark_counted(f)
         name = f"《{f.get('filename', '验收报告')}》"
         dup = (len(found) if has_head else sum(count_distinct_reports([found]))) - qty
-        note = f"（另有 {dup} {'页' if has_head else '台'}与已计数的报告设备代码 / 报告编号相同，不重复计数）" if dup else ""
+        why = DOUBTFUL_DUPLICATE_NOTE if doubt else ""
+        unit = "页" if has_head else "台"
+        note = f"（另有 {dup} {unit}与已计数的报告设备代码 / 报告编号相同，不重复计数{why}）" if dup else ""
         if has_head:
             parts.append(f"{name}按报告首页计数 {qty} 份{note}")
         else:

@@ -34,8 +34,11 @@ def plain(text: str) -> str:
 
 
 def has_report_label(pages: list[dict]) -> bool:
-    """文字版材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。"""
-    return any(_REPORT_LABEL_RE.search(plain(page.get("text") or "")) for page in pages)
+    """
+    材料里有没有监督检验报告的「设备品种」或「设备代码」栏；都没有的（如单独的附表）不当作报告。
+    直接在传入的文字上找：文字层经 plain 会丢掉「<」到「>」之间的栏目名；扫描件由调用方先经 plain 再传入。
+    """
+    return any(_REPORT_LABEL_RE.search(page.get("text") or "") for page in pages)
 
 
 # 首页上的设备代码（每台电梯唯一）/ 报告编号：合并版与单份报告同时上传时据此去重
@@ -56,6 +59,8 @@ REPORT_NO = (
     rf"({_NO_CHAR}{{6,}}(?:(?:{_GAP}+-{_GAP}*|(?<=-){_GAP}+)"
     rf"[0-9]{{4,6}}(?!{_NO_CHAR}|{_GAP}*年|[./]\d))?)"
 )
+# 编号停在年份（「XN-TJ-2023」）：多半是后面的流水号没读到，不同的报告会截成同一个
+_YEAR_ONLY_RE = re.compile(r"(?<![0-9])20[0-9]{2}[)）\-]*$")
 _FIRST_PAGE_REPORT_NO_RE = re.compile(r"报告编号[\s|｜:：\"'“”‘’]*" + REPORT_NO)
 
 
@@ -95,7 +100,7 @@ def report_first_page_ids(pages: list[dict]) -> list[FirstPageIds]:
 def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]:
     """
     各份材料的标识里有几份此前没数过的报告（与 files 逐份对应，合计就是报告份数）。扫描件一个首页一项，文字版报告、
-    认不出首页的扫描件一份报告一项（text_report_ids），放在一起数：同一份报告文字版、扫描版都上传时只算一份（#615）。
+    认不出首页的扫描件一份报告一项（text_report_ids），放在一起数：同一份报告文字版、扫描件都上传时只算一份（#615）。
     律师新案例：「验收报告.pdf」是 5 份单份报告的合并版，与单份报告同时上传，不去重会数成 10 份。
 
     - 读到设备代码的按设备代码分：代码不同就是两份，报告编号相同也不算重复（编号可能没读全而截成一样，#607）
@@ -121,6 +126,18 @@ def count_distinct_reports(files: Sequence[Sequence[FirstPageIds]]) -> list[int]
                 seen.add(key)
         counts.append(new)
     return counts
+
+
+def doubtful_duplicates(files: Sequence[Sequence[FirstPageIds]]) -> list[bool]:
+    """
+    各份材料里有没有靠不住的重复（与 files 逐份对应）：只凭报告编号当成重复，编号又停在年份，可能是没读到流水号的另一份报告。
+    count_distinct_reports 照样不计数，由调用方提醒律师。做法：不用这种编号再数一遍，多出来的就是只靠它认的。
+    """
+    without = [
+        [ids._replace(report_no=None) if _YEAR_ONLY_RE.search(ids.report_no or "") else ids for ids in pages]
+        for pages in files
+    ]
+    return [n < m for n, m in zip(count_distinct_reports(files), count_distinct_reports(without))]
 
 
 def _approved_dates(page: dict) -> list[tuple[int, int, int]]:

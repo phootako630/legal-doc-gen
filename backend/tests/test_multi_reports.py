@@ -7,6 +7,7 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.services import file_store
 from app.services.complaint_renderer import render_complaint
+from app.services.derived_fields import apply_derived_fields
 
 
 def _report(no: int, code: str, date: str) -> str:
@@ -319,7 +320,7 @@ def test_no_undated_flag_for_split_pages_attachment_or_scanned_report(monkeypatc
     assert "可能不是最晚" not in node["src"] and "待核实" not in node["src"]
 
 
-# ── 同一份报告的文字版、扫描版都上传：只算一台（#615）────────────────────────────
+# ── 同一份报告的文字版、扫描件都上传：只算一台（#615）────────────────────────────
 
 _CODES = [f"3110999920990000{n:04d}" for n in range(10)]
 
@@ -354,7 +355,7 @@ def _count(*files: dict) -> dict:
 @pytest.mark.parametrize("head", [True, False])
 def test_same_report_as_text_and_scan_counts_once(text_ids, scan_ids, head):
     # head=False：扫描件认不出首页、退回按代码 / 编号计数，同样要与文字版去重
-    node = _count(_text_file("文字版.pdf", _id_page(**text_ids)), _scanned_file("扫描版.pdf", _id_page(**scan_ids, head=head)))
+    node = _count(_text_file("文字版.pdf", _id_page(**text_ids)), _scanned_file("扫描件.pdf", _id_page(**scan_ids, head=head)))
     assert node["value"] == 1
     unit = "页" if head else "台"
     assert f"（另有 1 {unit}与已计数的报告设备代码 / 报告编号相同，不重复计数），共 1 台" in node["src"]
@@ -384,7 +385,7 @@ def test_scan_matching_a_number_on_another_page_is_counted(jia_head, yi_head):
     # 文字版一页只有设备代码、另一页只有报告编号，另有只拍到这个编号的扫描件。甲首页加乙续页，或两页都没有「设备品种」栏：
     # 可能是两份报告，扫描件要算，以前当成重复少数一台。有意的取舍：如果其实是同一份报告，会多算一台，出处带「请核实」
     text = _text_file("文字版.pdf", _id_page(code=1, head=jia_head), _id_page(no=2, head=yi_head))
-    node = _count(text, _scanned_file("扫描版.pdf", _id_page(no=2)))
+    node = _count(text, _scanned_file("扫描件.pdf", _id_page(no=2)))
     assert node["value"] == 2 and "不重复计数" not in node["src"] and "请核实" in node["src"]
 
 
@@ -408,9 +409,9 @@ def test_different_text_and_scanned_reports_all_counted():
 
 
 def test_report_uncounted_in_text_is_counted_from_its_scan():
-    # 文字版两份：一份只认出编号，按设备代码计数时没算进去（#209）；它的扫描版读到了，算一份，不当成重复
+    # 文字版两份：一份只认出编号，按设备代码计数时没算进去（#209）；它的扫描件读到了，算一份，不当成重复
     text = _text_file("文字版.pdf", _id_page(1, 1), _id_page(2))
-    node = _count(text, _scanned_file("扫描版.pdf", _id_page(2, 2)))
+    node = _count(text, _scanned_file("扫描件.pdf", _id_page(2, 2)))
     assert node["value"] == 2
 
 
@@ -419,15 +420,15 @@ def test_scan_of_report_without_code_is_not_a_duplicate(jia_head):
     # 文字版甲页只有设备代码、乙页只有编号，另有乙的扫描件（只有编号）：乙没算进文字版台数，扫描件要算。
     # jia_head=False：甲那一页是续页，没有「设备品种」栏
     text = _text_file("文字版.pdf", _id_page(code=1, head=jia_head), _id_page(no=2))
-    node = _count(text, _scanned_file("扫描版.pdf", _id_page(no=2)))
+    node = _count(text, _scanned_file("扫描件.pdf", _id_page(no=2)))
     assert node["value"] == 2 and "不重复计数" not in node["src"] and "可能不全，待核实" in node["src"]
 
 
 def test_text_only_count_same_as_merged_count(monkeypatch):
-    # 只有文字版（抽取阶段数）与另有一份重复的扫描版（汇总时数）：台数、提醒一致，提醒只出现一次
+    # 只有文字版（抽取阶段数）与另有一份重复的扫描件（汇总时数）：台数、提醒一致，提醒只出现一次
     files = [_text_file("文字版.pdf", _id_page(1, 1), _id_page(2, 2), _id_page())]
     extracted = _extract(monkeypatch, {}, files)["elevator_qty_by_acceptance"]
-    merged = _count(*files, _scanned_file("扫描版.pdf", _id_page(1, 1)))
+    merged = _count(*files, _scanned_file("扫描件.pdf", _id_page(1, 1)))
     note = "《文字版.pdf》报告首页 3 份、首页上的设备代码 2 个，有报告没认出编号，台数可能不全，待核实"
     for node in (extracted, merged):
         assert node["value"] == 2 and node["src"].count(note) == 1 and node["src"].count("待核实") == 1
@@ -436,7 +437,7 @@ def test_text_only_count_same_as_merged_count(monkeypatch):
 def test_unnumbered_hint_merged_with_other_reasons(monkeypatch):
     # 与「部分扫描报告未识别」「扫描验收报告未识别」并存时原因都写，整段只留一个「可能不全，待核实」
     files = [_text_file("文字版.pdf", _id_page(1, 1), _id_page())]
-    scan = _scanned_file("扫描版.pdf", _id_page(2, 2))
+    scan = _scanned_file("扫描件.pdf", _id_page(2, 2))
     fields: dict = {}
     nodes_mod._merge_acceptance_qty(fields, [*files, scan], [scan], "部分扫描报告未识别")
     src = fields["elevator_qty_by_acceptance"]["src"]
@@ -449,3 +450,66 @@ def test_unnumbered_hint_merged_with_other_reasons(monkeypatch):
     node = out["extracted_fields"]["elevator_qty_by_acceptance"]
     assert node["value"] == 1 and "有报告没认出编号；扫描验收报告未识别" in node["src"]
     assert node["src"].count("可能不全") == node["src"].count("待核实") == 1
+
+
+def test_extra_hint_merged_with_unread_scan():
+    # 封面的合同号可能多算一台，另有扫描报告没读全：两条依据都写，整段只留一个「待核实」
+    cover = _text_file("封面.pdf", "监督检验报告\n合同 HT2099-0012\n设备品种\n报告编号：\n曳引")
+    files = [cover, _text_file("文字版.pdf", _id_page(1))]
+    scan = _scanned_file("扫描件.pdf", _id_page(2))
+    for missed, ending in (("", "台数可能偏多"), ("部分扫描报告未识别", "可能不全")):
+        fields: dict = {}
+        nodes_mod._merge_acceptance_qty(fields, [*files, scan], [scan], missed)
+        node = fields["elevator_qty_by_acceptance"]
+        assert node["value"] == 3 and "可能不是报告编号" in node["src"] and missed in node["src"]
+        assert node["src"].count("待核实") == node["src"].count(f"{ending}，待核实") == 1
+
+
+def test_number_printed_twice_in_text_still_matches_its_scan():
+    # 文字版同一页「报告编号」印了两遍：与只拍到编号的扫描件是同一份
+    text = _text_file("文字版.pdf", _id_page(1, 1) + "\n报告编号：TJ2099000001")
+    assert _count(text, _scanned_file("扫描件.pdf", _id_page(no=1)))["value"] == 1
+
+
+def _year_only(serial: str, head: bool) -> str:
+    """流水号只有三位、前面多出空格，编号只读到年份「XN-TJ-2023」。"""
+    return f"监督检验报告\n{'设备品种：曳引' if head else ''}\n报告编号：XN-TJ-2023 - {serial}\n检验结论：合格"
+
+
+_YEAR_ONLY_NOTE = "不重复计数；编号只读到年份，可能不是同一份"
+
+
+@pytest.mark.parametrize("head", [True, False])
+@pytest.mark.parametrize("first_scanned", [True, False])
+def test_duplicate_by_number_without_serial_is_flagged(head, first_scanned):
+    # 只凭编号当成重复，而编号只读到年份：台数照旧，出处提醒可能不是同一份，整段只留一个「可能不全」
+    make = _scanned_file if first_scanned else _text_file
+    files = [make("甲.pdf", _year_only("069", head)), *(_scanned_file(f"{n}.pdf", _year_only(n, head)) for n in ("070", "071"))]
+    node = _count(*files)
+    assert node["value"] == 1 and node["src"].count(_YEAR_ONLY_NOTE) == 2
+    assert node["src"].count("台数可能不全，待核实") == 1
+    fields = {"elevator_qty_by_acceptance": node}
+    apply_derived_fields(fields, files)
+    assert "⚠️ 待核实：1" in render_complaint(fields)
+
+
+@pytest.mark.parametrize("text_page, scan_page, flagged", [
+    ({"code": 1}, {"code": 1}, False),  # 设备代码相同，确实是同一份
+    ({"code": 1}, {}, True),  # 扫描件只拍到编号，只能凭编号认
+    ({}, {"code": 1}, True),
+])
+@pytest.mark.parametrize("head", [True, False])
+def test_year_only_number_is_not_flagged_when_codes_match(text_page, scan_page, flagged, head):
+    def page(ids: dict) -> str:
+        return _id_page(**ids) + "\n报告编号：XN-TJ-2023 - 069"
+
+    scan = page(scan_page) if head else page(scan_page).replace("设备品种", "")
+    node = _count(_text_file("文字版.pdf", page(text_page)), _scanned_file("扫描件.pdf", scan))
+    assert node["value"] == 1 and (_YEAR_ONLY_NOTE in node["src"]) == flagged
+
+
+def test_duplicate_by_full_number_is_not_flagged():
+    # 编号读全了的重复，出处不加提醒（防误报：修复前也通过）
+    for head in (True, False):
+        node = _count(_text_file("文字版.pdf", _id_page(1)), _scanned_file("扫描件.pdf", _id_page(1, head=head)))
+        assert node["value"] == 1 and "待核实" not in node["src"]

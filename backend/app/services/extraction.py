@@ -90,10 +90,13 @@ def mark_ocr_fields(data: Any, scanned_filenames: set[str]) -> None:
 CODE_COUNT_MARK = "（代码计数）"
 # 台数出处末尾的提醒：台数照旧，出处带「待核实」，审核页标待核实、起诉状台数标「⚠️ 待核实」（宁缺勿造）。
 # 前面接哪几份、差多少，以及原因：有报告没认出设备代码（#209、#611）；有报告什么标识都没认出，或几份报告认出的编号相同
-# （#611）
+# （#611）。可能多算的（离开标签找到的编号像是合同号，#611）不写原因，结尾换成 _COUNT_EXCESS
 UNCODED_REPORT_REASON = "有报告没认出设备代码"
 UNNUMBERED_REPORT_REASON = "有报告没认出编号"
 _COUNT_INCOMPLETE = "，台数可能不全，待核实"
+_COUNT_EXCESS = "，台数可能偏多，待核实"
+# 扫描件只凭报告编号当成重复、编号又停在年份时，附在「不重复计数」后面（acceptance_report.doubtful_duplicates）
+DOUBTFUL_DUPLICATE_NOTE = f"；编号只读到年份，可能不是同一份{_COUNT_INCOMPLETE}"
 # 有验收报告但代码数不出台数（设备代码、报告编号都没认出）时附在台数出处里：文字版报告（apply_acceptance_count）
 # 与扫描报告汇总（nodes._merge_acceptance_qty）同一措辞，标待核实（宁缺勿造）。与扫描报告没读全的原因
 # 并成一句时只取原因 UNCOUNTED_REPORT_REASON，整段只留一个「可能不全，待核实」（incomplete_tail）
@@ -142,7 +145,8 @@ def unread_scan_note(reasons: list[str], uncounted: bool) -> str:
 
 def report_gap_note(gaps: Sequence[ReportGap], *, parenthesized: bool = False) -> str:
     """
-    提醒律师哪几份报告没认全、台数可能少数了：点名文件、写出依据，再写原因，以「台数可能不全，待核实」结尾；
+    提醒律师哪几份报告的台数可能不对：点名文件、写出依据，再写原因，以「台数可能不全，待核实」结尾；
+    只有可能多算的（ReportGap 两种原因都不占）时没有原因，以「台数可能偏多，待核实」结尾；
     gaps（read_text_reports 算好的）为空返回空串。两种原因（怎么判断见 text_report_ids）并成一句，只写一个「待核实」：
     - 有报告没认出设备代码：按设备代码计数时报告编号多于设备代码等（#209）；按报告编号计数时编号不同的报告印着同一个
       设备代码（#611）；
@@ -158,12 +162,17 @@ def report_gap_note(gaps: Sequence[ReportGap], *, parenthesized: bool = False) -
         *([UNCODED_REPORT_REASON] if any(g.without_code for g in gaps) else []),
         *([UNNUMBERED_REPORT_REASON] if any(g.without_any for g in gaps) else []),
     ]
-    note = f"{flagged}，{'、'.join(reasons)}{_COUNT_INCOMPLETE}"
+    note = f"{flagged}，{'、'.join(reasons)}{_COUNT_INCOMPLETE}" if reasons else f"{flagged}{_COUNT_EXCESS}"
     return f"（{note}）" if parenthesized else note
 
 
 def single_incomplete_note(src: str) -> str:
-    """台数出处里有几处「可能不全，待核实」时只留最后一处，前面 report_gap_note 写的只留原因。"""
+    """
+    台数出处里有几处「可能不全，待核实」时只留最后一处，前面 report_gap_note 等写的只留原因；
+    与「可能偏多，待核实」并存时去掉后者，可能多算的依据仍在。
+    """
+    if "可能不全" in src:
+        src = src.replace(_COUNT_EXCESS, "")
     times = src.count(_COUNT_INCOMPLETE)
     if "可能不全" not in src.replace(_COUNT_INCOMPLETE, ""):
         times -= 1

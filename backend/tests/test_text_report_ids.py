@@ -392,6 +392,60 @@ def test_number_in_another_style_away_from_its_label_is_not_a_report_number():
     assert qty == 1 and src.endswith(f"；《报告.pdf》报告首页 2 份、报告编号 1 个，{_UNNUMBERED}")
 
 
+def test_contract_number_shaped_like_a_report_number_on_the_cover():
+    # 合同号只有字母和报告编号不同：同一文件里有紧跟标签的编号可比，字母不同的不当成另一份
+    cover = "监督检验报告\n合同 HT2099000012\n设备品种\n报告编号：\n曳引"
+    qty, src = count_acceptance_units([_file(cover, _normal(1))])
+    assert qty == 1 and src.endswith(f"；《报告.pdf》报告首页 2 份、报告编号 1 个，{_UNNUMBERED}")
+    # 字母与其中一个紧跟标签的编号相同，照取
+    escalator = "监督检验报告\n报告编号：FT2099000001\n设备品种：扶梯"
+    qty, src = count_acceptance_units([_file(_normal(1), escalator, _no_before_label(2))])
+    assert qty == 3 and "待核实" not in src
+
+
+def test_reports_with_different_letters_all_away_from_labels_are_counted():
+    # 曳引梯、扶梯合在一份文件里，编号字母不同、都离开标签：没有紧跟标签的可比，都算（防误改：修复前也通过）
+    pages = [_no_before_label(n).replace("TJ", kind) for kind in ("TJ", "FT") for n in (1, 2)]
+    qty, src = count_acceptance_units([_file(*pages)])
+    assert qty == 4 and "待核实" not in src
+
+
+_COVER = "监督检验报告\n合同 HT2099-0012\n设备品种\n报告编号：\n曳引"
+
+
+def test_cover_file_with_a_contract_number_is_flagged_as_extra():
+    # 封面单独一个文件，合同号离开标签、写法与另一份文件里的报告编号不同：台数照旧，提醒可能多算
+    files = [_file(_COVER, name="封面.pdf"), _file(_normal(1))]
+    note = "《封面.pdf》报告编号 HT2099-0012 与其他报告写法不同，可能不是报告编号，台数可能偏多，待核实"
+    qty, src = count_acceptance_units(files)
+    assert qty == 2 and src.endswith(f"；{note}")
+    # 审核页取的签约台数、起诉状里的台数都提醒律师
+    fields: dict = {}
+    apply_acceptance_count(fields, files)
+    apply_derived_fields(fields, files)
+    assert "台数可能偏多，待核实" in fields["elevator_qty"]["src"]
+    assert "⚠️ 待核实：2" in render_complaint(fields)
+    # 另有报告没认出编号：两条并成一句，只写一个「待核实」
+    _, src = count_acceptance_units([*files, _file("设备品种：曳引\n报告编号：", name="乙.pdf")])
+    assert src.endswith(f"可能不是报告编号；《乙.pdf》没认出设备代码和报告编号，{_UNNUMBERED}")
+
+
+@pytest.mark.parametrize("files", [
+    # 几家检测机构的编号写法不同，都紧跟标签
+    [_file(f"监督检验报告\n报告编号：{no}\n设备品种：曳引", name=f"{no}.pdf")
+     for no in ("TJ2099000001", "XG-FTJ-2099-9001", "WJ-TJ(3110)-2099-01211")],
+    # 编号都离开标签，或写法与其他文件紧跟标签的相同
+    [_file(_no_before_label(1), name="甲.pdf"), _file(_no_before_label(2), name="乙.pdf"), _file(_normal(3))],
+    # 离开标签的那份另有紧跟标签的编号
+    [_file(_normal(1), _no_before_label(2), name="甲.pdf"),
+     _file("报告编号：XG-FTJ-2099-9001\n设备品种：扶梯", name="乙.pdf")],
+])
+def test_ordinary_number_styles_are_not_flagged(files):
+    # 防误报：修复前也通过
+    qty, src = count_acceptance_units(files)
+    assert qty == 3 and "待核实" not in src
+
+
 def test_two_number_styles_after_their_labels_are_both_counted():
     # 同一文件里两份报告的编号写法不同、都紧跟标签：都算，不提醒（防误改：修复前也通过）
     qty, src = count_acceptance_units([_file(_normal(1), "报告编号：XG-FTJ-2024-9001\n设备品种：扶梯")])
@@ -429,3 +483,25 @@ def test_comparison_signs_in_typed_text_are_kept():
     # 文字版里的「<」「>」是大小比较，不是 HTML 标签：中间的报告不能丢（防误改：修复前也通过）
     text = "\n".join([_normal(1), "平层偏差 <10mm", _normal(2), "绝缘电阻 >0.5MΩ", _normal(3)])
     assert _qty(_file(text, name="报告.docx")) == 3
+
+
+def test_labels_between_comparison_signs_are_still_seen():
+    # 乙没认出任何标识，两栏的名字正好夹在「<」「>」之间：仍认得出是报告，提醒律师
+    known = _file(f"{_normal(1)}\n设备代码：{_code(1)}")
+    qty, src = count_acceptance_units([known, _file("载重<1000\n设备品种：曳引\n设备代码：\n速度>1", name="乙.pdf")])
+    assert qty == 1 and src.endswith(f"；《乙.pdf》没认出设备代码和报告编号，{_UNNUMBERED}")
+
+
+@pytest.mark.parametrize("label", [
+    "设备<br>品种", "设**备品**种", "**设备代码**", "<td>设备<br/>品种</td>",
+])
+def test_scanned_labels_broken_by_markup_are_still_seen(label):
+    # 扫描件的栏目名中间夹着换行标签、粗体符号：仍认得出是报告（防误改：修复前也通过）
+    scan = {**_file(f"监督检验报告\n{label}\n检验结论：合格"), "is_scanned": True}
+    assert [g.detail for g in read_text_reports([scan]).gaps] == ["没认出设备代码和报告编号"]
+
+
+def test_id_printed_twice_on_a_page_is_still_paired():
+    # 代码、编号各印了两遍（页眉和正文，或多页报告存成 Word）：去重后各一个，照样配对
+    text = f"{_normal(1)}\n设备代码：{_code(1)}"
+    assert [tuple(i) for i in read_text_reports([_file(f"{text}\n{text}")]).ids] == [(_code(1), _no(1))]

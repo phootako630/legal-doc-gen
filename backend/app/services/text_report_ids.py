@@ -1,6 +1,7 @@
-# 文字版验收报告的标识：逐页取设备代码、报告编号，归成「一份报告一项」，并指出哪几份文件里有报告没认出标识。
-# 扫描报告退回按代码 / 编号计数时也用。扫描首页的标识见 acceptance_report.report_first_page_ids；
-# 两边的标识放在一起用 acceptance_report.count_distinct_reports 数（#615）。设备代码、报告编号在同一页上才算同一份报告的。
+# 文字版验收报告的标识：逐页取设备代码、报告编号，归成「一份报告一项」，并指出哪几份文件里有报告没认出标识、
+# 或认出的编号可能不是报告编号。扫描报告退回按代码 / 编号计数时也用。
+# 扫描首页的标识见 acceptance_report.report_first_page_ids；两边的标识放在一起用
+# acceptance_report.count_distinct_reports 数（#615）。设备代码、报告编号在同一页上才算同一份报告的。
 # 确定性代码，可单测。
 from __future__ import annotations
 
@@ -80,12 +81,15 @@ class _Page:
 
 @dataclass
 class ReportGap:
-    """一份文件里可能有报告没算进台数：filename 是哪份，detail 是依据（多为数量对比，给律师看），以及两种原因占哪样。"""
+    """
+    一份文件里的台数可能不对：filename 是哪份，detail 是依据（多为数量对比，给律师看），以及可能不全的两种原因占哪样；
+    都不占的是可能多算了（离开标签找到的编号，写法与其他文件的都不同）。
+    """
 
     filename: str
     detail: str
-    without_code: bool  # 有报告只认出编号、没认出设备代码（按设备代码数时没算进去，#209；按编号数时可能同一台数了两次，#611）
-    without_any: bool  # 有报告设备代码、报告编号都没认出，或认出的编号靠不住（#611）
+    without_code: bool = False  # 有报告只认出编号、没认出设备代码（按设备代码数时没算进去，#209；按编号数时可能同一台数了两次，#611）
+    without_any: bool = False  # 有报告设备代码、报告编号都没认出，或认出的编号靠不住（#611）
 
 
 class TextReports(NamedTuple):
@@ -185,13 +189,19 @@ def _shape(no: str) -> str:
     return re.sub(r"[A-Za-z]", "A", re.sub(r"[0-9]", "9", unicodedata.normalize("NFKC", no)))
 
 
+def _letters(no: str) -> str:
+    return re.sub(r"[^A-Za-z]", "", no)
+
+
 def _find_missing_nos(files: list[_File]) -> None:
     """
     首页标签后面取不到报告编号、别的页上也没有的，到该页其他位置找（就地写进 found_nos）。
     只有一个像编号的才取；有几个时，只取别处紧跟标签取到过的那个。
     内容不同的几张首页找到同一个编号时都不取：多半是每份报告都印的证书号之类，当成编号会把几份数成一份。
     同一份文件里的编号写法（_shape）不止一种时，找到的也都不要：可能是封面印的合同号，当成编号会多数一份。
-    别处紧跟标签取到过的不受这两条限制，是不是同一份由 _gap 提醒。
+    同一份文件里有紧跟标签取到的编号时，找到的字母部分还要和其中某一个相同：合同号「HT2099000012」与报告编号
+    「TJ2099000001」写法一样。没有紧跟标签的可比时不看字母：曳引梯、扶梯合在一份文件里，编号字母本来就不同。
+    别处紧跟标签取到过的不受这三条限制，是不是同一份由 _gap 提醒。
     """
     known = {n for f in files for p in f.pages for n in p.nos}
     found: list[tuple[_Page, list[str]]] = []
@@ -204,9 +214,12 @@ def _find_missing_nos(files: list[_File]) -> None:
     for page, nos in found:
         page.found_nos = [n for n in nos if n in known or times[n] == 1]
     for f in files:
-        if len({_shape(n) for n in f.nos()}) > 1:
-            for page in f.pages:
-                page.found_nos = [n for n in page.found_nos if n in known]
+        mixed = len({_shape(n) for n in f.nos()}) > 1
+        letters = {_letters(n) for p in f.pages for n in p.nos}
+        for page in f.pages:
+            page.found_nos = [
+                n for n in page.found_nos if n in known or (not mixed and (not letters or _letters(n) in letters))
+            ]
 
 
 def _same_code_groups(files: list[_File]) -> list[list[str]]:
@@ -230,23 +243,27 @@ def _same_code_groups(files: list[_File]) -> list[list[str]]:
 def _pair(file: _File) -> list[FirstPageIds]:
     """
     按设备代码计数时，一个代码一项，配上同一份报告的编号：只拍到编号的扫描件靠它认出是哪一份。
-    只有同一页上各有一个的才配。代码、编号印在不同页的分不清是不是同一份，配错会把另一份报告的扫描件当成重复、
-    悄悄少数一台；不配时，同一份报告只拍到编号的扫描件会多算一台，出处带「请核实」。
+    只有同一页上各有一个的才配，同一个印了几遍算一个。代码、编号印在不同页的分不清是不是同一份，配错会把另一份报告的
+    扫描件当成重复、悄悄少数一台；不配时，同一份报告只拍到编号的扫描件会多算一台，出处带「请核实」。
     """
     pairs: dict[str, str] = {}
     for page in file.pages:
-        if len(page.codes) == 1 and len(_nos_of(page)) == 1:
+        if len(set(page.codes)) == 1 and len(set(_nos_of(page))) == 1:
             pairs.setdefault(page.codes[0], _nos_of(page)[0])
     return [FirstPageIds(code, pairs.get(code)) for code in file.codes()]
 
 
-def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]]) -> ReportGap | None:
+def _gap(
+    file: _File, by_code: bool, shared: set[str], same_code: list[list[str]], labelled: set[str]
+) -> ReportGap | None:
     """
-    这份文件有没有报告没认出标识。逐份文件比，不把全部报告合起来比：甲文件只认出设备代码、乙文件只认出报告编号时，
-    合起来一样多却少数了一台（#209）。
-    shared、same_code 只在按报告编号计数时看：shared 是印在内容不同的几张首页上的编号，可能是合同号、标准号，也可能是
-    正文提到的另一份报告的编号，几份会数成一份；same_code 见 _same_code_groups，一台会数成几台。按设备代码计数时，
-    代码不同就是两份，编号相同也不提醒（#607）。
+    这份文件有没有报告没认出标识，或编号可能不是报告编号。没认出的逐份文件比，不把全部报告合起来比：甲文件只认出
+    设备代码、乙文件只认出报告编号时，合起来一样多却少数了一台（#209）。
+    后三个参数只在按报告编号计数时看；按设备代码计数时，代码不同就是两份，编号相同也不提醒（#607）：
+    - shared：印在内容不同的几张首页上的编号，可能是合同号、标准号，也可能是正文提到的另一份报告的编号，几份会数成一份；
+    - same_code：见 _same_code_groups，一台会数成几台；
+    - labelled：各份文件里紧跟标签的编号写法（_shape）。一份文件的编号都离开标签、写法又不在里面的，可能是单独一个
+      文件的封面上印的合同号，会多数一台。
     没有首页栏的文件没有份数可比，看标签后面有没有不像编号的值；有首页栏的不看，续页的标签后面常接着型号。
     """
     codes, nos = file.codes(), file.nos()
@@ -254,7 +271,7 @@ def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]
         is_report = has_report_label([{"text": p.text} for p in file.pages]) or any(
             _NO_LABEL_RE.search(p.text) for p in file.pages
         )
-        return ReportGap(file.name, "没认出设备代码和报告编号", False, True) if is_report else None
+        return ReportGap(file.name, "没认出设备代码和报告编号", without_any=True) if is_report else None
     heads = sum(p.heads for p in file.pages)
     if by_code:
         # 别的页上有代码也算缺：分不清是这份报告的封面，还是另一份报告的续页，当成同一份会悄悄少数一台
@@ -266,24 +283,27 @@ def _gap(file: _File, by_code: bool, shared: set[str], same_code: list[list[str]
         }
         if len(distinct) > len(codes):
             detail = f"报告编号 {len(distinct)} 个、设备代码 {len(codes)} 个"
-            return ReportGap(file.name, detail, True, bool(blank))
+            return ReportGap(file.name, detail, without_code=True, without_any=bool(blank))
         if lacking:
             on_heads = {c for p in file.pages if p.heads for c in p.codes}
             detail = f"报告首页 {heads} 份、首页上的设备代码 {len(on_heads)} 个"
-            return ReportGap(file.name, detail, len(lacking) > len(blank), bool(blank))
+            return ReportGap(file.name, detail, without_code=len(lacking) > len(blank), without_any=bool(blank))
     elif _heads_without_no(file):
-        return ReportGap(file.name, f"报告首页 {heads} 份、报告编号 {len(nos)} 个", False, True)
+        return ReportGap(file.name, f"报告首页 {heads} 份、报告编号 {len(nos)} 个", without_any=True)
     elif same := [n for n in nos if n in shared]:
-        return ReportGap(file.name, f"报告编号 {'、'.join(same)} 印在不同的报告首页上", False, True)
+        return ReportGap(file.name, f"报告编号 {'、'.join(same)} 印在不同的报告首页上", without_any=True)
     elif printed := [f"报告编号 {'、'.join(group)} 印着同一个设备代码" for group in same_code if set(group) & set(nos)]:
-        return ReportGap(file.name, f"{'，'.join(printed)}，可能是同一台电梯", True, False)
+        return ReportGap(file.name, f"{'，'.join(printed)}，可能是同一台电梯", without_code=True)
+    elif labelled and not {_shape(n) for n in nos} & labelled:
+        # 文件里自己有紧跟标签的编号时，写法必在 labelled 里，走不到这里
+        return ReportGap(file.name, f"报告编号 {'、'.join(nos)} 与其他报告写法不同，可能不是报告编号")
     unlike = 0 if heads else sum(p.unlike_no and not p.codes and not _nos_of(p) for p in file.pages)
-    return ReportGap(file.name, f"有 {unlike} 页的报告编号没认出", False, True) if unlike else None
+    return ReportGap(file.name, f"有 {unlike} 页的报告编号没认出", without_any=True) if unlike else None
 
 
 def read_text_reports(files: Sequence[dict]) -> TextReports:
     """
-    几份带文字的验收报告里算进台数的报告，以及哪几份文件可能有报告没算进去。
+    几份带文字的验收报告里算进台数的报告，以及哪几份文件的台数可能不对。
     只要有一个设备代码，就只按设备代码数，只认出报告编号的不加台数、由 gaps 提醒（#209）；一个设备代码都没有才按报告编号。
     一份报告常有好几页（封面、首页、结论页），标识可能只印在其中一页，按去重后的标识数，不按页。
     """
@@ -294,4 +314,5 @@ def read_text_reports(files: Sequence[dict]) -> TextReports:
     on_heads = _pages_by_id([(p, _nos_of(p)) for f in read for p in f.pages if p.heads])
     shared = {n for n, times in on_heads.items() if times > 1}
     same_code = _same_code_groups(read)
-    return TextReports(by_code, ids, [g for f in read if (g := _gap(f, by_code, shared, same_code))])
+    labelled = {_shape(n) for f in read for p in f.pages for n in p.nos}
+    return TextReports(by_code, ids, [g for f in read if (g := _gap(f, by_code, shared, same_code, labelled))])
