@@ -3421,6 +3421,125 @@ def case_merged_report_scan() -> None:
     ])
 
 
+def case_variation_quote_settlement() -> None:
+    """
+    虚构签证报价结算案 BS：安装合同的编号栏空白，另有签证资料、报价确认书、结算书（#609）。报价确认书写着与审批表
+    相同的合同编号，标题排在商标、标语、表单编号、公司名后面；结算书首行是合同名 → 三份都不算合同、不读，只有一份合同，
+    扫描合同的条款照常取。认成合同时，写着编号的报价确认书会被当成本案合同。
+    """
+    case = "虚构签证报价结算案BS"
+    materials = os.path.join(ROOT, case, "materials")
+    os.makedirs(materials, exist_ok=True)
+    buyer, seller = "镇江虚构置业有限公司", "日立电梯（中国）有限公司梧桐分公司"
+    site = "镇江市京口区虚构路67号虚构云庭"
+    _approval(case, f"AH9000067{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000167",
+        "title": f"AH9000067{buyer}虚构云庭项目",
+        "contract_no": "AH9000067",
+        "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer,
+        "contact": "虚构亥",
+        "contact_phone": "13800000067",
+        "buyer_address": "镇江市润州区虚构路67号",
+        "site": site,
+        "contract_type": "安装合同",
+        "amount_label": "安装",
+        "sign_date": "2024-05-10",
+        "qty": "1",
+        "qty_actual": "1",
+        "total": "300,000.00",
+        "paid": "240,000.00",
+        "unpaid": "60,000.00",
+        "gov_accept": "2024-11-22",
+        "last_pay_date": "2024-10-08",
+        "reason": "电梯已检验合格，付款条件已成就，甲方至今未支付剩余款项，多次催收未果。",
+    })
+    _scanned_pdf(os.path.join(materials, "虚构云庭项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：
+项目名称：虚构云庭项目
+甲方（发包方）：{buyer}
+乙方（安装方）：{seller}
+
+第一条 工程概况
+1.1 工程地点：{site}。
+1.2 乙方负责安装电梯共1台。
+
+第二条 合同价款
+2.1 本合同安装总价为人民币300,000元（大写：叁拾万元整），含税。
+2.2 施工中发生变更的，以双方签字的现场签证单为准，竣工后一并结算。""",
+        """第三条 付款方式
+3.1 本合同签订后15个日历日内，甲方支付合同总价的40%作为预付款。
+3.2 电梯安装完毕后15个日历日内，甲方支付合同总价的40%。
+3.3 电梯经特种设备检验机构检验合格后15个日历日内，甲方支付合同总价的20%。
+
+第四条 违约责任
+4.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。""",
+        f"""第五条 争议解决
+因本合同引起的争议，双方应协商解决；协商不成的，任何一方均可向工程所在地人民法院提起诉讼。
+（以下无正文）
+
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年5月10日""",
+    ])
+    _scanned_pdf(os.path.join(materials, "AH9000067安装签证资料1.pdf"), [
+        f"""{seller}
+
+工程施工联系单  编号：XG-LX-011
+
+工程名称：虚构云庭电梯安装工程
+合同金额：300,000元
+工程部位：电梯井道
+联系内容：井道内增加钢梁2根，增加费用8,000元。""",
+    ])
+    _scanned_pdf(os.path.join(materials, "001.pdf"), [
+        f"""XUGOU
+Ride the Next
+XG-XX00-GC-0000 第1版
+{seller}
+维护修理工程业务报价确认书
+致：{buyer}
+公司的报价如下：
+项目名称：维护修理
+报价日期：
+2024/6/24
+合同编号：AH9000067
+报价内容：更换轿厢照明及井道护栏。
+报价金额：12,000元
+付款方式：合同签订后10日内一次性付清。
+违约责任：逾期付款的，每逾期一日按万分之八支付违约金。""",
+    ])
+    _scanned_pdf(os.path.join(materials, "002.pdf"), [
+        f"""虚构云庭项目电梯安装工程合同
+
+
+
+结
+
+算
+
+书
+
+
+
+施工单位：{seller}
+建设单位：{buyer}
+编制日期：2024年12月2日""",
+    ])
+    _report(case, "电梯监督检验报告.pdf", {
+        "report_no": "XG-DTJ-2024-9067",
+        "user": buyer,
+        "installer": seller,
+        "device_code": "31103204202400000671",
+        "inspect_date": "2024年11月19日",
+        "approve_date": "2024年11月22日",
+        "site": site,
+        "model": "HGP",
+    })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3490,4 +3609,5 @@ if __name__ == "__main__":
     case_pleading_among_materials()
     case_spaced_report_numbers()
     case_merged_report_scan()
+    case_variation_quote_settlement()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

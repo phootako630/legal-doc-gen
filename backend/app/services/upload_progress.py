@@ -1,7 +1,7 @@
 # 上传解析进度（第几个文件、正在解析哪个、首页识别了几份），按 progress_id 隔离，供前端上传期间轮询
 #
-# 路由用 track(progress_id, total_files) 包住一次上传。先逐份解析（「解析中」，页数为 0）；有文件名认不出
-# 类型的扫描件时，再合在一起识别首页（「OCR识别中」，每份一页，见 title_ocr）。其余页不在上传时识别，由 agent 按需逐页识别。
+# 路由用 track(progress_id, total_files) 包住一次上传。先逐份解析（「解析中」，页数为 0）；有要看首页标题
+# 才能认出类型的扫描件时，再合在一起识别首页（「OCR识别中」，每份一页，见 title_ocr）。其余页不在上传时识别，由 agent 按需逐页识别。
 from __future__ import annotations
 
 from collections.abc import Iterator
