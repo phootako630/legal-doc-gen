@@ -273,7 +273,7 @@ async def start(
         "retyped": sum(kept[ref] != originals[ref] for ref in stays),
     }
     work = partial(_rerun, record, rerun, attempt, uploaded, internet_allowed, counts)
-    entry = runner.start_work(run_id, work, user, failures=runner.supplement_failures)
+    entry = runner.start_work(run_id, work, user, supplementing=True)
     await asyncio.shield(entry.accepted)
 
 

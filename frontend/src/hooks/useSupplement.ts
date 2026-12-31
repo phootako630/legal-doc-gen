@@ -130,7 +130,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
       });
       if (outcome.type === 'started') {
         onAnalyzing(runId);
-        flow.showRestarted(runId);
+        flow.showRestarted(runId, true);
       }
       if (!isCurrent()) return;
       setStarting(false);

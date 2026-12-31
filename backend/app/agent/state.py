@@ -308,7 +308,8 @@ class CaseSummary(BaseModel):
     changed_since_generated: bool = False
     # 分析失败、可以从中断处接着跑；失败而为 False 的只能重新上传
     can_reanalyze: bool = False
-    can_supplement: bool = False  # 以下四项同 CaseState
+    can_supplement: bool = False  # 以下五项同 CaseState
+    supplementing: bool = False
     supplement_failed: bool = False
     supplement_failure: str | None = None
     generated_before_supplement: bool = False
@@ -341,6 +342,8 @@ class CaseState(BaseModel):
     failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
     # 补充材料（#598）。能不能补充：正在分析的、第一次分析就失败的不能
     can_supplement: bool = False
+    # 正在分析补充的材料；分析中而为 False 的，是首次分析、重新分析或处理断点作答
+    supplementing: bool = False
     # 上次补充的材料没有分析成功：案件仍是补充之前的样子，可以再试；原因说不清、服务重启过的，supplement_failure 为 None
     supplement_failed: bool = False
     supplement_failure: str | None = None

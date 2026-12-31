@@ -7,7 +7,7 @@ import { MaterialReminders } from '@/components/upload/MaterialReminders';
 import { SupplementStep } from '@/components/upload/SupplementStep';
 import { UploadStep } from '@/components/upload/UploadStep';
 import type { Supplement } from '@/hooks/useSupplement';
-import { noticeText } from './case-watch';
+import { noticeText, type CaseNotice } from './case-watch';
 import { statusHints, unfinishedCount } from './case-list';
 import { canSplit } from './material-split';
 import { materialStatus, UNREAD_TYPE } from './materials';
@@ -326,12 +326,20 @@ describe('案件和列表的提示', () => {
     expect(unfinishedCount([summary({}), summary({ generated_before_supplement: true })])).toBe(1);
   });
 
-  it('补充没有分析成功：提醒不说分析完成', () => {
-    expect(noticeText(summary({ supplement_failed: true }))).toMatchObject({
+  it('等的是补充材料、没有分析成功：提醒不说分析完成；等的是回答断点的按案件状态写', () => {
+    const notice = (waitedSupplement: boolean, over: Partial<CaseSummary>): CaseNotice => ({
+      ...summary(over),
+      waitedSupplement,
+    });
+    expect(noticeText(notice(true, { supplement_failed: true }))).toMatchObject({
       title: '补充的材料没有分析成功',
       tone: 'failed',
     });
-    expect(noticeText(summary({})).title).toBe('分析完成');
+    expect(noticeText(notice(true, {})).title).toBe('分析完成');
+    expect(noticeText(notice(false, { supplement_failed: true })).title).toBe('分析完成');
+    expect(noticeText(notice(false, { supplement_failed: true, status: 'pending' })).title).toBe(
+      '有问题等您选择',
+    );
   });
 
   it('案件顶部：写明原因和在哪里再试；起诉状是补充前生成的，叫律师重新生成', () => {
