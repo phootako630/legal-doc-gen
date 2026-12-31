@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contractsToCheck,
   DOC_TYPE_OPTIONS,
+  handoverListNote,
   materialCount,
   materialRequirement,
   typeChanged,
@@ -89,6 +90,29 @@ describe('没认出类型时的提醒', () => {
     ],
   ])('%s', (_, over, expected) => {
     expect(unrecognizedNote(material(over))).toBe(expected);
+  });
+});
+
+describe('标题写明是移交清单的', () => {
+  const NOTE = '看着像移交清单，类型不用改';
+  const SELECT = '未能识别材料类型，请选择';
+  const listed = { is_handover_list: true, page_count: 1 };
+  it.each<[string, Partial<ParsedFile>, { list: string | null; ask: string | null }]>([
+    ['律师没改过：不叫律师选类型', listed, { list: NOTE, ask: null }],
+    ['没有识别记录，按没改过算', { ...listed, detected_type: undefined }, { list: NOTE, ask: null }],
+    ['律师改成别的类型', { ...listed, identified_type: '验收报告' }, { list: null, ask: null }],
+    [
+      '律师自己改成「其他 / 不确定」',
+      { ...listed, detected_type: '验收报告' },
+      { list: null, ask: null },
+    ],
+    ['系统说不是', { is_handover_list: false }, { list: null, ask: SELECT }],
+    ['旧数据没有标记', {}, { list: null, ask: SELECT }],
+  ])('%s', (_, over, { list, ask }) => {
+    const m = material(over);
+    expect(handoverListNote(m)).toBe(list);
+    expect(unrecognizedNote(m)).toBe(ask);
+    expect(typeUnrecognized(m)).toBe(ask !== null);
   });
 });
 

@@ -33,6 +33,7 @@ const material = (id: string, filename: string, over: Partial<CaseMaterial> = {}
   filename,
   identified_type: '合同',
   detected_type: '合同',
+  is_handover_list: false,
   is_scanned: false,
   page_count: 3,
   origin: null,

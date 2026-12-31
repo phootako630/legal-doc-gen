@@ -41,9 +41,22 @@ export function typeChanged(m: TypeOf): boolean {
   return m.detected_type != null && m.detected_type !== m.identified_type;
 }
 
-/** 系统没认出类型、要律师选。律师自己改成「其他 / 不确定」的不算 */
-export function typeUnrecognized(m: TypeOf): boolean {
-  return m.identified_type === '未知' && !typeChanged(m);
+/** 系统归「其他 / 不确定」、律师没改过 */
+const leftUnknown = (m: TypeOf) => m.identified_type === '未知' && !typeChanged(m);
+
+type ListedAs = TypeOf & Pick<ParsedFile, 'is_handover_list'>;
+
+/** 系统没认出类型、要律师选。律师自己改成「其他 / 不确定」的、标题写明是移交清单的不算 */
+export function typeUnrecognized(m: ListedAs): boolean {
+  return leftUnknown(m) && !m.is_handover_list;
+}
+
+/**
+ * 标题写明是移交清单、律师没改过类型时写在这份材料下面的话，其余返回 null（#629）。归「其他 / 不确定」是对的：
+ * 叫律师选类型，会选成「验收报告」或「合同」，台数、合同份数跟着错
+ */
+export function handoverListNote(m: ListedAs): string | null {
+  return leftUnknown(m) && m.is_handover_list ? '看着像移交清单，类型不用改' : null;
 }
 
 /**

@@ -274,6 +274,8 @@ export interface CaseMaterial {
   filename: string;
   identified_type: DocType;
   detected_type: DocType | null;
+  /** 标题写明是移交清单；认移交清单之前发起的案件为 false */
+  is_handover_list: boolean;
   is_scanned: boolean;
   page_count: number;
   origin: MergedOrigin | null;
