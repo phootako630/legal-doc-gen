@@ -5,6 +5,7 @@ import { Notice } from '@/components/layout/Notice';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { ComplaintMarks, MissingNote } from '@/lib/complaint-marks';
+import { MissingList } from './MissingList';
 
 const ROWS: { key: keyof ComplaintMarks; label: string; hint: string; swatch: string }[] = [
   { key: 'missing', label: '缺失', hint: '标为【待补充】', swatch: 'bg-red-100 ring-red-200' },
@@ -16,27 +17,6 @@ const ROWS: { key: keyof ComplaintMarks; label: string; hint: string; swatch: st
     swatch: 'bg-amber-100 ring-amber-200',
   },
 ];
-
-/** 条目多时在框内滚动；右侧面板吸顶时按窗口高度减去面板其余部分留高，不把下面的说明顶出屏幕。同一栏在正文出现几次只列一条，所以注明是几栏 */
-function MissingList({ notes }: { notes: MissingNote[] }) {
-  return (
-    <div className="pb-2">
-      <p className="pb-1 text-xs text-muted-foreground">共涉及 {notes.length} 栏：</p>
-      <ul
-        tabIndex={0}
-        aria-label="缺失的栏目与原因"
-        className="flex max-h-[40vh] flex-col gap-2 overflow-y-auto rounded-lg bg-muted/50 p-3 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:max-h-[max(8rem,calc(100vh-36rem))]"
-      >
-        {notes.map((n) => (
-          <li key={n.key} className="text-xs leading-relaxed [overflow-wrap:anywhere]">
-            <p className="font-medium">{n.label}</p>
-            <p className="text-muted-foreground">{n.reason}</p>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 interface PreviewMarksPanelProps {
   marks: ComplaintMarks;

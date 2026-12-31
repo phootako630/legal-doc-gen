@@ -53,3 +53,18 @@ export function missingNotes(
     };
   });
 }
+
+/** 原因相同的几栏 */
+export interface MissingGroup {
+  labels: string[];
+  reason: string;
+}
+
+/** 原因一字不差的几栏并成一条（如原告信息表里没查到这家分公司，几栏都是这句），按第一栏的先后排；差一个字也不并 */
+export function groupMissingNotes(notes: MissingNote[]): MissingGroup[] {
+  const groups = new Map<string, string[]>();
+  for (const { label, reason } of notes) {
+    groups.set(reason, [...(groups.get(reason) ?? []), label]);
+  }
+  return [...groups].map(([reason, labels]) => ({ labels, reason }));
+}

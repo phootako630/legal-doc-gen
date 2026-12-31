@@ -6,6 +6,7 @@ import { PreviewMarksPanel } from '@/components/preview/PreviewMarksPanel';
 import {
   countComplaintMarks,
   EDITED_BUT_MISSING,
+  groupMissingNotes,
   missingNotes,
   NO_MISSING_REASON,
 } from './complaint-marks';
@@ -59,6 +60,22 @@ describe('【待补充】是哪一栏、为什么留空', () => {
       missingNotes([{ key: 'contacts', src: '' }], edits)[0].reason;
     expect(reasonOf({ contacts: '' })).toBe(EDITED_BUT_MISSING);
     expect(reasonOf({ contract_no: '1' })).toBe(NO_MISSING_REASON);
+  });
+
+  it('原因一字不差的几栏并成一条、按第一栏的先后排，原因不同的不并；栏数仍按栏计', () => {
+    const fields = [
+      { key: 'interest_term', src: '违约条款未取' },
+      { key: 'contract_no', src: '合同没有编号' },
+      { key: 'interest_rate_basis', src: '违约条款未取' },
+      { key: 'contract_title', src: '违约条款未取，请核对' },
+    ];
+    const label = Object.fromEntries(missingNotes(fields).map((n) => [n.key, n.label]));
+    expect(groupMissingNotes(missingNotes(fields))).toEqual([
+      { labels: [label.interest_term, label.interest_rate_basis], reason: '违约条款未取' },
+      { labels: [label.contract_no], reason: '合同没有编号' },
+      { labels: [label.contract_title], reason: '违约条款未取，请核对' },
+    ]);
+    expect(panel(fields)).toContain('共涉及 4 栏');
   });
 
   it('提醒面板在「缺失」下列出；旧后端没有返回时只显示处数', () => {
