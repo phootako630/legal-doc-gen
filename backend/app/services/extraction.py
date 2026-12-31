@@ -686,7 +686,7 @@ STRATEGIC_NO_CLAUSE_NO_NOTE = "（主合同转引条款号与战略合同条款�
 STRATEGIC_CLAUSE_NO_UNREAD_NOTE = "（战略合同条款号未读到，待核实）"
 # 战略合作合同的补充协议只是到期后对条款的再确认，引用以原文条款为准（确认单（六）第 5 题，#141）
 _STRATEGIC_SUPPLEMENT_RE = re.compile(r"补充协议|补充合同")
-STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，请上传原文"
+STRATEGIC_ORIGINAL_NOTE = "律师要求引用战略合作合同原文条款，请在「核对信息」一步点「补充材料」加上原文"
 
 
 def is_strategic_supplement(f: dict) -> bool:

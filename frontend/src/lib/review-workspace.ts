@@ -773,7 +773,7 @@ export const MATERIAL_EXPIRED = `${LOAD_FAILED}会话可能已过期，请刷新
 export const MATERIAL_SERVER_ERROR = `${LOAD_FAILED}服务器出错，请稍后重试`;
 
 /** PDF.js 解析不了下载到的文件（InvalidPDFException）时的提示 */
-export const MATERIAL_UNREADABLE = `${LOAD_FAILED}上传材料无法打开，请核对文件后重新上传`;
+export const MATERIAL_UNREADABLE = `${LOAD_FAILED}上传材料无法打开，请核对文件；要换一份，请在「核对信息」一步点「补充材料」`;
 
 /** 其余加载失败（网络中断、其他 4xx 等）时的提示 */
 export const MATERIAL_LOAD_FAILED = `${LOAD_FAILED}网络问题，请重试`;

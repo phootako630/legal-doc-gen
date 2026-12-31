@@ -1,104 +1,28 @@
-// 上传页文件表的一行：文件名、大小、移除；读完后加上材料类型下拉框和拆分。拆分过的文件，拆出的各份列在它下面，
+// 上传页、补充材料页（新增的文件）文件表的一行：文件名、大小、移除；读完后加上材料类型下拉框和拆分。拆分过的文件，拆出的各份列在它下面，
 // 各选各的类型，重新拆分、撤销、移除对着整个文件
-import type { ReactNode } from 'react';
-import { CircleHelp, FileText, ScanText, Scissors, TriangleAlert, X } from 'lucide-react';
-import { NativeSelect } from '@/components/layout/NativeSelect';
+import { FileText, Scissors, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { canSplit, pageList, splitHint } from '@/lib/material-split';
-import {
-  DOC_TYPE_OPTIONS,
-  docTypeLabel,
-  typeChanged,
-  typeUnrecognized,
-  unrecognizedNote,
-} from '@/lib/materials';
+import { typeUnrecognized } from '@/lib/materials';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { formatFileSize } from '@/lib/upload-limits';
 import { rowName, type UploadRow } from '@/lib/upload-rows';
 import { cn } from '@/lib/utils';
+import { Hints, Line, MaterialNotes, TypeSelect } from './MaterialRowParts';
 
 interface MaterialRowProps {
   row: UploadRow;
-  /** 已经传过一次：这时还没传的是补传的文件，要写明 */
+  /** 已经传过一次：这时还没传的是后来新增的文件，要写明 */
   uploaded: boolean;
   /** 「合同」不止一份，类型是合同的几行标黄 */
   checkContracts: boolean;
+  /** 补充材料时案件里保留的材料：新增的可能和它们重复，提醒律师核对 */
+  kept?: ParsedFile[];
   onRemove: (file: File) => void;
   onChangeType: (index: number, type: DocType) => void;
   onSplit: (material: ParsedFile) => void;
   onUndoSplit: (material: ParsedFile) => void;
-}
-
-/** 名称和说明在左，操作在右；窄屏放不下时操作换到下一行 */
-function Line({ name, notes, children }: { name: string; notes: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-      <div className="min-w-0 flex-1 basis-40">
-        <p className="truncate text-sm font-medium text-foreground" title={name}>{name}</p>
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          {notes}
-        </p>
-      </div>
-      <div className="flex max-w-full flex-wrap items-center justify-end gap-2">{children}</div>
-    </div>
-  );
-}
-
-/** 一份材料的情况：扫描件、没认出类型、律师改过类型 */
-function MaterialNotes({ material: m }: { material: ParsedFile }) {
-  const unrecognized = unrecognizedNote(m);
-  return (
-    <>
-      {m.is_scanned && (
-        <span className="inline-flex items-center gap-1">
-          <ScanText className="h-3.5 w-3.5" />
-          扫描件
-        </span>
-      )}
-      {unrecognized && (
-        <span className="inline-flex items-start gap-1 text-status-review">
-          <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          {unrecognized}
-        </span>
-      )}
-      {m.detected_type && typeChanged(m) && (
-        <span className="text-primary">已改（系统识别为「{docTypeLabel(m.detected_type)}」）</span>
-      )}
-    </>
-  );
-}
-
-function TypeSelect({ material: m, onChange }: {
-  material: ParsedFile;
-  onChange: (type: DocType) => void;
-}) {
-  return (
-    <NativeSelect
-      aria-label={`${m.filename} 的材料类型`}
-      value={m.identified_type}
-      onChange={(e) => onChange(e.target.value as DocType)}
-    >
-      {DOC_TYPE_OPTIONS.map((o) => (
-        <option key={o.value} value={o.value} title={o.hint}>
-          {o.label}
-        </option>
-      ))}
-    </NativeSelect>
-  );
-}
-
-/** 要律师留意的：该拆分没拆、有没识别的页 */
-function Hints({ material: m }: { material: ParsedFile }) {
-  return [splitHint(m), m.unread_note].map(
-    (text) =>
-      text && (
-        <p key={text} className="flex items-start gap-1.5 text-xs text-status-review">
-          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{text}。</span>
-        </p>
-      ),
-  );
 }
 
 /** 多数文件用不上拆分：系统提示要拆时才加边框 */
@@ -119,7 +43,8 @@ function SplitButton({ suggested, onClick }: { suggested: boolean; onClick: () =
 }
 
 export function MaterialRow(props: MaterialRowProps) {
-  const { row, uploaded, checkContracts, onRemove, onChangeType, onSplit, onUndoSplit } = props;
+  const { row, uploaded, checkContracts, kept } = props;
+  const { onRemove, onChangeType, onSplit, onUndoSplit } = props;
   const { file, status, parts } = row;
   const name = rowName(row);
   const first = parts[0]?.material;
@@ -181,7 +106,7 @@ export function MaterialRow(props: MaterialRowProps) {
             </Button>
           )}
         </Line>
-        {whole && <Hints material={whole.material} />}
+        {whole && <Hints material={whole.material} kept={kept} />}
         {isSplit &&
           parts.map(({ material: m, index }) => (
             <div key={index} className="flex flex-col gap-1.5">
@@ -198,7 +123,7 @@ export function MaterialRow(props: MaterialRowProps) {
                 {/* 与上面一行的移除按钮同宽，下拉框上下对齐 */}
                 <span aria-hidden className="size-7 shrink-0" />
               </Line>
-              <Hints material={m} />
+              <Hints material={m} kept={kept} />
             </div>
           ))}
       </div>

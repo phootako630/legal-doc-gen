@@ -57,8 +57,9 @@ def test_upload_file_hints_say_material_not_original():
     assert "来源和查看材料按新名称区分" in msgs["上传页同名改称"]
     assert material.NOT_FOUND.startswith("材料不存在")
     # 维护者决定（PR #288）：战略合同可能根本没上传，改说「查看战略合同」
-    assert "请上传战略合同，或查看战略合同后确定文书类型与管辖，待核实" in msgs["战略合同未读到（出处）"]
-    assert "请上传战略合同，或查看战略合同后确定文书类型" in msgs["战略合同未读到（需处理清单）"]
+    assert "请在「核对信息」一步点「补充材料」加上战略合同，或查看战略合同后确定文书类型与管辖，待核实" in msgs["战略合同未读到（出处）"]
+    # 出处在预览页也显示，那里没有「补充材料」按钮（#598），要写明在哪一步点；清单只在审核页，不用写
+    assert "请点「补充材料」加上战略合同后重新分析，或查看战略合同后确定文书类型" in msgs["战略合同未读到（需处理清单）"]
 
 
 def test_reworded_src_keeps_review_status():

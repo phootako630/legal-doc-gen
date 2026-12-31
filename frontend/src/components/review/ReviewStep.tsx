@@ -1,15 +1,14 @@
 // 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
-// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师新建案件重新上传。
+// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师补充材料（MissingStep）。
 // 律师改字段后重算校验（#216，useLiveValidations），右侧「需处理」清单（#586）与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
 // 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
 import { Notice } from '@/components/layout/Notice';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { FilePlus2 } from 'lucide-react';
 import { AttentionPanel } from './AttentionPanel';
 import { FieldTable } from './FieldTable';
+import { MissingStep } from './MissingStep';
 import { ReviewSidebar } from './ReviewSidebar';
 import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
@@ -20,6 +19,8 @@ import { useLiveValidations } from '@/hooks/useLiveValidations';
 import { attentionList } from '@/lib/attention-list';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { mergedPageOfField } from '@/lib/merged-page';
+import { howToAdd } from '@/lib/supplement';
+import { newValueKeys, shownChanges } from '@/lib/supplement-changes';
 import {
   materialPanelView,
   panelFieldSource,
@@ -43,6 +44,8 @@ interface ReviewStepProps {
   /** 存完修改后生成起诉状并进入预览；失败抛中文错误 */
   onGenerate: () => Promise<void>;
   onBack: () => void;
+  /** 打开补充材料页；不能补充的案件不传，不显示按钮 */
+  onSupplement?: () => void;
 }
 
 export function ReviewStep({
@@ -54,6 +57,7 @@ export function ReviewStep({
   onAnswer,
   onGenerate,
   onBack,
+  onSupplement,
 }: ReviewStepProps) {
   // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 需处理清单均从这里渲染
   const [genLoading, setGenLoading] = useState(false);
@@ -83,6 +87,8 @@ export function ReviewStep({
       const normalized: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(decisions)) normalized[k] = v === '' ? null : v;
       await onAnswer(normalized);
+      // 答题时点候选值会转到「材料」；答完回到「需处理」，补充材料后的变化列在那里
+      selection.setTab('overview');
     } catch (e) {
       setResumeError(e instanceof Error ? e.message : '提交失败，请重试');
     } finally {
@@ -102,21 +108,10 @@ export function ReviewStep({
     }
   };
 
-  // ── 断点：材料缺失（终止态，无法 resume，引导律师新建案件重新上传）──────────────
+  // ── 断点：材料缺失（终止态，无法 resume）────────────────────────────────
   if (pending && pending.kind === 'missing') {
     return (
-      <div className="flex flex-col gap-4">
-        <Notice tone="error">
-          <p className="whitespace-pre-wrap">{pending.question}</p>
-        </Notice>
-        <Card className="flex-row items-center px-4">
-          <Button variant="outline" onClick={onBack}>
-            <FilePlus2 />
-            新建案件
-          </Button>
-          <p className="text-sm text-muted-foreground">补材料需新建案件，重新上传全部材料。</p>
-        </Card>
-      </div>
+      <MissingStep question={pending.question} onBack={onBack} onSupplement={onSupplement} />
     );
   }
 
@@ -129,6 +124,7 @@ export function ReviewStep({
         error={resumeError}
         onResume={handleResume}
         onBack={onBack}
+        onSupplement={onSupplement}
         workspace={{ tab: selection.tab, drawerOpen: selection.drawerOpen }}
         onTabChange={selection.setTab}
         onDrawerOpenChange={selection.setDrawerOpen}
@@ -149,6 +145,7 @@ export function ReviewStep({
       stale={live.stale}
       initialEdits={edits}
       onEditsChange={onEditsChange}
+      newValueKeys={newValueKeys(current.supplement_changes)}
       selectedKey={selectedKey}
       jump={selection.jump}
       onSelect={selection.select}
@@ -182,7 +179,7 @@ export function ReviewStep({
       {/* 全字段缺失警告 */}
       {allMissing && (
         <Notice tone="error">
-          没有从材料里读到任何有效信息。请检查文件内容是否完整，再新建案件，重新上传全部材料。
+          没有从材料里读到任何有效信息。请检查文件内容是否完整，{howToAdd(onSupplement !== undefined)}
         </Notice>
       )}
 
@@ -199,7 +196,14 @@ export function ReviewStep({
             caseState={current}
             overview={{
               label: `需处理（${todo.total}）`,
-              content: <AttentionPanel list={todo} stale={live.stale} onSelect={selection.jumpTo} />,
+              content: (
+                <AttentionPanel
+                  list={todo}
+                  changes={shownChanges(current, edits)}
+                  stale={live.stale}
+                  onSelect={selection.jumpTo}
+                />
+              ),
             }}
             workspace={workspace}
             className="flex-1"
@@ -213,6 +217,7 @@ export function ReviewStep({
         generating={genLoading}
         error={genError}
         onBack={onBack}
+        onSupplement={onSupplement}
         onFeedback={() => openFeedback(null)}
         onGenerate={handleGenerate}
       />

@@ -1,10 +1,10 @@
-// 上传页的状态：选了哪些文件、上传进度、已上传的材料。补传时只传新增的文件（lib/upload-session）
+// 上传文件的状态：选了哪些文件、上传进度、已上传的材料。再次上传只传新增的文件（lib/upload-session）。上传页、补充材料页共用
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchUploadProgress, uploadFiles } from '@/lib/api';
 import { withDetectedTypes } from '@/lib/materials';
 import { newRequestKey } from '@/lib/request-key';
 import { mergeSelectedFiles, totalSizeError } from '@/lib/upload-limits';
-import type { ParsedFile, UploadProgress } from '@/lib/types';
+import type { DocType, ParsedFile, UploadProgress } from '@/lib/types';
 import {
   addUpload,
   dropFile,
@@ -15,7 +15,8 @@ import {
   type UploadSession,
 } from '@/lib/upload-session';
 
-export function useMaterialUpload() {
+/** reserved：不能重用的文件名，补充材料时传案件里保留的那些 */
+export function useMaterialUpload(reserved: string[] = []) {
   const [files, setFilesState] = useState<File[]>([]);
   // 最新的文件列表：上传要几分钟，结果回来时按它去掉途中移除的文件
   const filesRef = useRef<File[]>([]);
@@ -76,7 +77,7 @@ export function useMaterialUpload() {
     try {
       const progressId = newRequestKey();
       progressIdRef.current = progressId;
-      const taken = takenNames(session?.result.files ?? []);
+      const taken = takenNames(session?.result.files ?? [], reserved);
       const result = await uploadFiles(pending, progressId, taken);
       if (mine !== seq.current) return;
       // 上传后先停在材料确认：律师核对每份文件的类型（认错可改）、看到解析失败的文件，再开始分析
@@ -93,6 +94,10 @@ export function useMaterialUpload() {
   const updateMaterials = (update: (files: ParsedFile[]) => ParsedFile[]) =>
     setSession((s) => (s ? withFiles(s, update(s.result.files)) : s));
 
+  /** index 是材料在已上传的全部材料里的下标 */
+  const changeType = (index: number, type: DocType) =>
+    updateMaterials((all) => all.map((f, i) => (i === index ? { ...f, identified_type: type } : f)));
+
   const clear = () => {
     seq.current++;
     setFiles([]);
@@ -103,6 +108,6 @@ export function useMaterialUpload() {
 
   return {
     files, pending, sending, session, loading, error, progress,
-    addFiles, removeFile, submit, updateMaterials, clear,
+    addFiles, removeFile, submit, updateMaterials, changeType, clear,
   };
 }

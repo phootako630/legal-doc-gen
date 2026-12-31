@@ -10,7 +10,7 @@ import {
 import { RowActions } from '@/components/layout/RowActions';
 import { Badge } from '@/components/ui/badge';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { CASE_STATUS_LABEL, caseName, purgeInfo } from '@/lib/case-list';
+import { CASE_STATUS_LABEL, caseName, purgeInfo, statusHints } from '@/lib/case-list';
 import { finalDraftView } from '@/lib/final-draft';
 import { shortTime } from '@/lib/short-time';
 import type { CaseSummary } from '@/lib/types';
@@ -33,12 +33,6 @@ function CaseStatus({ status }: { status: CaseSummary['status'] }) {
       {label}
     </Badge>
   );
-}
-
-function statusHint(c: CaseSummary): string | null {
-  if (c.status === 'failed') return c.can_reanalyze ? null : '请重新上传材料';
-  if (c.status === 'unreadable') return '请稍后刷新';
-  return c.changed_since_generated ? '之后又改过，请重新生成' : null;
 }
 
 /** 正在对哪个案件做什么 */
@@ -93,7 +87,6 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze, onDraftChanged }: 
           {cases.map((c) => {
             const { name, hint } = caseName(c);
             const purge = purgeInfo(c.expires_at, now);
-            const reminder = statusHint(c);
             const draftHint = finalDraftView(c.final_draft)?.listHint;
             return (
               <DataRow key={c.run_id} onOpen={busy ? undefined : () => onOpen(c.run_id)}>
@@ -110,7 +103,9 @@ export function CaseTable({ cases, busy, onOpen, onReanalyze, onDraftChanged }: 
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   <CaseStatus status={c.status} />
-                  {reminder && <p className="mt-1 text-xs text-muted-foreground">{reminder}</p>}
+                  {statusHints(c).map((hint) => (
+                    <p key={hint} className="mt-1 text-xs text-muted-foreground">{hint}</p>
+                  ))}
                   {draftHint && <p className="mt-1 text-xs text-muted-foreground">{draftHint}</p>}
                 </TableCell>
                 <TableCell

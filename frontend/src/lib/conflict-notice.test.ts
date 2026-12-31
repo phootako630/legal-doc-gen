@@ -1,9 +1,11 @@
-// 断点作答没被接受时的说明：四种结果、各种取值怎么算「一样」，重新载入后留哪些说明，以及怎么算处理完（数据均为虚构）
+// 载入最新内容前没存上的修改；断点作答没被接受时的说明：四种结果、各种取值怎么算「一样」，重新载入后留哪些说明，以及怎么算处理完（数据均为虚构）
 import { describe, expect, it } from 'vitest';
+import { edited, openState } from './auto-save';
 import {
   answerNotice,
   noticesAfterEdit,
   noticesAfterLoad,
+  reloadNotice,
   unresolvedLost,
   type ConflictNotice,
 } from './conflict-notice';
@@ -25,6 +27,23 @@ const asking = (key: string, fields: Record<string, unknown> = {}) =>
   latest({ status: 'pending', version: 0, pending: { field_keys: [key] } as never }, fields);
 
 const answered = (decisions: Record<string, string | null>) => ({ version: 0, decisions });
+
+it('换成最新内容前列出没存上的修改：没有的、最新内容里已经有的不用说明（#598）', () => {
+  const save = openState(1, { contract_no: '虚构-001' });
+  const changed = edited(save, { contract_no: '虚构-改', project_site: '虚构路1号' });
+  const analyzing = (edits: Record<string, string>) => latest({ status: 'analyzing', edits });
+  expect(reloadNotice(changed, analyzing({ contract_no: '虚构-001' }))).toEqual({
+    kind: 'edits',
+    lost: { contract_no: '虚构-改', project_site: '虚构路1号' },
+  });
+  expect(reloadNotice(changed, analyzing({ contract_no: '虚构-改' }))).toEqual({
+    kind: 'edits',
+    lost: { project_site: '虚构路1号' },
+  });
+  expect(reloadNotice(changed, analyzing({ contract_no: '虚构-改', project_site: '虚构路1号' }))).toBeUndefined();
+  expect(reloadNotice(save, analyzing({}))).toBeUndefined();
+  expect(reloadNotice(null, analyzing({}))).toBeUndefined();
+});
 
 it('还在处理：等有了结果再说', () => {
   const submitted = answered({ payable_ratio: '95%' });
@@ -114,6 +133,14 @@ it('没点「知道了」的说明一直留着，同一种的合并；重新选�
     { kind: 'answered', lost: { elevator_qty: '10', payable_ratio: '95%' } },
     edits,
   ]);
+});
+
+it('补充材料没提交的说明：分析完重新载入后还在，不重复', () => {
+  const notice: ConflictNotice = { kind: 'supplement' };
+  expect(noticesAfterLoad([], latest({ status: 'analyzing' }), notice)).toEqual([notice]);
+  expect(noticesAfterLoad([notice], latest())).toEqual([notice]);
+  expect(noticesAfterLoad([notice], latest(), notice)).toEqual([notice]);
+  expect(unresolvedLost([notice])).toEqual([]); // 没有要重新填的内容，离开不用问
 });
 
 describe('离开前还有哪些内容没处理', () => {

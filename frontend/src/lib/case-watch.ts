@@ -159,6 +159,11 @@ export interface NoticeText {
 
 /** 提醒的文案：完成、等您选择、失败各不相同 */
 export function noticeText(c: CaseSummary): NoticeText {
+  // 案件回到补充之前的样子，状态仍是「待核对」等，不能说成分析完成
+  if (c.supplement_failed) {
+    const detail = '案件还是补充前的样子，打开后可以再试';
+    return { title: '补充的材料没有分析成功', detail, tone: 'failed' };
+  }
   switch (c.status) {
     case 'pending':
       return { title: '有问题等您选择', detail: '回答后系统接着分析', tone: 'ask' };

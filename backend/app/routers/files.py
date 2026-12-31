@@ -133,7 +133,7 @@ async def upload(
     files: list[UploadFile] = File(...),
     # 前端生成的进度 id：多人同时上传时各自的进度互不干扰；不带则不记录进度
     progress_id: str | None = Form(default=None, max_length=128),
-    # 补传时已有材料的文件名（含拆出来的），新材料与它们同名也要编号
+    # 再次上传、补充材料时已有材料的文件名（含拆出来的），新材料与它们同名也要编号
     taken_names: list[str] = Form(default=[]),
 ) -> UploadResponse:
     """接收多个文件，解析后返回文本内容和类型识别结果。"""

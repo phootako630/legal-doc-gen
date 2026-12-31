@@ -1,13 +1,16 @@
-// 案件顶部的提醒：修改没存上、已到期、最后一天、生成后又改过
+// 案件顶部的提醒：修改没存上、已到期、最后一天、补充的材料没有分析成功、生成后又改过或又补充过材料
 import { useEffect, useState } from 'react';
 import type { SaveState } from '@/lib/auto-save';
 import { purgeInfo } from '@/lib/case-list';
+import { supplementFailedText } from '@/lib/supplement';
 import type { CaseState } from '@/lib/types';
 import { Notice } from '@/components/layout/Notice';
 
 interface CaseNoticesProps {
   caseState: CaseState;
   save: SaveState | null;
+  /** 在哪一步：预览页没有「补充材料」按钮 */
+  step: 'review' | 'preview';
 }
 
 const MINUTE_MS = 60_000;
@@ -22,7 +25,7 @@ function useNow(): number {
   return now;
 }
 
-export function CaseNotices({ caseState, save }: CaseNoticesProps) {
+export function CaseNotices({ caseState, save, step }: CaseNoticesProps) {
   const purge = purgeInfo(caseState.expires_at, useNow());
   const expired = save?.phase === 'expired' || purge.expired;
   const generatedVersion = caseState.generated_version;
@@ -46,6 +49,12 @@ export function CaseNotices({ caseState, save }: CaseNoticesProps) {
       )}
       {!expired && changedSinceGenerated && (
         <Notice>已生成起诉状，之后又改过。请重新生成，以免用到旧的内容。</Notice>
+      )}
+      {!expired && caseState.supplement_failed && (
+        <Notice>{supplementFailedText(caseState.supplement_failure, step)}</Notice>
+      )}
+      {!expired && caseState.generated_before_supplement && (
+        <Notice>起诉状是补充材料之前生成的。请核对后重新生成，以免用到旧的内容。</Notice>
       )}
     </div>
   );

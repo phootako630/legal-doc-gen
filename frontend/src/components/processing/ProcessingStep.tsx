@@ -108,7 +108,8 @@ export function ProcessingStep({ source, onDone, onNewCase, onOpenCases }: Proce
       (result) => {
         // 已离开本页（可能正在看另一个案件）：迟到的结果不能替换页面上的内容
         if (ctrl.signal.aborted) return;
-        if (result.status === 'failed') return onDoneRef.current(result);
+        // 没成功（补充材料的，案件回到补充前的样子）：不显示全部完成
+        if (result.status === 'failed' || result.supplement_failed) return onDoneRef.current(result);
         setPhase('done');
         // 稍停片刻让律师看到全部完成的绿勾，再推进到审核页（命中断点则由审核页处理 pending）
         setTimeout(() => {

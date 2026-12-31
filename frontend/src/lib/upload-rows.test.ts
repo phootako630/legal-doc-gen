@@ -28,7 +28,7 @@ describe('上传页文件表', () => {
     ]);
   });
 
-  it('拆分过的仍是一行，带着各份；没读出材料的、补传还没传的也各有一行', () => {
+  it('拆分过的仍是一行，带着各份；没读出材料的、后来新增还没传的也各有一行', () => {
     const origin = { filename: '案件材料.pdf', pages: [1] };
     const s = session(
       [bad, big],
@@ -44,7 +44,7 @@ describe('上传页文件表', () => {
     ]);
   });
 
-  it('补传途中：正在传的写正在上传，途中新选的还没上传', () => {
+  it('再次上传途中：正在传的写正在上传，途中新选的还没上传', () => {
     const s = session([big], [{ filename: '案件材料.pdf', upload_index: 0 }]);
     expect(uploadRows([big, report, bad], s, [report]).map((r) => r.status)).toEqual([
       'read',

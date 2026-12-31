@@ -204,6 +204,8 @@ export interface PendingDecision {
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;
+  /** 补充材料后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
+  previous_values?: Record<string, string>;
 }
 
 /** 冲突字段的一个候选值：value 可直接回填，source 说明出处或算法 */
@@ -244,8 +246,52 @@ export interface PendingDraftList {
   complete: boolean;
 }
 
+/** 补充材料的情况（#598），案件和列表里都有；旧后端不返回 */
+export interface SupplementState {
+  /** 能不能补充：正在分析的、第一次分析就失败的不能 */
+  can_supplement?: boolean;
+  /** 上次补充的材料没有分析成功，案件仍是补充之前的样子 */
+  supplement_failed?: boolean;
+  /** 没成功的原因；说不清、服务重启过的为 null */
+  supplement_failure?: string | null;
+  /** 起诉状是补充材料之前生成的，要重新生成 */
+  generated_before_supplement?: boolean;
+}
+
+/** 补充材料后系统读出的值变了的一栏；没有读到的为 null */
+export interface SupplementChange {
+  key: string;
+  old: string | null;
+  new: string | null;
+  /** 律师改过的值；没改过为 null，空串是律师清空过 */
+  lawyer_value: string | null;
+}
+
+/** 补充页列出的一份已有材料 */
+export interface CaseMaterial {
+  /** 提交时用的编号 */
+  id: string;
+  filename: string;
+  identified_type: DocType;
+  detected_type: DocType | null;
+  is_scanned: boolean;
+  page_count: number;
+  origin: MergedOrigin | null;
+  /** false：上次没有分析成功的那次加的 */
+  in_case: boolean;
+  /** 默认是否保留：上次没有分析成功的那次去掉的为 false */
+  included: boolean;
+}
+
+/** GET /api/case/{run_id}/materials */
+export interface CaseMaterials {
+  version: number;
+  expires_at: number;
+  materials: CaseMaterial[];
+}
+
 /** 「我的案件」列表的一项（GET /api/cases）；名称以律师改过的为准，还没识别出来的为 null */
-export interface CaseSummary {
+export interface CaseSummary extends SupplementState {
   run_id: string;
   /** unreadable：这次没读出来，不是案件本身的状态，稍后刷新再看 */
   status: CaseStatus | 'unreadable';
@@ -267,7 +313,7 @@ export interface CaseSummary {
  * run_id 供 resume 定位会话、
  * readiness（起诉状就绪度 0–100）、pending（断点，null 表示无待决）。
  */
-export interface CaseState {
+export interface CaseState extends SupplementState {
   run_id: string;
   /** analyzing、failed 时没有可审核的内容，下面的字段等都是空的 */
   status: CaseStatus;
@@ -282,6 +328,8 @@ export interface CaseState {
   can_reanalyze: boolean;
   /** 分析失败的原因；服务重启打断的、说不清原因的为 null */
   failure: string | null;
+  /** 「补充材料后有变化」，律师改过的在前；停在断点时为空。可能有审核页不显示的字段 */
+  supplement_changes?: SupplementChange[];
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
   /** 分不清本案合同：是哪几份、为什么、影响哪些字段（字段 key）；认准了、只有一份合同的为 null。旧后端不返回 */

@@ -1,0 +1,129 @@
+// 补充材料页（#598）：列出案件已有的材料，去掉、改类型，加上新文件，再重新分析。上传、拆分、类型选择同上传页
+import { ArrowRight, Loader2 } from 'lucide-react';
+import { Notice } from '@/components/layout/Notice';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import type { Supplement } from '@/hooks/useSupplement';
+import { contractsToCheck } from '@/lib/materials';
+import { shortTime } from '@/lib/short-time';
+import { countsText, keptMaterials, KEEP_ONE } from '@/lib/supplement';
+import { FileDropzone } from './FileDropzone';
+import { MaterialReminders } from './MaterialReminders';
+import { MaterialTable } from './MaterialTable';
+import { SavedMaterialList } from './SavedMaterialList';
+import { UploadFeedback } from './UploadFeedback';
+import { UploadGuide } from './UploadGuide';
+
+interface SupplementStepProps {
+  supplement: Supplement;
+  /** 案件到期清除的时间（秒级时间戳） */
+  expiresAt: number;
+  onBack: () => void;
+}
+
+function Materials({ supplement }: { supplement: Supplement }) {
+  const { saved, ready, materials, upload, split } = supplement;
+  const checkContracts = contractsToCheck(materials) > 0;
+  return (
+    <>
+      {/* 读到已有的材料之前不能加：同名的要按已有的编号 */}
+      <div className="inert:opacity-60" inert={!ready}>
+        <FileDropzone onFiles={upload.addFiles} compact />
+      </div>
+      <SavedMaterialList supplement={supplement} checkContracts={checkContracts} />
+      {upload.files.length > 0 && (
+        <MaterialTable
+          title="新增的文件"
+          files={upload.files}
+          session={upload.session}
+          sending={upload.sending}
+          uploaded
+          checkContracts={checkContracts}
+          kept={keptMaterials(saved ?? [])}
+          onRemove={upload.removeFile}
+          onChangeType={upload.changeType}
+          onSplit={split.open}
+          onUndoSplit={split.undo}
+        />
+      )}
+      {saved && <MaterialReminders materials={materials} />}
+    </>
+  );
+}
+
+function SubmitButton({ supplement }: { supplement: Supplement }) {
+  const { ready, upload, noneKept, starting } = supplement;
+  const waiting = upload.pending.length;
+  if (upload.loading || starting) {
+    return (
+      <Button disabled className="min-w-32">
+        <Loader2 className="animate-spin" />
+        {upload.loading ? '上传中…' : '正在提交…'}
+      </Button>
+    );
+  }
+  return (
+    <Button
+      className="min-w-32"
+      disabled={!ready || (waiting === 0 && noneKept)}
+      onClick={() => void (waiting > 0 ? upload.submit() : supplement.start())}
+    >
+      {waiting > 0 ? `上传新增的 ${waiting} 个文件` : '重新分析'}
+      <ArrowRight />
+    </Button>
+  );
+}
+
+export function SupplementStep({ supplement, expiresAt, onBack }: SupplementStepProps) {
+  const { saved, materials, upload, split, starting, refusal } = supplement;
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-[1fr_300px]">
+      <Card>
+        <CardHeader>
+          <CardTitle>补充材料</CardTitle>
+          <CardDescription>
+            {'按下面的全部材料重新分析，您改过的内容会保留。分析成功后换成新的结果，不能退回；去掉的材料同时删除。'}
+            {`案件仍在 ${shortTime(expiresAt)} 到期清除。`}
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="flex flex-col gap-4">
+          {/* 提交途中不能再动材料：受理后就离开本页，这时的改动进不了这次分析 */}
+          <div className="flex flex-col gap-4 inert:opacity-60" inert={starting}>
+            <Materials supplement={supplement} />
+          </div>
+          <UploadFeedback upload={upload} split={split} />
+
+          {supplement.noneKept && <Notice tone="error">{KEEP_ONE}</Notice>}
+          {refusal && (
+            <Notice>
+              <p className="font-semibold">{refusal.reason}</p>
+              {refusal.canRetry && (
+                <p>材料都还在，稍后直接再点一次「重新分析」即可，不用重新上传。</p>
+              )}
+            </Notice>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <div className="flex items-center gap-3">
+              <Button variant="outline" onClick={onBack} disabled={starting}>返回案件</Button>
+              {saved && (
+                <p className="text-xs text-muted-foreground">{countsText(saved, supplement.added)}</p>
+              )}
+            </div>
+            <SubmitButton supplement={supplement} />
+          </div>
+        </CardContent>
+      </Card>
+      <div className="lg:sticky lg:top-[calc(var(--spacing-header)+1.5rem)]">
+        <UploadGuide materials={saved && materials} />
+      </div>
+    </div>
+  );
+}
