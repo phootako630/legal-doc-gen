@@ -46,29 +46,31 @@ async def main() -> None:
         async with sem:
             try:
                 return await parse_with_llm(c.text, args.cache, offline=args.offline)
-            except Exception as e:  # noqa: BLE001 — 调用失败记下原因，继续跑
-                from scripts.proto_payment_nodes_llm.llm_parse import Result
-
-                return Result([], f"调用失败：{e}", None)
+            except Exception as e:  # noqa: BLE001 — 记下原因，继续跑其他条款
+                return e
 
     llm_results = await asyncio.gather(*(one(c) for c in cases))
 
     rows, tally = [], {}
     for c, lr in zip(cases, llm_results):
         rx = parse_payment_stages(c.text)
-        vr, vl = verdict(c, rx), verdict(c, lr.stages)
+        if isinstance(lr, Exception):  # 没拿到模型返回：单独计，不当成模型放弃
+            vl, lx, why = "未评估", "—", f"没拿到模型返回：{type(lr).__name__}"
+        else:
+            vl, lx, why = verdict(c, lr.stages), fmt(lr.stages), lr.reason
+        vr = verdict(c, rx)
         for side, v in (("正则", vr), ("LLM", vl)):
             tally.setdefault((c.group, side), {}).setdefault(v, 0)
             tally[(c.group, side)][v] += 1
         exp = "应放弃" if c.expect is None else " 或 ".join("/".join(f"{x:g}" for x in e) for e in c.expect)
-        rows.append((c, exp, vr, fmt(rx), vl, fmt(lr.stages), lr.reason))
+        rows.append((c, exp, vr, fmt(rx), vl, lx, why))
 
     lines = ["# 付款节点原型对比：正则 vs LLM + 不变量", "", "## 汇总", "",
-             "| 组 | 方法 | 正确 | 正确放弃 | 放弃（交律师） | **错误（错拆）** |", "|---|---|---|---|---|---|"]
+             "| 组 | 方法 | 正确 | 正确放弃 | 放弃（交律师） | **错误（错拆）** | 未评估（没拿到模型返回） |", "|---|---|---|---|---|---|---|"]
     for g in ("fixture", "unit", "heldout", "heldout2"):
         for side in ("正则", "LLM"):
             t = tally.get((g, side), {})
-            lines.append(f"| {g} | {side} | {t.get('正确', 0)} | {t.get('正确放弃', 0)} | {t.get('放弃', 0)} | {t.get('错误', 0)} |")
+            lines.append(f"| {g} | {side} | {t.get('正确', 0)} | {t.get('正确放弃', 0)} | {t.get('放弃', 0)} | {t.get('错误', 0)} | {t.get('未评估', 0)} |")
     lines += ["", "## 逐条", "", "| 案例 | 期望累计 | 正则 | 正则结果 | LLM | LLM结果 | LLM放弃原因 |", "|---|---|---|---|---|---|---|"]
     for c, exp, vr, rx, vl, lx, why in rows:
         mark = " ⚠" if vr != vl else ""

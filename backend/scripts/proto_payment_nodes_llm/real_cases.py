@@ -39,11 +39,14 @@ from app.agent.graph import reset_graph
 from app.services import branch_registry, derived_fields, validators
 from app.services.payment_nodes import PaymentStage, parse_payment_stages
 from scripts.case_eval import runner
+from scripts.case_eval.baseline import JUDGE_MISS
 from scripts.proto_payment_nodes_llm.llm_parse import Result, parse_with_llm, write_private
 
 _MAX_ROUNDS = 3  # 换了拆法后流程可能拿新的条款文字来拆，补问后重跑；超过这个轮数说明没稳定下来
 NOT_ASKED = "流程能回放，还没问过模型"  # --offline 且没有缓存
-_RANK = {"错误": 0, "缺失": 1, "正确": 2}  # 与基线门槛同一口径：缺失比写错好
+# 以下两项与基线门槛（case_eval/baseline.py）同一口径
+_RANK = {"错误": 0, "缺失": 1, "正确": 2}  # 缺失比写错好
+_CHECKS = (("source_ok", "来源"), ("page_ok", "页码"), ("review_ok", "审核页状态"))  # True 对 / False 错 / None 没检查
 
 
 @dataclass
@@ -91,8 +94,15 @@ async def _run(case_dir: str, parser: StageParser, strict: bool, match_answers: 
         return await runner.run_case(case_dir, mode="replay", strict=strict)
 
 
-def _error_kind(prefix: str, error: str) -> str:
-    return f"{prefix}：{error.split(':')[0]}"  # 只留异常类型，消息可能含案卷内容
+def _failure(result: dict, strict: bool) -> str:
+    """
+    这一遍为什么不能拿来比，能比返回空。只留异常类型，消息可能含案卷内容。
+    OCR 缓存未命中发生在线程里、被当成单页识别失败，案件不出错，要看调用统计（同基线门槛）；裁判未命中不影响打分。
+    """
+    if result.get("error"):
+        return result["error"].split(":")[0]
+    missed = [m for m in result["stats"]["misses"] if m != JUDGE_MISS]
+    return "CacheMiss" if strict and missed else ""
 
 
 def _reason_kind(reason: str) -> str:
@@ -115,13 +125,25 @@ def _compare(rx: dict, llm: dict) -> dict:
     a, b = ({r["key"]: r for r in side["results"]} for side in (rx, llm))
     out: dict = {"better": [], "worse": [], "other": [], "silent": []}
     for key in a:
-        before, after = a[key]["verdict"], b[key]["verdict"]
-        if before != after:
-            known = before in _RANK and after in _RANK
-            kind = "other" if not known else "better" if _RANK[after] > _RANK[before] else "worse"
-            out[kind].append((key, f"{before}→{after}"))
-        if b[key]["silent"] and not a[key]["silent"]:
+        old, new = a[key], b[key]
+        better, worse = [], []
+        before, after = old["verdict"], new["verdict"]
+        if before in _RANK and after in _RANK and before != after:
+            (better if _RANK[after] > _RANK[before] else worse).append(f"{before}→{after}")
+        for check, label in _CHECKS:
+            if old[check] is False and new[check]:
+                better.append(f"{label}由错变对")
+            elif old[check] and new[check] is False:
+                worse.append(f"{label}由对变错")
+        if better:
+            out["better"].append((key, "，".join(better)))
+        if worse:
+            out["worse"].append((key, "，".join(worse)))
+        if not better and not worse and (before, old["shown"]) != (after, new["shown"]):
+            out["other"].append((key, f"{before}/{old['shown']}→{after}/{new['shown']}"))
+        if new["silent"] and not old["silent"]:
             out["silent"].append(key)
+    out["reminders_missing"] = sorted(set(llm["missing_reminders"]) - set(rx["missing_reminders"]))
     keys = sorted(rx["fields"].keys() | llm["fields"].keys())
     changed = [k for k in keys if _value(rx["fields"].get(k)) != _value(llm["fields"].get(k))]
     scored = {k for kind in ("better", "worse", "other") for k, _ in out[kind]}
@@ -139,8 +161,8 @@ async def one_case(case_dir: str, cache: Path, strict: bool, offline: bool) -> d
     """跑一个案件，返回报告用的一行；skip 有值表示没法比。以下划线开头的键只进私有对照表。"""
     first = StageParser()
     rx = await _run(case_dir, first, strict)
-    if rx.get("error"):
-        return {"skip": _error_kind("流程回放失败", rx["error"])}
+    if why := _failure(rx, strict):
+        return {"skip": f"流程回放失败：{why}"}
     text = derived_fields._case_payment(rx["fields"])[0]
     if not text or not text.strip():
         return {"skip": "没有付款条款"}
@@ -157,8 +179,8 @@ async def one_case(case_dir: str, cache: Path, strict: bool, offline: bool) -> d
                 return {"skip": f"没拿到模型返回：{type(exc).__name__}"}
         second = StageParser(llm)
         new = await _run(case_dir, second, strict, match_answers=True)
-        if new.get("error"):
-            return {"skip": _error_kind("换成 LLM 后流程出错", new["error"])}
+        if why := _failure(new, strict):
+            return {"skip": f"换成 LLM 后流程回放失败：{why}"}
         todo = [t for t in second.seen if t not in llm]
         if not todo:
             break
@@ -195,7 +217,7 @@ def render(rows: list[dict]) -> str:
     done = [r for r in rows if "skip" not in r]
     skipped = Counter(r["skip"] for r in rows if "skip" in r)
     pending = sum(r["clauses"] for r in rows if r.get("skip") == NOT_ASKED)
-    total = {k: sum(len(r["diff"][k]) for r in done) for k in ("better", "worse", "other", "silent")}
+    total = {k: sum(len(r["diff"][k]) for r in done) for k in ("better", "worse", "other", "silent", "reminders_missing")}
     fewer = sum(r["diff"]["pauses"][1] < r["diff"]["pauses"][0] for r in done)
     more = sum(r["diff"]["pauses"][1] > r["diff"]["pauses"][0] for r in done)
     stuck = sum(r["diff"]["stuck"][1] and not r["diff"]["stuck"][0] for r in done)
@@ -205,10 +227,11 @@ def render(rows: list[dict]) -> str:
         *([f"去掉 --offline 再跑，这些案件约需调用模型 {pending} 次。"] if pending else []), "",
         "## 换成 LLM 后（与律师的标准答案比）", "",
         "| 项目 | 数量 |", "|---|---|",
-        f"| 字段变好 | {total['better']} |",
-        f"| **字段变差** | **{total['worse']}** |",
-        f"| 结论变了、分不出好坏（待定） | {total['other']} |",
+        f"| 字段变好（取值、来源、页码、审核提醒） | {total['better']} |",
+        f"| **字段变差（同上）** | **{total['worse']}** |",
+        f"| 只有审核页状态变了，或标准答案待定 | {total['other']} |",
         f"| 新出现静默错误 | {total['silent']} |",
+        f"| 标准答案要求、换后没出现的提醒 | {total['reminders_missing']} |",
         f"| 起诉状有变化的案件 | {sum(not r['diff']['complaint_same'] for r in done)} |",
         f"| 断点变少 / 变多的案件 | {fewer} / {more} |",
         f"| 多出断点、没有现成回答而停住的案件 | {stuck} |",
@@ -218,15 +241,16 @@ def render(rows: list[dict]) -> str:
         "", "## LLM 放弃原因", "", "| 原因类别 | 次数 |", "|---|---|",
         *([f"| {k} | {v} |" for k, v in Counter(r["reason"] for r in done if r["reason"]).most_common()] or ["| （无） | 0 |"]),
         "", "## 逐案", "",
-        "| 案件 | 拆节点 | 变好 | 变差 | 值变了、没有标准答案或结论不变 | 断点（正则→LLM） | 提醒消失 / 新增 |", "|---|---|---|---|---|---|---|",
+        "| 案件 | 拆节点 | 变好 | 变差 | 只有状态变了或待定 | 只有取值变了 | 断点（正则→LLM） | 提醒消失 / 新增 |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         if "skip" in r:
-            lines.append(f"| {r['id']} | 跳过：{r['skip']} |  |  |  |  |  |")
+            lines.append(f"| {r['id']} | 跳过：{r['skip']} |  |  |  |  |  |  |")
             continue
         d = r["diff"]
         lines.append(
-            f"| {r['id']} | {_split(r)} | {_names(d['better'])} | {_names(d['worse'])} | {_names(d['unscored'])} "
+            f"| {r['id']} | {_split(r)} | {_names(d['better'])} | {_names(d['worse'])} | {_names(d['other'])} | {_names(d['unscored'])} "
             f"| {d['pauses'][0]}→{d['pauses'][1]}{'（停住）' if d['stuck'][1] else ''} "
             f"| {_names(d['reminders_gone'])} / {_names(d['reminders_new'])} |"
         )
