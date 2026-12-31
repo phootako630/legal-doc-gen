@@ -22,6 +22,9 @@ class GraphState(TypedDict, total=False):
     #                                有几份合同时另有认本案合同的结论；读材料用 case_contract.case_files（不含不读的类型）
     internet_allowed: bool
     scanned_filenames: list[str]
+    # 各份原件内容的 sha256，与最初上传的 files 逐份对应，没存下原件的为 None。单放一项、不放进 files：提示词须与 eval
+    # 回放时一致，节点不读。升级前开始的分析没有这一项
+    source_ids: list[str | None]
 
     # 中间产物
     checklist: dict                # 材料清点结果

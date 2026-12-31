@@ -50,7 +50,7 @@ class FileInput(BaseModel):
     scan_layer_pages: list[PageText] = []
     # 扫描件暂存字节引用，供 agent 按需逐页 OCR
     file_id: str | None = None
-    # 线上案件快照（#157）：上传时存下的原件（内容 sha256）；只进快照，不进分析流程
+    # 线上案件快照（#157）：上传时存下的原件（内容 sha256）；补充材料时也据此认内容相同的。不进提示词
     source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # 从合并文件拆出的材料：合并文件名与每页的原页码，审核页据此显示「合并文件第 N 页」
     origin: MergedOrigin | None = None

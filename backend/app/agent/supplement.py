@@ -73,15 +73,28 @@ async def _first_state(thread: str) -> StateSnapshot:
 
 
 async def _uploaded(record: checkpoint.RunRecord) -> tuple[list[dict], bool]:
-    """案件当前结果所用的材料（最初上传的样子，补上只记在案件快照里的 source_id）与联网开关。"""
+    """案件当前结果所用的材料（最初上传的样子，带 source_id）与联网开关。"""
     values = (await _first_state(record.thread)).values
-    try:
-        snapshot = case_snapshot.load_current(record.run_id) or {}
-    except (OSError, ValueError):  # 读不出只影响新快照找不到原件，不影响分析
-        snapshot = {}
-    sources = {f["filename"]: f.get("source_id") for f in snapshot.get("files") or []}
-    files = [{**f, "source_id": sources.get(f.get("filename"))} for f in values["files"]]
+    source_ids = values.get("source_ids")
+    if source_ids is None:
+        source_ids = _source_ids_before_upgrade(record, values["files"])
+    files = [{**f, "source_id": source_id} for f, source_id in zip(values["files"], source_ids)]
     return files, bool(values.get("internet_allowed", True))
+
+
+def _source_ids_before_upgrade(record: checkpoint.RunRecord, files: list[dict]) -> list[str | None]:
+    """
+    升级前开始的分析，source_id 只记在案件快照里，按文件名对。补充过的当作没有：快照可能没换成（写失败、开关关过），还是补充前
+    那次的，同名的已是另一份，当成内容相同会丢材料。
+    """
+    snapshot = {}
+    if record.thread == record.run_id:  # 没补充过
+        try:
+            snapshot = case_snapshot.load(record.run_id) or {}
+        except (OSError, ValueError):  # 读不出就当没有：认不出相同的、新快照找不到原件，不影响分析
+            pass
+    sources = {f["filename"]: f.get("source_id") for f in snapshot.get("files") or []}
+    return [sources.get(f.get("filename")) for f in files]
 
 
 def _known(run_id: str, uploaded: list[dict], attempt: checkpoint.Supplement | None) -> dict[str, _Known]:
@@ -92,7 +105,11 @@ def _known(run_id: str, uploaded: list[dict], attempt: checkpoint.Supplement | N
     known = {}
     for f in uploaded:
         ref = _material_id(run_id, f)
-        known[ref] = _Known((tried or {}).get(ref, f), in_case=True, included=tried is None or ref in tried)
+        included = tried is None or ref in tried
+        if tried and ref in tried:
+            # 案件里那份认不出的，登记里的 source_id 也不用：升级前登记的是按文件名从快照取的，可能是同名的另一份的
+            f = {**tried[ref], "source_id": f["source_id"] and tried[ref].get("source_id")}
+        known[ref] = _Known(f, in_case=True, included=included)
     for ref, f in (tried or {}).items():
         known.setdefault(ref, _Known(f, in_case=False, included=True))
     return known
@@ -148,6 +165,16 @@ async def case_materials(run_id: str, user: str | None) -> CaseMaterials:
     )
 
 
+def _check_staged(new: list[dict]) -> None:
+    """
+    新增的暂存文件已经没有的不收：没收到答复的那次其实分析成功了，或加的材料在别处又去掉了，文件已经删掉，页面上选好的却还在。
+    照收的话，审核时打不开原件。
+    """
+    for f in new:
+        if f.get("file_id") and file_store.path(f["file_id"]) is None:
+            raise runner.CannotContinue(f"新增的《{f['filename']}》的原文件已不在系统里，请移除这一份、重新上传后再分析")
+
+
 def _check_scans(files: list[dict]) -> None:
     """扫描件原件取不到就不开跑：识别那几步会当成没有文字接着往下走，用更差的结果换掉好的。"""
     for f in files:
@@ -162,19 +189,19 @@ def _same_content(a: dict, b: dict) -> bool:
     return bool(a.get("file_id")) and a["file_id"] == b.get("file_id")
 
 
-def _not_in_case(added: list[dict], kept: list[dict]) -> list[dict]:
+def _not_in_kept(added: list[dict], kept: list[dict]) -> list[dict]:
     """
     新增的里去掉和保留的内容完全相同的，用案件里那份：上次提交没收到答复、又原样提交的，不存两份。
-    两份选的类型不同时，系统不替律师定，抛 CannotContinue。
+    选的类型和内容相同的哪一份都不一样时，系统不替律师定，抛 CannotContinue。
     """
     new = []
     for f in added:
-        same = next((k for k in kept if _same_content(k, f)), None)
-        if same is None:
+        same = [k for k in kept if _same_content(k, f)]
+        if not same:
             new.append(f)
-        elif f["identified_type"] != same["identified_type"]:
+        elif f["identified_type"] not in {k["identified_type"] for k in same}:
             raise runner.CannotContinue(
-                f"新增的《{f['filename']}》和案件里的《{same['filename']}》内容完全相同，选的材料类型却不同，"
+                f"新增的《{f['filename']}》和案件里的《{same[0]['filename']}》内容完全相同，选的材料类型却不同，"
                 "请去掉其中一份，或改成同一个类型，再点「重新分析」"
             )
     return new
@@ -198,13 +225,13 @@ async def start(
     """
     受理一次补充并放到后台，受理后返回。kept 是保留的材料（编号 → 类型），added 是新上传的，seen 是律师看到的全部已有材料的编号，
     None 是请求里没有（升级前打开的页面），不核对。不能补充的抛的异常同 _open；版本不是最新、编号对不上、已有的材料和律师看到的
-    不同抛 CaseChanged；原有材料一份都没留、扫描件原件取不到、内容相同的两份类型不同抛 CannotContinue；另有名额已满、
+    不同抛 CaseChanged；原有材料一份都没留、扫描件或新增的原件取不到、内容相同的两份类型不同抛 CannotContinue；另有名额已满、
     服务准备重启（runner.start_work）。材料没有任何改动也受理：律师可能只是想让没读到的页再识别一次。
     """
     record = await _open(run_id, user)
     if version != record.version:
         raise runner.CaseChanged(run_id)
-    await supplement_swap.settle(run_id)  # 上次换好没收尾的先补上：材料的 source_id 要从换好的快照取
+    await supplement_swap.settle(run_id)  # 上次换好没收尾的先补上：登记这次的会换掉那次的登记
     uploaded, internet_allowed = await _uploaded(record)
     last = await checkpoint.load_supplement(run_id)
     attempt = last if record.supplement_unfinished else None
@@ -215,20 +242,22 @@ async def start(
     if not any(known[ref].in_case for ref in kept):
         raise runner.CannotContinue("原有的材料至少要保留一份；材料要全部换掉的，请新建案件")
     files = [{**m.file, "identified_type": kept[ref]} for ref, m in known.items() if ref in kept]
-    files += _not_in_case(added, files)
+    new = _not_in_kept(added, files)
+    _check_staged(new)
+    files += new
     # 保留的在前，名字不变；新加的与它们同名才编号
     names = unique_filenames([f.get("filename") or "" for f in files])
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     _check_scans(files)
     in_use = {f.get("file_id") for f in files}
-    everything = [*(m.file for m in known.values()), *added]
-    before = [*(f.get("file_id") for f in everything), *(last.unused if last else [])]
+    maybe_unused = [f.get("file_id") for f in (*(m.file for m in known.values()), *added)]
+    maybe_unused += last.unused if last else []
     rerun = checkpoint.Supplement(
         run_id=run_id,
         thread=uuid.uuid4().hex,
         replaces=record.thread,
         files=files,
-        unused=[file_id for file_id in dict.fromkeys(before) if file_id and file_id not in in_use],
+        unused=[file_id for file_id in dict.fromkeys(maybe_unused) if file_id and file_id not in in_use],
     )
     originals = {_material_id(run_id, f): f.get("identified_type") for f in uploaded}
     stays = originals.keys() & kept.keys()
@@ -244,7 +273,7 @@ async def start(
 
 
 async def _rerun(
-    seen: checkpoint.RunRecord,
+    record_before: checkpoint.RunRecord,
     rerun: checkpoint.Supplement,
     attempt: checkpoint.Supplement | None,
     uploaded: list[dict],
@@ -252,11 +281,12 @@ async def _rerun(
     counts: dict[str, int],
     accepted: Callable[[], None],
 ) -> None:
-    """从头跑一遍，成功就换进去。seen 是受理前看到的登记，attempt 是上次没成功的那次，counts 只进日志。"""
+    """从头跑一遍，成功就换进去。record_before 是受理前看到的登记，attempt 是上次没成功的那次，counts 只进日志。"""
     run_id = rerun.run_id
     # 登记之后再看一次：受理前看完到登记之间，别处可能改过、已经又补充过
     record = await checkpoint.load_run(run_id)
-    if record is None or (record.version, record.unfinished_thread) != (seen.version, seen.unfinished_thread):
+    before = (record_before.version, record_before.unfinished_thread)
+    if record is None or (record.version, record.unfinished_thread) != before:
         raise runner.CaseChanged(run_id)
     done = await _read_pages(record.thread, uploaded)
     if attempt:
@@ -281,7 +311,7 @@ async def _rerun(
         await checkpoint.delete_thread(attempt.thread)
     run_log.log_event("supplement", files=len(rerun.files), **counts)
 
-    given = runner.graph_input(runner.without_source_ids(rerun.files), internet_allowed)
+    given = runner.graph_input(rerun.files, internet_allowed)
     if done:
         given["ocr_done"] = done
     with ocr_reuse.tally_pages() as tally:

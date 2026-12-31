@@ -24,9 +24,12 @@ from tests.supplement_case import (
     analyze,
     approval,
     contract_pages,
+    events,
+    fail,
     materials,
     opened,
     play,
+    post,
     report_text,
     request,
     result,
@@ -65,16 +68,6 @@ def _partial(world: World) -> tuple[list[dict], list[dict]]:
 def _asked(case: dict) -> list[str]:
     assert case["status"] == "pending", case["status"]
     return case["pending"]["field_keys"]
-
-
-def _post(run_id: str, body: dict, user: str = "jia"):
-    return _client(user).post(f"/api/case/{run_id}/supplement", json=body)
-
-
-def _events(name: str | None = None) -> list[dict]:
-    with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
-        events = [json.loads(line) for line in f]
-    return [e for e in events if name is None or e["event"] == name]
 
 
 def _db(sql: str, *args) -> list[tuple]:
@@ -254,14 +247,6 @@ def test_second_supplement_uses_pages_from_every_earlier_run(world):
 # ── 失败时原案件不变 ─────────────────────────────────────────────────────────
 
 
-def _fail(world: World, run_id: str, add) -> dict:
-    """补充一次，最后一步出错。"""
-    world.last_step = _DOWN
-    case = supplement(run_id, add=add)
-    world.last_step = None
-    return case
-
-
 def test_failure_keeps_the_case_and_a_retry_needs_no_upload(world, monkeypatch):
     monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
     first, missing = _partial(world)
@@ -269,7 +254,7 @@ def test_failure_keeps_the_case_and_a_retry_needs_no_upload(world, monkeypatch):
     assert _save(_client(), run_id, 0, {"defendant_name": EDITED}).status_code == 200
     before, snapshot, threads = opened(run_id), case_snapshot.load(run_id), _threads()
 
-    failed = _fail(world, run_id, missing)
+    failed = fail(world, run_id, missing)
     assert _stable(failed) == _stable(before) and (failed["status"], failed["version"]) == ("pending", 1)
     assert (failed["supplement_failed"], failed["can_supplement"], failed["failure"]) == (True, True, None)
     [row] = _listed(_client())
@@ -295,7 +280,7 @@ def test_failure_keeps_the_case_and_a_retry_needs_no_upload(world, monkeypatch):
 def test_failure_reason_is_shown_and_does_not_turn_the_case_into_a_failed_one(world, monkeypatch):
     run_id = analyze([approval()])["run_id"]
     monkeypatch.setattr(runner, "lawyer_reason", lambda _exc: "模型服务繁忙")
-    failed = _fail(world, run_id, [word("说明.docx")])
+    failed = fail(world, run_id, [word("说明.docx")])
     assert (failed["status"], failed["failure"], failed["supplement_failure"]) == ("review", None, "模型服务繁忙")
     assert _listed(_client())[0]["supplement_failure"] == "模型服务繁忙"
     assert supplement(run_id)["supplement_failure"] is None
@@ -347,7 +332,7 @@ def test_kept_answer_followed_by_an_error_leaves_the_case_as_it_was(world):
     run_id = analyze(_partial(world)[0])["run_id"]
     before = _answer(_client(), run_id, {"elevator_qty": "2"}, version=0).json()
     assert before["status"] == "review"
-    failed = _fail(world, run_id, [word("说明.docx")])
+    failed = fail(world, run_id, [word("说明.docx")])
     assert _stable(failed) == _stable(before) and failed["supplement_failed"]
 
 
@@ -847,7 +832,7 @@ def test_staged_time_is_the_start_of_the_case(world):
 def test_files_added_and_dropped_across_failed_attempts_are_removed_on_success(world):
     run_id = analyze([approval()])["run_id"]
     extra = world.report(1)
-    _fail(world, run_id, [extra])
+    fail(world, run_id, [extra])
     _fail_dropping = request(run_id, drop={"1号梯报告.pdf"})
     world.last_step = _DOWN
 
@@ -879,7 +864,7 @@ def test_missing_scan_refuses_instead_of_replacing_with_a_worse_result(world):
     first, missing = _partial(world)
     run_id = analyze(first)["run_id"]
     os.remove(os.path.join(file_store.UPLOAD_DIR, first[1]["file_id"]))
-    refused = _post(run_id, request(run_id, missing))
+    refused = post(run_id, request(run_id, missing))
     assert refused.status_code == 422 and "《安装合同.pdf》的扫描件已到期清除" in refused.json()["detail"]
     assert opened(run_id)["supplement_failed"] is False
     assert supplement(run_id, add=[*missing, world.contract("安装合同.pdf")], drop={"安装合同.pdf"})["status"] == "review"
@@ -922,7 +907,7 @@ def test_case_expiring_during_the_rerun_discards_the_new_result(world, model):
 
     assert play(go()) == 404
     assert _threads() == set() and _db("SELECT * FROM supplements") == []
-    assert [e["result"] for e in _events("supplement_done")] == ["expired"]
+    assert [e["result"] for e in events("supplement_done")] == ["expired"]
 
 
 # ── 换好之后的收尾 ───────────────────────────────────────────────────────────
@@ -974,7 +959,7 @@ def test_next_supplement_finishes_the_tidying_even_if_it_fails_itself(world, mon
     extra = world.report(5)
     done = _swapped_but_untidied(monkeypatch, run_id, add=[*missing, extra], drop={"1号梯报告.pdf"})
     assert done["status"] == "review"
-    failed = _fail(world, run_id, [word("说明.docx")])
+    failed = fail(world, run_id, [word("说明.docx")])
     assert (failed["status"], failed["supplement_failed"]) == ("review", True)
     assert staged(first[2]) == [False]
     assert _generate(_client(), failed, version=failed["version"]).status_code == 200
@@ -1223,7 +1208,7 @@ def test_case_cleared_while_a_supplement_is_being_accepted_leaves_nothing(world,
 def test_original_added_in_a_failed_attempt_is_kept_for_the_retry(world, drafts):
     run_id = analyze([approval()])["run_id"]
     source = case_snapshot.put_material(b"fictional")
-    _fail(world, run_id, [{**word("乙.docx"), "source_id": source}])
+    fail(world, run_id, [{**word("乙.docx"), "source_id": source}])
     path, yesterday = case_snapshot.material_path(source), time.time() - 1.1 * 86400
     os.utime(path, (yesterday, yesterday))
     asyncio.run(runner.purge_expired_cases())
@@ -1240,11 +1225,11 @@ def test_others_expired_and_unfinished_cases_are_refused(world):
     body = request(run_id)
     for user in ("yi", "boss"):
         assert _client(user).get(f"/api/case/{run_id}/materials").status_code == 404
-        refused = _post(run_id, body, user)
-        assert refused.status_code == 404 and refused.json() == _post("0" * 32, body, user).json()
+        refused = post(run_id, body, user)
+        assert refused.status_code == 404 and refused.json() == post("0" * 32, body, user).json()
     _age(run_id, 7.01)
     assert _client().get(f"/api/case/{run_id}/materials").status_code == 410
-    assert _post(run_id, body).status_code == 410
+    assert post(run_id, body).status_code == 410
 
     world.last_step = _DOWN
     with pytest.raises(RuntimeError):
@@ -1253,14 +1238,14 @@ def test_others_expired_and_unfinished_cases_are_refused(world):
     failed = next(r for r in _listed(_client()) if r["status"] == "failed")
     assert (failed["can_supplement"], failed["can_reanalyze"]) == (False, True)
     assert _client().get(f"/api/case/{failed['run_id']}/materials").status_code == 422
-    assert _post(failed["run_id"], {**body, "version": 0}).status_code == 422
+    assert post(failed["run_id"], {**body, "version": 0}).status_code == 422
 
 
 def test_lost_materials_are_explained(world):
     run_id = analyze([approval()])["run_id"]
     body = request(run_id)
     _db("DELETE FROM checkpoints WHERE json_extract(metadata, '$.step') <= 0")
-    for refused in (_client().get(f"/api/case/{run_id}/materials"), _post(run_id, body)):
+    for refused in (_client().get(f"/api/case/{run_id}/materials"), post(run_id, body)):
         assert refused.status_code == 422 and "没有保存下来" in refused.json()["detail"]
 
 
@@ -1268,20 +1253,20 @@ def test_stale_version_unknown_material_and_nothing_kept_are_refused(world):
     run_id = analyze([approval(), word("甲.docx")])["run_id"]
     body = request(run_id)
     _save(_client(), run_id, 0, {"contract_no": "改"})
-    stale = _post(run_id, body)
+    stale = post(run_id, body)
     assert stale.status_code == 409 and stale.json()["case"]["version"] == 1
     body = request(run_id)
-    unknown = _post(run_id, {**body, "kept": [*body["kept"], {"id": "f" * 32, "identified_type": "合同"}]})
+    unknown = post(run_id, {**body, "kept": [*body["kept"], {"id": "f" * 32, "identified_type": "合同"}]})
     assert unknown.status_code == 409
-    nothing = _post(run_id, {**body, "kept": [], "added": [word("乙.docx")]})
+    nothing = post(run_id, {**body, "kept": [], "added": [word("乙.docx")]})
     assert nothing.status_code == 422 and "至少要保留一份" in nothing.json()["detail"]
     assert opened(run_id)["supplement_failed"] is False
 
     # 上次没成功的那次加的不算原有材料
-    failed = _fail(world, run_id, [word("乙.docx")])
+    failed = fail(world, run_id, [word("乙.docx")])
     assert failed["supplement_failed"]
     only_new = [m for m in request(run_id)["kept"] if m["id"] == materials(run_id)["materials"][-1]["id"]]
-    assert len(only_new) == 1 and _post(run_id, {**request(run_id), "kept": only_new}).status_code == 422
+    assert len(only_new) == 1 and post(run_id, {**request(run_id), "kept": only_new}).status_code == 422
 
 
 def test_nothing_else_can_change_the_case_while_it_reruns(world, model):
@@ -1366,7 +1351,7 @@ def test_supplement_takes_a_place_and_waits_for_an_update(world, model, monkeypa
             return started, draining
 
     assert play(go()) == ([204, 204, 429], 429)
-    assert _post(ids[2], bodies[2]).status_code == 503
+    assert post(ids[2], bodies[2]).status_code == 503
 
 
 # ── 日志 ─────────────────────────────────────────────────────────────────────
@@ -1377,14 +1362,14 @@ def test_log_counts_pages_and_names_nothing(world, monkeypatch):
     first, missing = _partial(world)
     first[1] = {**first[1], "filename": f"{DEFENDANT}合同.pdf"}
     run_id = analyze(first)["run_id"]
-    _fail(world, run_id, missing)
+    fail(world, run_id, missing)
     supplement(run_id, drop={"1号梯报告.pdf"}, retype={"审批表.docx": "未知"})
     keys = ("kept", "added", "removed", "retyped", "files")
-    assert [[e[k] for k in keys] for e in _events("supplement")] == [[4, 2, 0, 0, 6], [3, 2, 1, 1, 5]]
-    done = [(e["result"], e["ocr_sent"], e["ocr_reused"]) for e in _events("supplement_done")]
+    assert [[e[k] for k in keys] for e in events("supplement")] == [[4, 2, 0, 0, 6], [3, 2, 1, 1, 5]]
+    done = [(e["result"], e["ocr_sent"], e["ocr_reused"]) for e in events("supplement_done")]
     # 复用：第一次合同前 5 页和 2 份报告；第二次另有那次识别的 2 份、去掉 1 份，台数又对不上，合同其余 7 页也用上。签署栏每次都另识别 1 页
     assert done == [("failed", 3, 7), ("ok", 1, 15)]
-    assert len(_events("run_start")) == 1  # 补充不算又分析了一个案件
+    assert len(events("run_start")) == 1  # 补充不算又分析了一个案件
     with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
         raw = f.read()
     assert not [s for s in (DEFENDANT, "号梯报告", "审批表.docx", "XX9000050", "400000") if s in raw]
