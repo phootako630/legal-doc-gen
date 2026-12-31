@@ -1,7 +1,7 @@
 // 批量登记的测试：按文件名列出、重复与上限、日期和指派、哪几条不能保存。名称、编号均为虚构
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegisterEntry } from './register';
 import { defendantIndex } from './same-defendant';
 import {
@@ -119,6 +119,9 @@ describe('合同编号重复', () => {
   };
   const sent = (rows: BatchRow[], entries: RegisterEntry[] = []) =>
     batchItems(rows, entries).map((i) => i.confirmed_duplicates);
+  // 收到日期不是今年的会带上年份：固定「今天」，跨年后结果不变
+  beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 29) }));
+  afterEach(() => void vi.useRealTimers());
 
   it('登记过的写明收到日期，不计空格、大小写、全角半角；确认后可以保存', () => {
     const rows = rowsOf(A);
