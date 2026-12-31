@@ -107,8 +107,8 @@ def _known(run_id: str, uploaded: list[dict], attempt: checkpoint.Supplement | N
         ref = _material_id(run_id, f)
         included = tried is None or ref in tried
         if tried and ref in tried:
-            # 案件里那份认不出的，登记里的 source_id 也不用：升级前登记的是按文件名从快照取的，可能是同名的另一份的
-            f = {**tried[ref], "source_id": f["source_id"] and tried[ref].get("source_id")}
+            # 登记里只取改过的类型：旧版代码登记的 source_id 是按文件名从快照取的，可能是同名的另一份的
+            f = {**f, "identified_type": tried[ref]["identified_type"]}
         known[ref] = _Known(f, in_case=True, included=included)
     for ref, f in (tried or {}).items():
         known.setdefault(ref, _Known(f, in_case=False, included=True))
@@ -168,11 +168,14 @@ async def case_materials(run_id: str, user: str | None) -> CaseMaterials:
 def _check_staged(new: list[dict]) -> None:
     """
     新增的暂存文件已经没有的不收：没收到答复的那次其实分析成功了，或加的材料在别处又去掉了，文件已经删掉，页面上选好的却还在。
-    照收的话，审核时打不开原件。
+    照收的话，审核时打不开原件。拆分出来的在页面上不能单独移除，叫律师移除整个文件。
     """
     for f in new:
         if f.get("file_id") and file_store.path(f["file_id"]) is None:
-            raise runner.CannotContinue(f"新增的《{f['filename']}》的原文件已不在系统里，请移除这一份、重新上传后再分析")
+            advice = "请移除后重新上传"
+            if origin := f.get("origin"):
+                advice = f"请移除整个文件《{origin['filename']}》，重新上传并拆分后"
+            raise runner.CannotContinue(f"新增的《{f['filename']}》已不在系统里，{advice}，再点「重新分析」")
 
 
 def _check_scans(files: list[dict]) -> None:

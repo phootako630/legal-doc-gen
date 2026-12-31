@@ -229,6 +229,15 @@ def test_originals_stay_with_their_files_through_failures_and_reanalysis(world, 
     assert written == [("审批表.docx", None), ("乙.docx", b["source_id"]), ("丙.docx", c["source_id"])]
 
 
+def _register_wrong_number(filename: str, source_id: str) -> None:
+    """没成功的那次登记里，这一份配上了别的编号。"""
+    asyncio.run(checkpoint.close())
+    with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
+        [(files,)] = con.execute("SELECT files FROM supplements").fetchall()
+        wrong = [{**f, "source_id": source_id} if f["filename"] == filename else f for f in json.loads(files)]
+        con.execute("UPDATE supplements SET files = ?", (json.dumps(wrong),))
+
+
 @pytest.fixture
 def before_upgrade():
     """像升级前那样开始分析：状态里不记 source_id。返回的是升级。"""
@@ -257,14 +266,26 @@ def test_supplemented_case_from_before_the_upgrade_drops_nothing(world, monkeypa
     monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
     if unfinished:  # 又补充过一次没成功，登记里按文件名配上了旧那份的
         fail(world, run_id)
-        asyncio.run(checkpoint.close())
-        with sqlite3.connect(config.CHECKPOINT_DB_PATH) as con:
-            [(files,)] = con.execute("SELECT files FROM supplements").fetchall()
-            wrong = [{**f, "source_id": old["source_id"]} if f["filename"] == "材料.docx" else f for f in json.loads(files)]
-            con.execute("UPDATE supplements SET files = ?", (json.dumps(wrong),))
+        _register_wrong_number(new["filename"], old["source_id"])
     before_upgrade()
     supplement(run_id, add=[old_again])
     assert [f["text"] for f in sc.graph_values(run_id)["files"]][1:] == ["内容乙", "内容甲"]
+
+
+@pytest.mark.parametrize("scanned", [False, True])
+def test_number_in_the_failed_attempt_never_overrides_the_case(world, full_disk, scanned):
+    """没成功的那次由旧版代码登记：快照没更新，换上的那份按文件名配上了旧那份的编号。"""
+    old, new, old_again = _two_versions(world, scanned)
+    run_id = analyze([approval(), old])["run_id"]
+    recover = full_disk()
+    supplement(run_id, drop={old["filename"]}, add=[new])
+    third = _kept_original(word("丙.docx", text="丙"), "丙")
+    fail(world, run_id, add=[third])
+    recover()
+    _register_wrong_number(new["filename"], old["source_id"])
+    supplement(run_id, add=[old_again, third])
+    assert len(_names(run_id)) == 4
+    assert _sources(run_id) == [None, new["source_id"], third["source_id"], old["source_id"]]
 
 
 # ── 新增的原件已经没有了 ─────────────────────────────────────────────────────
@@ -275,11 +296,10 @@ def _text_pdf(world: World, name: str = "1号梯报告.pdf") -> dict:
     return _kept_original({**world.report(1), "filename": name, "is_scanned": False, "text": "虚构的报告正文"}, "报告")
 
 
-def _refused_without_original(run_id: str, body: dict, name: str) -> None:
+def _refused(run_id: str, body: dict, reason: str) -> None:
     before = opened(run_id)
     refused = post(run_id, body)
-    assert refused.status_code == 422
-    assert f"《{name}》" in refused.json()["detail"] and "请移除这一份、重新上传" in refused.json()["detail"]
+    assert (refused.status_code, refused.json()["detail"]) == (422, reason)
     assert opened(run_id) == before
 
 
@@ -290,7 +310,8 @@ def test_swapping_in_a_copy_whose_original_is_gone_is_refused(world, scanned):
     run_id = analyze([approval(), old])["run_id"]
     supplement(run_id, add=[again])  # 没收到答复，其实成功了：新传的那份没用上，已删掉
     assert staged(old, again) == [True, False]
-    _refused_without_original(run_id, request(run_id, drop={"1号梯报告.pdf"}, add=[again]), "又传一次.pdf")
+    reason = "新增的《又传一次.pdf》已不在系统里，请移除后重新上传，再点「重新分析」"
+    _refused(run_id, request(run_id, drop={"1号梯报告.pdf"}, add=[again]), reason)
     assert staged(old) == [True]
     # 照做走得通：移除后重新上传
     fresh = {**_text_pdf(world, "又传一次.pdf"), "is_scanned": scanned}
@@ -298,12 +319,14 @@ def test_swapping_in_a_copy_whose_original_is_gone_is_refused(world, scanned):
     assert _names(run_id) == ["审批表.docx", "又传一次.pdf"] and staged(fresh) == [True]
 
 
-def test_adding_a_file_that_was_dropped_elsewhere_is_refused(world):
+def test_split_part_that_was_dropped_elsewhere_is_refused(world):
+    """拆分出来的不能单独移除，写明是哪个文件拆出来的。"""
     run_id = analyze([approval()])["run_id"]
-    added = _text_pdf(world)
+    added = {**_text_pdf(world, "合并(原1页).pdf"), "origin": {"filename": "合并.pdf", "pages": [1]}}
     fail(world, run_id, add=[added])
-    supplement(run_id, drop={"1号梯报告.pdf"})
-    _refused_without_original(run_id, request(run_id, add=[added]), "1号梯报告.pdf")
+    supplement(run_id, drop={"合并(原1页).pdf"})
+    reason = "新增的《合并(原1页).pdf》已不在系统里，请移除整个文件《合并.pdf》，重新上传并拆分后，再点「重新分析」"
+    _refused(run_id, request(run_id, add=[added]), reason)
 
 
 # ── 律师没看到过的材料 ───────────────────────────────────────────────────────
