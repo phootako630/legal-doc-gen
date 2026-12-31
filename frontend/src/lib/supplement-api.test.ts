@@ -16,7 +16,7 @@ const refused = () => submit().catch((e: unknown) => e);
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('提交保留的编号与类型、新加的材料；新材料的写法同第一次分析', async () => {
+it('提交保留的编号与类型、新增的材料；新材料的写法同第一次分析', async () => {
   const fetchMock = reply(204);
   const added = {
     filename: '虚构报告.pdf', identified_type: '验收报告', text: '正文', is_scanned: true, page_count: 4,

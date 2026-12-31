@@ -1,4 +1,4 @@
-// 补充材料页（#598）：案件里已有的材料去掉哪些、改成什么类型，和新加的材料合起来看齐不齐、能不能提交。纯函数
+// 补充材料页（#598）：案件里已有的材料去掉哪些、改成什么类型，和新增的材料合起来看齐不齐、能不能提交。纯函数
 import type { SupplementRequest } from './supplement-api';
 import type { CaseMaterial, DocType, ParsedFile } from './types';
 
@@ -48,12 +48,12 @@ export function choicesChanged(materials: CaseMaterial[], choices: SavedChoices)
   });
 }
 
-/** 重新分析用的全部材料：保留的在前，新加的在后，与后端的顺序相同 */
+/** 重新分析用的全部材料：保留的在前，新增的在后，与后端的顺序相同 */
 export function allMaterials(saved: SavedMaterial[], added: ParsedFile[]): ParsedFile[] {
   return [...saved.filter((m) => m.included).map((m) => m.material), ...added];
 }
 
-/** 新加的材料不能重用的文件名：保留的那些。去掉的不算，换一份更清楚的同名合同时名称不变 */
+/** 新增的材料不能重用的文件名：保留的那些。去掉的不算，换一份更清楚的同名合同时名称不变 */
 export function keptNames(saved: SavedMaterial[]): string[] {
   return saved.filter((m) => m.included).map((m) => m.material.filename);
 }
@@ -68,15 +68,53 @@ export function noneKept(saved: SavedMaterial[]): boolean {
   return !saved.some((m) => m.included && !m.fromLastTry);
 }
 
-/** 「保留 3 份，去掉 1 份，新加 2 份」；没有的不写 */
+/** 「保留 3 份，去掉 1 份，新增 2 份」；没有的不写 */
 export function countsText(saved: SavedMaterial[], added: ParsedFile[]): string {
   const kept = saved.filter((m) => m.included).length;
   const counts: [string, number][] = [
     ['保留', kept],
     ['去掉', saved.length - kept],
-    ['新加', added.length],
+    ['新增', added.length],
   ];
   return counts.flatMap(([label, n]) => (n > 0 ? [`${label} ${n} 份`] : [])).join('，');
+}
+
+/** 后端给同名的新材料编号：「报告.pdf」会成为「报告(2).pdf」 */
+function numberedFrom(filename: string, original: string): boolean {
+  const dot = original.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [original.slice(0, dot), original.slice(dot)] : [original, ''];
+  const middle = filename.slice(stem.length, filename.length - ext.length);
+  return filename === stem + middle + ext && /^\(\d+\)$/.test(middle);
+}
+
+/**
+ * 没收到答复的那次提交，加的材料是不是都已在重新读到的列表里：在就是其实受理了，留着会再加一遍。
+ * before 是那次提交时列表里的编号，没有这样的提交为 null。只在此后多出来的里面找，案件里原来就有的同名文件不会当成
+ * 刚加的那份；名称、类型、页数等都对得上才算，一份只对一份。
+ */
+export function alreadyListed(
+  added: ParsedFile[],
+  materials: CaseMaterial[],
+  before: ReadonlySet<string> | null,
+): boolean {
+  if (!before || added.length === 0) return false;
+  const arrived = materials.filter((m) => !before.has(m.id));
+  return added.every((f) => {
+    const alike = arrived.filter(
+      (m) =>
+        m.identified_type === f.identified_type &&
+        m.detected_type === (f.detected_type ?? null) &&
+        m.is_scanned === f.is_scanned &&
+        m.page_count === f.page_count &&
+        m.origin?.filename === f.origin?.filename &&
+        String(m.origin?.pages) === String(f.origin?.pages),
+    );
+    const found =
+      alike.find((m) => m.filename === f.filename) ??
+      alike.find((m) => numberedFrom(m.filename, f.filename));
+    if (found) arrived.splice(arrived.indexOf(found), 1);
+    return found !== undefined;
+  });
 }
 
 export function supplementRequest(
@@ -92,12 +130,12 @@ export function supplementRequest(
   };
 }
 
-/** 上次补充的材料没有分析成功；reason 说不清、服务重启过的为空。预览页没有按钮，写明回哪一页点 */
+/** 上次补充的材料没有分析成功；reason 说不清、服务重启过的为空。预览页没有按钮，写明在哪一步点 */
 export function supplementFailedText(
   reason: string | null | undefined,
   step: 'review' | 'preview',
 ): string {
-  const where = step === 'preview' ? '回到上一页点' : '点';
+  const where = step === 'preview' ? '在「核对信息」一步点' : '点';
   return (
     `上次补充的材料没有分析成功${reason ? `（${reason}）` : ''}，案件还是补充前的样子。` +
     `要再试，请${where}「补充材料」，不用重新上传。`

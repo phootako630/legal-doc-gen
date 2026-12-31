@@ -1,4 +1,4 @@
-// 上传页的状态：选了哪些文件、上传进度、已上传的材料。补传时只传新增的文件（lib/upload-session）
+// 上传文件的状态：选了哪些文件、上传进度、已上传的材料。再次上传只传新增的文件（lib/upload-session）。上传页、补充材料页共用
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchUploadProgress, uploadFiles } from '@/lib/api';
 import { withDetectedTypes } from '@/lib/materials';

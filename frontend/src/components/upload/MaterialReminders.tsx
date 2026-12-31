@@ -11,11 +11,12 @@ import {
 } from '@/lib/materials';
 import type { ParsedFile } from '@/lib/types';
 
-/** materials：分析要用的全部材料；补充材料时是保留的加上新加的 */
+/** materials：分析要用的全部材料；补充材料时是保留的加上新增的 */
 export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
   const status = materialStatus(materials);
   const contracts = contractsToCheck(materials);
   const unread = materialCount(materials, UNREAD_TYPE);
+  const canSplitUnread = materials.some((m) => m.identified_type === UNREAD_TYPE && canSplit(m));
 
   return (
     <div className="flex flex-col gap-2 empty:hidden">
@@ -28,7 +29,8 @@ export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
       {unread > 0 && (
         <Notice dense role="status" icon={null} className="text-xs">
           有 {unread} 份材料的类型是「{docTypeLabel(UNREAD_TYPE)}
-          」，系统没有读这些材料，签证、报价、结算金额请自行核对。如果里面有合同等其他材料，请改正类型或先拆分。
+          」，系统没有读这些材料，签证、报价、结算金额请自行核对。如果里面有合同等其他材料，请改正类型
+          {canSplitUnread ? '或先拆分。' : '；几份材料合在一份 PDF 里的，请去掉后重新上传再拆分。'}
         </Notice>
       )}
 

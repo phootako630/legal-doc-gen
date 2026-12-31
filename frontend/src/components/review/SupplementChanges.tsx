@@ -1,4 +1,4 @@
-// 「需处理」清单里的「补充材料后有变化」（#598）：每条写补充前后的值，点名称跳到那一栏；改用新值在字段表那一栏点
+// 「需处理」清单里的「补充材料后有变化」（#598）：每条写补充前后的值，点名称跳到那一栏（字段表里没有的只写名称）；改用新值在字段表那一栏点
 import { useState } from 'react';
 import type { ShownChange } from '@/lib/supplement-changes';
 import { FieldLink, GroupTitle, PREVIEW, ShowAll, type Select } from './AttentionParts';
@@ -31,7 +31,11 @@ export function SupplementChanges({ changes, onSelect }: SupplementChangesProps)
       <ul className="flex flex-col gap-3 pl-4 text-sm">
         {listed.map((c) => (
           <li key={c.key}>
-            <FieldLink label={c.label} onClick={() => onSelect(c.key)} />
+            {c.hasRow ? (
+              <FieldLink label={c.label} onClick={() => onSelect(c.key)} />
+            ) : (
+              <p className="font-medium">{c.label}</p>
+            )}
             <Value label="补充前" text={c.before} />
             <Value label="补充后" text={c.after} />
             {c.lawyer !== null && <Value label="仍按您改的" text={c.lawyer.trim() || '（空）'} />}

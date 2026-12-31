@@ -1,4 +1,4 @@
-// 上传页的文件表：一个文件一行，把选中的文件和读出来的材料对到一起（拆分过的，一个文件对着几份材料）。纯函数
+// 上传页、补充材料页（新增的文件）的文件表：一个文件一行，把选中的文件和读出来的材料对到一起（拆分过的，一个文件对着几份材料）。纯函数
 import type { ParsedFile } from './types';
 import type { UploadSession } from './upload-session';
 

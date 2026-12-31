@@ -1,6 +1,6 @@
 // 载入最新内容后要向律师说明什么：哪些修改没存上；断点作答没被接受时，这次的选择有没有生效。
 // 作答被拒不等于没生效：可能是自己上一次提交已经执行、只是响应丢了。所以记下这次的选择，等有了结果再对照。
-import type { Edits } from './auto-save';
+import { lostEdits, type Edits, type SaveState } from './auto-save';
 import type { CaseState, FieldValue } from './types';
 
 /** 一次没被接受的断点作答：提交时的版本与各字段的选择（留空为 null） */
@@ -24,6 +24,12 @@ export type LostNotice = Extract<ConflictNotice, { lost: Edits }>;
 /** 律师还没处理的「没存上」：内容只剩说明里这一份，离开就再也看不到了 */
 export function unresolvedLost(notices: ConflictNotice[]): LostNotice[] {
   return notices.filter((n): n is LostNotice => 'lost' in n && Object.keys(n.lost).length > 0);
+}
+
+/** 不是保存、也不是作答时发现案件在别处改过：换成最新内容前，列出页面上还没存上的修改；都在最新内容里的不用说明 */
+export function reloadNotice(save: SaveState | null, latest: CaseState): ConflictNotice | undefined {
+  const lost = save ? lostEdits(save, latest.edits) : {};
+  return Object.keys(lost).length > 0 ? { kind: 'edits', lost } : undefined;
 }
 
 /** 律师重新填了说明里列的字段（填成什么都算）：这一项不用再说，全部填过整条去掉 */

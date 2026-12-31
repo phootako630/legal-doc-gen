@@ -16,6 +16,7 @@ from app.agent import checkpoint, runner, supplement_swap
 from app.agent.graph import reset_graph
 from app.services import case_snapshot, derived_fields, file_store, run_log
 from app.services.doc_types import UNREAD_TYPE
+from app.services.supplement_changes import system_values
 from tests import supplement_case as sc
 from tests.supplement_case import (
     DEFENDANT,
@@ -565,9 +566,45 @@ def test_amounts_that_appear_with_the_added_contract_are_listed(world):
     agreement = word("补充协议.docx", "补充协议", "虚构补充协议：总价不变，工期顺延。")
     done = supplement(run_id, add=[_penalty_contract(), agreement, *reports])
     listed = _listed_changes(done)
+    shown = system_values(done["extracted_fields"])
     for key in ("penalty_amount", "penalty_daily_text", "penalty_start_date", "supplement_agreement"):
-        assert listed[key] == (None, str(done["extracted_fields"][key]["value"])) and listed[key][1] != "None"
+        assert listed[key] == (None, shown[key]) and shown[key]
+    assert shown["penalty_amount"].isdigit()  # 整数金额不带「.0」
     assert "penalty_until_date" not in listed
+
+
+def _integrated_contract(name: str, total: str = "") -> dict:
+    text = (
+        "虚构设备及安装一体化合同\n合同编号：XX9000050\n设备价格表\n设备总价（元）\n小计 | 300000\n"
+        f"安装价格表\n安装总价（元）\n小计 | 100000\n{total}"
+    )
+    return {**word(name, "合同", text), "pages": [{"page": 1, "text": text}]}
+
+
+def test_edits_of_a_column_missing_from_the_new_result_still_reach_the_complaint(world):
+    """
+    一体化合同换成没写总计的一份：安装款推不出来，结果里没有这一栏。律师改过的由审核页补回来（前端 withEditedKeys），
+    起诉状按律师的数写，不能悄悄换掉。
+    """
+    world.fields = {"total_amount": 100000, "paid_amount": 20000, "unpaid_amount": 80000}
+    case = analyze([approval(), _integrated_contract("旧合同.docx", "总计（元） | 400000\n")])
+    edits = {"contract_equipment_amount": "310000", "contract_install_amount": "120000"}
+    assert all(key in case["extracted_fields"] for key in edits)
+    _save(_client(), case["run_id"], case["version"], edits)
+    done = supplement(case["run_id"], add=[_integrated_contract("新合同.docx")], drop={"旧合同.docx"})
+    assert done["edits"] == edits
+    assert "contract_install_amount" not in done["extracted_fields"]
+    assert {c["key"]: c["lawyer_value"] for c in done["supplement_changes"]}["contract_install_amount"] == "120000"
+
+    kept = {key: {"value": value, "src": "律师人工确认修改"} for key, value in edits.items()}
+    body = {
+        "validated_json": {**done["extracted_fields"], **kept},
+        "run_id": done["run_id"],
+        "version": opened(done["run_id"])["version"],
+    }
+    text = _client().post("/api/generate", json=body).json()["complaint_text"]
+    assert "⚠️ 待核实：430000⟧元" in text
+    assert "设备款¥310000元 + 安装款¥120000元" in text
 
 
 def test_days_passing_between_two_runs_lists_nothing(world, monkeypatch):

@@ -1,4 +1,4 @@
-// 上传页文件表的一行：文件名、大小、移除；读完后加上材料类型下拉框和拆分。拆分过的文件，拆出的各份列在它下面，
+// 上传页、补充材料页（新增的文件）文件表的一行：文件名、大小、移除；读完后加上材料类型下拉框和拆分。拆分过的文件，拆出的各份列在它下面，
 // 各选各的类型，重新拆分、撤销、移除对着整个文件
 import { FileText, Scissors, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ import { Hints, Line, MaterialNotes, TypeSelect } from './MaterialRowParts';
 
 interface MaterialRowProps {
   row: UploadRow;
-  /** 已经传过一次：这时还没传的是补传的文件，要写明 */
+  /** 已经传过一次：这时还没传的是后来新增的文件，要写明 */
   uploaded: boolean;
   /** 「合同」不止一份，类型是合同的几行标黄 */
   checkContracts: boolean;

@@ -9,16 +9,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { Supplement } from '@/hooks/useSupplement';
 import { contractsToCheck } from '@/lib/materials';
 import { shortTime } from '@/lib/short-time';
 import { countsText, KEEP_ONE } from '@/lib/supplement';
 import { FileDropzone } from './FileDropzone';
-import { MaterialList } from './MaterialRowParts';
 import { MaterialReminders } from './MaterialReminders';
 import { MaterialTable } from './MaterialTable';
-import { SavedMaterialRow } from './SavedMaterialRow';
+import { SavedMaterialList } from './SavedMaterialList';
 import { UploadFeedback } from './UploadFeedback';
 import { UploadGuide } from './UploadGuide';
 
@@ -29,39 +27,19 @@ interface SupplementStepProps {
   onBack: () => void;
 }
 
-/** 还没读到已有的材料：读取中先占位，读不到写明原因 */
-function Unlisted({ error, onRetry }: { error: string | null; onRetry: () => void }) {
-  if (!error) return <Skeleton aria-label="正在读取已有的材料" className="h-40 rounded-lg" />;
-  return (
-    <Notice
-      tone="error"
-      action={<Button variant="outline" size="sm" onClick={onRetry}>重试</Button>}
-    >
-      {error}
-    </Notice>
-  );
-}
-
 function Materials({ supplement }: { supplement: Supplement }) {
   const { saved, materials, upload, split } = supplement;
   const checkContracts = contractsToCheck(materials) > 0;
-  if (!saved) return null;
   return (
     <>
-      <FileDropzone onFiles={upload.addFiles} compact />
-      <MaterialList title="案件里已有的材料">
-        {saved.map((m) => (
-          <SavedMaterialRow
-            key={m.id}
-            saved={m}
-            checkContracts={checkContracts}
-            onChoose={(choice) => supplement.choose(m.id, choice)}
-          />
-        ))}
-      </MaterialList>
+      {/* 读到已有的材料之前不能加：同名的要按已有的编号 */}
+      <div className="inert:opacity-60" inert={!saved}>
+        <FileDropzone onFiles={upload.addFiles} compact />
+      </div>
+      <SavedMaterialList supplement={supplement} checkContracts={checkContracts} />
       {upload.files.length > 0 && (
         <MaterialTable
-          title="新加的文件"
+          title="新增的文件"
           files={upload.files}
           session={upload.session}
           sending={upload.sending}
@@ -73,7 +51,7 @@ function Materials({ supplement }: { supplement: Supplement }) {
           onUndoSplit={split.undo}
         />
       )}
-      <MaterialReminders materials={materials} />
+      {saved && <MaterialReminders materials={materials} />}
     </>
   );
 }
@@ -117,7 +95,6 @@ export function SupplementStep({ supplement, expiresAt, onBack }: SupplementStep
         <CardContent className="flex flex-col gap-4">
           {/* 提交途中不能再动材料：受理后就离开本页，这时的改动进不了这次分析 */}
           <div className="flex flex-col gap-4 inert:opacity-60" inert={starting}>
-            {!saved && <Unlisted error={supplement.loadError} onRetry={supplement.retryLoad} />}
             <Materials supplement={supplement} />
           </div>
           <UploadFeedback upload={upload} split={split} />

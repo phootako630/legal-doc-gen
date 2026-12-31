@@ -60,6 +60,13 @@ def _contacts(people: list) -> str | None:
     return "；".join(parts) or None
 
 
+def _shown(value: object) -> str:
+    """单个值的写法同审核页的字段表（JS 的 String）：100000.0 写「100000」，小数原样、不用科学计数法。"""
+    if not isinstance(value, float):
+        return str(value)
+    return str(int(value)) if value.is_integer() else f"{Decimal(str(value)):f}"
+
+
 def system_values(fields: Mapping[str, Any]) -> dict[str, str | None]:
     """抽取字段 → 审核页显示的文字。不是给律师看的数据（如付款节点列表）不要。"""
     values: dict[str, str | None] = {}
@@ -67,7 +74,7 @@ def system_values(fields: Mapping[str, Any]) -> dict[str, str | None]:
         if key == "contacts" and isinstance(node, list):
             values[key] = _contacts(node)
         elif isinstance(node, dict) and "value" in node and not isinstance(node["value"], (list, dict)):
-            values[key] = None if node["value"] is None else str(node["value"])
+            values[key] = None if node["value"] is None else _shown(node["value"])
     return values
 
 

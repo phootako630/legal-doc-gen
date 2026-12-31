@@ -6,15 +6,17 @@ import type {
   FieldStatus,
   FieldValue,
   ReviewField,
-  SourceChannel,
   ValidationCheck,
 } from './types';
 import { contactsText, parseContacts } from './contacts';
 import { fieldNameMap, optionalSentenceKeys, reviewFieldKeys } from './field-map';
 import { isUncertainSource } from './ocr-source';
 
-// 用于绕过严格类型，按 key 动态访问 ExtractedFields
-type AnyFields = Record<string, unknown>;
+/** 取一个字段；结果里没有这一栏、或不是单个字段值的（contacts 是列表）为 undefined */
+function fieldOf(fields: ExtractedFields, key: string): FieldValue | undefined {
+  const fv = (fields as unknown as Record<string, unknown>)[key];
+  return fv && typeof fv === 'object' && 'value' in fv ? (fv as FieldValue) : undefined;
+}
 
 const OPTIONAL_SENTENCE = new Set(optionalSentenceKeys);
 
@@ -57,7 +59,6 @@ export function buildReviewFields(
   validations: ValidationCheck[] = [],
 ): ReviewField[] {
   const rows: ReviewField[] = [];
-  const raw = fields as unknown as AnyFields;
   const conflictKeys = collectConflictKeys(validations);
 
   for (const key of reviewFieldKeys) {
@@ -75,16 +76,10 @@ export function buildReviewFields(
       continue;
     }
 
-    const fv = raw[key];
-    if (!fv || typeof fv !== 'object' || !('value' in (fv as object))) continue;
+    const fv = fieldOf(fields, key);
+    if (!fv) continue;
 
-    const { value, src, page, channel, source_file } = fv as {
-      value: string | number | null;
-      src: string;
-      page?: number | null;
-      channel?: SourceChannel;
-      source_file?: string | null;
-    };
+    const { value, src, page, channel, source_file } = fv;
     // 确定性冲突优先级最高（conflict > missing > ocr_uncertain > normal）
     const status: FieldStatus = conflictKeys.has(key)
       ? 'conflict'
@@ -105,13 +100,31 @@ export function buildReviewFields(
   return rows;
 }
 
+/** 字段表有没有这一行：分析结果里有的，加上律师改过的（withEditedKeys） */
+export function hasFieldRow(
+  fields: ExtractedFields,
+  edits: Record<string, string>,
+  key: string,
+): boolean {
+  return key === 'contacts' || key in edits || fieldOf(fields, key) !== undefined;
+}
+
+/**
+ * 律师改过、分析结果里却没有这一栏的（补充材料后可能推不出来了，#598）补一个空的，律师的值才能照样显示、照样写进起诉状。
+ * 没改过的不补：结果里没有，是这个案件用不上这一栏，不是缺失
+ */
+function withEditedKeys(fields: ExtractedFields, edits: Record<string, string>): ExtractedFields {
+  const gone = reviewFieldKeys.filter((key) => !hasFieldRow(fields, {}, key) && key in edits);
+  return { ...fields, ...Object.fromEntries(gone.map((key) => [key, { value: null, src: '' }])) };
+}
+
 /** 建行后套上律师的修改（字段 key → 值）；状态仍是分析时的，由 withValidations 刷新 */
 export function buildEditedRows(
   fields: ExtractedFields,
   validations: ValidationCheck[],
   edits: Record<string, string>,
 ): ReviewField[] {
-  return buildReviewFields(fields, validations).map((r) =>
+  return buildReviewFields(withEditedKeys(fields, edits), validations).map((r) =>
     r.key in edits ? { ...r, editedValue: edits[r.key] } : r,
   );
 }
@@ -126,7 +139,8 @@ export function isAllFieldsMissing(fields: ExtractedFields): boolean {
  * #216）刷新。值、出处、页码、状态整行换掉，不留旧值的页码与来源文件；律师改过的行也换，与材料面板显示同一个来源
  * （#480），律师的修改（editedValue）原样保留。状态用提交的字段推（applyEditMap，与生成起诉状同一份），规则同初次建表
  * （buildReviewFields）：律师改过的行出处已是「律师人工确认修改」，原出处里的「不一致」「OCR」等提示不再算，补填的
- * 缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。rows 里没有的字段不新增行。
+ * 缺失行显示正常、改成空白显示缺失，与起诉状的标注一致。rows 里没有的字段不新增行；只因律师改过才有的行
+ * （withEditedKeys），改用系统的值后去掉。
  */
 export function withValidations(
   rows: ReviewField[],
@@ -137,7 +151,8 @@ export function withValidations(
     new Map(buildReviewFields(f, validations).map((r) => [r.key, r]));
   const current = byKey(fields);
   const submitted = byKey(applyEditMap(fields, collectEdits(rows)));
-  return rows.map((r) => {
+  const listed = rows.filter((r) => r.editedValue !== undefined || current.has(r.key));
+  return listed.map((r) => {
     const next = current.get(r.key) ?? r;
     if (r.editedValue === undefined) return next;
     const status = submitted.get(r.key)?.status ?? r.status;
@@ -156,7 +171,7 @@ export function applyEditMap(
   original: ExtractedFields,
   edits: Record<string, string>,
 ): ExtractedFields {
-  const result = structuredClone(original);
+  const result = structuredClone(withEditedKeys(original, edits));
 
   // 取到的就是 result（副本）里的字段，直接在上面改
   for (const [key, fv] of Object.entries(editedOriginals(result, edits))) {
@@ -180,12 +195,10 @@ export function editedOriginals(
   original: ExtractedFields,
   edits: Record<string, string>,
 ): EditedOriginals {
-  const raw = original as unknown as AnyFields;
   const found: EditedOriginals = {};
   for (const key of Object.keys(edits)) {
-    if (key === 'contacts') continue;
-    const fv = raw[key];
-    if (fv && typeof fv === 'object' && 'value' in fv) found[key] = fv as FieldValue;
+    const fv = fieldOf(original, key);
+    if (fv) found[key] = fv;
   }
   return found;
 }

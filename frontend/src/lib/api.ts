@@ -78,7 +78,7 @@ async function caseError(res: Response, fallback: string): Promise<Error> {
   return res.status === 404 || res.status === 410 ? new CaseGoneError(err.message) : err;
 }
 
-/** 上传文件，返回解析结果。takenNames：补传时已有材料的文件名，后端给同名的新材料编号 */
+/** 上传文件，返回解析结果。takenNames：再次上传、补充材料时已有材料的文件名，后端给同名的新材料编号 */
 export async function uploadFiles(
   files: File[],
   progressId: string,

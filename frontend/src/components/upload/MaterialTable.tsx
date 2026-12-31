@@ -1,5 +1,5 @@
 // 选中的文件表：一个文件一行（MaterialRow）。上传前只有文件名和大小，读完后在同一行确认材料类型、拆分。
-// 上传页、补充材料页（新加的文件）共用
+// 上传页、补充材料页（新增的文件）共用
 import type { DocType, ParsedFile } from '@/lib/types';
 import { uploadRows } from '@/lib/upload-rows';
 import type { UploadSession } from '@/lib/upload-session';

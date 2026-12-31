@@ -25,7 +25,7 @@ function rejected(err: unknown): unknown {
 }
 
 /** 案件里已有的材料；案件不存在、已到期、正在分析、不能补充的抛中文原因 */
-export async function fetchCaseMaterials(runId: string, signal: AbortSignal): Promise<CaseMaterials> {
+export async function fetchCaseMaterials(runId: string, signal?: AbortSignal): Promise<CaseMaterials> {
   try {
     return await request<CaseMaterials>(urlOf(runId, 'materials'), { signal }, '读取已有材料失败');
   } catch (err) {

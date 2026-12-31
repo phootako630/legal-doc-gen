@@ -1,4 +1,4 @@
-// 补传：只传新增的文件，已上传的材料与拆分结果保留。数据全部虚构
+// 再次上传：只传新增的文件，已上传的材料与拆分结果保留。数据全部虚构
 import { describe, expect, it } from 'vitest';
 import type { ParsedFile, UploadResponse } from './types';
 import { addUpload, dropFile, keepSelected, pendingFiles, takenNames } from './upload-session';
@@ -16,7 +16,7 @@ const response = (
   warning_indexes,
 });
 
-describe('补传', () => {
+describe('再次上传', () => {
   const big = file('案件材料.pdf');
   const report = file('验收报告.pdf');
 
@@ -45,7 +45,7 @@ describe('补传', () => {
     expect(takenNames(files, ['审批表.pdf', '安装合同.pdf'])).toEqual(['审批表.pdf', '安装合同.pdf', '验收报告.pdf']);
   });
 
-  it('上传途中移除的文件，结果并入后去掉；途中新选的留待补传', () => {
+  it('上传途中移除的文件，结果并入后去掉；途中新选的留待下次上传', () => {
     const wrong = file('安装合同.pdf');
     const merged = addUpload(null, [wrong, big], response(['安装合同.pdf', '案件材料.pdf']));
     const kept = keepSelected(merged, [big, report])!;
@@ -83,7 +83,7 @@ describe('补传', () => {
     expect(dropFile(dropFile(s, a)!, b)!.result.renamed).toEqual([]);
   });
 
-  it('补传时不能重用的名字：含合并文件的原名（撤销拆分后会回来），不重复', () => {
+  it('再次上传时不能重用的名字：含合并文件的原名（撤销拆分后会回来），不重复', () => {
     const origin = { filename: '案件材料.pdf', pages: [1] };
     const files = [
       { filename: '案件材料(原1页).pdf', origin },

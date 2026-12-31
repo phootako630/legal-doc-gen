@@ -1,4 +1,4 @@
-// 上传页已上传的材料：补传只传新增的文件，已上传的（几十上百 MB 的合并文件、律师做好的拆分）不动。纯函数
+// 上传页、补充材料页已上传的材料：再次上传只传新增的文件，已上传的（几十上百 MB 的合并文件、律师做好的拆分）不动。纯函数
 import type { ParsedFile, UploadResponse } from './types';
 
 export interface UploadSession {
@@ -44,7 +44,7 @@ export function addUpload(
 }
 
 /**
- * 补传时不能重用的文件名：已有材料的，以及拆出的各份所属合并文件的原名（撤销拆分后会回到列表里）。
+ * 再次上传时不能重用的文件名：已有材料的，以及拆出的各份所属合并文件的原名（撤销拆分后会回到列表里）。
  * 各份的原名相同，须去重，否则后端会把重复的当成同名材料。reserved 是补充材料时案件里保留的材料名
  */
 export function takenNames(files: ParsedFile[], reserved: string[] = []): string[] {

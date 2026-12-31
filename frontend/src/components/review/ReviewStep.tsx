@@ -20,7 +20,7 @@ import { attentionList } from '@/lib/attention-list';
 import { isAllFieldsMissing } from '@/lib/build-review-fields';
 import { mergedPageOfField } from '@/lib/merged-page';
 import { howToAdd } from '@/lib/supplement';
-import { newValues, shownChanges } from '@/lib/supplement-changes';
+import { newValueKeys, shownChanges } from '@/lib/supplement-changes';
 import {
   materialPanelView,
   panelFieldSource,
@@ -145,7 +145,7 @@ export function ReviewStep({
       stale={live.stale}
       initialEdits={edits}
       onEditsChange={onEditsChange}
-      newValues={newValues(current.supplement_changes)}
+      newValueKeys={newValueKeys(current.supplement_changes)}
       selectedKey={selectedKey}
       jump={selection.jump}
       onSelect={selection.select}

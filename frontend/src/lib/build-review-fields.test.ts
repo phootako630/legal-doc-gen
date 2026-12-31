@@ -1,7 +1,15 @@
 // 审核页字段状态：文件名含「扫描」「OCR」的文字版材料不标待核实，扫描件照样标（#205）；空值与可选句字段的缺失判定；
-// 律师改字段后按提交的字段推状态（withValidations，#216）。数据全部虚构
+// 律师改字段后按提交的字段推状态（withValidations，#216）；律师改过、分析结果里没有的一栏（#598）。数据全部虚构
 import { describe, expect, it } from 'vitest';
-import { buildReviewFields, withValidations } from './build-review-fields';
+import {
+  applyEditMap,
+  buildEditedRows,
+  buildReviewFields,
+  collectEdits,
+  hasFieldRow,
+  LAWYER_EDIT_SRC,
+  withValidations,
+} from './build-review-fields';
 import type { ExtractedFields, ReviewField, ValidationCheck } from './types';
 
 function statusOf(src: string): string | undefined {
@@ -133,5 +141,57 @@ describe('可选句字段的空值', () => {
       penalty_cap: { value: null, src: '合同约定了上限，但写法无法完整识别，请律师填写整句（如「最高不超过……」）' },
     } as unknown as ExtractedFields;
     expect(statusOf(fields, 'penalty_cap')).toBe('missing');
+  });
+});
+
+describe('律师改过、补充材料后的结果里没有的一栏（#598）', () => {
+  const KEY = 'contract_install_amount';
+  const RESULT = {
+    contacts: [],
+    contract_no: { value: '虚构-001', src: '《虚构合同.pdf》第1页' },
+    defendant_name: { value: '某某置业有限公司', src: '《虚构合同.pdf》第1页' },
+  } as unknown as ExtractedFields;
+  const EDITS = { [KEY]: '120000' };
+  const shown = (rows: ReviewField[]) => withValidations(rows, RESULT, []);
+  const row = (rows: ReviewField[], key: string) => shown(rows).find((r) => r.key === key);
+
+  it('仍有这一行，显示律师的值，不标缺失', () => {
+    expect(row(buildEditedRows(RESULT, [], EDITS), KEY)).toMatchObject({
+      value: null,
+      editedValue: '120000',
+      status: 'normal',
+    });
+    expect(row(buildEditedRows(RESULT, [], { [KEY]: '' }), KEY)?.status).toBe('missing');
+  });
+
+  it('写进起诉状用的字段，出处是律师改的；分析结果不动', () => {
+    expect(applyEditMap(RESULT, EDITS)).toMatchObject({ [KEY]: { value: '120000', src: LAWYER_EDIT_SRC } });
+    expect(KEY in RESULT).toBe(false);
+  });
+
+  it('再改别的一栏，这一栏的修改还在', () => {
+    const rows = buildEditedRows(RESULT, [], EDITS).map((r) =>
+      r.key === 'contract_no' ? { ...r, editedValue: '虚构-改' } : r,
+    );
+    expect(collectEdits(rows)).toEqual({ ...EDITS, contract_no: '虚构-改' });
+  });
+
+  it('改用新值后这一行去掉，不留一行「缺失」', () => {
+    const rows = buildEditedRows(RESULT, [], EDITS).map((r) =>
+      r.key === KEY ? { ...r, editedValue: undefined } : r,
+    );
+    expect(row(rows, KEY)).toBeUndefined();
+    expect(shown(rows).map((r) => r.key)).toEqual(buildReviewFields(RESULT).map((r) => r.key));
+  });
+
+  it('没改过的不补；联系人、不在字段表里的不受影响', () => {
+    expect(buildEditedRows(RESULT, [], { contacts: '张三（？）' }).map((r) => r.key).sort()).toEqual(
+      ['contacts', 'contract_no', 'defendant_name'],
+    );
+    expect(applyEditMap(RESULT, { contacts: '张三（？）', 某个不显示的字段: '1' })).not.toHaveProperty('某个不显示的字段');
+    expect(hasFieldRow(RESULT, {}, KEY)).toBe(false);
+    expect(hasFieldRow(RESULT, EDITS, KEY)).toBe(true);
+    expect(hasFieldRow(RESULT, {}, 'contract_no')).toBe(true);
+    expect(hasFieldRow(RESULT, {}, 'contacts')).toBe(true);
   });
 });

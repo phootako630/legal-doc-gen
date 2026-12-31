@@ -1,17 +1,19 @@
-// 补充材料页（#598）：已有材料的去留与类型、和新加的合起来、提交什么；案件和列表里的提示。数据全部虚构
+// 补充材料页（#598）：已有材料的去留与类型、和新增的合起来、提交什么；案件和列表里的提示。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CaseNotices } from '@/components/cases/CaseNotices';
+import { MaterialReminders } from '@/components/upload/MaterialReminders';
 import { SupplementStep } from '@/components/upload/SupplementStep';
 import type { Supplement } from '@/hooks/useSupplement';
 import { noticeText } from './case-watch';
 import { statusHints, unfinishedCount } from './case-list';
 import { canSplit } from './material-split';
-import { materialStatus } from './materials';
+import { materialStatus, UNREAD_TYPE } from './materials';
 import { shortTime } from './short-time';
 import {
   allMaterials,
+  alreadyListed,
   choicesChanged,
   countsText,
   keptNames,
@@ -69,7 +71,7 @@ describe('已有的材料', () => {
     expect(changed({ gone: { included: false } })).toBe(false);
   });
 
-  it('案件原有的至少留一份：只剩上次没成功加的、新加的都不够', () => {
+  it('案件原有的至少留一份：只剩上次没成功加的、新增的都不够', () => {
     expect(noneKept(savedMaterials(ALL, {}))).toBe(false);
     const none: SavedChoices = { a: { included: false }, b: { included: false } };
     expect(noneKept(savedMaterials(ALL, none))).toBe(true);
@@ -77,10 +79,10 @@ describe('已有的材料', () => {
   });
 });
 
-describe('和新加的合起来', () => {
+describe('和新增的合起来', () => {
   const saved = savedMaterials(ALL, { b: { included: false }, d: { included: false } });
 
-  it('去掉的不参与：缺什么、名称、提交的都只看保留的和新加的', () => {
+  it('去掉的不参与：缺什么、名称、提交的都只看保留的和新增的', () => {
     expect(allMaterials(saved, [REPORT]).map((m) => m.filename)).toEqual(['虚构审批表.pdf', '虚构新报告.pdf']);
     expect(materialStatus(allMaterials(saved, [REPORT])).missing).toEqual(['合同']);
     expect(keptNames(saved)).toEqual(['虚构审批表.pdf']);
@@ -91,9 +93,44 @@ describe('和新加的合起来', () => {
     });
   });
 
-  it('写明保留、去掉、新加几份，没有的不写', () => {
-    expect(countsText(saved, [REPORT, REPORT])).toBe('保留 1 份，去掉 3 份，新加 2 份');
+  it('写明保留、去掉、新增几份，没有的不写', () => {
+    expect(countsText(saved, [REPORT, REPORT])).toBe('保留 1 份，去掉 3 份，新增 2 份');
     expect(countsText(savedMaterials([CONTRACT], {}), [])).toBe('保留 1 份');
+  });
+});
+
+describe('没收到答复的那次提交，新增的材料是不是已在列表里', () => {
+  const file = (filename: string, over: Partial<ParsedFile> = {}) =>
+    ({ filename, identified_type: '合同', detected_type: '合同', is_scanned: false, page_count: 3, origin: null, ...over }) as ParsedFile;
+  const before = new Set(['a', 'b']);
+  const ADDED = [file('虚构新合同.pdf'), file('虚构补充协议.pdf', { identified_type: '补充协议' })];
+  const FIRST = material('n1', '虚构新合同.pdf');
+  const SECOND = material('n2', '虚构补充协议.pdf', { identified_type: '补充协议', in_case: false });
+  const listed = (added: ParsedFile[], more: CaseMaterial[], seen: ReadonlySet<string> | null = before) =>
+    alreadyListed(added, [APPROVAL, CONTRACT, ...more], seen);
+
+  it('全在才算；只在一部分、一份都没有、没有这样的提交、没有新增的都不算', () => {
+    expect(listed(ADDED, [FIRST, SECOND])).toBe(true);
+    expect(listed(ADDED, [FIRST])).toBe(false);
+    expect(listed(ADDED, [])).toBe(false);
+    expect(listed(ADDED, [FIRST, SECOND], null)).toBe(false);
+    expect(listed([], [FIRST])).toBe(false);
+  });
+
+  it('案件里原来就有同名的：不算送到；多出一份、后端编了号的才算', () => {
+    const same = [file('虚构合同.pdf')];
+    expect(listed(same, [])).toBe(false);
+    expect(listed(same, [material('n1', '虚构合同(2).pdf')])).toBe(true);
+    expect(listed(same, [material('n1', '虚构合同(旧).pdf')])).toBe(false);
+  });
+
+  it('名称一样、页数或类型等对不上的是另一份；一份只对一份', () => {
+    expect(listed([file('虚构新合同.pdf', { page_count: 9 })], [FIRST])).toBe(false);
+    expect(listed([file('虚构新合同.pdf', { identified_type: '战略合同' })], [FIRST])).toBe(false);
+    const part = (pages: number[]) => ({ origin: { filename: '虚构合并.pdf', pages } });
+    expect(listed([file('虚构新合同.pdf', part([1, 2]))], [material('n1', '虚构新合同.pdf', part([1, 2]))])).toBe(true);
+    expect(listed([file('虚构新合同.pdf', part([1, 2]))], [material('n1', '虚构新合同.pdf', part([3, 4]))])).toBe(false);
+    expect(listed([file('虚构新合同.pdf'), file('虚构新合同(2).pdf')], [FIRST])).toBe(false);
   });
 });
 
@@ -140,11 +177,42 @@ describe('补充材料页', () => {
     expect(html).not.toContain('材料都还在');
   });
 
-  it('已有的材料没读到：写明原因，可以重试，不能提交', () => {
-    const html = page({ saved: null, loadError: '网络连接失败，请检查网络设置后重试' });
+  const dropzoneOff = (html: string) => /inert=""><div class="flex flex-col gap-2"><div role="button"/.test(html);
+  const skeletonRows = (html: string) => html.split('size-7').length - 1;
+
+  it('还在读：标题和添加文件一行先显示，但不能添加、不能提交；原来有几份就占几行', () => {
+    const html = page({ saved: null, placeholderRows: 4 });
+    expect(html).toContain('案件里已有的材料');
+    expect(html).toContain('aria-label="正在读取已有的材料"');
+    expect(skeletonRows(html)).toBe(4);
+    expect(dropzoneOff(html)).toBe(true);
+    expect(dropzoneOff(page())).toBe(false);
+    expect(canStart(html)).toBe(false);
+    expect(html).not.toContain('缺少');
+  });
+
+  it('已有的材料没读到：写明原因，可以重试，不能提交；占的高度不变', () => {
+    const html = page({ saved: null, loadError: '网络连接失败，请检查网络设置后重试', placeholderRows: 4 });
+    expect(skeletonRows(html)).toBe(4);
+    expect(html).not.toContain('正在读取已有的材料');
     expect(html).toContain('网络连接失败');
     expect(html).toContain('重试');
     expect(canStart(html)).toBe(false);
+  });
+});
+
+describe('系统不读的材料', () => {
+  const settlement = (upload_index: number | null) =>
+    ({ filename: '虚构结算单.pdf', identified_type: UNREAD_TYPE, page_count: 5, upload_index }) as ParsedFile;
+  const page = (materials: ParsedFile[]) =>
+    renderToStaticMarkup(createElement(MaterialReminders, { materials }));
+
+  it('能拆分的才叫律师先拆分；案件里已有的不能拆，写明要重新上传', () => {
+    expect(page([settlement(0)])).toContain('请改正类型或先拆分');
+    const other = { filename: '虚构合并.pdf', identified_type: '合同', page_count: 9, upload_index: 0 } as ParsedFile;
+    const html = page([settlement(null), other]);
+    expect(html).not.toContain('先拆分');
+    expect(html).toContain('请去掉后重新上传再拆分');
   });
 });
 
@@ -183,7 +251,7 @@ describe('案件和列表的提示', () => {
     const failed = { supplement_failed: true, supplement_failure: '模型服务暂时不可用' };
     expect(notices(failed)).toContain('没有分析成功（模型服务暂时不可用），案件还是补充前的样子');
     expect(notices(failed)).toContain('请点「补充材料」');
-    expect(notices(failed, 'preview')).toContain('回到上一页点「补充材料」');
+    expect(notices(failed, 'preview')).toContain('请在「核对信息」一步点「补充材料」');
     expect(notices({ ...failed, supplement_failure: null })).toContain('没有分析成功，案件');
     expect(notices({ generated_before_supplement: true })).toContain('补充材料之前生成的');
     expect(notices({})).not.toContain('补充');

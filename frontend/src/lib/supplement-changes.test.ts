@@ -3,8 +3,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReviewStep } from '@/components/review/ReviewStep';
-import { newValues, previousAnswer, shownChanges } from './supplement-changes';
-import type { CaseState, PendingDecision, SupplementChange } from './types';
+import type { RecheckOutcome } from './live-validations';
+import { newValueKeys, previousAnswer, shownChanges } from './supplement-changes';
+import type { CaseState, ExtractedFields, PendingDecision, SupplementChange } from './types';
 
 const change = (key: string, over: Partial<SupplementChange> = {}): SupplementChange => ({
   key,
@@ -18,29 +19,40 @@ const CLEARED = change('project_site', { old: '虚构路1号', new: '虚构路2�
 const PLAIN = change('elevator_qty');
 const HIDDEN = change('某个审核页不显示的字段');
 const CHANGES = [EDITED, CLEARED, HIDDEN, PLAIN, change('acceptance_latest_date', { old: null, new: '2024年1月2日' })];
+/** 补充后的分析结果里有这几栏 */
+const fieldsOf = (...keys: string[]) =>
+  Object.fromEntries(keys.map((k) => [k, { value: '虚构', src: '' }])) as unknown as ExtractedFields;
+const LISTED = { supplement_changes: CHANGES, extracted_fields: fieldsOf('contract_no', 'project_site', 'elevator_qty') };
 const EDITS = { contract_no: '虚构-改', project_site: '' };
 
 describe('列出的变化', () => {
   it('审核页不显示的字段不列；顺序不变，律师改过的在前', () => {
-    const rows = shownChanges({ supplement_changes: CHANGES }, EDITS);
+    const rows = shownChanges(LISTED, EDITS);
     expect(rows.map((r) => r.key)).toEqual(['contract_no', 'project_site', 'elevator_qty', 'acceptance_latest_date']);
     expect(rows[0]).toMatchObject({ label: '合同编号', before: '虚构-001', after: '虚构-002', lawyer: '虚构-改' });
     expect(rows[1].lawyer).toBe(''); // 清空过也是改过
     expect(rows[2].lawyer).toBeNull();
     expect(rows[3]).toMatchObject({ before: '（空）', after: '2024年1月2日' });
-    expect(shownChanges({}, {})).toEqual([]);
+    expect(shownChanges({ extracted_fields: fieldsOf() }, {})).toEqual([]);
   });
 
   it('改用新值以后，仍列出变化，不再说按律师改的；没列在变化里的修改不影响', () => {
-    const rows = shownChanges({ supplement_changes: CHANGES }, { project_site: '', elevator_qty: '4' });
+    const rows = shownChanges(LISTED, { project_site: '', elevator_qty: '4' });
     expect(rows[0].lawyer).toBeNull();
     expect(rows[2].lawyer).toBeNull();
   });
 
   it('只有律师改过（含清空过）的几栏给「改用新值」', () => {
-    expect(newValues(CHANGES)).toEqual({ contract_no: '虚构-002', project_site: '虚构路2号' });
-    expect(newValues([change('contract_no', { new: null, lawyer_value: '改' })])).toEqual({ contract_no: '（空）' });
-    expect(newValues(undefined)).toEqual({});
+    expect([...newValueKeys(CHANGES)]).toEqual(['contract_no', 'project_site']);
+    expect(newValueKeys(undefined).size).toBe(0);
+  });
+
+  it('字段表里有没有这一行：结果里没有、律师也没改过的没有；联系人总有', () => {
+    const changes = [EDITED, PLAIN, change('contacts')];
+    const has = (edits: Record<string, string>) =>
+      shownChanges({ supplement_changes: changes, extracted_fields: fieldsOf('elevator_qty') }, edits).map((r) => r.hasRow);
+    expect(has({ contract_no: '虚构-改' })).toEqual([true, true, true]);
+    expect(has({})).toEqual([false, true, true]);
   });
 });
 
@@ -68,13 +80,18 @@ describe('审核页和断点页', () => {
     },
   } as unknown as CaseState;
 
-  const page = (over: Partial<CaseState> = {}, edits: Record<string, string> = EDITS, onSupplement?: () => void) =>
+  const page = (
+    over: Partial<CaseState> = {},
+    edits: Record<string, string> = EDITS,
+    onSupplement?: () => void,
+    recheckOutcome: RecheckOutcome | null = null,
+  ) =>
     renderToStaticMarkup(
       createElement(ReviewStep, {
         caseState: { ...CASE, ...over },
         edits,
         onEditsChange: () => {},
-        recheckOutcome: null,
+        recheckOutcome,
         onRecheckOutcome: () => {},
         onAnswer: async () => {},
         onGenerate: async () => {},
@@ -92,6 +109,32 @@ describe('审核页和断点页', () => {
     expect(count(html, '>改用新值<')).toBe(2);
     expect(count(page({}, { project_site: '' }), '>改用新值<')).toBe(1);
     expect(page({ supplement_changes: [] }, {})).not.toContain('补充材料后有变化');
+  });
+
+  it('「改用新值」写的是按律师其他修改重算后的值，不是补充那一刻的；空的写「（空）」', () => {
+    const recalculated = (value: string | null): RecheckOutcome => ({
+      base: CASE.validations,
+      validations: [],
+      failed: false,
+      refreshed: { edited_refreshed_fields: { contract_no: { value, src: '重算' } } },
+    });
+    const offered = (html: string) => /补充材料后的新值：<\/span>([^<]*)/.exec(html)?.[1];
+    expect(offered(page())).toBe('虚构-002');
+    expect(offered(page({}, EDITS, undefined, recalculated('虚构-003')))).toBe('虚构-003');
+    expect(offered(page({}, EDITS, undefined, recalculated(null)))).toBe('（空）');
+  });
+
+  it('补充后没有这一栏：律师改过的照样有一行，能改用新值；没改过的名称不给链接', () => {
+    const gone = change('contract_install_amount', { old: '100000', new: null, lawyer_value: '120000' });
+    const edits = { contract_install_amount: '120000' };
+    const html = page({ supplement_changes: [gone] }, edits);
+    expect(html).toContain('反馈问题：一体化合同安装款');
+    expect(count(html, '>改用新值<')).toBe(1);
+    expect(html).toContain('>一体化合同安装款</button>');
+    const after = page({ supplement_changes: [gone] }, {});
+    expect(after).not.toContain('反馈问题：一体化合同安装款');
+    expect(after).toContain('>一体化合同安装款</p>');
+    expect(after).not.toContain('>一体化合同安装款</button>');
   });
 
   it('不改「需处理」的项数，也不说「没有需处理的」', () => {
