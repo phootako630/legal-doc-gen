@@ -125,14 +125,14 @@ export function toPieces(sections: Section[]): SplitPiece[] {
   }));
 }
 
-/** 能拆分的材料：两页以上的 PDF，且不是拆出来的那几份（要改分界，对整份合并文件重新拆） */
+/** 可能合并了几份材料：两页以上的 PDF，且不是拆出来的那几份（要改分界，对整份合并文件重新拆） */
+export function maybeMerged(m: ParsedFile): boolean {
+  return !m.origin && m.page_count >= 2 && m.filename.toLowerCase().endsWith('.pdf');
+}
+
+/** 能拆分的材料：可能合并了几份、浏览器里还有这份文件的 */
 export function canSplit(m: ParsedFile): boolean {
-  return (
-    !m.origin &&
-    m.upload_index != null &&
-    m.page_count >= 2 &&
-    m.filename.toLowerCase().endsWith('.pdf')
-  );
+  return m.upload_index != null && maybeMerged(m);
 }
 
 // 审批表通常 1–5 页，系统最多识别 8 页（后端 AGENT_MAX_APPROVAL_OCR_PAGES）：再长多半是合并文件，后面的页不会被读

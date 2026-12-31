@@ -1,21 +1,16 @@
 // 审核页「需处理」清单（#586）：还有哪些要处理、为什么（归组见 lib/attention-list）；点名称跳到字段表那一行
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Notice } from '@/components/layout/Notice';
 import { RECHECK_FAILED_NOTE } from '@/lib/live-validations';
-import { cn } from '@/lib/utils';
 import type { AttentionItem, AttentionList } from '@/lib/attention-list';
+import type { ShownChange } from '@/lib/supplement-changes';
 import type { ReviewField } from '@/lib/types';
+import { FieldLink, GroupTitle, PREVIEW, ShowAll, type Select } from './AttentionParts';
+import { SupplementChanges } from './SupplementChanges';
 
-/** 同一条里字段多时先列这么多，其余点「显示全部」 */
-const PREVIEW = 6;
 /** 清单里带的值最多这么长：条款原文整段列出来就看不到重点了，全文点名称看 */
 const VALUE_MAX = 40;
-const LINK =
-  'rounded-sm text-left font-medium text-foreground underline decoration-border underline-offset-4 outline-none ' +
-  'hover:text-primary hover:decoration-primary focus-visible:ring-3 focus-visible:ring-ring/50';
-
-type Select = (key: string) => void;
 
 function FieldLinks({ rows, onSelect }: { rows: ReviewField[]; onSelect: Select }) {
   const [all, setAll] = useState(false);
@@ -25,30 +20,15 @@ function FieldLinks({ rows, onSelect }: { rows: ReviewField[]; onSelect: Select 
       {listed.map((r, i) => (
         <span key={r.key}>
           {i > 0 && '、'}
-          <button type="button" className={LINK} onClick={() => onSelect(r.key)}>
-            {r.label}
-          </button>
+          <FieldLink label={r.label} onClick={() => onSelect(r.key)} />
         </span>
       ))}
       {rows.length > PREVIEW && (
-        <button
-          type="button"
-          className="ml-2 rounded-sm text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-          onClick={() => setAll(!all)}
-        >
-          {all ? '收起' : `显示全部 ${rows.length} 项`}
-        </button>
+        <span className="ml-2">
+          <ShowAll all={all} count={rows.length} onToggle={() => setAll(!all)} />
+        </span>
       )}
     </>
-  );
-}
-
-function GroupTitle({ dot, children }: { dot: string; children: ReactNode }) {
-  return (
-    <h3 className="flex items-center gap-2 text-sm font-semibold">
-      <span className={cn('size-2 rounded-full', dot)} />
-      {children}
-    </h3>
   );
 }
 
@@ -131,18 +111,21 @@ function Folded({ title, lines }: { title: string; lines: string[] }) {
 
 interface AttentionPanelProps {
   list: AttentionList;
+  /** 补充材料后系统给出的值变了的几栏（#598），不影响生成；没补充过为空 */
+  changes?: ShownChange[];
   /** 最近一次重算失败：清单可能不是最新 */
   stale: boolean;
   onSelect: Select;
 }
 
-export function AttentionPanel({ list, stale, onSelect }: AttentionPanelProps) {
+export function AttentionPanel({ list, changes = [], stale, onSelect }: AttentionPanelProps) {
   return (
     <div className="flex flex-col gap-6">
       {stale && (
         <Notice dense role="status" icon={null} className="text-xs">{RECHECK_FAILED_NOTE}</Notice>
       )}
-      {list.total === 0 && <p className="text-sm text-muted-foreground">没有需处理的</p>}
+      <SupplementChanges changes={changes} onSelect={onSelect} />
+      {list.total === 0 && changes.length === 0 && <p className="text-sm text-muted-foreground">没有需处理的</p>}
       {list.unclear && <Unclear unclear={list.unclear} onSelect={onSelect} />}
       <Group title="对不上" dot="bg-status-conflict" items={list.conflicts} onSelect={onSelect} />
       <Group title="需要补充" dot="bg-status-missing" items={list.missing} onSelect={onSelect} />

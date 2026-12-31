@@ -156,7 +156,7 @@ def test_mismatch_pauses_then_lawyer_decides(monkeypatch):
     assert state.pending is not None
     assert state.pending.field_keys == ["elevator_qty"]
     assert state.pending.options == ["13", "15"]
-    assert "补充协议" in state.pending.question and "漏传" in state.pending.question
+    assert "漏传了验收报告或补充协议的，请点「补充材料」加上后重新分析。" in state.pending.question
 
     resumed = asyncio.run(run_resume(state.run_id, {"elevator_qty": "13"}))
     assert resumed.pending is None

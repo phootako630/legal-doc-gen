@@ -546,12 +546,12 @@ describe('materialLoadErrorMessage', () => {
     );
   });
 
-  it('PDF.js 解析不了（文件损坏）→ 提示核对文件后重新上传', () => {
+  it('PDF.js 解析不了（文件损坏）→ 提示核对文件，写明在哪一步换一份', () => {
     const broken = Object.assign(new Error('Invalid PDF structure.'), {
       name: 'InvalidPDFException',
     });
     expect(materialLoadErrorMessage(broken)).toBe(
-      '上传材料加载失败：上传材料无法打开，请核对文件后重新上传',
+      '上传材料加载失败：上传材料无法打开，请核对文件；要换一份，请在「核对信息」一步点「补充材料」',
     );
   });
 

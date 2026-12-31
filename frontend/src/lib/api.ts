@@ -78,7 +78,7 @@ async function caseError(res: Response, fallback: string): Promise<Error> {
   return res.status === 404 || res.status === 410 ? new CaseGoneError(err.message) : err;
 }
 
-/** 上传文件，返回解析结果。takenNames：补传时已有材料的文件名，后端给同名的新材料编号 */
+/** 上传文件，返回解析结果。takenNames：再次上传、补充材料时已有材料的文件名，后端给同名的新材料编号 */
 export async function uploadFiles(
   files: File[],
   progressId: string,
@@ -166,6 +166,24 @@ export class LoginRequiredError extends Error {}
 /** 请求编号不能再用（编号对应的案件接不下去、或对应别的材料）：再试要换一个新的 */
 export class RequestKeySpentError extends Error {}
 
+/** 上传好的材料 → 提交分析的写法；第一次分析、补充材料同一份 */
+export function fileInputs(files: ParsedFile[]) {
+  return files.map((f) => ({
+    filename: f.filename,
+    text: f.text,
+    is_scanned: f.is_scanned,
+    identified_type: f.identified_type,
+    detected_type: f.detected_type ?? null,
+    // 总页数：缺了后端记成 0，材料面板按页数核对的跳页（原文未找到跳到出处写的页等）一律跳不了
+    page_count: f.page_count,
+    pages: f.pages ?? [],
+    scan_layer_pages: f.scan_layer_pages ?? [],
+    file_id: f.file_id ?? null,
+    source_id: f.source_id ?? null,
+    origin: f.origin ?? null,
+  }));
+}
+
 /**
  * 发起分析（清点→抽取→代码校验），后端受理后立即返回案件编号，不等结果。
  * requestKey：同一批材料的请求编号。没送到、响应丢了时用同一个再试，后端不会重复分析。
@@ -178,20 +196,7 @@ export async function startAnalysis(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
     body: JSON.stringify({
-      files: files.map((f) => ({
-        filename: f.filename,
-        text: f.text,
-        is_scanned: f.is_scanned,
-        identified_type: f.identified_type,
-        detected_type: f.detected_type ?? null,
-        // 总页数：缺了后端记成 0，材料面板按页数核对的跳页（原文未找到跳到出处写的页等）一律跳不了
-        page_count: f.page_count,
-        pages: f.pages ?? [],
-        scan_layer_pages: f.scan_layer_pages ?? [],
-        file_id: f.file_id ?? null,
-        source_id: f.source_id ?? null,
-        origin: f.origin ?? null,
-      })),
+      files: fileInputs(files),
       // 系统没有联网查询：固定为 false，模型才不会在说明里写「需联网补全」
       internet_allowed: false,
     }),

@@ -102,6 +102,15 @@ def test_system_values_are_what_the_review_page_shows():
     assert system_values(fields) == {"total_amount": "100", "contract_no": None, "contacts": "张三（？）"}
 
 
+@pytest.mark.parametrize("value, shown", [
+    (100000.0, "100000"), (638667.2, "638667.2"), (0.1 + 0.2, "0.30000000000000004"), (-0.5, "-0.5"),
+    (0.00005, "0.00005"), (1e16, "10000000000000000"), (0.0, "0"), (3, "3"), ("100000.0", "100000.0"),
+])
+def test_numbers_are_written_as_in_the_field_table(value, shown):
+    """律师在两处看到的是同一个数：整数金额不带「.0」。文字原样。"""
+    assert system_values({"total_amount": {"value": value, "src": ""}}) == {"total_amount": shown}
+
+
 def _pending(**changed) -> dict:
     return {
         "kind": "confirm", "question": "写几台？", "options": ["2", "4"], "field_keys": ["elevator_qty"],

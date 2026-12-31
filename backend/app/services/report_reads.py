@@ -25,8 +25,9 @@ OVER_LIMIT = OCR_BUDGET_HINT
 ENOUGH = "数够台数后没有再读"  # 台数不够、接着读时数够了就停，后面没再读的页（#610）；不是到了页数上限
 FAILED = "识别失败"
 UNAVAILABLE = "识别服务暂时不可用"  # 一批多页隔几秒重读后仍全部失败：那一批和后面没再去读的页（#601）
-# 写进验收日期 / 台数出处的说法：台数对得上时不停断点，律师只在出处里看得到
-UNAVAILABLE_SRC = f"{UNAVAILABLE}，可稍后新建案件，重新上传全部材料再分析"
+# 写进验收日期 / 台数出处的说法：台数对得上时不停断点，律师只在出处里看得到。预览页也显示出处，那里没有「补充材料」按钮，
+# 所以按页面顶部步骤条上的名称写明在哪一步点（断点页、审核页都属于「核对信息」）
+UNAVAILABLE_SRC = f"{UNAVAILABLE}，可稍后在「核对信息」一步点「补充材料」重新分析"
 LOST = "上传材料取不到"
 PARTIAL = "没认全"
 BLANK = "空白页"  # 只在整份都是空白页（多半是扫坏了）时记：夹在中间的空白页算读过
@@ -40,8 +41,8 @@ RETRY_WAIT_S = 5
 _Target = TypeVar("_Target")
 _Result = TypeVar("_Result")
 
-# 停在台数断点上的案件没有「重新分析」，要重新识别只能重新上传
-_RETRY_HINT = "建议稍后新建案件，重新上传全部材料再分析一次。"
+# 材料没有改动也能在「补充材料」里重新分析（#598）：没识别成功的页会再识别，识别过的不重复识别
+_RETRY_HINT = "建议稍后点「补充材料」，不用改动材料，直接重新分析一次。"
 
 
 def plan_pages(
@@ -198,7 +199,7 @@ def _why(reasons: Iterable[str], unit: str) -> str:
 
 
 def unread_reports_note(files: list[dict], counted: bool = True) -> str:
-    """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；材料上记着有页因识别服务暂时不可用没读到的，提示稍后重新上传再分析。"""
+    """扫描报告没读完时，台数断点的问题里给律师看的说明（_unread_note）；材料上记着有页因识别服务暂时不可用没读到的，提示稍后重新分析。"""
     note = _unread_note(files, counted)
     stopped = any(UNAVAILABLE in _reasons(f) for f in files)
     return note + _RETRY_HINT if stopped else note
@@ -219,7 +220,7 @@ def _unread_note(files: list[dict], counted: bool) -> str:
     只有一份（常是多份报告合并成的一个扫描 PDF）时按页数说，份数说明不了问题。有几份时按「这份数出台数没有」说，不按首页
     读到没有说：首页可能是封面、台数在第 2 页，首页没认全或退回去用扫描文字层的又可能已经数进去了，按首页说会与台数对不上。
     没数出的份数 + 数出的份数 = 共几份。没数出的每份只写一个原因：有页因识别服务暂时不可用没读到的写这个，服务断掉时同一批里先失败的首页
-    多半也是它造成的，重新上传就可能读到；其余取最前面那页没读到的，台数通常在前面的页上，律师要知道的是那一页为什么没读到，
+    多半也是它造成的，稍后重新分析就可能读到；其余取最前面那页没读到的，台数通常在前面的页上，律师要知道的是那一页为什么没读到，
     后面的页因页数上限没读，不是数不出台数的原因。
     """
     reports = [f for f in files if f.get("identified_type") == "验收报告" and f.get("is_scanned")]

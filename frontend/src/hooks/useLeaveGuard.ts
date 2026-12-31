@@ -2,8 +2,8 @@
 import { useCallback, useState } from 'react';
 import type { LeaveRisk } from '@/lib/opened-case';
 
-/** 离开会丢什么；upload 是选好的材料还没开始分析 */
-export type LeaveLoss = { reason: 'upload' } | LeaveRisk;
+/** 离开会丢什么；upload 是选好的材料还没开始分析，supplement 是补充的材料还没重新分析 */
+export type LeaveLoss = { reason: 'upload' | 'supplement' } | LeaveRisk;
 
 export interface LeavePrompt {
   loss: LeaveLoss;

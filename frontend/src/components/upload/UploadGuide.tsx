@@ -1,4 +1,4 @@
-// 上传页右侧的材料清单：列出系统要读的材料类型及是否必需，律师上传前对照准备；识别后写明每类已有几份
+// 上传页、补充材料页右侧的材料清单：列出系统要读的材料类型及是否必需，律师上传前对照准备；识别后写明每类已有几份
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   DOC_TYPE_OPTIONS,

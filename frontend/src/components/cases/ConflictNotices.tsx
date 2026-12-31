@@ -9,6 +9,8 @@ const TEXT: Record<ConflictNotice['kind'], string> = {
   waiting:
     '这个问题已有一次回答正在处理（可能在别处提交，也可能是您刚才提交的），请稍候。处理完后，如果用的不是您这次的选择，会在这里说明。',
   retry: '上一次回答没有处理成功，请重新选择。',
+  supplement:
+    '这个案件已经在重新分析（可能在别处提交，也可能是您刚才提交的），这次选的材料没有再提交。分析完后请核对材料是否齐全，缺了的再点「补充材料」。',
 };
 
 interface ConflictNoticesProps {

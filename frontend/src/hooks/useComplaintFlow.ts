@@ -279,18 +279,24 @@ export function useComplaintFlow(
     if (seq === pageSeq.current) showProgress(id);
   };
 
+  /** 案件又开始分析了（重新分析、补充材料）：页面上正开着它就转到进度页 */
+  const showRestarted = (id: string) => {
+    if (opened.current?.runId !== id) return;
+    opened.current.saver.stop();
+    opened.current = null;
+    showProgress(id);
+  };
+
   /** 重新分析一个分析失败的案件，受理后返回；不能重新分析时抛中文原因 */
   const reanalyze = async (id: string): Promise<void> => {
     const finished = await reanalyzeCase(id).catch((err: unknown) => {
       onUnsure();
       throw err;
     });
-    if (!finished) onAnalyzing(id);
-    if (opened.current?.runId !== id) return;
-    if (finished) return loadCase(finished);
-    opened.current.saver.stop();
-    opened.current = null;
-    showProgress(id);
+    if (!finished) {
+      onAnalyzing(id);
+      showRestarted(id);
+    } else if (opened.current?.runId === id) loadCase(finished);
   };
 
   /** 回答断点；没被接受（已经回答过、或上一次回答还在处理）时载入最新内容，说明这次的选择有没有生效 */
@@ -336,7 +342,12 @@ export function useComplaintFlow(
       ...s,
       step: 'preview',
       complaint,
-      caseState: s.caseState && { ...s.caseState, status: 'generated', generated_version: version },
+      caseState: s.caseState && {
+        ...s.caseState,
+        status: 'generated',
+        generated_version: version,
+        generated_before_supplement: false,
+      },
     }));
   };
 
@@ -356,7 +367,10 @@ export function useComplaintFlow(
     runId,
     startAnalysis,
     reanalyze,
-    loadCase: (cs: CaseState) => loadCase(cs),
+    showRestarted,
+    loadCase: (cs: CaseState, conflict?: ConflictNotice) => loadCase(cs, { conflict }),
+    /** 打开的案件此刻的版本：等保存之后要取最新的，state 是等之前的 */
+    currentVersion: () => opened.current?.saver.state().version ?? null,
     openCase,
     /** 离开「我的案件」页：还没取回的案件不再打开，免得换掉律师正在看、正在改的内容 */
     cancelOpen: () => {

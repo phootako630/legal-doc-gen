@@ -26,6 +26,7 @@ interface PendingStepProps {
   error: string | null;
   onResume: (decisions: Record<string, string>) => void;
   onBack: () => void;
+  onSupplement?: () => void;
   workspace: PendingWorkspace;
   onTabChange: (tab: SidebarTab) => void;
   onDrawerOpenChange: (open: boolean) => void;

@@ -87,7 +87,7 @@ def test_unuploaded_strategic_leaves_kind_and_court_open_with_reminder():
         assert fields[key]["value"] is None, key
         assert fields[key]["src"] == STRATEGIC_UNRESOLVED_NOTE
     check = next(c for c in run_all_checks(fields) if c.key == "strategic_dispute")
-    assert check.applicable and check.needs_review and "上传战略合同" in check.message
+    assert check.applicable and check.needs_review and "加上战略合同后重新分析" in check.message
 
 
 def test_existing_dispute_clause_untouched():

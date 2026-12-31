@@ -1,4 +1,4 @@
-// 审核页底部操作栏：新建案件 / 整体反馈 / 确认并生成起诉状（含生成中与出错提示）
+// 审核页底部操作栏：新建案件 / 补充材料 / 整体反馈 / 确认并生成起诉状（含生成中与出错提示）
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ArrowRight, FilePlus2, Loader2, MessageSquareWarning, TriangleAlert } from 'lucide-react';
@@ -7,6 +7,8 @@ interface ReviewActionBarProps {
   generating: boolean;
   error: string | null;
   onBack: () => void;
+  /** 不能补充的案件不传，不显示按钮 */
+  onSupplement?: () => void;
   onFeedback: () => void;
   onGenerate: () => void;
 }
@@ -15,6 +17,7 @@ export function ReviewActionBar({
   generating,
   error,
   onBack,
+  onSupplement,
   onFeedback,
   onGenerate,
 }: ReviewActionBarProps) {
@@ -25,6 +28,9 @@ export function ReviewActionBar({
           <FilePlus2 />
           新建案件
         </Button>
+        {onSupplement && (
+          <Button variant="outline" onClick={onSupplement} disabled={generating}>补充材料</Button>
+        )}
         <Button
           variant="ghost"
           onClick={onFeedback}
