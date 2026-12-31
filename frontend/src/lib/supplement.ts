@@ -79,61 +79,6 @@ export function countsText(saved: SavedMaterial[], added: ParsedFile[]): string 
   return counts.flatMap(([label, n]) => (n > 0 ? [`${label} ${n} 份`] : [])).join('，');
 }
 
-/** 后端给同名的新材料编号：「报告.pdf」会成为「报告(2).pdf」 */
-function numberedFrom(filename: string, original: string): boolean {
-  const dot = original.lastIndexOf('.');
-  const [stem, ext] = dot > 0 ? [original.slice(0, dot), original.slice(dot)] : [original, ''];
-  const middle = filename.slice(stem.length, filename.length - ext.length);
-  return filename === stem + middle + ext && /^\(\d+\)$/.test(middle);
-}
-
-/** 提交过、没收到答复的一份新增材料 */
-export interface SentFile {
-  file: ParsedFile;
-  /** 第一次提交它时，列表里的材料编号 */
-  before: ReadonlySet<string>;
-}
-
-/** 是不是同一份文件：同后端给材料编号的口径（supplement.py 的 _material_id），换成同名的另一份不算 */
-const sameFile = (a: ParsedFile, b: ParsedFile) =>
-  a.filename === b.filename && (a.file_id ?? null) === (b.file_id ?? null) && a.text === b.text;
-
-/** 又一次提交没收到答复：记下这次新增的材料，已经记过的不动 */
-export function withSent(sent: SentFile[], added: ParsedFile[], materials: CaseMaterial[]): SentFile[] {
-  const before = new Set(materials.map((m) => m.id));
-  const unrecorded = added.filter((f) => !sent.some((s) => sameFile(s.file, f)));
-  return [...sent, ...unrecorded.map((file) => ({ file, before }))];
-}
-
-/**
- * 新增的材料是不是都提交过、没收到答复，却已在重新读到的列表里：在就是其实受理了，留着会再加一遍。
- * 列表里没有文件内容，看不出换过：没提交过的（换成同名的另一份）先排除。每份只在提交它之后多出来的里面找，案件里
- * 原来就有的同名文件不会当成刚加的那份；名称、类型、页数等都对得上才算，一份只对一份。
- */
-export function alreadyListed(added: ParsedFile[], materials: CaseMaterial[], sent: SentFile[]): boolean {
-  if (added.length === 0) return false;
-  const left = [...materials];
-  return added.every((f) => {
-    const before = sent.find((s) => sameFile(s.file, f))?.before;
-    if (!before) return false;
-    const alike = left.filter(
-      (m) =>
-        !before.has(m.id) &&
-        m.identified_type === f.identified_type &&
-        m.detected_type === (f.detected_type ?? null) &&
-        m.is_scanned === f.is_scanned &&
-        m.page_count === f.page_count &&
-        m.origin?.filename === f.origin?.filename &&
-        String(m.origin?.pages) === String(f.origin?.pages),
-    );
-    const found =
-      alike.find((m) => m.filename === f.filename) ??
-      alike.find((m) => numberedFrom(m.filename, f.filename));
-    if (found) left.splice(left.indexOf(found), 1);
-    return found !== undefined;
-  });
-}
-
 export function supplementRequest(
   version: number,
   saved: SavedMaterial[],

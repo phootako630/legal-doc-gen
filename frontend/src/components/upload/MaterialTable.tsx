@@ -16,6 +16,8 @@ interface MaterialTableProps {
   uploaded: boolean;
   /** 「合同」不止一份，类型是合同的几行标黄 */
   checkContracts: boolean;
+  /** 补充材料时案件里保留的材料名：新增的与它同名，提醒律师核对 */
+  savedNames?: string[];
   onRemove: (file: File) => void;
   onChangeType: (index: number, type: DocType) => void;
   /** 拆分这份合并文件，或对拆出来的几份重新拆分 */

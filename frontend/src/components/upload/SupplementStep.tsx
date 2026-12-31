@@ -12,7 +12,7 @@ import {
 import type { Supplement } from '@/hooks/useSupplement';
 import { contractsToCheck } from '@/lib/materials';
 import { shortTime } from '@/lib/short-time';
-import { countsText, KEEP_ONE } from '@/lib/supplement';
+import { countsText, keptNames, KEEP_ONE } from '@/lib/supplement';
 import { FileDropzone } from './FileDropzone';
 import { MaterialReminders } from './MaterialReminders';
 import { MaterialTable } from './MaterialTable';
@@ -28,12 +28,12 @@ interface SupplementStepProps {
 }
 
 function Materials({ supplement }: { supplement: Supplement }) {
-  const { saved, materials, upload, split } = supplement;
+  const { saved, ready, materials, upload, split } = supplement;
   const checkContracts = contractsToCheck(materials) > 0;
   return (
     <>
       {/* 读到已有的材料之前不能加：同名的要按已有的编号 */}
-      <div className="inert:opacity-60" inert={!saved}>
+      <div className="inert:opacity-60" inert={!ready}>
         <FileDropzone onFiles={upload.addFiles} compact />
       </div>
       <SavedMaterialList supplement={supplement} checkContracts={checkContracts} />
@@ -45,20 +45,20 @@ function Materials({ supplement }: { supplement: Supplement }) {
           sending={upload.sending}
           uploaded
           checkContracts={checkContracts}
+          savedNames={keptNames(saved ?? [])}
           onRemove={upload.removeFile}
           onChangeType={upload.changeType}
           onSplit={split.open}
           onUndoSplit={split.undo}
         />
       )}
-      {/* 重新读取时、没读到时，提醒按上一次的材料先留着，下面的按钮不移位 */}
-      {(saved || materials.length > 0) && <MaterialReminders materials={materials} />}
+      {saved && <MaterialReminders materials={materials} />}
     </>
   );
 }
 
 function SubmitButton({ supplement }: { supplement: Supplement }) {
-  const { saved, upload, noneKept, starting } = supplement;
+  const { ready, upload, noneKept, starting } = supplement;
   const waiting = upload.pending.length;
   if (upload.loading || starting) {
     return (
@@ -71,7 +71,7 @@ function SubmitButton({ supplement }: { supplement: Supplement }) {
   return (
     <Button
       className="min-w-32"
-      disabled={!saved || (waiting === 0 && noneKept)}
+      disabled={!ready || (waiting === 0 && noneKept)}
       onClick={() => void (waiting > 0 ? upload.submit() : supplement.start())}
     >
       {waiting > 0 ? `上传新增的 ${waiting} 个文件` : '重新分析'}

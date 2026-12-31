@@ -9,7 +9,6 @@ import { reloadNotice } from '@/lib/conflict-notice';
 import type { LeaveRisk } from '@/lib/opened-case';
 import {
   allMaterials,
-  alreadyListed,
   CHANGED_ELSEWHERE,
   choicesChanged,
   keptNames,
@@ -18,8 +17,6 @@ import {
   supplementRequest,
   type SavedChoice,
   type SavedChoices,
-  type SentFile,
-  withSent,
 } from '@/lib/supplement';
 import { canRetryLater, fetchCaseMaterials, submitSupplement } from '@/lib/supplement-api';
 import { submitSaved } from '@/lib/supplement-submit';
@@ -64,7 +61,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
   const [choices, setChoices] = useState<SavedChoices>({});
   const [starting, setStarting] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
-  // 案件重新载入过（caseSeq）、点了「重试」，都要重新读：读到之前不再显示原来的列表，也不能提交
+  // 案件重新载入过（caseSeq）、点了「重试」，都要重新读：读到之前原来的列表留着，但不能改，也不能提交
   const listKey = `${flow.caseSeq}:${attempt}`;
   const ready = listed?.key === listKey && !loadError;
   const materials = listed?.list.materials ?? [];
@@ -74,8 +71,6 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
   const added = upload.session?.result.files ?? [];
   // 每次提交、清空加一：清空之后才有结果的那次提交，不能动页面
   const seq = useRef(0);
-  // 没收到答复的那几次提交加的材料
-  const unanswered = useRef<SentFile[]>([]);
 
   // 案件在别处又开始分析时转到进度页，选好的先留着，分析完回来接着选
   const visible = runId !== null && flow.step === 'review' && flow.caseState?.run_id === runId;
@@ -83,7 +78,6 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
 
   const clear = () => {
     seq.current++;
-    unanswered.current = [];
     upload.clear();
     split.clear();
     setRunId(null);
@@ -94,16 +88,11 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
     setRefusal(null);
   };
 
-  /** 换上读到的列表。上次提交没收到答复、其实受理了的，新增的文件已在列表里，从新增里清掉 */
+  /** 换上读到的列表。提交途中案件可能重新载入过，按此刻的 listKey 记 */
   const onListed = useRef<(list: CaseMaterials) => void>(() => {});
   onListed.current = (list) => {
     setListed({ key: listKey, list });
     setLoadError(null);
-    if (upload.pending.length > 0 || !alreadyListed(added, list.materials, unanswered.current)) return;
-    unanswered.current = [];
-    upload.clear();
-    split.clear();
-    setRefusal((r) => r && { ...r, session: null }); // 说明照样显示
   };
   const onListFailed = useRef<(err: unknown) => void>(() => {});
   onListFailed.current = (err) => {
@@ -117,7 +106,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
     const ctrl = new AbortController();
     setLoadError(null);
     fetchCaseMaterials(runId, ctrl.signal).then(
-      (next) => !ctrl.signal.aborted && onListed.current(next),
+      (list) => !ctrl.signal.aborted && onListed.current(list),
       (err: unknown) => !ctrl.signal.aborted && onListFailed.current(err),
     );
     return () => ctrl.abort();
@@ -137,11 +126,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
         isCurrent,
         listed: materials,
         fetchList: () => fetchCaseMaterials(runId),
-        send: (version) =>
-          submitSupplement(runId, supplementRequest(version, saved, added)).catch((err: unknown) => {
-            if (canRetryLater(err)) unanswered.current = withSent(unanswered.current, added, materials);
-            throw err;
-          }),
+        send: (version) => submitSupplement(runId, supplementRequest(version, saved, added)),
       });
       if (outcome.type === 'started') {
         onAnalyzing(runId);
@@ -178,10 +163,10 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
     runId,
     visible,
     busy,
-    /** 已有的材料；还没读到为 null */
-    saved: ready ? saved : null,
-    /** 还没读到时占几行：重新读取时按原来的份数 */
-    placeholderRows: materials.length || 3,
+    /** 已有的材料；重新读取时、没读到时是上一次读到的，一次都没读到过为 null */
+    saved: listed && saved,
+    /** saved 是最新的：没读到最新的之前不能改、不能加文件、不能提交 */
+    ready,
     loadError,
     retryLoad: () => setAttempt((n) => n + 1),
     choose,
@@ -190,7 +175,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
     /** 重新分析用的全部材料 */
     materials: allMaterials(saved, added),
     added,
-    noneKept: ready && noneKept(saved),
+    noneKept: listed !== null && noneKept(saved),
     starting,
     refusal: current ? refusal : null,
     start,

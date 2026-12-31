@@ -17,10 +17,10 @@ export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
   const contracts = contractsToCheck(materials);
   const unread = materialCount(materials, UNREAD_TYPE);
   const unreadMerged = materials.filter((m) => m.identified_type === UNREAD_TYPE && maybeMerged(m));
-  // 能拆的直接拆；案件里已有的浏览器里没有文件，要重新上传；单页、Word、拆出来的不用拆
-  let splitText = '。';
-  if (unreadMerged.some(canSplit)) splitText = '或先拆分。';
-  else if (unreadMerged.length > 0) splitText = '；几份材料合在一份 PDF 里的，请去掉后重新上传再拆分。';
+  // 能拆的直接拆；案件里已有的浏览器里没有文件，要重新上传。两种都有就都写；单页、Word、拆出来的不用拆
+  const splitText =
+    (unreadMerged.some(canSplit) ? '或先拆分' : '') +
+    (unreadMerged.every(canSplit) ? '' : '；案件里已有的 PDF 要拆分的，请去掉后重新上传再拆分');
 
   return (
     <div className="flex flex-col gap-2 empty:hidden">
@@ -34,7 +34,7 @@ export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
         <Notice dense role="status" icon={null} className="text-xs">
           有 {unread} 份材料的类型是「{docTypeLabel(UNREAD_TYPE)}
           」，系统没有读这些材料，签证、报价、结算金额请自行核对。如果里面有合同等其他材料，请改正类型
-          {splitText}
+          {splitText}。
         </Notice>
       )}
 

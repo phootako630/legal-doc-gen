@@ -1,5 +1,5 @@
 // 上传页、补充材料页文件表共用的几小块：列表外框、一行的名称与操作、材料情况、类型下拉框、要律师留意的
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { CircleHelp, ScanText, TriangleAlert } from 'lucide-react';
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { splitHint } from '@/lib/material-split';
@@ -7,13 +7,14 @@ import { DOC_TYPE_OPTIONS, docTypeLabel, typeChanged, unrecognizedNote } from '@
 import type { DocType, ParsedFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
-interface MaterialListProps {
+interface MaterialListProps extends ComponentProps<'ul'> {
   title: string;
   hint?: string;
-  children: ReactNode;
+  /** 叠在各行上面的内容：各行照样占着高度，周围不移位 */
+  cover?: ReactNode;
 }
 
-export function MaterialList({ title, hint, children }: MaterialListProps) {
+export function MaterialList({ title, hint, cover, className, ...list }: MaterialListProps) {
   return (
     <div className="flex flex-col gap-2">
       {/* 上传前后都占一行，读完时表格不往下跳 */}
@@ -21,9 +22,10 @@ export function MaterialList({ title, hint, children }: MaterialListProps) {
         {title}
         {hint && <span className="ml-2 text-xs font-normal text-muted-foreground">{hint}</span>}
       </p>
-      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-        {children}
-      </ul>
+      <div className="relative grid grid-cols-1 overflow-hidden rounded-lg border border-border *:[grid-area:1/1]">
+        <ul className={cn('divide-y divide-border', className)} {...list} />
+        {cover}
+      </div>
     </div>
   );
 }
@@ -102,9 +104,17 @@ export function TypeSelect({ material: m, onChange }: {
   );
 }
 
-/** 要律师留意的：该拆分没拆、有没识别的页 */
-export function Hints({ material: m }: { material: ParsedFile }) {
-  return [splitHint(m), m.unread_note].map(
+const SAME_NAME = '案件里已有同名的材料，请核对是不是同一份。是同一份的，请移除这里的';
+
+interface HintsProps {
+  material: ParsedFile;
+  /** 补充材料时案件里保留的材料名 */
+  savedNames?: string[];
+}
+
+/** 要律师留意的：该拆分没拆、有没识别的页、案件里已有同名的 */
+export function Hints({ material: m, savedNames }: HintsProps) {
+  return [splitHint(m), m.unread_note, savedNames?.includes(m.filename) && SAME_NAME].map(
     (text) =>
       text && (
         <p key={text} className="flex items-start gap-1.5 text-xs text-status-review">

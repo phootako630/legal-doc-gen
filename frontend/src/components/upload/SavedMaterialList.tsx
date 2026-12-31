@@ -1,4 +1,5 @@
-// 补充材料页里案件已有的材料：读取中先画几行骨架，没读到时在同一位置写明原因，占的高度相同，周围不移位
+// 补充材料页里案件已有的材料：第一次读取时画几行骨架；重新读取时上一次的材料留在原处，变淡、不能改。没读到的，
+// 原因叠在同一位置，各行仍占着高度，周围不移位
 import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -10,7 +11,7 @@ import { SavedMaterialRow } from './SavedMaterialRow';
 /** 一行的高度、分栏同 SavedMaterialRow，窄屏操作同样换到下一行（MaterialRowParts 的 Line） */
 function SkeletonRow() {
   return (
-    <div className="flex gap-2 px-3 py-2">
+    <li className="flex gap-2 px-3 py-2">
       <span className="flex h-lh shrink-0 items-center text-sm">
         <Skeleton className="size-4" />
       </span>
@@ -24,33 +25,6 @@ function SkeletonRow() {
           <Skeleton className="size-7" />
         </div>
       </div>
-    </div>
-  );
-}
-
-function Unlisted({ supplement }: { supplement: Supplement }) {
-  const { loadError, placeholderRows, retryLoad } = supplement;
-  return (
-    <li className="grid *:[grid-area:1/1]">
-      <div
-        role={loadError ? undefined : 'status'}
-        aria-label={loadError ? undefined : '正在读取已有的材料'}
-        className={cn(loadError && 'invisible')}
-      >
-        <div aria-hidden className="divide-y divide-border">
-          {Array.from({ length: placeholderRows }, (_, i) => <SkeletonRow key={i} />)}
-        </div>
-      </div>
-      {loadError && (
-        <Notice
-          tone="error"
-          dense
-          className="m-2 self-center"
-          action={<Button variant="outline" size="sm" onClick={retryLoad}>重试</Button>}
-        >
-          {loadError}
-        </Notice>
-      )}
     </li>
   );
 }
@@ -62,21 +36,37 @@ interface SavedMaterialListProps {
 }
 
 export function SavedMaterialList({ supplement, checkContracts }: SavedMaterialListProps) {
-  const { saved, choose } = supplement;
+  const { saved, ready, loadError, retryLoad, choose } = supplement;
   return (
-    <MaterialList title="案件里已有的材料">
-      {saved ? (
-        saved.map((m) => (
-          <SavedMaterialRow
-            key={m.id}
-            saved={m}
-            checkContracts={checkContracts}
-            onChoose={(choice) => choose(m.id, choice)}
-          />
-        ))
-      ) : (
-        <Unlisted supplement={supplement} />
-      )}
+    <MaterialList
+      title="案件里已有的材料"
+      inert={!ready}
+      className={cn(saved && 'inert:opacity-60', loadError && 'inert:opacity-0')}
+      cover={
+        loadError ? (
+          <Notice
+            tone="error"
+            dense
+            className="m-2 self-center"
+            action={<Button variant="outline" size="sm" onClick={retryLoad}>重试</Button>}
+          >
+            {loadError}
+          </Notice>
+        ) : (
+          !ready && <span role="status" className="sr-only">正在读取已有的材料</span>
+        )
+      }
+    >
+      {saved
+        ? saved.map((m) => (
+            <SavedMaterialRow
+              key={m.id}
+              saved={m}
+              checkContracts={checkContracts}
+              onChoose={(choice) => choose(m.id, choice)}
+            />
+          ))
+        : [0, 1, 2].map((i) => <SkeletonRow key={i} />)}
     </MaterialList>
   );
 }
