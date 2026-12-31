@@ -85,13 +85,14 @@ describe('已有的材料', () => {
 describe('和新增的合起来', () => {
   const saved = savedMaterials(ALL, { b: { included: false }, d: { included: false } });
 
-  it('去掉的不参与：缺什么、名称、提交的都只看保留的和新增的', () => {
+  it('去掉的不参与：缺什么、名称、提交的都只看保留的和新增的；编号另外全部报上', () => {
     expect(allMaterials(saved, [REPORT]).map((m) => m.filename)).toEqual(['虚构审批表.pdf', '虚构新报告.pdf']);
     expect(materialStatus(allMaterials(saved, [REPORT])).missing).toEqual(['合同']);
     expect(keptNames(saved)).toEqual(['虚构审批表.pdf']);
     expect(supplementRequest(7, saved, [REPORT])).toEqual({
       version: 7,
       kept: [{ id: 'a', identified_type: '审批表' }],
+      seen: ['a', 'b', 'c', 'd'],
       added: [REPORT],
     });
   });

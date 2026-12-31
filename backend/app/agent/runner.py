@@ -564,29 +564,27 @@ def _first_analysis(
         names = unique_filenames([f.get("filename", "") for f in files])
         named = [{**f, "filename": name} for f, name in zip(files, names)]
         case_snapshot.start(run_id, named, internet_allowed, owner)
-        materials = without_source_ids(named)
         run_log.log_event(
             "run_start",
-            files=len(materials),
-            scanned=sum(bool(f.get("is_scanned")) for f in materials),
+            files=len(named),
+            scanned=sum(bool(f.get("is_scanned")) for f in named),
             internet_allowed=internet_allowed,
         )
-        await run_graph(run_id, graph_input(materials, internet_allowed), [])
+        await run_graph(run_id, graph_input(named, internet_allowed), [])
 
     return work
 
 
-def without_source_ids(files: list[dict]) -> list[dict]:
-    """线上案件快照（#157）：source_id 只进快照、不进分析流程——否则提示词与 eval 回放时不同，录下的调用对不上。"""
-    return [{k: v for k, v in f.items() if k != "source_id"} for f in files]
-
-
-def graph_input(materials: list[dict], internet_allowed: bool) -> dict:
-    """从头分析一组材料时，图的初始状态。"""
+def graph_input(files: list[dict], internet_allowed: bool) -> dict:
+    """
+    从头分析一组材料时，图的初始状态。source_id 从材料里取出来单放一项：留在材料里的话，提示词与 eval 回放时不同，录下的调用
+    对不上。补充材料时据此认内容相同的（supplement._uploaded）。
+    """
     return {
-        "files": materials,
+        "files": [{k: v for k, v in f.items() if k != "source_id"} for f in files],
+        "source_ids": [f.get("source_id") for f in files],
         "internet_allowed": internet_allowed,
-        "scanned_filenames": [f["filename"] for f in materials if f.get("is_scanned")],
+        "scanned_filenames": [f["filename"] for f in files if f.get("is_scanned")],
         "pending": None,
     }
 

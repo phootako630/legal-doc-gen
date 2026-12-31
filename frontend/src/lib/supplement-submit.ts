@@ -1,5 +1,6 @@
 // 提交补充材料（#598）：先把审核页的修改存完，再用最新的版本提交。重新分析后系统会按律师的修改决定保留什么、提示什么，
-// 有修改没存上就不提交，免得丢掉。提交时没列出的材料会被删掉，所以发送之前再读一次列表，和律师看到的不同就不提交
+// 有修改没存上就不提交，免得丢掉。提交时没列出的材料会被删掉，所以发送之前再读一次列表，和律师看到的不同就不提交；
+// 读完到受理之间又变了的，由后端拒绝
 import { CaseChangedError } from './api';
 import type { LeaveRisk } from './opened-case';
 import type { CaseMaterial, CaseMaterials, CaseState } from './types';

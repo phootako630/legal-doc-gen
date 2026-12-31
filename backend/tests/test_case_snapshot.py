@@ -1,5 +1,5 @@
 # 线上案件快照（#157）：上传存原件 → 分析建快照 → 断点作答 → 导出起诉状补全；只认自己的会话；
-# source_id 不进分析流程；目录权限；保留期清理；未开启时什么都不写。全部虚构数据。
+# source_id 不留在分析用的材料里；目录权限；保留期清理；未开启时什么都不写。全部虚构数据。
 import asyncio
 import io
 import json
@@ -92,7 +92,7 @@ def test_full_flow_snapshot(snap, monkeypatch):
     assert isinstance(review["readiness"], int)
     assert (snap / "branch" / f"{case['branch_table']}.json").read_text(encoding="utf-8") == '{"虚构": 1}'
 
-    # source_id 只进快照，不进分析流程（提示词须与 eval 回放时一致）
+    # source_id 不留在材料里（提示词须与 eval 回放时一致）
     async def stored_files() -> list[dict]:
         from app.agent.graph import get_graph
 

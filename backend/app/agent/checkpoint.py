@@ -74,7 +74,7 @@ class Supplement:
     thread: str
     replaces: str  # 开始时案件当前结果所在的 thread，换好后删掉
     files: list[dict]  # 这次的全部材料，同上传时的样子，带 source_id
-    unused: list[str]  # 换好后要删的暂存文件：原案件的、以前没成功的那几次加过的，这次都没用
+    unused: list[str]  # 换好后要删的暂存文件：原案件的、历次补充加过的，这次都没用
     applied: list[dict[str, Any]] = field(default_factory=list)  # 这次沿用的断点答案，按先后；换之前才写
     snapshot_saved: bool = False  # 案件快照已换好，收尾时不再换（supplement_swap.settle）
 

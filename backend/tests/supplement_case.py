@@ -7,7 +7,7 @@ import os
 from app.agent import checkpoint
 from app.agent import nodes as nodes_mod
 from app.agent.graph import get_graph
-from app.services import file_store
+from app.services import file_store, run_log
 from app.services.material_location import material_ref
 from app.services.word_material import word_ref
 from tests.test_my_cases import _async_client, _client
@@ -145,6 +145,7 @@ def request(run_id: str, add=(), drop=(), retype=None) -> dict:
             for m in listed["materials"]
             if m["included"] and m["filename"] not in drop
         ],
+        "seen": [m["id"] for m in listed["materials"]],
         "added": list(add),
     }
 
@@ -176,6 +177,26 @@ def supplement(run_id: str, add=(), drop=(), retype=None, user: str = "jia") -> 
             return await post_and_wait(c, run_id, body)
 
     return play(go())
+
+
+def post(run_id: str, body: dict, user: str = "jia"):
+    """提交补充，不等分析。"""
+    return _client(user).post(f"/api/case/{run_id}/supplement", json=body)
+
+
+def fail(world: World, run_id: str, add=(), **change) -> dict:
+    """补充一次，最后一步出错。"""
+    world.last_step = RuntimeError("虚构的模型故障")
+    case = supplement(run_id, add, **change)
+    world.last_step = None
+    assert case["supplement_failed"] is True
+    return case
+
+
+def events(name: str) -> list[dict]:
+    """运行日志里的这种记录。"""
+    with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
+        return [e for e in map(json.loads, f) if e["event"] == name]
 
 
 def graph_values(run_id: str) -> dict:
