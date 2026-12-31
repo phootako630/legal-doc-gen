@@ -70,6 +70,32 @@ def test_whole_line_titles_are_recognized(head, table):
     assert found.type == "未知" and found.is_handover_list
 
 
+@pytest.mark.parametrize("text", [
+    # 标题前后有栏目
+    "项目名称：虚构小区电梯安装合同项目\n资料移交清单\n1\n安装合同",
+    "资料移交清单\n项目名称：虚构小区电梯安装合同项目\n验收日期：２０９９年１月１日\n合同号：XX-1\n序号 名称\n1 检验报告",
+    "资料移交清单\n移交单位（盖章）：\n合同名称：电梯安装合同\n1 检验报告",
+    # 说明句没有冒号
+    "资料移交清单\n根据双方签订的电梯安装合同，现将以下资料移交物业单位\n1\n安装合同",
+    # 全角、圈码、识别错字的表头
+    "Ｎｏ．１２\n资料移交清单（２）\n１　电梯监督检验报告　２份", "资料移交清单\n①钥匙\n②安装合同",
+    "资料移交清单\n予号　名祢　数最\n1 电梯监督检验报告 2份",
+])
+def test_lists_with_columns_or_misread_characters(text):
+    assert identify("001.pdf", text) == Identified("未知", is_handover_list=True)
+
+
+@pytest.mark.parametrize("text", [
+    "{}：\n移交清单\n1", "{}:\n移交清单\n1", "移交清单\n{}：\n1", "{}：虚构小区\n移交清单\n1",
+    "移交清单\n项目名称：虚构小区\n{}\n1", "移交清单\n虚构电梯有限公司\n项目名称：虚构小区\n地址：虚构路\n{}：\n1",
+    "移交清单\n3号{}\n1", "移交清单\n2099年度{}\n1",
+])
+@pytest.mark.parametrize(("name", "expected"), [("电梯安装合同", "合同"), ("电梯监督检验报告", "验收报告")])
+def test_material_titles_next_to_the_list_title_keep_the_type(text, name, expected):
+    """合同、报告的标题带冒号、后面写着项目名、和清单标题隔着栏目，仍是标题，不是栏目。"""
+    assert identify("001.pdf", text.format(name)) == Identified(expected)
+
+
 @pytest.mark.parametrize(("filename", "text", "expected"), [
     # 正文提到移交
     ("001.pdf", CONTRACT, "合同"), ("001.pdf", REPORT + "\n随附资料移交清单", "验收报告"),
@@ -98,6 +124,14 @@ def test_whole_line_titles_are_recognized(head, table):
     # 同一页下方接着报告、合同的正文
     ("001.pdf", f"{REPORT_LIST}\n电梯监督检验报告 第1页 共6页\n检验结论：合格", "验收报告"),
     ("001.pdf", f"{CONTRACT_LIST}\n{CONTRACT}", "合同"),
+    # 扫描识别错字
+    ("001.pdf", "电梯安装台同及资料移交清单\n本合同约定安装电梯5台", "合同"),
+    ("001.pdf", "电梯安装台同：\n移交清单\n本合同约定安装电梯5台", "合同"), ("001.pdf", "资料移交请单\n1\n检验报告", "验收报告"),
+    # 没有关键词的材料标题
+    ("001.pdf", "虚构公司诉讼流程\n移交清单\n1\n安装合同", "合同"), ("001.pdf", "移交清单\n工程联系单\n1\n安装合同", "签证报价结算资料"),
+    # 写成一段话的、没有表头和序号的：里面的检验报告照旧认
+    ("001.pdf", "电梯移交单\n项目名称：虚构小区\n3号梯经检验合格（检验报告编号：XN-2099-03），现移交物业单位使用", "验收报告"),
+    ("001.pdf", "资料移交清单\n钥匙\n电梯监督检验报告", "验收报告"),
     # 验收移交单可能就是验收材料
     ("001.pdf", "电梯验收移交单\n1\n电梯监督检验报告", "验收报告"), ("001.pdf", "电梯验收及交接单\n电梯监督检验报告", "验收报告"),
     ("001.pdf", "电梯验收合格移交单\n1\n电梯监督检验报告", "验收报告"),
@@ -323,6 +357,16 @@ def test_vector_contract_behind_the_list_is_the_case_contract(monkeypatch, world
     other = world.contract("设备合同.pdf", qty=4, no="XX9000999")
     case = analyze([approval(), other, world.report(1), world.report(2), bound])
     assert not any("设备合同.pdf" in _src(case, k) for k in FROM_CONTRACT)
+
+
+def test_contract_titled_above_the_list_title_is_the_case_contract(monkeypatch, world):
+    """一页扫描件，「安装合同：」下一行是「移交清单」，没有「第几条」：仍是本案合同，条款不能取自另一份设备合同。"""
+    text = f"电梯安装合同：\n移交清单\n合同编号：{CONTRACT_NO}\n本合同约定安装电梯2台，验收合格后付清总价。\n甲方（盖章） 乙方（盖章）"
+    bound = _handover(monkeypatch, world, text, scanned=True)
+    other = world.contract("设备合同.pdf", qty=4, no="XX9000999")
+    case = analyze([approval(), other, world.report(1), world.report(2), bound])
+    assert not any("设备合同.pdf" in _src(case, k) for k in FROM_CONTRACT)
+    assert "虚构移交单.pdf" in _src(case, "elevator_qty_by_contract")
 
 
 @pytest.mark.parametrize("scanned", [False, True], ids=["文字版", "扫描件"])
