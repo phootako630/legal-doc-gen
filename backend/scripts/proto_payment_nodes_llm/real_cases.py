@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import sys
@@ -35,6 +36,7 @@ os.environ["LLM_FALLBACK_MODEL"] = ""  # 只比 DeepSeek：失败就记没拿到
 # 先导入 eval_cases：它在导入 app 之前把会话库、上传目录指到临时目录，关掉运行日志和案件快照
 from scripts.eval_cases import _case_dirs  # noqa: I001
 
+from app import config
 from app.agent.graph import reset_graph
 from app.services import branch_registry, derived_fields, validators
 from app.services.payment_nodes import PaymentStage, parse_payment_stages
@@ -99,10 +101,14 @@ def _failure(result: dict, strict: bool) -> str:
     这一遍为什么不能拿来比，能比返回空。只留异常类型，消息可能含案卷内容。
     OCR 缓存未命中发生在线程里、被当成单页识别失败，案件不出错，要看调用统计（同基线门槛）；裁判未命中不影响打分。
     """
-    if result.get("error"):
-        return result["error"].split(":")[0]
-    missed = [m for m in result["stats"]["misses"] if m != JUDGE_MISS]
-    return "CacheMiss" if strict and missed else ""
+    stats = result["stats"]
+    missed = Counter(m for m in stats["misses"] if m != JUDGE_MISS)
+    if strict and missed:  # 分清是哪一种对不上：OCR 按页收费，补录比模型调用贵得多
+        return (
+            f"缓存未命中（{'、'.join(f'{k} {n} 次' for k, n in missed.items())}；"
+            f"命中 OCR {stats['ocr_hits']} 次、LLM {stats['llm_hits']} 次）"
+        )
+    return result["error"].split(":")[0] if result.get("error") else ""
 
 
 def _reason_kind(reason: str) -> str:
@@ -213,7 +219,24 @@ def _split(row: dict) -> str:
     return "只有正则认出" if row["regex"] else "都没认出"
 
 
-def render(rows: list[dict]) -> str:
+def _setup(root: str) -> list[str]:
+    """当前用的模型与上次 eval 用的模型：缓存键含模型名，两边不同时整批案件都会未命中。只有模型名、模式和计数。"""
+    lines = [f"- 当前：LLM {config.DEEPSEEK_MODEL}，OCR {config.QWEN_OCR_MODEL}"]
+    for path in sorted(Path(root).glob("_runs/*/results.json"))[-3:]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            meta, cases = data["meta"], data["cases"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        failed = sum(bool(c.get("error")) for c in cases)
+        lines.append(
+            f"- eval {meta.get('run')}（{meta.get('mode')}{'，严格' if meta.get('strict') else ''}）："
+            f"LLM {meta.get('llm_model')}，OCR {meta.get('ocr_model')}，{len(cases)} 个案件、{failed} 个出错"
+        )
+    return lines
+
+
+def render(rows: list[dict], setup: list[str]) -> str:
     done = [r for r in rows if "skip" not in r]
     skipped = Counter(r["skip"] for r in rows if "skip" in r)
     pending = sum(r["clauses"] for r in rows if r.get("skip") == NOT_ASKED)
@@ -225,6 +248,7 @@ def render(rows: list[dict]) -> str:
         f"# 付款节点：正则 vs LLM + 不变量（{datetime.now():%Y-%m-%d %H:%M}）", "",
         f"案件 {len(rows)} 个，可比 {len(done)} 个。跳过：" + ("；".join(f"{k} × {v}" for k, v in skipped.items()) or "无"),
         *([f"去掉 --offline 再跑，这些案件约需调用模型 {pending} 次。"] if pending else []), "",
+        *setup, "",
         "## 换成 LLM 后（与律师的标准答案比）", "",
         "| 项目 | 数量 |", "|---|---|",
         f"| 字段变好（取值、来源、页码、审核提醒） | {total['better']} |",
@@ -306,7 +330,7 @@ async def main() -> None:
     finally:
         await reset_graph()  # 关掉 checkpoint 的 SQLite 连接线程，否则进程结束不了
 
-    report = render(rows)
+    report = render(rows, _setup(args.root))
     out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     private = out.with_name(out.stem + ".private.md")
     write_private(out, report)
