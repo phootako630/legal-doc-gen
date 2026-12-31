@@ -1,7 +1,7 @@
 // 批量登记的测试：按文件名列出、重复与上限、日期和指派、哪几条不能保存。名称、编号均为虚构
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegisterEntry } from './register';
 import { defendantIndex } from './same-defendant';
 import {
@@ -110,6 +110,10 @@ describe('日期与指派', () => {
 });
 
 describe('合同编号重复', () => {
+  // 不是今年的日期会带年份：固定在 DAY 那天，跨年后照样通过
+  beforeEach(() => void vi.useFakeTimers({ now: Date.parse(DAY) }));
+  afterEach(() => void vi.useRealTimers());
+
   const OLD = entry('AH9000001', '2026-12-20');
   const NEW = entry('AH9000001', '2026-12-28');
   /** 在页面上勾选「再次要求起诉，仍然登记」 */
