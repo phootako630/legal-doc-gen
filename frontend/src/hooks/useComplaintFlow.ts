@@ -86,7 +86,8 @@ const stepFor = (cs: CaseState): FlowStep =>
 
 /**
  * owner：案件所属账号，换人时由 App 整个重新挂载；signedIn：当前能不能发请求（登录过期时为 false）；
- * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），律师离开了也要在结束时提醒；
+ * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），或作答被拒、别处已经在分析，律师离开了也要在结束时提醒；
+ * supplementing 是那次分析的是不是补充材料；
  * onUnsure：上面几种提交没成功或没收到答复，要向服务器核对到底开始了没有
  */
 export function useComplaintFlow(

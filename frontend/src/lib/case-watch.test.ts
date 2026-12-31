@@ -332,6 +332,32 @@ it('提醒还没看时重新取列表、退出再登录：这次等的是什么�
   expect(t.titles()).toEqual([NOT_SUPPLEMENTED, '分析完成']);
 });
 
+/** 补充没成功的提醒还没看，案件之后变成 next（中途没见过「分析中」），重新取列表后的提醒 */
+const reloadedAfterFailure = async (before: Status, ...next: Status[]) => {
+  const t = setup({ a: 'analyzing' });
+  t.server.more.a = { supplementing: true };
+  t.watch.start();
+  await tick(0);
+  t.server.cases.a = before;
+  t.server.more.a = { supplement_failed: true };
+  await tick();
+  expect(t.titles()).toEqual([NOT_SUPPLEMENTED]);
+  for (const status of next) {
+    t.server.cases.a = status;
+    await t.watch.reload();
+  }
+  return t.titles();
+};
+
+it('补充没成功的提醒还没看，断点在别处答完了：提醒改成分析完成', async () => {
+  expect(await reloadedAfterFailure('pending', 'review')).toEqual(['分析完成']);
+});
+
+it('提醒还没看，只是在别处生成了起诉状、或一时读不出：没有又分析一次，仍说没有分析成功', async () => {
+  expect(await reloadedAfterFailure('review', 'generated')).toEqual([NOT_SUPPLEMENTED]);
+  expect(await reloadedAfterFailure('pending', 'unreadable', 'pending')).toEqual([NOT_SUPPLEMENTED]);
+});
+
 it('取列表的途中又发起了另一种：以发起时记下的为准，不被旧列表改掉', async () => {
   const t = setup({ a: 'analyzing' }); // 正在处理断点作答
   t.server.more.a = { supplementing: false };

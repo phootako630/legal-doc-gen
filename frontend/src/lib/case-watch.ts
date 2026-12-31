@@ -100,8 +100,11 @@ export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
     }
     // 名称、状态以最新的列表为准：别处改过名称、重新分析了的，提醒跟着变
     const kept = state.notices.flatMap((n) => {
-      const latest = byId.get(n.run_id);
-      return latest ? { ...latest, waitedSupplement: n.waitedSupplement } : [];
+      const found = byId.get(n.run_id);
+      if (!found) return [];
+      // 补充没成功、停在断点的，后来不在断点了：在别处答完了，最近一次分析不是补充材料。一时读不出的不算
+      const answered = n.status === 'pending' && !['pending', 'unreadable'].includes(found.status);
+      return { ...found, waitedSupplement: n.waitedSupplement && !answered };
     });
     const notices = [...kept, ...ended].filter((c) => !tracked.has(c.run_id));
     set({ cases, loading: false, error: null, notices });
