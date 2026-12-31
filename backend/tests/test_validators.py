@@ -125,6 +125,13 @@ def test_qty_contract_missing_follows_report():
     assert c.message == "台数不一致：审批表 10 台；验收报告 12 台。合同台数未读到，按验收报告 12 台写，请核验。"
 
 
+def test_totals_not_read_are_said_to_be_unread():
+    # 主合同写了、没有采用的另有说法，见 test_order_totals.py
+    checks = {c.key: c.message for c in run_all_checks({"contract_total_in_contract": {"value": None, "src": "未找到"}})}
+    assert checks["contract_total_match"] == "没有读到合同正文里的总价或审批表合同总额，两者未核对。"
+    assert checks["qty_consistency"] == "写明台数的材料不足两份，未比对台数。"
+
+
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改", "律师人工确认修改"])
 def test_qty_lawyer_confirmed_contract_qty(src):
     # 合同 15、报告 12、律师在断点选了 15：面板写律师确认的台数，保留各来源明细，

@@ -10,6 +10,7 @@ from app.services.order_totals import (
     order_reading,
     unread_order,
 )
+from app.services.validators import run_all_checks
 
 ROW1, ROW2 = "| 1 | 乘客电梯 | 2 台 | 150,000.00 | 300,000.00 |", "| 2 | 载货电梯 | 1 台 | 180,000.00 | 180,000.00 |"
 FREIGHT = "| 3 | 运费 | | | 20,000.00 |"
@@ -256,6 +257,19 @@ def test_unread_order_or_approval_is_said():
     assert blank.needs_review and "审批表合同总额没有读到，没有比对" in blank.message
 
 
+@pytest.mark.parametrize("value, src, said", [
+    (None, "律师人工确认修改", ("合同总额没有填写", "签约台数没有填写")),
+    (" ", "律师人工确认修改", ("合同总额没有填写", "签约台数没有填写")),
+    ("待定", "律师人工确认修改", ("您填写的合同总额没有认出数字", "您填写的签约台数没有认出数字")),
+    (None, f"主合同《主合同.pdf》写的，{MAIN_CONTRACT_HINT}，没有采用", ("合同总额取自主合同，没有采用", "签约台数取自主合同，没有采用")),
+    (None, "未找到", ("审批表合同总额没有读到", "审批表签约台数没有读到")),
+])
+def test_nothing_to_compare_with_says_why(value, src, said):
+    checks = _checks([_order("一.pdf", 2, 300000)], total=value, qty=value, src=src)
+    for check, why in zip((checks["order_amount"], checks["order_qty"]), said):
+        assert check.needs_review and check.message.endswith(f"；{why}，没有比对。请自行核对。"), check.message
+
+
 def test_cases_without_orders_have_no_such_check():
     assert order_checks({"total_amount": {"value": 1}}, [{"filename": "合同.pdf", "identified_type": "合同"}]) == []
 
@@ -301,6 +315,27 @@ def test_approved_value_found_only_in_the_main_contract_is_left_to_the_lawyer(ke
     enrich_provenance(fields, files)
     drop_main_contract_totals(fields, files)
     assert fields[key]["value"] is None and fields[key]["src"].endswith("没有采用，请按审批表填写")
+
+
+def test_numbers_of_the_main_contract_not_used_are_not_said_to_be_unread():
+    """主合同写了总价、台数但没有采用：各处提醒都不说没读到。"""
+    fields = {
+        "contract_total_in_contract": _node("9000000"), "elevator_qty_by_contract": _node(40),
+        "total_amount": _node("9000000"), "supplement_agreement": {"value": "《补充协议.docx》", "src": "系统判定"},
+        "elevator_qty_by_approval": {"value": 5, "src": "《审批表.pdf》"},
+        "elevator_qty_by_acceptance": {"value": 2, "src": "《验收报告.pdf》"},
+    }
+    drop_main_contract_totals(fields, MAIN_FILES)
+    apply_derived_fields(fields)
+    qty = {c.key: c for c in run_all_checks(fields)}["qty_consistency"]
+    assert qty.needs_review and qty.message == (
+        "台数不一致：审批表 5 台；验收报告 2 台。主合同写的台数不是本案几张订单的，没有采用，按验收报告 2 台写，请核验。"
+    )
+    assert "合同总额取自主合同" in fields["supplement_sentence"]["src"] and "未识别，" not in fields["supplement_sentence"]["src"]
+    del fields["supplement_agreement"], fields["elevator_qty_by_acceptance"]
+    checks = {c.key: c.message for c in run_all_checks(fields)}
+    assert checks["contract_total_match"] == "主合同写的总价不是本案几张订单的，没有采用，没有与审批表合同总额核对。"
+    assert checks["qty_consistency"] == "主合同写的台数不是本案几张订单的，没有采用；其余写明台数的材料不足两份，未比对台数。"
 
 
 def test_values_set_by_the_lawyer_and_ordinary_cases_are_left_alone():

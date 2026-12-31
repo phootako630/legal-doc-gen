@@ -45,7 +45,7 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
   3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract.
-  4. `contract_choice`, `orders`: when no single contract can be identified, pause and ask the lawyer: sue on one contract, one master contract plus orders, a merged claim (not supported yet), or not sure. For orders, read their quantities and amounts and flag differences from the approval form. For the last two answers nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
+  4. `contract_choice`, `orders`: when no single contract can be identified, pause and ask the lawyer: sue on one contract, one master contract plus orders, a merged claim (not supported yet), or not sure. For orders, read their quantities and amounts and list them against the approval form for the lawyer to check. For the last two answers nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
   5. `extract`: the LLM extracts fields as structured output.
   6. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
   7. `qty_check`, `retention`, `validate`: lawyer breakpoints.

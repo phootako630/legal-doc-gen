@@ -12,12 +12,18 @@ from collections.abc import Container
 from decimal import Decimal
 from typing import Any, Literal, NamedTuple
 
-from app.services.derived_fields import MAIN_CONTRACT_HINT, OCR_BUDGET_HINT
+from app.services.derived_fields import OCR_BUDGET_HINT
 from app.services.extraction import field_source_file, is_missing
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.page_reads import format_page_ranges, read_and_unread, text_pages
 from app.services.report_reads import FAILED, LOST, PARTIAL
-from app.services.validators import ValidationCheck, _yuan, parse_amount, parse_qty
+from app.services.validators import (
+    MAIN_CONTRACT_HINT,
+    ValidationCheck,
+    _yuan,
+    parse_amount,
+    parse_qty,
+)
 
 _Kind = Literal["qty", "amount"]
 _LABEL: dict[_Kind, str] = {"qty": "台数", "amount": "金额"}
@@ -273,12 +279,22 @@ def _shown(value: float, kind: _Kind) -> str:
 
 
 def _against(fields: dict, kind: _Kind) -> tuple[float | None, str]:
-    """比对的另一边：审批表的合同总额、签约台数；律师在审核页改过的按改后的值，说法跟着变。"""
+    """
+    比对的另一边：审批表的合同总额、签约台数，和它的叫法；律师在审核页改过的按改后的值，说法跟着变。
+    没有数可比的返回 None 和原因：律师清空的、填了认不出的、出处是主合同没有采用的，都不说「没有读到」。
+    """
     key, name = ("elevator_qty_by_approval", "签约台数") if kind == "qty" else ("total_amount", "合同总额")
     node = fields.get(key)
     raw = node.get("value") if isinstance(node, dict) else node
-    whose = "您填写的" if is_lawyer_confirmed(node) else "审批表"
-    return (parse_qty(raw) if kind == "qty" else parse_amount(raw)), f"{whose}{name}"
+    lawyer = is_lawyer_confirmed(node)
+    value = parse_qty(raw) if kind == "qty" else parse_amount(raw)
+    if value is not None:
+        return value, f"{'您填写的' if lawyer else '审批表'}{name}"
+    if lawyer:
+        return None, f"您填写的{name}没有认出数字" if str(raw or "").strip() else f"{name}没有填写"
+    if MAIN_CONTRACT_HINT in str(node.get("src") if isinstance(node, dict) else ""):
+        return None, f"{name}取自主合同，没有采用"
+    return None, f"审批表{name}没有读到"
 
 
 def order_checks(fields: dict, files: list[dict]) -> list[ValidationCheck]:
@@ -302,7 +318,7 @@ def _order_check(fields: dict, orders: list[dict], kind: _Kind) -> ValidationChe
     summed = f"系统读到 {count} 张订单，{label}合计 {_shown(total, kind)}（{each}）"
     other, other_name = _against(fields, kind)
     if other is None:
-        message = f"{summed}；{other_name}没有读到，没有比对。请自行核对。"
+        message = f"{summed}；{other_name}，没有比对。请自行核对。"
         return ValidationCheck(key, True, message, related, needs_review=True)
     gap = total - other
     ask = "系统可能漏读或读错，请对照订单核对"

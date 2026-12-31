@@ -70,7 +70,12 @@ from app.services.payment_nodes import (
     split_payment_sections,
 )
 from app.services.register_match import strip_invisible
-from app.services.validators import parse_amount, parse_date, parse_qty
+from app.services.validators import (
+    MAIN_CONTRACT_HINT,
+    parse_amount,
+    parse_date,
+    parse_qty,
+)
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
 # 补充确认单第 3 题：以「全国银行间同业拆借中心公布的一年期贷款市场报价利率」为准
@@ -954,8 +959,6 @@ CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
 # 材料里有多份合同、按编号认不准本案那一份时，没取的合同字段出处里带这句（services/clause_source.py 写入，#369）：
 # 条款可能就在没取的那份里，不下「合同未约定」的结论，起诉状【待补充】后写明原因
 CONTRACT_UNCLEAR_HINT = "材料里有多份合同，分不清哪一份是本案合同"
-# 律师指定了一份主合同加几张订单时，主合同写的总价、台数的出处里带这句（services/order_totals.py 写入，#635）
-MAIN_CONTRACT_HINT = "不是本案几张订单的"
 # 「另有类型不明的材料」提醒的开头（clause_source.mark_unknown_materials 追加在出处末尾），读出处里的条款说明时去掉
 UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
 
@@ -3391,7 +3394,7 @@ def supplement_sentence_field(fields: dict) -> dict:
         return {"value": "", "src": "未识别到补充协议"}
     if total is None:
         return {"value": "后双方签订补充协议，确认合同总价变更为¥【待补充】元。",
-                "src": f"识别到补充协议 {files}；合同总额未识别，请律师核对表述，待核实"}
+                "src": f"识别到补充协议 {files}；{_not_taken(fields, 'total_amount', '合同总额')}，请律师核对表述，待核实"}
     return {
         "value": f"后双方签订补充协议，确认合同总价变更为¥{_plain_number(total)}元。",
         "src": f"按律师规则：识别到补充协议 {files}，表述请律师核对（可能调整单价、数量、规格或税率），待核实",
