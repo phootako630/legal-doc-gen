@@ -1,7 +1,7 @@
 // 审核步里的断点：材料里有几份合同，按合同编号认不准本案那一份（#635）。列出各份合同和认不准的原因，请律师选本案的情形，
 // 再标出哪份是本案合同（或哪份是主合同、哪些是订单）。不替律师预选；这时还没有抽取字段，没有可核对的内容，不带侧栏。
 import { useState } from 'react';
-import { Check, FilePlus2, Loader2, TriangleAlert } from 'lucide-react';
+import { Check, FilePlus2, Loader2 } from 'lucide-react';
 import { ChoiceChip } from '@/components/layout/ChoiceChip';
 import { Notice } from '@/components/layout/Notice';
 import { Button } from '@/components/ui/button';
@@ -37,10 +37,13 @@ const LEFT_BLANK =
 const RESULT: Record<ContractCase, string> = {
   single: '其余合同的内容不会采用。',
   main_orders:
-    '付款、违约、争议、质保条款和签约日期取自主合同。合同总价仍按审批表写，与订单合计不同时会提醒您。没有标的合同，内容不会采用。',
+    '付款、违约、争议、质保条款和签约日期取自主合同。合同总价仍按审批表写，与订单合计不同时会提醒您。没有选为主合同或订单的，内容不会采用。',
   merge: `系统还不支持几份合同合并起诉，需要您手工合并。提交后，${LEFT_BLANK}`,
   unsure: `提交后，${LEFT_BLANK}`,
 };
+
+/** 主合同认成了别的类型（如战略合同），不在列表里 */
+const MAIN_NOT_LISTED = '主合同没列出来的，可在「补充材料」里把它的类型改为「合同」。';
 
 function ContractList({ contracts, draft, disabled, onToggle }: {
   contracts: ContractOption[];
@@ -152,15 +155,13 @@ export function ContractChoiceStep({
 
         {draft.choice === 'merge' && <Notice role="status">{RESULT.merge}</Notice>}
         {draft.choice && draft.choice !== 'merge' && (
-          <p role="status" className="text-sm text-muted-foreground">{RESULT[draft.choice]}</p>
-        )}
-
-        {shownError && (
-          <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-            <TriangleAlert className="size-3.5 shrink-0" />
-            {shownError}
+          <p role="status" className="text-sm text-muted-foreground">
+            {RESULT[draft.choice]}
+            {draft.choice === 'main_orders' && onSupplement && MAIN_NOT_LISTED}
           </p>
         )}
+
+        {shownError && <Notice tone="error">{shownError}</Notice>}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
