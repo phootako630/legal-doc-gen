@@ -61,7 +61,7 @@
 |---|---|
 | 页面外框、页边距、内容宽度 | `layout/PageBody` |
 | 一块内容 | `ui/card` |
-| 页面里的出错、冲突、提醒、说明 | `layout/Notice`（弹窗和侧栏里加 `dense`），里面的文字按钮用 `NoticeLink` |
+| 页面里的出错、冲突、提醒、说明 | `layout/Notice`（弹窗和侧栏里加 `dense`），里面的文字按钮用 `NoticeLink`，列表里的文字按钮也可用它 |
 | 标签 + 输入框 + 说明 | `layout/FormField` |
 | 下拉选择 | `layout/NativeSelect` |
 | 几个选项里点一个 | `layout/ChoiceChip` |

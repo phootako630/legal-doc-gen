@@ -57,7 +57,7 @@ export function Notice({
   );
 }
 
-/** 提醒条里的文字按钮（「查看」「知道了」） */
+/** 提醒条里的文字按钮（「查看」「知道了」），也可用在列表里（「展开」「收起」） */
 export function NoticeLink({ className, ...props }: ComponentProps<'button'>) {
   return (
     <button

@@ -6,7 +6,8 @@ import { groupMissingNotes, type MissingGroup, type MissingNote } from '@/lib/co
 import { cn } from '@/lib/utils';
 
 function MissingItem({ labels, reason }: MissingGroup) {
-  const [open, setOpen] = useState(false);
+  // null：还没点过。点过一次按钮就一直留着：收起时撤掉再装回，键盘焦点会丢、列表会跳
+  const [open, setOpen] = useState<boolean | null>(null);
   const { ref, clamped } = useClamped<HTMLParagraphElement>();
   const name = labels.join('、');
 
@@ -16,8 +17,12 @@ function MissingItem({ labels, reason }: MissingGroup) {
       <p ref={ref} className={cn('text-xs text-muted-foreground', !open && 'line-clamp-2')}>
         {reason}
       </p>
-      {(clamped || open) && (
-        <NoticeLink className="text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {(clamped || open !== null) && (
+        <NoticeLink
+          className="text-xs"
+          aria-expanded={open ?? false}
+          onClick={() => setOpen(!open)}
+        >
           {open ? '收起' : '展开'}
           <span className="sr-only">「{name}」留空的原因</span>
         </NoticeLink>
@@ -37,7 +42,7 @@ export function MissingList({ notes }: { notes: MissingNote[] }) {
         className="max-h-[40vh] divide-y overflow-y-auto rounded-lg border focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:max-h-[max(8rem,calc(100vh-36rem))]"
       >
         {groupMissingNotes(notes).map((g) => (
-          <MissingItem key={g.labels.join()} {...g} />
+          <MissingItem key={g.reason} {...g} />
         ))}
       </ul>
     </div>
