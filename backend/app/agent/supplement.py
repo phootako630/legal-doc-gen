@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from app.agent import checkpoint, runner, supplement_swap
 from app.agent.graph import get_graph
 from app.services import case_snapshot, file_store, ocr_reuse, run_log
+from app.services.contract_choice import chosen_contracts
 from app.services.doc_types import DocType
 from app.services.error_category import error_types
 from app.services.file_names import unique_filenames
@@ -317,9 +318,11 @@ async def _rerun(
     given = runner.graph_input(rerun.files, internet_allowed)
     if done:
         given["ocr_done"] = done
+    answers = runner.prior_answers(record)
+    if chosen := chosen_contracts(answers):
+        given["chosen_contracts"] = chosen
     with ocr_reuse.tally_pages() as tally:
         try:
-            answers = runner.prior_answers(record)
             applied = await runner.run_graph(rerun.thread, given, answers)
             swapped = await _swap(rerun, answers, applied)
         except BaseException as exc:

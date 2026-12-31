@@ -935,7 +935,12 @@ def _contract_unclear(fields: dict, *keys: str) -> str:
 
 
 def _not_taken(fields: dict, key: str, label: str, unread: str = "") -> str:
-    """派生字段的出处里，合同字段（key）没有值怎么写：分不清本案合同的写明原因和「未取」，其余写 unread（缺省「……未识别」）。"""
+    """
+    派生字段的出处里，合同字段（key）没有值怎么写：分不清本案合同的写明原因和「未取」，主合同写了但不是本案订单的写「没有采用」，
+    其余写 unread（缺省「……未识别」）。
+    """
+    if _empty_with(fields, MAIN_CONTRACT_HINT, key):
+        return f"{label}取自主合同，{MAIN_CONTRACT_HINT}，没有采用"
     why = _contract_unclear(fields, key)
     return f"{why}，{label}未取" if why else unread or f"{label}未识别"
 
@@ -949,6 +954,8 @@ CLAUSE_QUOTED_HINT = "合同条款只取合同原文，引述未采用"
 # 材料里有多份合同、按编号认不准本案那一份时，没取的合同字段出处里带这句（services/clause_source.py 写入，#369）：
 # 条款可能就在没取的那份里，不下「合同未约定」的结论，起诉状【待补充】后写明原因
 CONTRACT_UNCLEAR_HINT = "材料里有多份合同，分不清哪一份是本案合同"
+# 律师指定了一份主合同加几张订单时，主合同写的总价、台数的出处里带这句（services/order_totals.py 写入，#635）
+MAIN_CONTRACT_HINT = "不是本案几张订单的"
 # 「另有类型不明的材料」提醒的开头（clause_source.mark_unknown_materials 追加在出处末尾），读出处里的条款说明时去掉
 UNKNOWN_MATERIAL_LEAD = "（另有类型不明的材料"
 

@@ -44,10 +44,11 @@ All data below is synthetic (`backend/eval_fixtures/虚构安装案A`: approval 
 - **Agent graph.** One case runs through a fixed set of nodes:
   1. `approval_ocr`: OCR a scanned approval form.
   2. `intake`: check which materials were uploaded. This is plain code.
-  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract. If no single contract can be identified, nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
-  4. `extract`: the LLM extracts fields as structured output.
-  5. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
-  6. `qty_check`, `retention`, `validate`: lawyer breakpoints.
+  3. `case_contract`: when several contracts are uploaded and at least one is scanned, OCR the first pages of each scan and pick the contract whose number matches the approval form. Later steps see only that contract.
+  4. `contract_choice`, `orders`: when no single contract can be identified, pause and ask the lawyer: sue on one contract, one master contract plus orders, a merged claim (not supported yet), or not sure. For orders, read their quantities and amounts and flag differences from the approval form. For the last two answers nothing is taken from the scanned contracts; those fields stay blank for the lawyer to check.
+  5. `extract`: the LLM extracts fields as structured output.
+  6. `ocr_augment`, `report_ocr`, `signature_ocr`, `contract_scan`: OCR scanned contracts and reports page by page, stopping once the needed clauses are found; re-read the signature block when the signing date is covered by a stamp; read the equipment list.
+  7. `qty_check`, `retention`, `validate`: lawyer breakpoints.
 
   Each breakpoint is a LangGraph `interrupt`. The case state is checkpointed to SQLite, so the lawyer can answer, refresh or come back later, and the agent resumes from the same point.
 - **Division of labour.** The LLM only reads values and clause text out of the materials. Deterministic Python code does everything else:
@@ -177,7 +178,7 @@ flowchart TB
             RM["GET /api/case/{run_id}/material/* (workspace)<br/>POST /api/case/{run_id}/material-view · POST /api/client-error"]
 
             subgraph Agent["LangGraph state graph"]
-                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N1b["case_contract: pick the contract by its number"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
+                N0["approval_ocr: scanned approval form OCR"] --> N1["intake"] --> N1b["case_contract: pick the contract by its number"] --> N1c["contract_choice: which-contract breakpoint<br/>orders: order totals"] --> N2["extract"] --> N3["ocr_augment: on-demand contract OCR"]
                 N3 --> N4["report_ocr: scanned reports"] --> N4b["signature_ocr: signature block"] --> N5["contract_scan: equipment list / VGE"]
                 N5 --> N6["qty_check: count breakpoint"] --> N7["retention: retention breakpoint"] --> N8["validate (conflict breakpoint)"]
             end
@@ -297,6 +298,7 @@ legal-doc-gen/
 ├── prompts/                         # LLM prompts and the complaint template
 │   ├── prompt-a-extract.md          # Field extraction (structured)
 │   ├── prompt-a-clauses.md          # Clause extraction from scanned contracts
+│   ├── prompt-a-order.md            # Quantities and amounts on orders
 │   ├── ocr-signature.md             # Signature-block OCR (parties, signing dates)
 │   └── complaint-template.md        # Complaint template (placeholders)
 │
@@ -319,7 +321,7 @@ legal-doc-gen/
 │   │   └── services/                                         # Framework-agnostic pure-function tools
 │   │       ├── file_parser  material_type  file_store  file_names  doc_types  pdf_segments  pdf_split  ocr_engine  title_ocr  llm_client  prompt_loader
 │   │       ├── extraction  anchoring  provenance  doc_search  validators  confidence
-│   │       ├── text_layer  page_reads  contract_toc  case_contract  clause_no  clause_location  clause_source  clause_absence  cn_numerals
+│   │       ├── text_layer  page_reads  contract_toc  case_contract  contract_choice  order_totals  clause_no  clause_location  clause_source  clause_absence  cn_numerals
 │   │       ├── ocr_source  lawyer_source (reads a field's source text: from OCR? confirmed by the lawyer?)
 │   │       ├── derived_fields  payment_nodes  dispute_choice  acceptance_report  equipment_list
 │   │       ├── complaint_renderer  complaint_layout  complaint_docx (complaint text → paragraphs → .docx)

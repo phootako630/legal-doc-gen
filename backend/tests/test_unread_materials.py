@@ -12,7 +12,7 @@ from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
 from app.agent import nodes
-from app.agent.runner import run_analyze
+from app.agent.runner import run_analyze, run_resume
 from app.main import app
 from app.routers.analyze import FileInput
 from app.services import file_parser
@@ -225,7 +225,10 @@ class _Upload:
 
     def analyze(self, found: dict | None = None) -> dict:
         self.found = found or {}
-        return asyncio.run(run_analyze(self.files, False)).extracted_fields
+        case = asyncio.run(run_analyze(self.files, False))
+        if case.pending and case.pending.kind == "contract":  # 认不准时问律师是哪一份（#635），这里答「不确定」
+            case = asyncio.run(run_resume(case.run_id, {"case_contract": {"choice": "unsure"}}))
+        return case.extracted_fields
 
 
 _CASE = (("审批表.pdf", [APPROVAL], False), ("安装合同.pdf", INSTALL, True))

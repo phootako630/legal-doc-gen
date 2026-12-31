@@ -479,6 +479,8 @@ def _analyzed(monkeypatch, install_no: str):
     for name, stub in (("ocr_page", ocr), ("_extract_clauses", extract), ("chat", chat)):
         monkeypatch.setattr(nodes_mod, name, stub)
     case = asyncio.run(run_analyze(files, False))
+    if case.pending:  # 认不准时问律师是哪一份（#635），这里答「不确定」
+        case = asyncio.run(run_resume(case.run_id, {"case_contract": {"choice": "unsure"}}))
 
     def validate(**edits: str) -> list[str]:
         fields = case.extracted_fields | {k: {"value": v, "src": "律师确认修改"} for k, v in edits.items()}

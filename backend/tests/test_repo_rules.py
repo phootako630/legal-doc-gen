@@ -121,7 +121,7 @@ def test_services_do_not_depend_on_the_orchestrator():
 _DETERMINISTIC = (
     "validators", "confidence", "derived_fields", "complaint_renderer", "complaint_readiness",
     "payment_nodes", "clause_no", "clause_location", "anchoring", "materials", "conflict_options", "review_checks",
-    "material_type",
+    "material_type", "contract_choice", "order_totals",
 )
 
 

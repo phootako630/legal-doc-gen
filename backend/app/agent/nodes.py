@@ -19,6 +19,7 @@ from app.agent.state import GraphState
 from app.config import (
     AGENT_MAX_APPROVAL_OCR_PAGES,
     AGENT_MAX_OCR_PAGES,
+    AGENT_MAX_ORDER_OCR_PAGES,
     AGENT_MAX_REPORT_OCR_PAGES,
     AGENT_MAX_STRATEGIC_OCR_PAGES,
     AGENT_MAX_TOTAL_OCR_PAGES,
@@ -58,6 +59,11 @@ from app.services.clause_source import (
 )
 from app.services.complaint_readiness import readiness
 from app.services.conflict_options import conflict_options, qty_confirm_options
+from app.services.contract_choice import (
+    CONTRACT_CHOICE_KEY,
+    apply_answer,
+    contract_pending,
+)
 from app.services.contract_toc import toc_priority_pages
 from app.services.derived_fields import (
     CONTRACT_UNCLEAR_HINT,
@@ -123,6 +129,13 @@ from app.services.ocr_reuse import (
     within_budget,
 )
 from app.services.ocr_source import has_ocr_mark
+from app.services.order_totals import (
+    drop_main_contract_totals,
+    order_reading,
+    order_text,
+    unread_order,
+    unread_reading,
+)
 from app.services.page_reads import (
     fully_read,
     has_known_text,
@@ -383,6 +396,56 @@ async def case_contract_node(state: GraphState) -> dict:
     return {"files": files, "ocr_pages_used": used}
 
 
+async def contract_choice_node(state: GraphState) -> dict:
+    """
+    几份合同按编号认不准本案那一份时，抽取之前停下来问律师（#635，services/contract_choice.py）。识别开头几页在上一个节点，
+    不放在这里：断点恢复时节点会从头重跑。答案在恢复之前已经校验过（runner._answer），不合要求的到不了这里。
+    """
+    pending = contract_pending(state.get("files", []), state.get("source_ids"), state.get("chosen_contracts"))
+    if pending is None:
+        return {}
+    decisions = interrupt({"pending": pending})
+    files = copy.deepcopy(state["files"])
+    apply_answer(files, decisions[CONTRACT_CHOICE_KEY])
+    return {"files": files}
+
+
+async def order_node(state: GraphState) -> dict:
+    """
+    律师指定了主合同和订单的（#635），读出各份订单的台数、金额，记在材料上，校验时与审批表比对。扫描的订单先识别还没读的页；
+    有页没读到、模型出错的，记下没读到的原因，不中断分析。排在抽取之前：每份只有几页，验收报告多时不至于轮不到。
+    """
+    if not any(f.get("order") for f in state.get("files", [])):
+        return {}
+    files = copy.deepcopy(state["files"])
+    used = state.get("ocr_pages_used") or 0
+    left = AGENT_MAX_ORDER_OCR_PAGES
+    for f in files:
+        if not f.get("order"):
+            continue
+        pdf = file_store.get(f["file_id"]) if f.get("is_scanned") and f.get("file_id") else None
+        if pdf is not None:
+            f["page_count"] = f.get("page_count") or pdf_page_count(pdf)
+            reused = done_pages(state.get("ocr_done"), f)
+            todo = within_budget(_unread_pages(f, pdf), reused, min(left, _total_left(used)))
+            _merge_pages(f, await _ocr_in_batches(pdf, todo, reused))
+            left -= cost(todo, reused)
+            used += cost(todo, reused)
+        f["order_read"] = unread_order(f) or await _read_order(f)
+    return {"files": files, "ocr_pages_used": used}
+
+
+async def _read_order(f: dict) -> dict:
+    """模型抄出一份订单的台数、金额，由代码核对、合计。"""
+    prompt = load_prompt("prompt-a-order.md", {"order_filename": f.get("filename", "订单"), "order_text": order_text(f)})
+    try:
+        extracted = await chat([{"role": "user", "content": prompt}], json_mode=True)
+    except RuntimeError as exc:
+        run_log.log_event("order_read_failed", error=type(exc).__name__)
+        return unread_reading("系统读取时出错")
+    return order_reading(f, extracted)
+
+
 async def extract_node(state: GraphState) -> dict:
     """字段抽取：结构化输出 + 代码层补全 OCR 标记。"""
     llm_progress.start_stage("字段抽取", 2)
@@ -427,6 +490,8 @@ async def extract_node(state: GraphState) -> dict:
     prefer_strategic_original(fields, files)
     # 合同条款取自审批表等材料的引述：清空或标待核实，按需读取从合同里重新取（#366）
     drop_quoted_clauses(fields, files)
+    # 律师指定了主合同和订单的：主合同写的总价、台数不当本案的（#635）
+    drop_main_contract_totals(fields, files)
     return {"extracted_fields": fields}
 
 
@@ -443,9 +508,12 @@ async def validate_node(state: GraphState) -> dict:
     # 条款号写法兜底：「第十二条」→ 原文前子项「第12.1条」、合同用阿拉伯数字时「第六条」→「第6条」（#142）
     refine_clause_locations(fields, files)
     # 一体化合同的设备款 / 安装款：等按需 OCR 补读完合同各页再从价格表读（#140）
-    # 认不准本案合同时不读任何一份的价格表
+    # 认不准本案合同时不读任何一份的价格表；主合同的价格表不是本案几张订单的，也不读（#635）
     unclear = unclear_reason(files)
-    apply_integrated_contract_amounts(fields, [f for f in files if not (unclear and f.get("identified_type") == "合同")])
+    apply_integrated_contract_amounts(
+        fields,
+        [f for f in files if not (f.get("identified_type") == "合同" and (unclear or f.get("main_contract")))],
+    )
     # 争议条款最终取自战略合作协议的补充协议：提醒上传原文（#141）
     mark_strategic_supplement(fields, files)
     # 合同全文读完仍没有争议条款：写明，派生规则才按「未约定」定管辖（#176）
@@ -895,6 +963,8 @@ async def ocr_augment_node(state: GraphState) -> dict:
                 if isinstance(node, dict) and not _is_missing({key: node}, key):
                     fields[key] = mark(node, filename)
         for key in [] if strategic or text_reread else _CONTRACT_AUTHORITATIVE_KEYS:
+            if key == "project_site" and f.get("main_contract") and not _is_missing(fields, key):
+                continue  # 主合同的工程地点不一定是本案几张订单的，已有的不覆盖
             node = extracted.get(key)
             if isinstance(node, dict) and not _is_missing({key: node}, key):
                 fields[key] = mark(node, filename)
@@ -913,6 +983,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
         enrich_provenance(fields, files)
         apply_strategic_guards(fields, files)  # 按锚定后的实际来源再把关
         apply_registry_source_guard(fields, files)
+        drop_main_contract_totals(fields, files)
     if hit_limit or failures:
         why = "；".join([*failures, *([OCR_BUDGET_HINT] if hit_limit else [])])
         _mark_clauses_unread(fields, missing, need_warranty, why, _all_main_clause_sections_read(contracts))

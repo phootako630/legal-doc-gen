@@ -47,6 +47,12 @@ from app.services.breakpoint_answers import (
 )
 from app.services.case_contract import case_files, unclear_reason
 from app.services.clause_location import refine_clause_locations
+from app.services.contract_choice import (
+    CONTRACT_CHOICE_KEY,
+    PENDING_KIND,
+    answer_error,
+    last_answer,
+)
 from app.services.derived_fields import contract_unclear_fields
 from app.services.error_category import error_types, lawyer_reason
 from app.services.file_names import unique_filenames
@@ -180,6 +186,10 @@ class CaseExpired(KeyError):
 class CaseChanged(Exception):
     """案件在别处改过或断点已回答过：所见版本不是最新，或当前没有等待回答的断点。
     重新分析时表示案件已经不是「分析失败」：别处已在分析，或已经分析完。"""
+
+
+class InvalidAnswer(Exception):
+    """断点的答案不合要求（如没选主合同），没有收下，案件仍停在这个断点。消息是给律师看的原因。"""
 
 
 class CannotContinue(Exception):
@@ -352,6 +362,7 @@ async def _collect(run_id: str) -> CaseState:
         extracted_fields=values.get("extracted_fields") or {},
         validations=validations,
         contract_unclear=_contract_unclear(values),
+        contract_choice=last_answer(record.answers or []),
         readiness=source.get("readiness") or 0,
         pending=_pending_decision(pending, record) if pending else None,
         supplement_changes=_changes(record, status, values.get("extracted_fields") or {}),
@@ -670,6 +681,8 @@ async def run_resume(
     「核对版本」与「版本加一」不能放进一个数据库事务，改由 _mark_running 独占这个案件：两处同时作答，后到的
     直接被拒。处理成功才加一，失败时版本不变，本人可以用同一版本重新作答，答案也可以换。
 
+    「本案是哪份合同」断点的答案不合要求抛 InvalidAnswer，在恢复之前就查，案件原样停在断点。
+
     version 为空是升级前就开着的旧页面：不核对版本；断点已回答过的，不重复提交，直接返回最新结果。
     """
     if not await checkpoint.can_access(run_id, user):
@@ -718,6 +731,9 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     payload = _interrupt_payload(snapshot)
     if payload is None or answered or version not in (None, record.version):
         raise CaseChanged(run_id)
+    pending = payload["pending"]
+    if pending["kind"] == PENDING_KIND and (error := answer_error(pending, decisions.get(CONTRACT_CHOICE_KEY))):
+        raise InvalidAnswer(error)
     run_log.set_run_id(run_id)
     # 只记律师本次决定了哪些字段，不记取值；wait_s = 停在断点到律师作答的秒数（#75）
     run_log.log_event("resume", decided_keys=sorted(decisions), wait_s=_waited_s(snapshot))
