@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnalysisSource } from '@/lib/analysis-source';
 import { createAnalysisStarter } from '@/lib/analysis-starter';
-import type { CaseState, FlowStep, GeneratedComplaint, ParsedFile } from '@/lib/types';
+import type { CaseState, Decisions, FlowStep, GeneratedComplaint, ParsedFile } from '@/lib/types';
 import {
   CaseChangedError,
   CaseGoneError,
@@ -300,7 +300,7 @@ export function useComplaintFlow(
   };
 
   /** 回答断点；没被接受（已经回答过、或上一次回答还在处理）时载入最新内容，说明这次的选择有没有生效 */
-  const answer = async (decisions: Record<string, string | null>) => {
+  const answer = async (decisions: Decisions) => {
     const saver = opened.current?.saver;
     const cs = state.caseState;
     if (!cs || !saver) return;

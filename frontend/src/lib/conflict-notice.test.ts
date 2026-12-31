@@ -9,7 +9,7 @@ import {
   unresolvedLost,
   type ConflictNotice,
 } from './conflict-notice';
-import type { CaseState } from './types';
+import type { CaseState, Decisions } from './types';
 
 const latest = (over: Partial<CaseState> = {}, fields: Record<string, unknown> = {}): CaseState =>
   ({
@@ -26,7 +26,7 @@ const latest = (over: Partial<CaseState> = {}, fields: Record<string, unknown> =
 const asking = (key: string, fields: Record<string, unknown> = {}) =>
   latest({ status: 'pending', version: 0, pending: { field_keys: [key] } as never }, fields);
 
-const answered = (decisions: Record<string, string | null>) => ({ version: 0, decisions });
+const answered = (decisions: Decisions) => ({ version: 0, decisions });
 
 it('换成最新内容前列出没存上的修改：没有的、最新内容里已经有的不用说明（#598）', () => {
   const save = openState(1, { contract_no: '虚构-001' });
@@ -170,5 +170,15 @@ describe('离开前还有哪些内容没处理', () => {
     const all = [edits, plain, waiting, { kind: 'retry' } as const];
     expect(noticesAfterEdit(all, {}, { other: '1' })).toEqual(all);
     expect(noticesAfterEdit([plain], {}, { contract_no: '1' })).toEqual([plain]);
+  });
+});
+
+it('选本案合同的，对照实际采用的选择；不同的写明这次选的是什么', () => {
+  const chosen = { choice: 'single', contract: 'a.pdf' } as const;
+  const submitted = answered({ case_contract: chosen });
+  expect(answerNotice(submitted, latest({ version: 1, contract_choice: { ...chosen } }))).toBeNull();
+  expect(answerNotice(submitted, latest({ version: 1, contract_choice: { choice: 'unsure' } }))).toEqual({
+    kind: 'answered',
+    lost: { case_contract: '只诉其中一份合同（《a.pdf》）' },
   });
 });
