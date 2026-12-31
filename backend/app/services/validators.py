@@ -8,6 +8,7 @@
 #   这样上层能把「缺失」与「冲突」分开——缺失走 missing，冲突才是最高优先级的 conflict。
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -48,19 +49,18 @@ class ValidationCheck:
 
 
 def parse_amount(raw: object) -> float | None:
-    """把金额（可能带千分位/货币符号/单位）解析为浮点数，失败返回 None。"""
+    """把金额（可能带千分位/货币符号/单位）解析为浮点数，失败、或大到浮点数放不下的返回 None。"""
     if raw is None:
         return None
-    if isinstance(raw, (int, float)):
-        return float(raw)
-    cleaned = re.sub(r"[，,\s]", "", unicodedata.normalize("NFKC", str(raw)))
-    cleaned = re.sub(r"[^\d.\-]", "", cleaned)
-    if cleaned in ("", "-", ".", "-."):
-        return None
+    number = raw
+    if not isinstance(raw, (int, float)):
+        number = re.sub(r"[，,\s]", "", unicodedata.normalize("NFKC", str(raw)))
+        number = re.sub(r"[^\d.\-]", "", number)
     try:
-        return float(cleaned)
-    except ValueError:
+        value = float(number)
+    except (ValueError, OverflowError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def parse_qty(raw: object) -> int | None:

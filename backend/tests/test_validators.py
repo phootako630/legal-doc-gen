@@ -25,6 +25,7 @@ def test_parse_amount_variants():
     assert parse_amount(256266.8) == pytest.approx(256266.8)
     assert parse_amount(None) is None
     assert parse_amount("无") is None
+    assert parse_amount(int("9" * 400)) is None and parse_amount("9" * 400) is None  # 浮点数放不下
 
 
 def test_parse_qty_variants():
