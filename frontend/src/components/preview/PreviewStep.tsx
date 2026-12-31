@@ -27,7 +27,8 @@ export function PreviewStep(props: PreviewStepProps) {
   const marks = countComplaintMarks(complaint.text);
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    // 右栏随窗口放宽：留空原因是整句话，320px 一行只有二十来个字；纸张最宽 210mm，宽屏让出来的是两侧灰底
+    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_clamp(20rem,30%,28rem)]">
       {/* 灰色托盘衬托 A4 纸张；@container：纸张字号随托盘宽度缩放 */}
       <section
         aria-label="起诉状预览"
