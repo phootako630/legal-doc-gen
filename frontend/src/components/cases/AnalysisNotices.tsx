@@ -3,8 +3,7 @@ import { useState } from 'react';
 import { CircleCheck, CircleHelp, Loader2, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { caseName } from '@/lib/case-list';
-import { noticeText, type NoticeText } from '@/lib/case-watch';
-import type { CaseSummary } from '@/lib/types';
+import { noticeText, type CaseNotice, type NoticeText } from '@/lib/case-watch';
 import { cn } from '@/lib/utils';
 
 const ICON: Record<NoticeText['tone'], { icon: typeof X; className: string }> = {
@@ -14,7 +13,7 @@ const ICON: Record<NoticeText['tone'], { icon: typeof X; className: string }> = 
 };
 
 interface AnalysisNoticesProps {
-  notices: CaseSummary[];
+  notices: CaseNotice[];
   /** 打开案件；打不开时抛中文错误 */
   onOpen: (runId: string) => Promise<void>;
   onDismiss: (runId: string) => void;
@@ -41,7 +40,7 @@ export function AnalysisNotices({ notices, onOpen, onDismiss }: AnalysisNoticesP
 }
 
 interface AnalysisNoticeProps {
-  summary: CaseSummary;
+  summary: CaseNotice;
   onOpen: () => Promise<void>;
   onDismiss: () => void;
 }

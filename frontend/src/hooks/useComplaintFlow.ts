@@ -92,7 +92,7 @@ const stepFor = (cs: CaseState): FlowStep =>
 export function useComplaintFlow(
   owner: string | null,
   signedIn: boolean,
-  onAnalyzing: (runId: string) => void,
+  onAnalyzing: (runId: string, supplementing?: boolean) => void,
   onUnsure: (runId?: string) => void,
 ) {
   // 页面打开时读一次：刷新前正在做的案件，直接回去
@@ -169,7 +169,8 @@ export function useComplaintFlow(
     setState((s) => ({
       ...initialState,
       step: stepFor(cs),
-      source: cs.status === 'analyzing' ? { kind: 'case', runId } : null,
+      source:
+        cs.status === 'analyzing' ? { kind: 'case', runId, supplementing: cs.supplementing } : null,
       caseState: cs,
       caseSeq: options.keepView ? s.caseSeq : s.caseSeq + 1,
       save,
@@ -260,12 +261,12 @@ export function useComplaintFlow(
   };
 
   const [starter] = useState(createAnalysisStarter);
-  const showProgress = (id: string) =>
+  const showProgress = (id: string, supplementing = false) =>
     setState((s) => ({
       ...initialState,
       caseSeq: s.caseSeq,
       step: 'processing',
-      source: { kind: 'case', runId: id },
+      source: { kind: 'case', runId: id, supplementing },
     }));
 
   /** 开始分析上传好的材料：受理了才进进度页，没受理抛中文原因，材料留在上传页 */
@@ -280,11 +281,11 @@ export function useComplaintFlow(
   };
 
   /** 案件又开始分析了（重新分析、补充材料）：页面上正开着它就转到进度页 */
-  const showRestarted = (id: string) => {
+  const showRestarted = (id: string, supplementing = false) => {
     if (opened.current?.runId !== id) return;
     opened.current.saver.stop();
     opened.current = null;
-    showProgress(id);
+    showProgress(id, supplementing);
   };
 
   /** 重新分析一个分析失败的案件，受理后返回；不能重新分析时抛中文原因 */
@@ -313,6 +314,8 @@ export function useComplaintFlow(
       loadCase(next, { keepView: true });
     } catch (err) {
       if (!(err instanceof CaseChangedError)) onUnsure(cs.run_id);
+      // 别处已经又开始分析，可能是在补充材料：改等那一次
+      else if (err.latest.status === 'analyzing') onAnalyzing(cs.run_id, err.latest.supplementing);
       if (opened.current?.saver !== saver) return;
       if (!(err instanceof CaseChangedError)) throw err;
       loadCase(err.latest, { conflict: answerNotice({ version, decisions }, err.latest) });

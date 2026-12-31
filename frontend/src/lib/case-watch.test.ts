@@ -1,12 +1,24 @@
 // 盯着本人的案件：什么时候查、什么时候取列表、提醒哪些案件、退出后不留名称（数据均为虚构）
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createCaseWatch, noticeText, RETRY_MS, WATCH_MS, type CaseWatchState } from './case-watch';
+import {
+  createCaseWatch,
+  noticeText,
+  RETRY_MS,
+  WATCH_MS,
+  type CaseNotice,
+  type CaseWatchState,
+} from './case-watch';
 import type { CaseSummary, LlmProgress } from './types';
 
 type Status = CaseSummary['status'];
 
 function setup(initial: Record<string, Status> = {}) {
-  const server = { cases: { ...initial } as Record<string, Status>, down: false };
+  const server = {
+    cases: { ...initial } as Record<string, Status>,
+    /** 案件的其他项，同列表接口返回的 */
+    more: {} as Record<string, Partial<CaseSummary>>,
+    down: false,
+  };
   const t = {
     server,
     state: null as unknown as CaseWatchState,
@@ -15,7 +27,8 @@ function setup(initial: Record<string, Status> = {}) {
   };
   const fetchCases = vi.fn(async () => {
     const snapshot = Object.entries(server.cases).map(
-      ([run_id, status]) => ({ run_id, status, defendant_name: `虚构被告${run_id}` }) as CaseSummary,
+      ([run_id, status]) =>
+        ({ run_id, status, defendant_name: `虚构被告${run_id}`, ...server.more[run_id] }) as CaseSummary,
     );
     await t.gate;
     if (server.down) throw new Error('读取案件列表失败');
@@ -26,7 +39,8 @@ function setup(initial: Record<string, Status> = {}) {
   );
   const watch = createCaseWatch({ fetchCases, fetchProgress, onChange: (s) => (t.state = s) });
   const notices = () => t.state.notices.map((c) => `${c.run_id}:${c.status}`);
-  return Object.assign(t, { watch, fetchCases, fetchProgress, notices });
+  const titles = () => t.state.notices.map((c) => noticeText(c).title);
+  return Object.assign(t, { watch, fetchCases, fetchProgress, notices, titles });
 }
 
 const tick = (ms = WATCH_MS) => vi.advanceTimersByTimeAsync(ms);
@@ -186,7 +200,7 @@ it('退出、登录过期：提醒与名称立即清掉，不再查；途中的�
 
 it('文案：完成、等您选择、失败不同；失败的说明能不能重新分析', () => {
   const text = (status: Status, can_reanalyze = false) => {
-    const { title, detail } = noticeText({ status, can_reanalyze } as CaseSummary);
+    const { title, detail } = noticeText({ status, can_reanalyze } as CaseNotice);
     return `${title}，${detail}`;
   };
   expect(text('review')).toBe('分析完成，可以核对了');
@@ -266,4 +280,72 @@ it('答复丢了、后端其实在分析：以列表为准接着盯，离开后�
   Object.assign(t.server.cases, { a: 'review', b: 'review' });
   await tick();
   expect(t.notices().sort()).toEqual(['a:review', 'b:review']);
+});
+
+// 回答断点不清掉 supplement_failed：上次补充没成功的，之后每次分析结束它都为真（#625）
+const NOT_SUPPLEMENTED = '补充的材料没有分析成功';
+
+it('补充没成功后又回答断点：按案件实际状态提醒；再补充又没成功的，照样说没有分析成功', async () => {
+  const t = setup({ a: 'pending' });
+  t.watch.start();
+  await tick(0);
+  const run = async (supplementing: boolean, status: Status) => {
+    t.server.cases.a = 'analyzing';
+    t.server.more.a = { supplementing, supplement_failed: false };
+    t.watch.track('a', supplementing);
+    await tick();
+    t.server.cases.a = status;
+    t.server.more.a = { supplementing: false, supplement_failed: true };
+    await tick();
+    return t.titles();
+  };
+  expect(await run(true, 'pending')).toEqual([NOT_SUPPLEMENTED]);
+  expect(await run(false, 'pending')).toEqual(['有问题等您选择']); // 又停在下一个断点，或这次没处理成功
+  expect(await run(false, 'review')).toEqual(['分析完成']);
+  expect(await run(true, 'review')).toEqual([NOT_SUPPLEMENTED]);
+});
+
+it('刷新页面后、或在另一个页面发起的：从列表得知这次在跑什么', async () => {
+  const t = setup({ a: 'analyzing', b: 'analyzing' });
+  t.server.more = { a: { supplementing: true }, b: { supplementing: false } };
+  t.watch.start();
+  await tick(0);
+  Object.assign(t.server.cases, { a: 'review', b: 'review' });
+  t.server.more = { a: { supplement_failed: true }, b: { supplement_failed: true } };
+  await tick();
+  expect(t.titles()).toEqual([NOT_SUPPLEMENTED, '分析完成']);
+});
+
+it('提醒还没看时重新取列表、退出再登录：这次等的是什么都不丢', async () => {
+  const t = setup({ a: 'analyzing', b: 'analyzing' });
+  t.server.more = { a: { supplementing: true }, b: { supplementing: false } };
+  t.watch.start();
+  await tick(0);
+  Object.assign(t.server.cases, { a: 'review', b: 'review' });
+  t.server.more = { a: { supplement_failed: true }, b: { supplement_failed: true } };
+  await tick();
+  await t.watch.reload();
+  expect(t.titles()).toEqual([NOT_SUPPLEMENTED, '分析完成']);
+  t.watch.stop();
+  t.watch.start();
+  await tick(0);
+  expect(t.titles()).toEqual([NOT_SUPPLEMENTED, '分析完成']);
+});
+
+it('取列表的途中又发起了另一种：以发起时记下的为准，不被旧列表改掉', async () => {
+  const t = setup({ a: 'analyzing' }); // 正在处理断点作答
+  t.server.more.a = { supplementing: false };
+  t.watch.start();
+  await tick(0);
+  let open = () => {};
+  t.gate = new Promise((resolve) => (open = resolve));
+  void t.watch.reload();
+  t.watch.track('a', true); // 作答跑完，接着补充了材料
+  open();
+  t.gate = null;
+  await tick();
+  t.server.cases.a = 'review';
+  t.server.more.a = { supplement_failed: true };
+  await tick();
+  expect(t.titles()).toEqual([NOT_SUPPLEMENTED]);
 });

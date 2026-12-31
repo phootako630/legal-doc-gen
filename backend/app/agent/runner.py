@@ -207,6 +207,8 @@ _running: dict[str, _Running] = {}
 _failures: dict[str, str] = {}
 # 会话编号 → 上次补充材料没有分析成功的原因，另放一份：原案件的结果还在，不算「分析失败」
 supplement_failures: dict[str, str] = {}
+# 会话编号 → 最近发起的一次是不是补充材料（#625）。跑完不去掉：读案件的途中恰好跑完的仍报「分析中」，要说得出跑的是哪一种
+_supplementing: dict[str, bool] = {}
 
 
 @contextmanager
@@ -215,6 +217,7 @@ def _mark_running(run_id: str, progress_id: str | None) -> Iterator[None]:
     if run_id in _running:
         raise CaseChanged(run_id)
     entry = _running[run_id] = _Running(progress_id)
+    _supplementing[run_id] = False
     try:
         yield
     finally:
@@ -281,6 +284,7 @@ def supplement_state(record: checkpoint.RunRecord, status: CaseStatus) -> dict:
     failed = record.supplement_unfinished and status != "analyzing"
     return {
         "can_supplement": status in ("pending", "review", "generated"),
+        "supplementing": status == "analyzing" and _supplementing.get(record.run_id, False),
         "supplement_failed": failed,
         "supplement_failure": supplement_failures.get(record.run_id) if failed else None,
         "generated_before_supplement": record.generated_before_supplement,
@@ -503,10 +507,10 @@ def start_work(
     work: _Work,
     owner: str | None,
     progress_id: str | None = None,
-    failures: dict[str, str] = _failures,
+    supplementing: bool = False,
 ) -> _Running:
     """
-    查排空、名额、是否已在跑，登记并放到后台执行；没成功时把给律师看的原因记进 failures。
+    查排空、名额、是否已在跑，登记并放到后台执行；没成功时记下给律师看的原因，补充材料的（supplementing）另放一份。
     整个函数没有 await：查与登记之间不会被插队，/busy 也不会漏掉刚受理的。
     """
     if run_id in _running:
@@ -515,9 +519,11 @@ def start_work(
     if owner is not None and len(mine) >= MAX_ANALYSES_PER_USER:
         raise TooManyAnalyses()
     _begin_run()
+    failures = supplement_failures if supplementing else _failures
     failures.pop(run_id, None)
     accepted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     entry = _running[run_id] = _Running(progress_id or run_id, owner=owner, accepted=accepted)
+    _supplementing[run_id] = supplementing
 
     async def run() -> None:
         run_log.set_run_id(run_id)

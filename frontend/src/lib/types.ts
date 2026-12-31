@@ -250,6 +250,8 @@ export interface PendingDraftList {
 export interface SupplementState {
   /** 能不能补充：正在分析的、第一次分析就失败的不能 */
   can_supplement?: boolean;
+  /** 正在分析补充的材料；分析中而为 false 的，是首次分析、重新分析或处理断点作答 */
+  supplementing?: boolean;
   /** 上次补充的材料没有分析成功，案件仍是补充之前的样子 */
   supplement_failed?: boolean;
   /** 没成功的原因；说不清、服务重启过的为 null */
