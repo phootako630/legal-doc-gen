@@ -38,7 +38,8 @@ def _read(text: str, *orders: dict) -> tuple[object, object]:
 def test_totals_written_on_the_order_agree_with_its_rows():
     assert _read(TABLE, {"qty_total": _stated("3"), "amount_total": _stated("500000.00"), "lines": LINES}) == (3, 500000)
     assert _read(TABLE, {"qty_total": None, "amount_total": None, "lines": LINES}) == (3, 500000)  # 没写合计的由代码相加
-    assert _read(TABLE, {"qty_total": _stated("3"), "amount_total": _stated("500000"), "lines": []}) == (3, 500000)
+    said = "本订单共采购电梯 3 台，合计金额人民币 500,000.00 元（大写：伍拾万元整）"  # 没有清单，只写一句
+    assert _read(said, {"qty_total": _stated("3", said), "amount_total": _stated("500000", said), "lines": []}) == (3, 500000)
 
 
 def test_several_orders_in_one_file_are_added_up():
@@ -51,6 +52,8 @@ def test_several_orders_in_one_file_are_added_up():
 
 
 MISMATCH, NOT_FOUND = "订单写的合计与各行相加对不上", "与订单原文核对不上"
+TWICE, LEFT = "同一处读了两遍", "可能还有没读到的行"
+WHICH_QTY, WHICH_AMOUNT = "分不清哪个数是台数", "分不清哪个数是金额小计"
 
 
 @pytest.mark.parametrize("change, expected", [
@@ -64,10 +67,13 @@ MISMATCH, NOT_FOUND = "订单写的合计与各行相加对不上", "与订单�
     ({"qty_total": _stated("5")}, (NOT_FOUND, 500000)),
     # 金额不能当台数、台数不能当金额
     ({"amount_total": _stated("3")}, (3, NOT_FOUND)),
-    ({"qty_total": _stated("500000", "500,000.00 元"), "lines": []}, (NOT_FOUND, 500000)),
-    # 同一行数了两遍
-    ({"lines": [LINES[0], *LINES]}, ("清单的行数与订单原文核对不上",) * 2),
-    ({"qty_total": None, "amount_total": None, "lines": []}, ("没有读到",) * 2),
+    ({"qty_total": _stated("500000", "500,000.00 元")}, (NOT_FOUND, 500000)),
+    # 同一行列了两遍，另一遍抄得短
+    ({"lines": [LINES[0], *LINES]}, (TWICE, TWICE)),
+    ({"lines": [*LINES, LINES[0] | {"quote": "乘客电梯 2 台"}]}, (TWICE, TWICE)),
+    # 清单没列全：写着的合计也可能认错，不用
+    ({"lines": []}, (LEFT, LEFT)),
+    ({"qty_total": None, "amount_total": None, "lines": LINES[:1]}, (LEFT, LEFT)),
 ])
 def test_doubtful_numbers_are_not_read(change, expected):
     order = {"qty_total": _stated("3"), "amount_total": _stated("500000.00"), "lines": LINES} | change
@@ -80,29 +86,103 @@ def test_numbers_joined_across_cells_are_not_a_number():
     assert _read("| 2 | 300,000 |", {"amount_total": _stated("300000", "2300,000")})[1] == 300000
 
 
-def test_unit_of_ten_thousand():
-    order = {"amount_total": _stated("45", "合计 45")}
-    assert _read("金额（万元）\n合计 45", order)[1] == "单位是元还是万元分不清"
-    assert _read("单位：万元\n合计 45", order)[1] == "单位是元还是万元分不清"
-    assert _read("合计 45 万元", {"amount_total": _stated("450000", "合计 45 万元")})[1] == 450000
+def _line(qty: str, amount: str, quote: str) -> dict:
+    return {"lines": [{"qty": qty, "amount": amount, "quote": quote}]}
 
 
-@pytest.mark.parametrize("reply", [None, [], {}, {"orders": None}, {"orders": []}, {"orders": ["500000"]}, {"orders": [{"lines": "2 台"}]}])
+SHORT = "乘客电梯 2 台 金额 300,000.00 元"  # 没有单价、没有合计
+SHORT_TOTAL = "乘客电梯 2 台 总价 300,000.00 元"
+PRICED = "1 乘客电梯 2台 160,000.00 320,000.00"
+
+
+@pytest.mark.parametrize("text, orders, expected", [
+    # 同一张列了两次；一份里真有两张写得一样的，照常合计
+    (SHORT, [_line("2", "300000", SHORT)] * 2, (TWICE, TWICE)),
+    (f"{SHORT}\n{SHORT}", [_line("2", "300000", SHORT)] * 2, (4, 600000)),
+    # 漏了一张、一行；行里写着「总价」的不当成复述合计
+    (f"{SHORT_TOTAL}\n{SHORT_TOTAL}", [_line("2", "300000", SHORT_TOTAL)], (LEFT, LEFT)),
+    (f"{SHORT}\n{SHORT}", [_line("2", "300000", SHORT)], (LEFT, LEFT)),
+    (f"{PRICED}\n2 载货电梯 1 180000 180000", [_line("2", "320000", PRICED)], (LEFT, LEFT)),
+    # 两行抄成了一句
+    (f"{SHORT}\n{SHORT}", [_line("2", "300000", f"{SHORT}{SHORT}")], ("分不清有几行",) * 2),
+    # 一张的清单、合计拆成了两张
+    (f"{PRICED}\n合计 2台 320,000.00", [_line("2", "320000", PRICED), {"qty_total": _stated("2", "合计 2台"), "lines": []}],
+     ("分不清是一张订单还是几张",) * 2),
+])
+def test_every_row_is_counted_once(text, orders, expected):
+    assert _read(text, *orders) == expected
+
+
+NO_UNIT = "1 乘客电梯 2 160000 320000"
+TAXED = "1 乘客电梯 2台 141,592.92 283,185.84 13% 36,814.16 320,000.00"
+
+
+@pytest.mark.parametrize("text, order, expected", [
+    # 单价当成小计、序号当成台数、抄了不含税金额
+    (PRICED, _line("2", "160000", PRICED), (2, WHICH_AMOUNT)),
+    (PRICED, _line("1", "320000", PRICED), (WHICH_QTY, WHICH_QTY)),
+    (NO_UNIT, _line("1", "320000", NO_UNIT), (WHICH_QTY, WHICH_QTY)),
+    (TAXED, _line("2", "283185.84", TAXED), (2, WHICH_AMOUNT)),
+    (f"{PRICED}\n合计 2台 160,000.00 320,000.00",
+     {"amount_total": _stated("160000", "合计 2台 160,000.00 320,000.00"), **_line("2", "320000", PRICED)}, (WHICH_AMOUNT, WHICH_AMOUNT)),
+    # 只有序号、数量、金额，又没有合计可对
+    ("1 乘客电梯 2 320,000.00", _line("2", "320000", "1 乘客电梯 2 320,000.00"), (WHICH_QTY, WHICH_QTY)),
+    # 看得出是哪一列的照常读
+    (NO_UNIT, _line("2", "320000", NO_UNIT), (2, 320000)),
+    (TAXED, _line("2", "320000", TAXED), (2, 320000)),
+    ("| 1 | 乘客电梯 | 台 | 2 | 320,000.00 |", _line("2", "320000", "1 乘客电梯 台 2 320,000.00"), (2, 320000)),
+    ("1\n乘客电梯\n2台\n160,000.00\n320,000.00", _line("2", "320000", PRICED), (2, 320000)),
+    ("1 乘客电梯 3台 106,666.67 320,000.00", _line("3", "320000", "1 乘客电梯 3台 106,666.67 320,000.00"), (3, 320000)),
+])
+def test_number_must_be_in_the_right_column(text, order, expected):
+    assert _read(text, order) == expected
+
+
+def test_restated_total_is_not_a_missing_row():
+    total = "合计（大写）叁拾贰万元整 ￥320,000.00"
+    text = f"{PRICED}\n{total}\n本订单共 2 台，总价人民币 320,000.00 元。\n发货前付 70% 即 224,000.00 元。"
+    assert _read(text, {"amount_total": _stated("320000", total), **_line("2", "320000", PRICED)}) == (2, 320000)
+
+
+def test_quantity_price_and_total_written_separately():
+    text, qty = "数量：2台\n单价：160,000.00元\n总价：320,000.00元", _stated("2", "数量：2台")
+    assert _read(text, {"qty_total": qty, "amount_total": _stated("320000", "总价：320,000.00元")}) == (2, 320000)
+    assert _read(text, {"qty_total": qty, "amount_total": _stated("160000", "单价：160,000.00元")}) == (LEFT, LEFT)
+
+
+def test_same_order_read_twice_never_agrees_with_the_approval_form():
+    read = order_reading(_file(SHORT), {"orders": [_line("2", "300000", SHORT)] * 2})
+    for check in _checks([_file(SHORT, order_read=read)], total=600000, qty=4).values():
+        assert check.needs_review and "一致" not in check.message and "没有与审批表比对" in check.message
+
+
+@pytest.mark.parametrize("header", ["单价万元 总价万元", "（以上单位为万元）", "单价（万元） 总价（万元）", "总价（万）", "单位：万元"])
+def test_amount_that_may_be_in_ten_thousands_is_not_read(header):
+    row = "1 乘客电梯 2台 16 32"
+    assert _read(f"{header}\n{row}", _line("2", "32", row)) == (2, "不到 1 万元，单位是元还是万元分不清")
+
+
+def test_unit_written_after_the_number():
+    row = "1 乘客电梯 2台 16万元 32万元"
+    assert _read(row, _line("2", "32", row)) == _read(row, _line("2", "320000", row)) == (2, 320000)
+
+
+@pytest.mark.parametrize("reply", [None, [], {}, {"orders": None}, {"orders": []}, {"orders": ["500000"]}])
 def test_unusable_reply_is_unread(reply):
     reading = order_reading(_file(TABLE), reply)
     assert [(r["value"], r["why"]) for r in reading.values()] == [(None, "没有读到")] * 2
 
 
 def test_order_with_an_unread_page_is_not_read():
+    """各种没读到的原因见 test_contract_choice.py。"""
     assert unread_order(_file(TABLE)) is None
-    missing = _file(TABLE, page_count=3)
-    assert unread_order(missing)["amount"] == {"value": None, "why": "第2–3页没有识别到文字"}
+    assert unread_order(_file(TABLE, page_count=5), over_limit=[4, 5])["amount"] == {
+        "value": None, "why": "第2–3页识别失败；扫描识别页数已达上限，第4–5页没有识别",
+    }
     layer = _file("", pages=[{"page": 1, "text": TABLE, "scan_layer": True}])  # 扫描仪自带的文字层，认错字较多
     assert unread_order(layer)["qty"]["value"] is None
-    mixed = _file("", is_scanned=False, page_count=2, pages=[{"page": 1, "text": TABLE}, {"page": 2, "text": ""}])
-    assert unread_order(mixed)["qty"]["why"] == "第2页没有识别到文字"
     assert unread_order({"filename": "订单.docx", "text": TABLE}) is None
-    assert unread_order({"filename": "订单.docx", "text": ""})["qty"]["why"] == "没有识别到文字"
+    assert unread_order({"filename": "订单.docx", "text": ""})["qty"]["why"] == "没有读到文字"
 
 
 def _order(name: str, qty: int | None, amount: float | None) -> dict:
@@ -156,13 +236,20 @@ def test_only_what_the_main_contract_says_is_dropped():
     fields = {
         "contract_total_in_contract": _node("9000000"), "elevator_qty_by_contract": _node(40, None),
         "total_amount": _node(400000, "审批表.pdf"), "paid_amount": _node(9000000), "unpaid_amount": _node(1, None),
-        "payment_clause_text": _node("验收合格后付清"),
+        "payment_clause_text": _node("验收合格后付清"), "elevator_qty_by_approval": _node(5, "审批表.pdf"),
     }
-    kept = {k: fields[k] for k in ("total_amount", "unpaid_amount", "payment_clause_text")}
+    kept = {k: fields[k] for k in ("total_amount", "elevator_qty_by_approval", "unpaid_amount", "payment_clause_text")}
     drop_main_contract_totals(fields, MAIN_FILES)
     assert {k: fields[k] for k in kept} == kept
     for key in fields.keys() - kept.keys():
         assert fields[key]["value"] is None and MAIN_CONTRACT_HINT in fields[key]["src"], key
+
+
+def test_approved_quantity_taken_from_the_main_contract_is_dropped():
+    fields = {"elevator_qty_by_approval": _node("40")}
+    drop_main_contract_totals(fields, MAIN_FILES)
+    node = fields["elevator_qty_by_approval"]
+    assert node["value"] is None and "签约台数（40 台）" in node["src"] and MAIN_CONTRACT_HINT in node["src"]
 
 
 def test_values_set_by_the_lawyer_and_ordinary_cases_are_left_alone():

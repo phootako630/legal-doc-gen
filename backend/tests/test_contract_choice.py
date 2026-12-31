@@ -8,9 +8,10 @@ import pytest
 
 from app import config
 from app.agent import nodes as nodes_mod
-from app.services import case_snapshot, run_log
+from app.services import case_snapshot, file_store, run_log
 from app.services.contract_choice import listed_contracts
 from app.services.doc_types import UNREAD_TYPE
+from app.services.llm_client import LLMEmptyResponse
 from scripts.case_eval.runner import _answers
 from scripts.case_eval.snapshot_quality import decision_choices
 from tests.supplement_case import (
@@ -63,15 +64,15 @@ def _order_page(no: str, qty: int, amount: str) -> str:
 class _World(World):
     """在 supplement_case.World 上加：没有编号的主合同，和按订单原文抄数的模型。"""
 
-    model_down_for_orders = False
+    order_error: Exception | None = None
 
     def _reply(self, messages, json_mode=False):
         prompt = messages[0]["content"]
         if not prompt.startswith("# Prompt A-2c"):
             return super()._reply(messages, json_mode)
         self.prompts.append(prompt)
-        if self.model_down_for_orders:
-            raise RuntimeError("虚构的模型故障")
+        if self.order_error:
+            raise self.order_error
         rows = re.findall(r"(乘客电梯 (\d+) 台 金额 ([\d,.]+) 元)", prompt)
         return {"orders": [{"lines": [{"qty": q, "amount": a, "quote": row}]} for row, q, a in rows]}
 
@@ -210,7 +211,7 @@ def test_total_of_the_main_contract_is_not_the_original_price_of_a_supplement_ag
 
 
 def test_amounts_taken_from_a_text_main_contract_are_dropped(world):
-    """主合同是文字版、订单是扫描件：抽取时看得到主合同，模型把暂定总价当成合同总额也不用。"""
+    """主合同是文字版、订单是扫描件：抽取时看得到主合同，模型把暂定总价、台数当成审批表的也不用。"""
     pages = [{"page": n, "text": t} for n, t in MAIN_PAGES.items()]
     main = {
         "filename": MAIN, "identified_type": "合同", "is_scanned": False, "page_count": 6, "pages": pages,
@@ -222,13 +223,16 @@ def test_amounts_taken_from_a_text_main_contract_are_dropped(world):
         found = reply(messages, json_mode)
         if not _is_extraction(messages[0]["content"]):
             return found
-        return found | {"total_amount": {"value": 9000000, "src": f"《{MAIN}》第二条"}}
+        src = f"《{MAIN}》第二条"
+        return found | {"total_amount": {"value": 9000000, "src": src}, "elevator_qty_by_approval": {"value": 40, "src": src}}
 
     nodes_mod.chat.reply = from_main
     files = [approval(), main, world.order(ORDER1, 2, "150,000.00"), world.order(ORDER2, 3, "240,000.00")]
     case = _main_and_orders(world, files)
     assert _value(case, "total_amount") is None and f"主合同《{MAIN}》" in _src(case, "total_amount")
     assert _value(case, "contract_total_stated") is None and "9000000" not in _complaint(case)
+    assert _value(case, "elevator_qty_by_approval") is None and "没有采用" in _src(case, "elevator_qty_by_approval")
+    assert not re.search(r"(?<!\d)40\s*台", _complaint(case) + "".join(c["message"] for c in _checks(case).values()))
     # 扫描的订单识别了、读到数；审批表的总额没取到，写明没有比对
     assert {(ORDER1, 1), (ORDER2, 1)} <= set(world.calls)
     assert "390,000.00 元" in _checks(case)["order_amount"]["message"] and "没有比对" in _checks(case)["order_amount"]["message"]
@@ -253,26 +257,58 @@ def test_order_reminder_follows_the_edits_on_the_review_page(world):
     assert not checks["order_amount"]["needs_review"] and "您填写的合同总额一致" in checks["order_amount"]["message"]
 
 
-@pytest.mark.parametrize("why", ["有一页识别失败", "模型出错"])
-def test_unread_order_is_said_and_not_counted_as_zero(world, why):
-    files = [approval(), world.main(), world.order(ORDER1, 2, "150,000.00"), world.order(ORDER2, 3, "240,000.00")]
-    world.fail = {(ORDER2, 1)} if why == "有一页识别失败" else set()
-    world.model_down_for_orders = why == "模型出错"
-    case = _main_and_orders(world, files)
+def _long_order(world: _World, name: str = ORDER2, pages: int = 4) -> dict:
+    """认编号时读开头 3 页，后面的到读订单时才读。"""
+    rest = {n: f"虚构订单附件第{n}页，{FILLER}" for n in range(2, pages + 1)}
+    return world.scan(name, "合同", {1: _order_page("DD-2", 3, "240,000.00"), **rest})
+
+
+def _mixed_order(_world: _World) -> dict:
+    order = _text_order(ORDER2, 3, "240,000.00")
+    return order | {"page_count": 2, "pages": [*order["pages"], {"page": 2, "text": ""}]}
+
+
+@pytest.mark.parametrize("make, broken, said", [
+    (lambda w: w.order(ORDER2, 3, "240,000.00"), "fail", "第1页识别失败"),
+    (lambda w: w.order(ORDER2, 3, "240,000.00"), "partial", "第1页没有认全"),
+    (_long_order, "lost", "上传材料取不到，第4页没有读到"),
+    (_long_order, "budget", "扫描识别页数已达上限，第4页没有识别"),
+    (_mixed_order, None, "第2页读不出文字（可能是扫描页），系统没有识别"),
+])
+def test_unread_order_says_why_and_is_not_counted_as_zero(world, monkeypatch, make, broken, said):
+    order = make(world)
+    if broken in ("fail", "partial"):
+        setattr(world, broken, {(ORDER2, 1)})
+    if broken == "budget":  # 全案的页数在认编号时用完
+        monkeypatch.setattr(nodes_mod, "AGENT_MAX_TOTAL_OCR_PAGES", 6)
+    asked = analyze([approval(), world.main(), _text_order(ORDER1, 2, "150,000.00"), order])
+    if broken == "lost":
+        file_store.remove(order["file_id"])
+    case = _to_end(_choose(asked, "main_orders", MAIN, (ORDER1, ORDER2)))
+    check = _checks(case)["order_amount"]
+    assert check["needs_review"] and "没有与审批表比对" in check["message"] and f"《{ORDER2}》（{said}）" in check["message"]
+    assert f"《{ORDER1}》150,000.00 元" in check["message"] and "合计" not in check["message"]
+
+
+@pytest.mark.parametrize("error, said", [
+    (LLMEmptyResponse("虚构的空返回"), "模型没有返回可用的内容"),
+    (RuntimeError("虚构的模型故障"), "系统读取时出错"),
+])
+def test_order_the_model_failed_to_read_says_why(world, error, said):
+    world.order_error = error
+    case = _main_and_orders(world)
+    assert f"《{ORDER2}》（{said}）" in _checks(case)["order_amount"]["message"]
     assert _value(case, "payment_clause_text") == PAYMENT  # 分析照常跑完
-    message = _checks(case)["order_amount"]["message"]
-    assert _checks(case)["order_amount"]["needs_review"] and "没有与审批表比对" in message and f"《{ORDER2}》（" in message
-    assert "0.00 元" not in message.replace("150,000.00 元", "") and "合计" not in message
 
 
 def test_order_pages_have_their_own_limit(world, monkeypatch):
     """误选了整本合同当订单时，不会把主合同的页数用完。"""
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_ORDER_OCR_PAGES", 2)
-    long = world.scan(ORDER1, "合同", {n: f"虚构的长合同第{n}页，{FILLER}" for n in range(1, 9)})
-    case = _main_and_orders(world, [approval(), world.main(), long, _text_order(ORDER2, 3, "240,000.00")])
+    case = _main_and_orders(world, [approval(), world.main(), _long_order(world, ORDER1, 8), _text_order(ORDER2, 3, "240,000.00")])
     read = [n for name, n in world.calls if name == ORDER1]
     assert len(read) == 5  # 认编号时读过开头 3 页，再加 2 页
-    assert "第6–8页没有识别到" in _checks(case)["order_amount"]["message"] and _value(case, "dispute_clause_text") == DISPUTE
+    assert "扫描识别页数已达上限，第6–8页没有识别" in _checks(case)["order_amount"]["message"]
+    assert _value(case, "dispute_clause_text") == DISPUTE
 
 
 # ── 只诉其中一份 ─────────────────────────────────────────────────────────────
@@ -415,7 +451,7 @@ def test_failed_supplement_keeps_the_choice(world):
 def test_log_and_snapshot(world, monkeypatch):
     """日志只记断点类型与 key，不记文件名、台数金额；快照记下选择，质量统计只看选了哪一种。"""
     monkeypatch.setattr(config, "SNAPSHOT_ENABLED", True)
-    world.model_down_for_orders = True
+    world.order_error = RuntimeError("虚构的模型故障")
     run_id = _main_and_orders(world)["run_id"]
     with open(run_log.RUN_LOG_PATH, encoding="utf-8") as f:
         log = f.read()

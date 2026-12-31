@@ -80,7 +80,12 @@ from app.services.derived_fields import (
 )
 from app.services.doc_search import CLAUSE_BODY_PATTERNS, locate_clause_bodies
 from app.services.equipment_list import count_vge_units
-from app.services.error_category import OCR_RATE_LIMIT, OCR_TIMEOUT, categorize
+from app.services.error_category import (
+    OCR_RATE_LIMIT,
+    OCR_TIMEOUT,
+    categorize,
+    lawyer_reason,
+)
 from app.services.extraction import (
     CODE_COUNT_MARK,
     DOUBTFUL_DUPLICATE_NOTE,
@@ -424,14 +429,17 @@ async def order_node(state: GraphState) -> dict:
         if not f.get("order"):
             continue
         pdf = file_store.get(f["file_id"]) if f.get("is_scanned") and f.get("file_id") else None
+        over_limit: list[int] = []
         if pdf is not None:
             f["page_count"] = f.get("page_count") or pdf_page_count(pdf)
             reused = done_pages(state.get("ocr_done"), f)
-            todo = within_budget(_unread_pages(f, pdf), reused, min(left, _total_left(used)))
+            unread = _unread_pages(f, pdf)
+            todo = within_budget(unread, reused, min(left, _total_left(used)))
+            over_limit = [n for n in unread if n not in todo]
             _merge_pages(f, await _ocr_in_batches(pdf, todo, reused))
             left -= cost(todo, reused)
             used += cost(todo, reused)
-        f["order_read"] = unread_order(f) or await _read_order(f)
+        f["order_read"] = unread_order(f, over_limit, lost=bool(f.get("is_scanned")) and pdf is None) or await _read_order(f)
     return {"files": files, "ocr_pages_used": used}
 
 
@@ -442,7 +450,7 @@ async def _read_order(f: dict) -> dict:
         extracted = await chat([{"role": "user", "content": prompt}], json_mode=True)
     except RuntimeError as exc:
         run_log.log_event("order_read_failed", error=type(exc).__name__)
-        return unread_reading("系统读取时出错")
+        return unread_reading(lawyer_reason(exc) or "系统读取时出错")
     return order_reading(f, extracted)
 
 
