@@ -47,11 +47,11 @@ describe('startAnalysis', () => {
       pages: [],
     };
 
-    await startAnalysis([{ ...file, handover_list: true }, file], 'key-handover-01');
+    await startAnalysis([{ ...file, is_handover_list: true }, file], 'key-handover-01');
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    const body = JSON.parse(String(init.body)) as { files: { handover_list: boolean }[] };
-    expect(body.files.map((f) => f.handover_list)).toEqual([true, false]);
+    const body = JSON.parse(String(init.body)) as { files: { is_handover_list: boolean }[] };
+    expect(body.files.map((f) => f.is_handover_list)).toEqual([true, false]);
   });
 
   it('没受理：说明原因；登录过期、编号不能再用的分得开', async () => {

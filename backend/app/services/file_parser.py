@@ -175,9 +175,10 @@ async def _parse_pdf(
     outline, image_pages = await loop.run_in_executor(
         _PARSE_POOL, _outline_and_image_pages, content, blank
     )
+    cleaned = [without_watermark_lines(t) for t, _ in traced]
     # 合并文件：猜各份材料的分界，律师在材料确认页核对后再拆（扫描文字层认标题够用，乱码不用；水印行先去掉）
     suggested = suggest_segments(
-        ["" if kind == "garbled" else without_watermark_lines(t) for t, kind in traced],
+        ["" if kind == "garbled" else t for t, (_, kind) in zip(cleaned, traced)],
         outline,
         identify_type,
         image_pages,
@@ -188,23 +189,28 @@ async def _parse_pdf(
     if layout != "text" or config.TEXT_PDF_STAGING_ENABLED:
         file_id = await loop.run_in_executor(_PARSE_POOL, file_store.put, content)
     title: TitlePage | None = None  # 还要识别哪一页的标题
+    # 看不到内容的页给 None：扫描图、乱码、扫描图上只有签章水印；真正的空白页不算
+    readable = [
+        None if i in image_pages or kind == "garbled" or (kind != "no_text" and not t.strip()) else t
+        for i, (t, (_, kind)) in enumerate(zip(cleaned, traced), 1)
+    ]
     if doc_type != "未知":
         identified = Identified(doc_type)
     elif layout == "scanned" and not scan_layer_pages:
         # 先看文件名，认得出（含起诉状）就不花 OCR；认不出的、写成「某某安装合同结算书」的才看首页标题，看不成的仍按文件名
         identified = identify(name_for_type)
         if identified == Identified("未知") or (identified.type == "合同" and title_decides(name_for_type)):
-            title = TitlePage()
+            title = TitlePage(later_pages=tuple(readable[1:]))
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
-        first_page, *later_pages = [without_watermark_lines(t) for t, _ in traced[first - 1 :]] if first else [""]
+        first_page = cleaned[first - 1] if first else ""
         identified = identify(
             name_for_type,
             title_text,
             first_page=first_page,
             first_page_unread=first in image_pages,
-            later_pages=later_pages,
+            later_pages=readable[first:] if first else (),
         )
         # 首页没有可读的文字（扫描图，或只有签章水印），后面是报价单
         if first and not first_page.strip() and _unread_behind_scan(name_for_type, [t for t, _ in traced]):
@@ -220,7 +226,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
-            "handover_list": identified.handover_list,
+            "is_handover_list": identified.is_handover_list,
             "text": text,
             "is_scanned": True,
             "page_count": page_count,
@@ -237,7 +243,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
-            "handover_list": identified.handover_list,
+            "is_handover_list": identified.is_handover_list,
             "text": "",  # 暂无文本；build_combined_text 会以占位文案呈现
             "is_scanned": True,
             "page_count": page_count,
@@ -259,7 +265,7 @@ async def _parse_pdf(
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
-        "handover_list": identified.handover_list,
+        "is_handover_list": identified.is_handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": page_count,
@@ -276,10 +282,11 @@ async def _parse_pdf(
 
 
 class TitlePage(NamedTuple):
-    """要识别一页的标题才能定类型的：哪一页（1 起）；otherwise 见 identify_by_title。"""
+    """要识别一页的标题才能定类型的：哪一页（1 起）；later_pages 见 `identify`，otherwise 见 identify_by_title。"""
 
     page: int = 1
     otherwise: Identified | None = None
+    later_pages: tuple[str | None, ...] = ()
 
 
 async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> Identified | None:
@@ -299,7 +306,7 @@ async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> 
         logger.warning("扫描件首页识别失败（%s），类型留给律师选择", type(exc).__name__)
         return None
     if title.otherwise is None:
-        return identify(filename, text)
+        return identify(filename, text, later_pages=title.later_pages)
     unread = page_title_type(without_watermark_lines(text)) == UNREAD_TYPE
     return Identified(UNREAD_TYPE) if unread else title.otherwise
 
@@ -339,7 +346,7 @@ def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
-        "handover_list": identified.handover_list,
+        "is_handover_list": identified.is_handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": 1,

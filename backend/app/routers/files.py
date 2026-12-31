@@ -43,7 +43,7 @@ class ParsedFile(BaseModel):
     # 看着是律师写的文书、不是案件材料（这时 identified_type 为「未知」）：上传页提醒律师移除（#572）
     pleading: PleadingKind | None = None
     # 标题写明是移交清单（这时 identified_type 为「未知」），前端原样带回分析接口（#621）
-    handover_list: bool = False
+    is_handover_list: bool = False
     text: str
     is_scanned: bool
     page_count: int

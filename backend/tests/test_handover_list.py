@@ -6,7 +6,6 @@ import json
 from unittest.mock import AsyncMock
 
 import docx
-import fitz
 import pytest
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
@@ -24,12 +23,14 @@ from tests.supplement_case import (
     World,
     analyze,
     approval,
+    contract_pages,
     graph_values,
     report_text,
     supplement,
     word,
 )
 from tests.test_my_cases import _client
+from tests.test_pleading_upload import SCAN, _pdf
 
 # issue 里的虚构清单，{} 处是第 2 行列着的材料
 LIST = (
@@ -48,13 +49,13 @@ UNKNOWN_HINT = "另有类型不明的材料"
 @pytest.mark.parametrize("filename", ["虚构小区项目移交单.pdf", "资料移交清单.pdf", "001.pdf", ""])
 def test_listed_materials_do_not_name_the_file(filename, text):
     found = identify(filename, text)
-    assert found.type == "未知" and found.pleading is None and found.handover_list
+    assert found.type == "未知" and found.pleading is None and found.is_handover_list
 
 
 @pytest.mark.parametrize("head", [
     "虚构小区项目移交单", "电梯钥匙交接清单", "电梯交接单", "移 交 清 单", "移\n交\n清\n单", "资料移交清单：", "资料移交清单（一）",
     "电梯移交单 编号：XX-001", "# **虚构小区的移交清单**", "XUGOU\n虚构电梯有限公司\n项目名称：虚构小区\n资料移交清单",
-    "安装合同编号：XX9000050\n资料移交清单", "安装合同资料移交清单",
+    "安装合同编号：XX9000050\n资料移交清单", "安装合同资料移交清单", "合同、图纸移交清单", "检验报告、合格证移交清单",
 ])
 @pytest.mark.parametrize("table", [
     "1\n电梯监督检验报告\n2份", "序号\n名称\n电梯安装合同", "|序号|名称|\n|1|电梯监督检验报告|", "移交日期：2099年1月1日\n电梯监督检验报告",
@@ -63,7 +64,7 @@ def test_listed_materials_do_not_name_the_file(filename, text):
 def test_whole_line_titles_are_recognized(head, table):
     """文字版 PDF 的表格一格一行：标题下面第二三行就可能是「电梯监督检验报告」。"""
     found = identify("001.pdf", f"{head}\n{table}")
-    assert found.type == "未知" and found.handover_list
+    assert found.type == "未知" and found.is_handover_list
 
 
 @pytest.mark.parametrize(("filename", "text", "expected"), [
@@ -77,6 +78,14 @@ def test_whole_line_titles_are_recognized(head, table):
     ("001.pdf", "附件三 移交清单\n1\n安装合同", "合同"), ("001.pdf", "附件三\n移交清单\n1\n电梯监督检验报告", "验收报告"),
     ("001.pdf", "目录\n移交清单\n安装合同", "合同"), ("001.pdf", "移交清单......12\n安装合同......1", "合同"),
     ("001.pdf", "双方应当在验收后签署移交单\n安装合同", "合同"), ("001.pdf", "附：移交清单\n安装合同", "合同"),
+    ("001.pdf", "电梯监督检验报告 No.1\n移交单\n1", "验收报告"),
+    # 标题里还有别的材料
+    *[("001.pdf", f"虚构小区电梯安装合同{joint}移交清单\n甲方：虚构置业有限公司", "合同") for joint in "及和与暨、"],
+    ("001.pdf", "电梯安装协议及移交清单\n1\n安装合同", "合同"), ("001.pdf", "电梯安装合同书的及移交单", "合同"),
+    ("001.pdf", "电梯安装\n合同及移交清单\n甲方：虚构置业有限公司", "合同"), ("001.pdf", "电梯安装合同及\n移交清单\n1", "合同"),
+    ("001.pdf", "战略合同及移交清单\n1\n电梯", "战略合同"), ("001.pdf", "补充协议及移交清单\n1\n电梯", "补充协议"),
+    ("001.pdf", "审批表及移交清单\n1\n安装合同", "审批表"), ("001.pdf", "电梯监督检验报告及移交单\n检验结论：合格", "验收报告"),
+    ("001.pdf", "竣工验收报告暨移交清单\n1", "验收报告"), ("001.pdf", "电梯监督检验报告、\n移交单\n1", "验收报告"),
     # 验收移交单可能就是验收材料
     ("001.pdf", "电梯验收移交单\n1\n电梯监督检验报告", "验收报告"), ("001.pdf", "电梯验收及交接单\n电梯监督检验报告", "验收报告"),
     ("001.pdf", "电梯验收合格移交单\n1\n电梯监督检验报告", "验收报告"),
@@ -92,20 +101,20 @@ def test_unsure_ones_keep_their_type(filename, text, expected):
 
 
 # ── 各条解析路径 ──────────────────────────────────────────────────────────────
-def _pdf(*pages: str) -> bytes:
-    """每个字符串一页，空串是没有文字的页。"""
-    doc = fitz.open()
-    for text in pages:
-        page = doc.new_page()
-        for i, line in enumerate(text.splitlines()):
-            page.insert_text((40, 60 + 20 * i), line, fontname="china-s", fontsize=9)
-    return doc.tobytes()
+def _garbled(monkeypatch, *pages: tuple[str, str]) -> None:
+    """逐页的（文字, 页的类型）直接给定：造不出乱码文字层。"""
+    monkeypatch.setattr(file_parser, "_pdf_page_texts", lambda _content: list(pages))
 
 
-def _word(text: str) -> bytes:
+def _word(text: str, table: tuple[str, ...] = ()) -> bytes:
+    """table 是接在第一段后面的表格，一项一行；表格里的字不进材料文字。"""
     document = docx.Document()
-    for line in text.splitlines():
+    for i, line in enumerate(text.splitlines()):
         document.add_paragraph(line)
+        if i == 0 and table:
+            grid = document.add_table(rows=len(table), cols=2)
+            for row, name in zip(grid.rows, table):
+                row.cells[0].text, row.cells[1].text = name, "2 份"
     buf = io.BytesIO()
     document.save(buf)
     return buf.getvalue()
@@ -126,10 +135,10 @@ def test_every_upload_path_reports_the_list(monkeypatch, name, make, text):
     """上传接口（扫描件的首页推迟到最后一起识别）与直接解析结果一致；缺验收报告、合同时照样提醒。"""
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=text))
     body = _upload(name, make(text))
-    assert (body["files"][0]["identified_type"], body["files"][0]["handover_list"]) == ("未知", True)
+    assert (body["files"][0]["identified_type"], body["files"][0]["is_handover_list"]) == ("未知", True)
     assert {"验收报告", "合同"} <= set(body["missing_materials"])
     parsed = asyncio.run(parse_file(UploadFile(filename=name, file=io.BytesIO(make(text)))))
-    assert (parsed["identified_type"], parsed["handover_list"]) == ("未知", True)
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == ("未知", True)
 
 
 @pytest.mark.parametrize(("pages", "expected"), [
@@ -137,13 +146,78 @@ def test_every_upload_path_reports_the_list(monkeypatch, name, make, text):
     ((CONTRACT_LIST, CONTRACT, "第九条 争议"), ("合同", False)),
     ((REPORT_LIST, "4     机房钥匙    2 份\n移交单位（盖章）：虚构电梯有限公司"), ("未知", True)),
     ((REPORT_LIST, "2/2\n电梯监督检验报告\n2 份"), ("未知", True)),
+    ((REPORT_LIST, "4 电梯安装合同 1 份\n5 电梯监督检验报告 2 份"), ("未知", True)),
+    ((REPORT_LIST, "", ""), ("未知", True)),
     # 标题不是首页的，后面的页不顶替
     (("虚构电梯有限公司", REPORT_LIST), ("验收报告", False)),
-], ids=["附着检验报告", "附着合同", "清单接着的一页", "印着页码的第2页", "不在首页"])
+], ids=["附着检验报告", "附着合同", "清单接着的一页", "印着页码的第2页", "接着的一页列着合同", "后面是空白页", "不在首页"])
 def test_materials_bound_behind_the_list_keep_the_type(pages, expected):
     """清单后面的页另有材料标题：整份归「未知」会丢掉附着的检验报告、合同，照旧。"""
     parsed = _upload("001.pdf", _pdf(*pages))["files"][0]
-    assert (parsed["identified_type"], parsed["handover_list"]) == expected
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == expected
+
+
+# 清单里列着的材料，和改动前按它认成的类型
+LISTED = [("电梯监督检验报告", "验收报告"), ("安装合同", "合同"), ("机房门", "未知")]
+
+
+@pytest.mark.parametrize("behind", [
+    "虚构小区电梯安装协议\n甲方：虚构置业有限公司", "电梯安装合同 编号：1\n甲方：虚构置业有限公司",
+    "电梯监督检验报告 报告编号：1\n检验结论：合格", "电梯监督检验报告（有机房）No.1\n检验结论：合格",
+    "电梯监督检验报告（报告编号：1）\n检验结论：合格", "虚构检测院\nXN-01\n第 1 号\n电梯监督检验报告\n检验结论：合格",
+])
+@pytest.mark.parametrize("listed", ["电梯监督检验报告", "安装合同"])
+def test_titles_behind_the_list_are_read_loosely(listed, behind):
+    """后面那页的标题写成「安装协议」、同一行印着编号、排在第 4 行的，也说明附着别的材料。"""
+    expected = "验收报告" if "检验报告" in listed + behind else "合同"  # 照旧按正文开头的关键词，先看检验报告
+    parsed = _upload("001.pdf", _pdf(LIST.format(listed), behind))["files"][0]
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == (expected, False)
+
+
+@pytest.mark.parametrize("pages", [
+    lambda _t: ("", SCAN), lambda _t: ("", "", SCAN), lambda t: (t, SCAN), lambda t: (t, SCAN, SCAN),
+    lambda t: (t, "4 机房钥匙 2 份，由物业单位签收保管，虚构内容", SCAN),
+], ids=["扫描两页", "扫描三页夹空白页", "首页文字、一页扫描", "首页文字、两页扫描", "两页文字、一页扫描"])
+@pytest.mark.parametrize(("listed", "expected"), LISTED)
+def test_unseen_pages_behind_the_list_keep_the_type(monkeypatch, listed, expected, pages):
+    """后面有看不到内容的扫描页：可能就是附着的检验报告、合同，照旧。拆分出来的一份也一样。"""
+    text = LIST.format(listed)
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=text))
+    parsed = _upload("001.pdf", _pdf(*pages(text)))["files"][0]
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == (expected, False)
+    piece = asyncio.run(file_parser.parse_pdf_piece("虚构案件材料.pdf", _pdf(*pages(text)), "未知"))
+    assert (piece["identified_type"], piece["is_handover_list"]) == (expected, False)
+
+
+@pytest.mark.parametrize("first", [("", "no_text"), (REPORT_LIST, "text")], ids=["首页扫描", "首页文字"])
+@pytest.mark.parametrize("behind", [
+    ("\ue000" * 60, "garbled"), ("契约锁 契约锁 契约锁 契约锁 契约锁 契约锁 契约锁", "text"),
+], ids=["乱码", "只有签章水印"])
+def test_unreadable_text_behind_the_list_keeps_the_type(monkeypatch, first, behind):
+    monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=REPORT_LIST))
+    _garbled(monkeypatch, first, behind)
+    parsed = _upload("001.pdf", _pdf(SCAN, SCAN))["files"][0]
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == ("验收报告", False)
+
+
+SIGNED = "移交单位（盖章）：      物业单位（盖章）："
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    (CONTRACT, "合同"), (REPORT, "验收报告"), ("电梯安装协议\n甲方：虚构置业有限公司\n附安装合同一份", "合同"),
+    ("电梯监督检验报告 报告编号：1\n检验结论：合格", "验收报告"),
+])
+@pytest.mark.parametrize("table", [(), ("特种设备使用标识", "钥匙")], ids=["没有表格", "有表格"])
+def test_word_list_with_other_materials_keeps_the_type(body, expected, table):
+    """Word 看不出分页、表格不在文字里：清单后面接着合同、检验报告的，照旧。"""
+    parsed = _upload("001.docx", _word(f"资料移交清单\n{SIGNED}\n{body}", table))["files"][0]
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == (expected, False)
+
+
+@pytest.mark.parametrize("text", [REPORT_LIST, CONTRACT_LIST, f"资料移交清单\n{SIGNED}"])
+def test_word_with_only_the_list(text):
+    parsed = _upload("001.docx", _word(text, ("电梯监督检验报告", "电梯安装合同")))["files"][0]
+    assert (parsed["identified_type"], parsed["is_handover_list"]) == ("未知", True)
 
 
 @pytest.mark.parametrize(("chosen", "expected"), [("未知", ("未知", True)), ("合同", ("合同", False))])
@@ -155,7 +229,7 @@ def test_split_piece_reports_the_list_unless_the_lawyer_chose_a_type(chosen, exp
     )
     assert res.status_code == 200, res.text
     piece = res.json()["files"][0]
-    assert (piece["identified_type"], piece["handover_list"]) == expected
+    assert (piece["identified_type"], piece["is_handover_list"]) == expected
 
 
 def test_merged_pdf_suggestions_do_not_change():
@@ -170,13 +244,14 @@ def world(monkeypatch, model, accounts) -> World:
     return World(monkeypatch, model)
 
 
-def _handover(monkeypatch, world: World, text: str, scanned: bool, name: str = "虚构移交单.pdf") -> dict:
-    """经上传接口认过类型的清单，照前端原样带回分析接口；扫描件的暂存换成假 OCR 认得的。"""
+def _handover(monkeypatch, world: World, text: str, scanned: bool, behind: tuple[str, ...] = ()) -> dict:
+    """经上传接口认过类型的清单，照前端原样带回分析接口；扫描件的暂存换成假 OCR 认得的，behind 是它后面各页写的字。"""
+    name = "虚构移交单.pdf"
     monkeypatch.setattr(file_parser.ocr_engine, "ocr_page", AsyncMock(return_value=text))
-    f = _upload(name, _pdf("" if scanned else text), _client())["files"][0]
+    f = _upload(name, _pdf("" if scanned else text, *[SCAN] * len(behind)), _client())["files"][0]
     if scanned:
         assert f["text"] == "" and f["pages"] == []  # 首页识别出的文字不留，分析时只能靠标记
-        world.texts[name] = {1: text}
+        world.texts[name] = dict(enumerate((text, *behind), 1))
         f["file_id"] = file_store.put(f"%PDF-{name}".encode())
     return {k: v for k, v in f.items() if k in FileInput.model_fields}
 
@@ -227,6 +302,37 @@ def test_list_is_not_counted_with_text_reports(monkeypatch, world, scanned, seco
     assert _written(case) == _written(alone) and "可能不全" not in _src(case, "elevator_qty_by_acceptance")
 
 
+def test_reports_scanned_behind_the_list_are_counted(monkeypatch, world):
+    """扫描的「清单 + 2 份报告」，另有 2 份报告、合同 2 台：数出 4 台，与合同不符，停下来问律师。"""
+    bound = _handover(monkeypatch, world, REPORT_LIST, scanned=True, behind=(report_text(3), report_text(4)))
+    case = analyze([approval(), world.contract(qty=2), world.report(1), world.report(2), bound])
+    assert case["status"] == "pending" and case["extracted_fields"]["elevator_qty_by_acceptance"]["value"] == 4
+
+
+def test_contract_scanned_behind_the_list_is_the_case_contract(monkeypatch, world):
+    """扫描的「清单 + 安装合同」，另有一份设备合同：条款不能取自设备合同。"""
+    bound = _handover(monkeypatch, world, CONTRACT_LIST, True, tuple(contract_pages(qty=2, total=4).values()))
+    other = world.contract("设备合同.pdf", qty=4, no="XX9000999")
+    case = analyze([approval(), other, world.report(1), world.report(2), bound])
+    assert "虚构移交单.pdf" in _src(case, "payment_clause_text")
+    assert not any("设备合同.pdf" in _src(case, k) for k in FROM_CONTRACT)
+
+
+def test_word_materials_behind_the_list_are_used(world):
+    """Word 的清单后面接着检验报告：另有 2 份报告、合同 2 台，数出 3 台并停下；接着安装合同的，条款不取自设备合同。"""
+
+    def bound(body: str) -> dict:
+        f = _upload("虚构移交单.docx", _word(f"资料移交清单\n{SIGNED}\n{body}"), _client())["files"][0]
+        return {k: v for k, v in f.items() if k in FileInput.model_fields}
+
+    reports = [world.report(1), world.report(2)]
+    case = analyze([approval(), world.contract(qty=2), *reports, bound(report_text(3))])
+    assert case["status"] == "pending" and case["extracted_fields"]["elevator_qty_by_acceptance"]["value"] == 3
+    other = world.contract("设备合同.pdf", qty=4, no="XX9000999")
+    case = analyze([approval(), other, *reports, bound("\n".join(contract_pages(qty=2, total=4).values()))])
+    assert not any("设备合同.pdf" in _src(case, k) for k in FROM_CONTRACT)
+
+
 @pytest.mark.parametrize("scanned", [False, True], ids=["文字版", "扫描件"])
 def test_untitled_unknown_material_is_still_hinted(monkeypatch, world, scanned):
     """只有文件名写着移交单、标题认不出的，照旧提醒。"""
@@ -243,7 +349,7 @@ def test_supplemented_list_is_not_hinted(monkeypatch, world):
     for extra in (_handover(monkeypatch, world, REPORT_LIST, scanned=True), word("虚构说明.docx", "补充协议")):
         case = supplement(run_id, add=[extra])
         assert case["status"] == "review" and _hinted(case) == set()
-        assert [f["filename"] for f in graph_values(run_id)["files"] if f.get("handover_list")] == ["虚构移交单.pdf"]
+        assert [f["filename"] for f in graph_values(run_id)["files"] if f.get("is_handover_list")] == ["虚构移交单.pdf"]
 
 
 def _marked(*files: dict) -> bool:
@@ -253,14 +359,14 @@ def _marked(*files: dict) -> bool:
 
 
 def test_other_unknown_materials_and_old_cases_are_still_hinted():
-    listed = {"filename": "虚构移交单.pdf", "identified_type": "未知", "handover_list": True}
+    listed = {"filename": "虚构移交单.pdf", "identified_type": "未知", "is_handover_list": True}
     assert not _marked(listed)
     assert _marked(listed, {"filename": "002.pdf", "identified_type": "未知"})
     assert _marked({"filename": "虚构移交单.pdf", "identified_type": "未知"})  # 旧案件没有这个标记
 
 
 def test_type_chosen_by_the_lawyer_wins():
-    listed = {"filename": "虚构移交单.pdf", "identified_type": "合同", "handover_list": True}
+    listed = {"filename": "虚构移交单.pdf", "identified_type": "合同", "is_handover_list": True}
     contract = {"filename": "安装合同.pdf", "identified_type": "合同"}
     assert pick_case_contract([contract, listed]).case is None  # 当成合同一起认
 
@@ -268,5 +374,5 @@ def test_type_chosen_by_the_lawyer_wins():
 def test_request_digest_is_unchanged_for_other_materials():
     """不是清单的材料进会话状态时不带这个标记：升级前发起、升级后重试的同一批材料仍算同一次请求。"""
     old = FileInput(filename="001.pdf", text="").as_state()
-    assert "handover_list" not in old and old == FileInput(filename="001.pdf", text="", handover_list=False).as_state()
-    assert FileInput(filename="001.pdf", text="", handover_list=True).as_state()["handover_list"] is True
+    assert "is_handover_list" not in old and old == FileInput(filename="001.pdf", text="", is_handover_list=False).as_state()
+    assert FileInput(filename="001.pdf", text="", is_handover_list=True).as_state()["is_handover_list"] is True

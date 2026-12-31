@@ -185,13 +185,13 @@ def _pleading_in_title(head: list[str]) -> PleadingKind | None:
 
 class Identified(NamedTuple):
     """
-    认出的材料类型。pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。handover_list：标题写明是移交
+    认出的材料类型。pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。is_handover_list：标题写明是移交
     清单，类型归「未知」；不可能是本案合同，分析时不当成「类型不明的材料」提醒（`clause_source.mark_unknown_materials`，#621）。
     """
 
     type: DocType
     pleading: PleadingKind | None = None
-    handover_list: bool = False
+    is_handover_list: bool = False
 
 
 def _names_another_material(filename: str) -> bool:
@@ -227,14 +227,14 @@ def identify(
     *,
     first_page: str | None = None,
     first_page_unread: bool = False,
-    later_pages: Sequence[str] = (),
+    later_pages: Sequence[str | None] = (),
     paged: bool = True,
 ) -> Identified:
     """
-    text 是整份文字；first_page 是第一个非空白页的文字，later_pages 是它后面各页的，text 本来就是一页的都不传；Word 没有
-    页边界，paged 为假。这几个只用来认签证、报价、结算资料和移交清单的标题，这两种标题只看首页：第 1 页是合同封面、
-    第 2 页是「报价单」的，两页连着看会当成「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页
-    的顶替。
+    text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；later_pages 是后面各页的，看不到内容的
+    （扫描图、乱码）给 None；Word 没有页边界，paged 为假。这几个只用来认签证、报价、结算资料和移交清单的标题，这两种标题
+    只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成「合同名 + 结算书」；移交清单后面可能附着别的材料时
+    不算移交清单。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替。
 
     先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
@@ -253,7 +253,7 @@ def identify(
     text = without_watermark_lines(text)
     lines = head_lines(text)
     first_lines = lines if first_page is None else head_lines(without_watermark_lines(first_page))
-    handover = is_handover_head(first_lines, later_pages)
+    handover = is_handover_head(first_lines, later_pages, paged=paged)
     if not _APPROVAL_FILENAME.search(filename):
         head = lines[:3]
         material = next((found for line in head if (found := title_type(line))), None)
@@ -275,7 +275,7 @@ def identify(
         if keyword in filename:
             return Identified(doc_type)
     if handover:
-        return Identified("未知", handover_list=True)
+        return Identified("未知", is_handover_list=True)
     title = _title_lines(text)
     if _STRATEGIC_TITLE.search(title):
         return Identified("战略合同")

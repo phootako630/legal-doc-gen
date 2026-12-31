@@ -58,8 +58,16 @@ _HANDOVER_TITLE_RE = re.compile(
     rf"^(?!.*(?:{_UNREAD_BODY}))(?!.*(?:验收|检验)(?:合格|[{_JOINED}])?{_HANDOVER_NAMES})"
     rf".*{_HANDOVER_NAMES}[一二三四五六七八九十\d]*$"
 )
+# 「电梯安装合同及移交清单」「检验报告、移交单」里还有真的合同、报告，不算；连接词要紧接着移交清单的名称，
+# 「合同、图纸移交清单」仍算
+_JOINED_HANDOVER_RE = re.compile(rf"(?:合同|协议|报告|审批表)(?:书|文件|文本)?[{_JOINED}]{_HANDOVER_NAMES}")
 # 移交清单标题下面出现这样的行，就到了表格或栏目：再往下写的「电梯监督检验报告」「安装合同」是列着的材料，不是标题
 _LISTING_RE = re.compile(r"[：:]|^\d|序号|名称|数量|份数|备注")
+# 「电梯监督检验报告 报告编号：1」「检验报告 No.1」：编号与标题印在同一行
+_REPORT_NO_RE = re.compile(
+    r"((?:检验|验收|检测)报告书?(?:[（(][^（）()]*[）)])?)[（(]?(?:报告)?(?:编号|N[oO][.．]?).*$"
+)
+_PAGE_HEAD_CHARS = 300  # 移交清单后面的页，页首这么多字里有材料标题就算附着别的材料
 # 合同、协议的名称，比 `_TITLE_RULES` 宽：「安装协议」「安装合同文件」「安装合同及报价单」「安装合同 2024版」
 # 「安装合同 No.GC-001」也算，「安装合同签证单及结算书」不算
 _CONTRACT_NAME_RE = re.compile(
@@ -185,28 +193,54 @@ def _clear_after_contract(line: str) -> bool:
     return title_type("合同" + line) == UNREAD_TYPE
 
 
+def _may_title_material(line: str) -> bool:
+    """一行可不可能是某类材料的标题，同一行印着编号的也算；「安装合同编号：1」说不准是标题还是栏目，也算。"""
+    return title_type(_REPORT_NO_RE.sub(r"\1", line)) is not None or names_contract(line)
+
+
 def _names_material(line: str) -> bool:
     """一行是不是某类材料的标题，或合同、协议的名称。「安装合同编号：1」是栏目，不算。"""
-    return title_type(line) is not None or (names_contract(line) and not re.search(r"[：:]", line))
+    return title_type(line) is not None or (_may_title_material(line) and not re.search(r"[：:]", line))
 
 
-def is_handover_head(lines: Sequence[str], later_pages: Sequence[str] = ()) -> bool:
+def _may_start_material(page: str | None) -> bool:
+    """移交清单后面的一页会不会是另一份材料：看不到内容（None）的都算，有文字的看页首有没有材料标题。"""
+    if page is None:
+        return True
+    if _continues_previous(page):
+        return False
+    seen = 0
+    for line in head_lines(page):
+        if _may_title_material(line):
+            return True
+        seen += len(line)
+        if seen >= _PAGE_HEAD_CHARS:
+            break
+    return False
+
+
+def is_handover_head(lines: Sequence[str], later_pages: Sequence[str | None] = (), *, paged: bool = True) -> bool:
     """
     开头几行（`head_lines`）的标题是不是移交清单（#621）：整行以「移交清单」「移交单」「交接清单」「交接单」结尾。清单里
     列着「电梯监督检验报告」「安装合同」，按正文开头的关键词会认成验收报告、合同（`material_type.identify`）。
 
     认错会把真的验收报告、合同排除掉，下列说不准的都不算：
-    - 标题前面有别的材料标题、目录、附件编号、正文句子（「附件三 移交清单」是合同的一页）；
+    - 标题里还有别的材料（`_JOINED_HANDOVER_RE`，折成两行的也是），或前面有别的材料标题、目录、附件编号、正文句子
+      （「附件三 移交清单」是合同的一页）；
     - 标题后面、表格和栏目（`_LISTING_RE`）之前还有别的材料标题；
-    - 后面的页（later_pages，扫描页看不到）另有材料标题：清单可能只是首页，后面附着检验报告。
+    - 后面的页（later_pages，看不到内容的扫描图页、乱码页是 None）可能附着检验报告、合同（`_may_start_material`）；
+    - paged 为假（Word 没有页边界，表格也不在文字里）时，标题后面任何一行像材料标题。
     """
     area = title_area(lines)
     for i, line in enumerate(area[:_TITLE_LINES]):
         title = _HANDOVER_NO_RE.sub(r"\1", line.rstrip("：:")).replace("的", "")
+        if _JOINED_HANDOVER_RE.search("".join(area[max(i - 1, 0) : i]) + title):
+            return False
         if _HANDOVER_TITLE_RE.search(_title_text(title)):
+            if not paged:
+                return not any(map(_may_title_material, lines[lines.index(line) + 1 :]))
             before_table = takewhile(lambda ln: not _LISTING_RE.search(ln), area[i + 1 :])
-            attached = any(page_title_type(text) and not _continues_previous(text) for text in later_pages)
-            return not attached and not any(map(_names_material, before_table))
+            return not any(map(_names_material, before_table)) and not any(map(_may_start_material, later_pages))
         if _names_material(line) or "目录" in line or _is_inner_line(line):
             return False
     return False
