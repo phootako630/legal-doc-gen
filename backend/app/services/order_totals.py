@@ -3,6 +3,7 @@
 #
 # 模型只从订单里抄出数字和它所在的那句原文（prompt-a-order.md，nodes.order_node 调用）；抄得对不对、怎么合计都在这里由代码定。
 # 读不准就算没读到、写明原因，不当成 0，也不拿剩下几张的合计去比对。
+# 代码查不全漏读、读错（少读一张订单、漏了运费行、优惠后总价另写一行），所以比对结果相同也列给律师，写明读到几张，请律师核对。
 from __future__ import annotations
 
 import re
@@ -15,6 +16,7 @@ from app.services.derived_fields import MAIN_CONTRACT_HINT, OCR_BUDGET_HINT
 from app.services.extraction import field_source_file, is_missing
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.page_reads import format_page_ranges, read_and_unread, text_pages
+from app.services.report_reads import FAILED, LOST, PARTIAL
 from app.services.validators import ValidationCheck, _yuan, parse_amount, parse_qty
 
 _Kind = Literal["qty", "amount"]
@@ -32,8 +34,6 @@ _NO_QTY = "无"  # 运费、安装费等没有台数的行
 _UNIT = r"(?:台|部|套)"
 _NAMED_QTY_RE = re.compile(rf"(?<![\d.,A-Za-z-])(\d{{1,3}})[\s|(]*{_UNIT}")  # 「2 台」
 _UNIT_FIRST_RE = re.compile(rf"{_UNIT}[)\s|]*(\d{{1,3}})(?![\d.,])")  # 单位列在数量前面：「台 | 2」
-_MONEY_RE = re.compile(r"[\d,]*[,.]\d|\d+\s*[万元]")  # 看写法是金额，不是载重、尺寸
-_RESTATED_RE = re.compile(r"(?:[合总共]计|共)\D{0,10}$")  # 「合计 3 台」「本订单共采购电梯 3 台」
 _MIN_ORDER = 10000  # 一张订单不到 1 万元，多半是把「万元」当成了元
 
 
@@ -163,39 +163,16 @@ def _top(text: str, span: _Span) -> Decimal:
 
 
 def _check_none_left(text: str, orders: list[dict], rows: list[list[_Row]]) -> None:
-    """
-    原文里还有没抄到的行，或一句里抄了几行的，算没读准。行只认两种：连着的三个数「数量、单价、金额」乘得上；「N 台」后面跟着
-    1 万元以上的金额。复述合计的（「本订单共 2 台，总价 320,000.00 元」）不算漏。
-    """
+    """原文里连着的三个数「数量、单价、金额」乘得上的是一行：有没抄到的，或一句里抄了几行的，算没读准。"""
     spans = [row.span for ls in rows for row in ls]
-    totals = []
-    for order, ls in zip(orders, rows):
-        places = {kind: _places(text, node.get("quote"))[:1] for kind in _LABEL if (node := _stated(order, kind))}
-        spans += [span for found in places.values() for span in found]
-        listed = [row.span for row in ls]
-        totals.append(sum((_top(text, span) for span in places.get("amount") or listed), Decimal(0)))
-
-    def covered(at: int) -> bool:
-        return any(a <= at < b for a, b in spans)
-
-    money = _numbers(text, "amount")
-    every = sorted({n.start: n for n in [*_numbers(text, "qty"), *money]}.values())
-    priced = [a.start for q, p, a in zip(every, every[1:], every[2:]) if _multiplies(q.value, p.value, a.value)]
-    named = []
-    qtys = list(_NAMED_QTY_RE.finditer(text))
-    for q, following in zip(qtys, [*(m.start() for m in qtys[1:]), len(text)]):
-        stop = min(following, q.end() + 80)
-        after = [n for n in money if q.end() <= n.start < stop and n.value >= _MIN_ORDER and _MONEY_RE.match(text, n.start)]
-        restated = _RESTATED_RE.search(text[max(q.start() - 15, 0) : q.start()]) and {n.value for n in after} & {*totals, sum(totals)}
-        if after and not restated:
-            # 台数、单价、总价分几处写的，抄到总价就算
-            amounts = (after[0].start, max(after, key=lambda n: n.value).start)
-            named.append(next(filter(covered, amounts), amounts[0]))
-    for starts in (priced, named):
-        if not all(map(covered, starts)):
-            raise _Unclear("可能还有没读到的行")
-        if any(sum(a <= at < b for at in starts) > 1 for a, b in spans):
-            raise _Unclear("分不清有几行")
+    stated = [node for order in orders for kind in _LABEL if (node := _stated(order, kind))]
+    spans += [span for node in stated for span in _places(text, node.get("quote"))[:1]]
+    every = sorted({n.start: n for kind in _LABEL for n in _numbers(text, kind)}.values())
+    found = [a.start for q, p, a in zip(every, every[1:], every[2:]) if _multiplies(q.value, p.value, a.value)]
+    if not all(any(a <= at < b for a, b in spans) for at in found):
+        raise _Unclear("可能还有没读到的行")
+    if any(sum(a <= at < b for at in found) > 1 for a, b in spans):
+        raise _Unclear("分不清有几行")
 
 
 def _order_total(text: str, order: dict, rows: list[_Row], kind: _Kind) -> Decimal:
@@ -246,21 +223,21 @@ def unread_order(f: dict, over_limit: Container[int] = (), lost: bool = False) -
     unread: dict[str, list[int]] = {}
     for n in read_and_unread(f)[1]:
         if (pages.get(n) or {}).get("partial"):
-            why = "{}没有认全"
+            why = f"{{}}{PARTIAL}"
         elif not f.get("is_scanned"):  # 夹着的扫描页、乱码页，上传时已清空
             why = "{}读不出文字（可能是扫描页），系统没有识别"
         elif lost:
-            why = "上传材料取不到，{}没有读到"
+            why = f"{LOST}，{{}}没有读到"
         elif n in over_limit:
             why = f"{OCR_BUDGET_HINT}，{{}}没有识别"
         else:
-            why = "{}识别失败"
+            why = f"{{}}{FAILED}"
         unread.setdefault(why, []).append(n)
     if unread and (pages or f.get("is_scanned")):
         return unread_reading("；".join(why.format(f"第{format_page_ranges(ns)}页") for why, ns in unread.items()))
     if order_text(f).strip():
         return None
-    return unread_reading("上传材料取不到" if lost else "没有读到文字")
+    return unread_reading(LOST if lost else "没有读到文字")
 
 
 def unread_reading(why: str) -> dict:
@@ -269,8 +246,8 @@ def unread_reading(why: str) -> dict:
 
 def order_reading(f: dict, extracted: object) -> dict:
     """
-    一份订单文件读出的台数、金额：{"qty": {"value": 3}, "amount": {"value": None, "why": 原因}}，记在材料的 order_read 上。
-    一份里有几张订单的合计在一起，有一张读不准就整份算没读到。
+    一份订单文件读出的台数、金额：{"orders": 2, "qty": {"value": 3}, "amount": {"value": None, "why": 原因}}，记在材料的
+    order_read 上，orders 是读到几张。一份里有几张订单的合计在一起，有一张读不准就整份算没读到。
     """
     text = _plain(order_text(f))
     listed = extracted.get("orders") if isinstance(extracted, dict) else None
@@ -281,7 +258,7 @@ def order_reading(f: dict, extracted: object) -> dict:
         rows = _rows(text, orders)
     except _Unclear as exc:
         return unread_reading(str(exc))
-    reading: dict[str, dict[str, Any]] = {}
+    reading: dict[str, Any] = {"orders": len(orders)}
     for kind in _LABEL:
         try:
             total = _file_total(text, orders, rows, kind)
@@ -305,7 +282,7 @@ def _against(fields: dict, kind: _Kind) -> tuple[float | None, str]:
 
 
 def order_checks(fields: dict, files: list[dict]) -> list[ValidationCheck]:
-    """几张订单的金额、台数合计与审批表比对，对不上只提醒，不算冲突、不改起诉状。没有指定订单的案件返回空。"""
+    """几张订单的金额、台数合计与审批表比对，是否相同都提醒律师核对，不算冲突、不改起诉状。没有指定订单的案件返回空。"""
     orders = [f for f in files if f.get("order_read")]
     return [_order_check(fields, orders, kind) for kind in ("amount", "qty")] if orders else []
 
@@ -321,25 +298,29 @@ def _order_check(fields: dict, orders: list[dict], kind: _Kind) -> ValidationChe
         message = f"订单{label}没有读全，没有与审批表比对：{'、'.join(unread)}。{got}请自行核对。"
         return ValidationCheck(key, True, message, related, needs_review=True)
     total = float(sum(Decimal(str(r["value"])) for _, r in readings))
-    summed = f"{len(orders)} 份订单{label}合计 {_shown(total, kind)}（{each}）" if len(orders) > 1 else f"订单{label} {each}"
+    count = sum(f["order_read"]["orders"] for f in orders)
+    summed = f"系统读到 {count} 张订单，{label}合计 {_shown(total, kind)}（{each}）"
     other, other_name = _against(fields, kind)
     if other is None:
         message = f"{summed}；{other_name}没有读到，没有比对。请自行核对。"
         return ValidationCheck(key, True, message, related, needs_review=True)
     gap = total - other
+    ask = "系统可能漏读或读错，请对照订单核对"
     if abs(gap) <= 0.01:
-        return ValidationCheck(key, True, f"{summed}，与{other_name}一致。", related)
-    message = (
-        f"{summed}，{other_name} {_shown(other, kind)}，订单{'多' if gap > 0 else '少'} {_shown(abs(gap), kind)}。"
-        f"起诉状{label}没有按订单改，请核对订单是否齐全、有没有变更。"
-    )
+        message = f"{summed}，与{other_name}相同。{ask}。"
+    else:
+        message = (
+            f"{summed}，{other_name} {_shown(other, kind)}，订单{'多' if gap > 0 else '少'} {_shown(abs(gap), kind)}。"
+            f"起诉状{label}没有按订单改。{ask}，并看订单是否齐全、有没有变更。"
+        )
     return ValidationCheck(key, True, message, related, needs_review=True)
 
 
 def drop_main_contract_totals(fields: dict, files: list[dict]) -> None:
     """
     主合同写的总价、台数常是全年暂定的，不是本案几张订单的：清空，出处写明，不进起诉状，也不拿去和审批表、验收报告比。
-    审批表的几栏只有确实取自主合同时才清空（文字版主合同，抽取时可能取错）；取自审批表的不动。律师改过的不动。
+    审批表的几栏只有出处是主合同时才清空（文字版主合同，抽取时可能取错）。值取自审批表、但写法不同（「五台」）而在主合同里碰巧
+    找到的，与取错的分不开，也清空，请律师按审批表填写。律师改过的不动。
     """
     main = next((f["filename"] for f in files if f.get("main_contract")), None)
     if main is None:
@@ -359,4 +340,4 @@ def drop_main_contract_totals(fields: dict, files: list[dict]) -> None:
         kind: _Kind = "qty" if key.startswith("elevator_qty") else "amount"
         parsed = parse_qty(value) if kind == "qty" else parse_amount(value)
         shown = value if parsed is None else _shown(parsed, kind)
-        fields[key] = {"value": None, "src": f"主合同《{main}》写的{label}（{shown}）{MAIN_CONTRACT_HINT}，没有采用"}
+        fields[key] = {"value": None, "src": f"主合同《{main}》写的{label}（{shown}）{MAIN_CONTRACT_HINT}，没有采用{'' if key in own else '，请按审批表填写'}"}

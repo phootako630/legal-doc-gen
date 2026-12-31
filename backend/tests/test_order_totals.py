@@ -3,6 +3,7 @@
 import pytest
 
 from app.services.derived_fields import MAIN_CONTRACT_HINT, apply_derived_fields
+from app.services.extraction import enrich_provenance
 from app.services.order_totals import (
     drop_main_contract_totals,
     order_checks,
@@ -91,7 +92,6 @@ def _line(qty: str, amount: str, quote: str) -> dict:
 
 
 SHORT = "乘客电梯 2 台 金额 300,000.00 元"  # 没有单价、没有合计
-SHORT_TOTAL = "乘客电梯 2 台 总价 300,000.00 元"
 PRICED = "1 乘客电梯 2台 160,000.00 320,000.00"
 
 
@@ -99,12 +99,10 @@ PRICED = "1 乘客电梯 2台 160,000.00 320,000.00"
     # 同一张列了两次；一份里真有两张写得一样的，照常合计
     (SHORT, [_line("2", "300000", SHORT)] * 2, (TWICE, TWICE)),
     (f"{SHORT}\n{SHORT}", [_line("2", "300000", SHORT)] * 2, (4, 600000)),
-    # 漏了一张、一行；行里写着「总价」的不当成复述合计
-    (f"{SHORT_TOTAL}\n{SHORT_TOTAL}", [_line("2", "300000", SHORT_TOTAL)], (LEFT, LEFT)),
-    (f"{SHORT}\n{SHORT}", [_line("2", "300000", SHORT)], (LEFT, LEFT)),
+    # 漏了一行
     (f"{PRICED}\n2 载货电梯 1 180000 180000", [_line("2", "320000", PRICED)], (LEFT, LEFT)),
     # 两行抄成了一句
-    (f"{SHORT}\n{SHORT}", [_line("2", "300000", f"{SHORT}{SHORT}")], ("分不清有几行",) * 2),
+    (f"{PRICED}\n{PRICED}", [_line("2", "320000", f"{PRICED}{PRICED}")], ("分不清有几行",) * 2),
     # 一张的清单、合计拆成了两张
     (f"{PRICED}\n合计 2台 320,000.00", [_line("2", "320000", PRICED), {"qty_total": _stated("2", "合计 2台"), "lines": []}],
      ("分不清是一张订单还是几张",) * 2),
@@ -133,14 +131,22 @@ TAXED = "1 乘客电梯 2台 141,592.92 283,185.84 13% 36,814.16 320,000.00"
     ("| 1 | 乘客电梯 | 台 | 2 | 320,000.00 |", _line("2", "320000", "1 乘客电梯 台 2 320,000.00"), (2, 320000)),
     ("1\n乘客电梯\n2台\n160,000.00\n320,000.00", _line("2", "320000", PRICED), (2, 320000)),
     ("1 乘客电梯 3台 106,666.67 320,000.00", _line("3", "320000", "1 乘客电梯 3台 106,666.67 320,000.00"), (3, 320000)),
+    # 全角数字照常读；认错字的：金额里混进字母的不当数字，「台」认成「合」的要乘得上单价
+    ("乘客电梯 ２台 １６０，０００．００ ３２０，０００．００元", _line("2", "320000", "乘客电梯 ２台 １６０，０００．００ ３２０，０００．００元"),
+     (2, 320000)),
+    ("乘客电梯 2台 160,000.00 32O,000.00", _line("2", "320000", "乘客电梯 2台 160,000.00 32O,000.00"), (2, NOT_FOUND)),
+    ("乘客电梯 2 合 160,000.00 320,000.00", _line("2", "320000", "乘客电梯 2 合 160,000.00 320,000.00"), (2, 320000)),
+    ("乘客电梯 2 合 320,000.00", _line("2", "320000", "乘客电梯 2 合 320,000.00"), (WHICH_QTY, WHICH_QTY)),
+    # 大到浮点数放不下的
+    (PRICED, _line("2", int("9" * 400), PRICED), (2, "没有读到")),
 ])
 def test_number_must_be_in_the_right_column(text, order, expected):
     assert _read(text, order) == expected
 
 
-def test_restated_total_is_not_a_missing_row():
+def test_restated_total_and_payment_terms_are_not_missing_rows():
     total = "合计（大写）叁拾贰万元整 ￥320,000.00"
-    text = f"{PRICED}\n{total}\n本订单共 2 台，总价人民币 320,000.00 元。\n发货前付 70% 即 224,000.00 元。"
+    text = f"{PRICED}\n{total}\n本订单共 2 台，总价人民币 320,000.00 元。\n2台电梯发货前付 224,000.00 元。"
     assert _read(text, {"amount_total": _stated("320000", total), **_line("2", "320000", PRICED)}) == (2, 320000)
 
 
@@ -150,10 +156,33 @@ def test_quantity_price_and_total_written_separately():
     assert _read(text, {"qty_total": qty, "amount_total": _stated("160000", "单价：160,000.00元")}) == (LEFT, LEFT)
 
 
-def test_same_order_read_twice_never_agrees_with_the_approval_form():
+ORDER_SAYS = "本订单共采购电梯 2 台，合计金额 320,000.00 元"
+ONE_ORDER = {"qty_total": _stated("2", ORDER_SAYS), "amount_total": _stated("320000", ORDER_SAYS)}
+CARGO = "2 载货电梯 1台 180,000.00 180,000.00"
+SUM = "合计 3台 500,000.00"
+TWO_ROWS = {"lines": [*_line("2", "320000", PRICED)["lines"], *_line("1", "180000", CARGO)["lines"]]}
+WITH_SUM = {"qty_total": _stated("3", SUM), "amount_total": _stated("500000", SUM), **TWO_ROWS}
+
+
+@pytest.mark.parametrize("text, order, total, qty", [
+    (f"{ORDER_SAYS}\n{ORDER_SAYS}", ONE_ORDER, 320000, 2),  # 两张写得一样，漏了一张
+    (f"{PRICED}\n{CARGO}", {"lines": [TWO_ROWS["lines"][0], TWO_ROWS["lines"][1] | {"qty": "无"}]}, 500000, 2),  # 有台数的行填了「无」
+    (f"{PRICED}\n{CARGO}\n{SUM}\n优惠后总价 480,000.00 元", WITH_SUM, 500000, 3),  # 抄了优惠前的合计
+    (f"{PRICED}\n运费 20,000.00", _line("2", "320000", PRICED), 320000, 2),  # 漏了运费行
+    (f"{PRICED}\n{CARGO}\n设备{SUM}\n安装费 60,000.00\n总计 560,000.00", WITH_SUM, 500000, 3),  # 抄了设备合计
+])
+def test_misread_order_that_equals_the_approval_form_is_still_listed(text, order, total, qty):
+    """代码查不出的漏读、读错，碰巧与审批表同数：照样提醒律师核对，写明读到几张。"""
+    read = order_reading(_file(text), {"orders": [order]})
+    for check in _checks([_file(text, order_read=read)], total=total, qty=qty).values():
+        assert check.needs_review and "读到 1 张订单" in check.message and "相同" in check.message
+        assert "请对照订单核对" in check.message and "一致" not in check.message
+
+
+def test_same_order_read_twice_is_not_compared():
     read = order_reading(_file(SHORT), {"orders": [_line("2", "300000", SHORT)] * 2})
     for check in _checks([_file(SHORT, order_read=read)], total=600000, qty=4).values():
-        assert check.needs_review and "一致" not in check.message and "没有与审批表比对" in check.message
+        assert check.needs_review and "没有与审批表比对" in check.message
 
 
 @pytest.mark.parametrize("header", ["单价万元 总价万元", "（以上单位为万元）", "单价（万元） 总价（万元）", "总价（万）", "单位：万元"])
@@ -185,11 +214,11 @@ def test_order_with_an_unread_page_is_not_read():
     assert unread_order({"filename": "订单.docx", "text": ""})["qty"]["why"] == "没有读到文字"
 
 
-def _order(name: str, qty: int | None, amount: float | None) -> dict:
+def _order(name: str, qty: int | None, amount: float | None, orders: int = 1) -> dict:
     def node(value):
         return {"value": value} if value is not None else {"value": None, "why": "没有读到"}
 
-    return {"filename": name, "identified_type": "合同", "order_read": {"qty": node(qty), "amount": node(amount)}}
+    return {"filename": name, "identified_type": "合同", "order_read": {"orders": orders, "qty": node(qty), "amount": node(amount)}}
 
 
 def _checks(orders: list[dict], total=800000, qty=6, src: str = "《审批表.pdf》") -> dict:
@@ -198,18 +227,24 @@ def _checks(orders: list[dict], total=800000, qty=6, src: str = "《审批表.pd
 
 
 def test_difference_is_a_reminder_with_both_sides_and_the_gap():
-    checks = _checks([_order("一.pdf", 2, 300000.10), _order("二.pdf", 3, 480000.20)])
+    checks = _checks([_order("一.pdf", 2, 300000.10), _order("二.pdf", 3, 480000.20, orders=2)])
     amount, qty = checks["order_amount"], checks["order_qty"]
     assert amount.needs_review and not amount.is_conflict and amount.related_fields == ["total_amount"]
-    for text in ("2 份订单金额合计 780,000.30 元", "《一.pdf》300,000.10 元", "审批表合同总额 800,000.00 元", "少 19,999.70 元", "没有按订单改"):
-        assert text in amount.message, amount.message
+    assert amount.message == (
+        "系统读到 3 张订单，金额合计 780,000.30 元（《一.pdf》300,000.10 元、《二.pdf》480,000.20 元），审批表合同总额 800,000.00 元，"
+        "订单少 19,999.70 元。起诉状金额没有按订单改。系统可能漏读或读错，请对照订单核对，并看订单是否齐全、有没有变更。"
+    )
     assert "合计 5 台" in qty.message and "审批表签约台数 6 台" in qty.message and "少 1 台" in qty.message
     assert "多 1 台" in _checks([_order("一.pdf", 7, 1)])["order_qty"].message
 
 
-def test_equal_totals_need_no_attention():
+def test_equal_totals_are_listed_too():
     checks = _checks([_order("一.pdf", 2, 300000.1), _order("二.pdf", 4, 499999.9)])
-    assert not any(c.needs_review or c.is_conflict for c in checks.values()) and "一致" in checks["order_amount"].message
+    assert all(c.needs_review and not c.is_conflict for c in checks.values())
+    assert checks["order_amount"].message == (
+        "系统读到 2 张订单，金额合计 800,000.00 元（《一.pdf》300,000.10 元、《二.pdf》499,999.90 元），与审批表合同总额相同。"
+        "系统可能漏读或读错，请对照订单核对。"
+    )
 
 
 def test_unread_order_or_approval_is_said():
@@ -250,6 +285,22 @@ def test_approved_quantity_taken_from_the_main_contract_is_dropped():
     drop_main_contract_totals(fields, MAIN_FILES)
     node = fields["elevator_qty_by_approval"]
     assert node["value"] is None and "签约台数（40 台）" in node["src"] and MAIN_CONTRACT_HINT in node["src"]
+
+
+@pytest.mark.parametrize("key, value, approval, main", [
+    ("elevator_qty_by_approval", 5, "签约台数：五台", "合计 5 台起订"),
+    ("total_amount", 500000, "合同总额：伍拾万元整", "最低采购额 500,000.00 元"),
+])
+def test_approved_value_found_only_in_the_main_contract_is_left_to_the_lawyer(key, value, approval, main):
+    """审批表的写法不同，在主合同里碰巧找到同一个数：与误取主合同的分不开，清空，请律师按审批表填写。"""
+    files = [
+        {"filename": "审批表.docx", "identified_type": "审批表", "is_scanned": False, "text": approval},
+        MAIN_FILES[0] | {"is_scanned": False, "page_count": 1, "text": main, "pages": [{"page": 1, "text": main}]},
+    ]
+    fields = {key: {"value": value, "src": "《审批表.docx》"}}
+    enrich_provenance(fields, files)
+    drop_main_contract_totals(fields, files)
+    assert fields[key]["value"] is None and fields[key]["src"].endswith("没有采用，请按审批表填写")
 
 
 def test_values_set_by_the_lawyer_and_ordinary_cases_are_left_alone():

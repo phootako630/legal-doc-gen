@@ -244,7 +244,7 @@ def test_order_totals_are_compared_with_the_approval_form(world):
     assert amount["needs_review"] and not amount["is_conflict"]
     for text in ("390,000.00 元", "400,000.00 元", "少 10,000.00 元", f"《{ORDER1}》150,000.00 元"):
         assert text in amount["message"], amount["message"]
-    assert not qty["needs_review"] and "5 台" in qty["message"]
+    assert qty["needs_review"] and "读到 2 张订单" in qty["message"] and "5 台" in qty["message"] and "相同" in qty["message"]
     # 只提醒：起诉状金额仍是审批表的
     assert _value(case, "total_amount") == 400000 and _value(case, "claim_amount") == 100000
 
@@ -254,7 +254,7 @@ def test_order_reminder_follows_the_edits_on_the_review_page(world):
     fields = case["extracted_fields"] | {"total_amount": {"value": "390000", "src": "律师人工确认修改"}}
     body = {"validated_json": fields, "run_id": case["run_id"]}
     checks = {v["key"]: v for v in _client().post("/api/validate", json=body).json()["validations"]}
-    assert not checks["order_amount"]["needs_review"] and "您填写的合同总额一致" in checks["order_amount"]["message"]
+    assert checks["order_amount"]["needs_review"] and "您填写的合同总额相同" in checks["order_amount"]["message"]
 
 
 def _long_order(world: _World, name: str = ORDER2, pages: int = 4) -> dict:
@@ -270,7 +270,7 @@ def _mixed_order(_world: _World) -> dict:
 
 @pytest.mark.parametrize("make, broken, said", [
     (lambda w: w.order(ORDER2, 3, "240,000.00"), "fail", "第1页识别失败"),
-    (lambda w: w.order(ORDER2, 3, "240,000.00"), "partial", "第1页没有认全"),
+    (lambda w: w.order(ORDER2, 3, "240,000.00"), "partial", "第1页没认全"),
     (_long_order, "lost", "上传材料取不到，第4页没有读到"),
     (_long_order, "budget", "扫描识别页数已达上限，第4页没有识别"),
     (_mixed_order, None, "第2页读不出文字（可能是扫描页），系统没有识别"),
