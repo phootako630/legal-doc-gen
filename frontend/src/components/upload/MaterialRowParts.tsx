@@ -3,7 +3,13 @@ import type { ComponentProps, ReactNode } from 'react';
 import { CircleHelp, ScanText, TriangleAlert } from 'lucide-react';
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { splitHint } from '@/lib/material-split';
-import { DOC_TYPE_OPTIONS, docTypeLabel, typeChanged, unrecognizedNote } from '@/lib/materials';
+import {
+  DOC_TYPE_OPTIONS,
+  docTypeLabel,
+  handoverListNote,
+  typeChanged,
+  unrecognizedNote,
+} from '@/lib/materials';
 import { repeatHint } from '@/lib/supplement';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -62,9 +68,10 @@ export function Line({ name, notes, muted, children }: LineProps) {
   );
 }
 
-/** 一份材料的情况：扫描件、没认出类型、律师改过类型 */
+/** 一份材料的情况：扫描件、移交清单（不用律师处理，写成普通说明）、没认出类型、律师改过类型 */
 export function MaterialNotes({ material: m }: { material: ParsedFile }) {
   const unrecognized = unrecognizedNote(m);
+  const handoverList = handoverListNote(m);
   return (
     <>
       {m.is_scanned && (
@@ -73,6 +80,7 @@ export function MaterialNotes({ material: m }: { material: ParsedFile }) {
           扫描件
         </span>
       )}
+      {handoverList && <span>{handoverList}</span>}
       {unrecognized && (
         <span className="inline-flex items-start gap-1 text-status-review">
           <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
