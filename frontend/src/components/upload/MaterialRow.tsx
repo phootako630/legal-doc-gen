@@ -17,8 +17,8 @@ interface MaterialRowProps {
   uploaded: boolean;
   /** 「合同」不止一份，类型是合同的几行标黄 */
   checkContracts: boolean;
-  /** 补充材料时案件里保留的材料名：新增的与它同名，提醒律师核对 */
-  savedNames?: string[];
+  /** 补充材料时案件里保留的材料：新增的可能和它们重复，提醒律师核对 */
+  kept?: ParsedFile[];
   onRemove: (file: File) => void;
   onChangeType: (index: number, type: DocType) => void;
   onSplit: (material: ParsedFile) => void;
@@ -43,7 +43,7 @@ function SplitButton({ suggested, onClick }: { suggested: boolean; onClick: () =
 }
 
 export function MaterialRow(props: MaterialRowProps) {
-  const { row, uploaded, checkContracts, savedNames } = props;
+  const { row, uploaded, checkContracts, kept } = props;
   const { onRemove, onChangeType, onSplit, onUndoSplit } = props;
   const { file, status, parts } = row;
   const name = rowName(row);
@@ -106,7 +106,7 @@ export function MaterialRow(props: MaterialRowProps) {
             </Button>
           )}
         </Line>
-        {whole && <Hints material={whole.material} savedNames={savedNames} />}
+        {whole && <Hints material={whole.material} kept={kept} />}
         {isSplit &&
           parts.map(({ material: m, index }) => (
             <div key={index} className="flex flex-col gap-1.5">
@@ -123,7 +123,7 @@ export function MaterialRow(props: MaterialRowProps) {
                 {/* 与上面一行的移除按钮同宽，下拉框上下对齐 */}
                 <span aria-hidden className="size-7 shrink-0" />
               </Line>
-              <Hints material={m} savedNames={savedNames} />
+              <Hints material={m} kept={kept} />
             </div>
           ))}
       </div>

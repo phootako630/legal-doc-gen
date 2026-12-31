@@ -4,6 +4,7 @@ import { CircleHelp, ScanText, TriangleAlert } from 'lucide-react';
 import { NativeSelect } from '@/components/layout/NativeSelect';
 import { splitHint } from '@/lib/material-split';
 import { DOC_TYPE_OPTIONS, docTypeLabel, typeChanged, unrecognizedNote } from '@/lib/materials';
+import { repeatHint } from '@/lib/supplement';
 import type { DocType, ParsedFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -104,22 +105,20 @@ export function TypeSelect({ material: m, onChange }: {
   );
 }
 
-const SAME_NAME = '案件里已有同名的材料，请核对是不是同一份。是同一份的，请移除这里的';
-
 interface HintsProps {
   material: ParsedFile;
-  /** 补充材料时案件里保留的材料名 */
-  savedNames?: string[];
+  /** 补充材料时案件里保留的材料；上传页没有 */
+  kept?: ParsedFile[];
 }
 
-/** 要律师留意的：该拆分没拆、有没识别的页、案件里已有同名的 */
-export function Hints({ material: m, savedNames }: HintsProps) {
-  return [splitHint(m), m.unread_note, savedNames?.includes(m.filename) && SAME_NAME].map(
+/** 要律师留意的：该拆分没拆、有没识别的页、可能和案件里的重复 */
+export function Hints({ material: m, kept = [] }: HintsProps) {
+  return [splitHint(m), m.unread_note, repeatHint(m, kept)].map(
     (text) =>
       text && (
         <p key={text} className="flex items-start gap-1.5 text-xs text-status-review">
           <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{text}。</span>
+          <span className="min-w-0 break-words">{text}。</span>
         </p>
       ),
   );

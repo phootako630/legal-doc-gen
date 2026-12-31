@@ -48,14 +48,39 @@ export function choicesChanged(materials: CaseMaterial[], choices: SavedChoices)
   });
 }
 
+/** 保留的那些材料 */
+export function keptMaterials(saved: SavedMaterial[]): ParsedFile[] {
+  return saved.filter((m) => m.included).map((m) => m.material);
+}
+
 /** 重新分析用的全部材料：保留的在前，新增的在后，与后端的顺序相同 */
 export function allMaterials(saved: SavedMaterial[], added: ParsedFile[]): ParsedFile[] {
-  return [...saved.filter((m) => m.included).map((m) => m.material), ...added];
+  return [...keptMaterials(saved), ...added];
 }
 
 /** 新增的材料不能重用的文件名：保留的那些。去掉的不算，换一份更清楚的同名合同时名称不变 */
 export function keptNames(saved: SavedMaterial[]): string[] {
-  return saved.filter((m) => m.included).map((m) => m.material.filename);
+  return keptMaterials(saved).map((m) => m.filename);
+}
+
+/** 只按名称和页码看：同名，或出自同名的合并文件（一方可以是整份）。都是拆出来的，页码不重叠就不是同一份 */
+function mayRepeat(a: ParsedFile, b: ParsedFile): boolean {
+  if (a.filename === b.filename) return true;
+  if ((a.origin?.filename ?? a.filename) !== (b.origin?.filename ?? b.filename)) return false;
+  const pages = b.origin?.pages;
+  return !a.origin || !pages || a.origin.pages.some((n) => pages.includes(n));
+}
+
+/**
+ * 新增的一份可能和案件里保留的重复时，叫律师核对；没有的返回 null。拆出来的不能单独移除（移除的是整个文件），
+ * 先叫律师去掉案件里的；案件原有的要至少留一份，不能都去掉，所以也写明可以移除整个文件
+ */
+export function repeatHint(added: ParsedFile, kept: ParsedFile[]): string | null {
+  const repeats = kept.filter((m) => mayRepeat(added, m));
+  if (repeats.length === 0) return null;
+  const which = `《${repeats[0].filename}》${repeats.length > 1 ? `等 ${repeats.length} 份` : ''}`;
+  const advice = added.origin ? '请去掉案件里的，或移除上面的整个文件' : '请移除这里的';
+  return `可能和案件里的${which}重复，请核对。是重复的，${advice}`;
 }
 
 /** 提交时发现案件在别处改过：没有提交，已换成最新内容 */

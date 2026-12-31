@@ -12,7 +12,7 @@ import {
 import type { Supplement } from '@/hooks/useSupplement';
 import { contractsToCheck } from '@/lib/materials';
 import { shortTime } from '@/lib/short-time';
-import { countsText, keptNames, KEEP_ONE } from '@/lib/supplement';
+import { countsText, keptMaterials, KEEP_ONE } from '@/lib/supplement';
 import { FileDropzone } from './FileDropzone';
 import { MaterialReminders } from './MaterialReminders';
 import { MaterialTable } from './MaterialTable';
@@ -45,7 +45,7 @@ function Materials({ supplement }: { supplement: Supplement }) {
           sending={upload.sending}
           uploaded
           checkContracts={checkContracts}
-          savedNames={keptNames(saved ?? [])}
+          kept={keptMaterials(saved ?? [])}
           onRemove={upload.removeFile}
           onChangeType={upload.changeType}
           onSplit={split.open}

@@ -1,11 +1,11 @@
 // 补充材料页（#598）：已有材料的去留与类型、和新增的合起来、提交什么；案件和列表里的提示。数据全部虚构
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CaseNotices } from '@/components/cases/CaseNotices';
 import { MaterialReminders } from '@/components/upload/MaterialReminders';
-import { MaterialTable } from '@/components/upload/MaterialTable';
 import { SupplementStep } from '@/components/upload/SupplementStep';
+import { UploadStep } from '@/components/upload/UploadStep';
 import type { Supplement } from '@/hooks/useSupplement';
 import { noticeText } from './case-watch';
 import { statusHints, unfinishedCount } from './case-list';
@@ -16,9 +16,11 @@ import {
   allMaterials,
   choicesChanged,
   countsText,
+  keptMaterials,
   keptNames,
   KEEP_ONE,
   noneKept,
+  repeatHint,
   savedMaterials,
   supplementRequest,
   type SavedChoices,
@@ -199,55 +201,78 @@ describe('补充材料页', () => {
   });
 });
 
-describe('新增的材料和案件里保留的同名', () => {
-  const SAME = '案件里已有同名的材料，请核对是不是同一份。是同一份的，请移除这里的。';
+describe('新增的材料可能和案件里保留的重复', () => {
+  const MERGED = '虚构合并.pdf';
   const added = (filename: string, over: Partial<ParsedFile> = {}) =>
     ({ filename, identified_type: '验收报告', page_count: 1, upload_index: 0, ...over }) as ParsedFile;
-  const FILE = new File(['x'], '虚构文件.pdf');
+  const from = (...pages: number[]) => ({ origin: { filename: MERGED, pages } });
+  const kept = (materials: CaseMaterial[], choices: SavedChoices = {}) => keptMaterials(savedMaterials(materials, choices));
+  const WHOLE = material('w', MERGED);
+  const PARTS = [material('p', '虚构合并(原1-2页).pdf', from(1, 2)), material('q', '虚构合并(原3页).pdf', from(3))];
+  const removeHere = (which: string) => `可能和案件里的${which}重复，请核对。是重复的，请移除这里的`;
+  const removeThere = (which: string) => `可能和案件里的${which}重复，请核对。是重复的，请去掉案件里的，或移除上面的整个文件`;
+
+  it('同名的提示；案件里那份已去掉的、名称不同的不提示', () => {
+    expect(repeatHint(added('虚构报告.pdf'), kept([CONTRACT, TRIED]))).toBe(removeHere('《虚构报告.pdf》'));
+    expect(repeatHint(added('虚构报告.pdf'), kept([CONTRACT, TRIED], { d: { included: false } }))).toBeNull();
+    expect(repeatHint(added('虚构报告(2).pdf'), kept([CONTRACT, TRIED]))).toBeNull();
+    expect(repeatHint(added('虚构报告.pdf'), [])).toBeNull();
+  });
+
+  it('案件里是整份，新增的是拆出来的几份：每份都提示，叫律师去掉案件里的', () => {
+    for (const part of [added('虚构合并(原1-2页).pdf', from(1, 2)), added('虚构合并(原3页).pdf', from(3))]) {
+      expect(repeatHint(part, kept([CONTRACT, WHOLE]))).toBe(removeThere('《虚构合并.pdf》'));
+      expect(repeatHint(part, kept([CONTRACT, WHOLE], { w: { included: false } }))).toBeNull();
+    }
+  });
+
+  it('案件里是拆出来的几份，新增的是整份：写明有几份，去掉的不算', () => {
+    const which = '《虚构合并(原1-2页).pdf》等 2 份';
+    expect(repeatHint(added(MERGED), kept([CONTRACT, ...PARTS]))).toBe(removeHere(which));
+    expect(repeatHint(added(MERGED), kept(PARTS, { p: { included: false } }))).toBe(removeHere('《虚构合并(原3页).pdf》'));
+  });
+
+  it('两边都是拆出来的：编了号、换了分界的，页码重叠才提示', () => {
+    const again = added('虚构合并(原1-2页)(2).pdf', from(1, 2));
+    expect(repeatHint(again, kept(PARTS))).toBe(removeThere('《虚构合并(原1-2页).pdf》'));
+    expect(repeatHint(added('虚构合并(原2-3页).pdf', from(2, 3)), kept(PARTS))).toContain('等 2 份');
+    expect(repeatHint(added('虚构合并(原4-5页).pdf', from(4, 5)), kept(PARTS))).toBeNull();
+    // 页码相同，但不是同一份合并文件拆出来的
+    const other = { origin: { filename: '虚构另一份合并.pdf', pages: [1, 2] } };
+    expect(repeatHint(added('虚构另一份合并(原1-2页).pdf', other), kept(PARTS))).toBeNull();
+  });
+
+  const FILE = new File(['x'], MERGED);
   const uploaded = (parsed: ParsedFile[]) =>
     ({ sources: [FILE], result: { files: parsed, warnings: [] } }) as unknown as UploadSession;
-  /** 每份新增材料的名称后面有没有这条提示；savedNames 不给就是上传页 */
-  const hinted = (parsed: ParsedFile[], savedNames?: string[]) => {
-    const props = {
-      title: '新增的文件',
-      files: [FILE],
-      session: uploaded(parsed),
-      sending: [],
-      uploaded: true,
-      checkContracts: false,
-      savedNames,
-      onRemove: () => {},
-      onChangeType: () => {},
-      onSplit: () => {},
-      onUndoSplit: () => {},
-    };
-    const html = renderToStaticMarkup(createElement(MaterialTable, props));
-    const starts = parsed.map((f) => html.indexOf(`title="${f.filename}"`));
-    return starts.map((start, i) => html.slice(start, starts[i + 1]).includes(SAME));
-  };
-  const names = (choices: SavedChoices) => keptNames(savedMaterials([CONTRACT, TRIED], choices));
+  const HINT = '可能和案件里的';
 
-  it('同名的写明要核对；案件里那份已去掉、名称不同的不写；上传页不写', () => {
-    expect(hinted([added('虚构报告.pdf')], names({}))).toEqual([true]);
-    expect(hinted([added('虚构报告.pdf')], names({ d: { included: false } }))).toEqual([false]);
-    expect(hinted([added('虚构报告(2).pdf')], names({}))).toEqual([false]);
-    expect(hinted([added('虚构报告.pdf')])).toEqual([false]);
-  });
-
-  it('拆出来的几份各看各的', () => {
-    const origin = { filename: '虚构合并.pdf', pages: [1] };
-    const parts = [added('虚构合同.pdf', { origin }), added('虚构新报告.pdf', { origin })];
-    expect(hinted(parts, names({}))).toEqual([true, false]);
-  });
-
-  it('补充材料页按保留的那些看，不拦提交', () => {
-    const file = added('虚构合同.pdf');
-    const upload = { files: [FILE], pending: [], sending: [], session: uploaded([file]), loading: false, error: null };
+  it('补充材料页：写在那一份旁边，案件里那份去掉后就没有，不拦提交', () => {
+    const files = [added('虚构合并(原1-2页)(2).pdf', from(1, 2)), added('虚构合并(原3-4页).pdf', from(3, 4))];
+    const upload = { files: [FILE], pending: [], sending: [], session: uploaded(files), loading: false, error: null };
     const html = (choices: SavedChoices) =>
-      page({ saved: savedMaterials([APPROVAL, CONTRACT], choices), upload, added: [file] } as unknown as Partial<Supplement>);
-    expect(html({})).toContain(SAME);
+      page({ saved: savedMaterials([APPROVAL, PARTS[0]], choices), upload, added: files } as unknown as Partial<Supplement>);
+    const [first, second] = html({}).split('title="虚构合并(原1-2页)(2).pdf"')[1].split('title="虚构合并(原3-4页).pdf"');
+    expect(first).toContain(`${removeThere('《虚构合并(原1-2页).pdf》')}。`);
+    expect(second).not.toContain(HINT);
     expect(canStart(html({}))).toBe(true);
-    expect(html({ b: { included: false } })).not.toContain(SAME);
+    expect(html({ p: { included: false } })).not.toContain(HINT);
+  });
+
+  it('上传页没有：拆出来的几份之间不互相提示', () => {
+    const upload = {
+      files: [FILE],
+      pending: [],
+      sending: [],
+      session: uploaded([added('虚构合并(原1-2页).pdf', from(1, 2)), added('虚构合并(原3页).pdf', from(3))]),
+      loading: false,
+      error: null,
+    };
+    const draft = { upload, split: { target: null } };
+    const props = { draft, onOpenBranches: () => {} } as unknown as ComponentProps<typeof UploadStep>;
+    const html = renderToStaticMarkup(createElement(UploadStep, props));
+    expect(html).toContain('虚构合并(原3页).pdf');
+    expect(html).not.toContain(HINT);
   });
 });
 
