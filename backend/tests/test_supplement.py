@@ -1302,6 +1302,81 @@ def test_nothing_else_can_change_the_case_while_it_reruns(world, model):
     assert (done["status"], done["edits"], done["version"], done["generated_version"]) == ("review", {}, 1, None)
 
 
+def test_running_case_tells_whether_it_is_a_supplement_or_an_answer(world, model):
+    """补充没成功后又回答断点（#625）：两次分析中都登记着没换进来的补充，要分得清这次在跑哪一种；跑完仍提示上次没成功。"""
+    first, missing = _partial(world)
+    run_id = analyze(first)["run_id"]
+    body = request(run_id, missing)
+    answer = {"run_id": run_id, "decisions": {"elevator_qty": "2"}, "version": 0}
+
+    async def shown(c) -> list[tuple]:
+        cases = (await c.get(f"/api/case/{run_id}")).json(), (await c.get("/api/cases")).json()[0]
+        return [(case["status"], case["supplementing"], case["supplement_failed"]) for case in cases]
+
+    async def go():
+        async with _async_client() as c:
+            model.hold()
+            world.last_step = _DOWN
+            assert (await c.post(f"/api/case/{run_id}/supplement", json=body)).status_code == 204
+            await _until(lambda: model.waiting)
+            seen = [await shown(c)]
+            model.release()
+            await sc.wait(c, run_id)
+            seen.append(await shown(c))
+            model.hold()
+            world.last_step = None
+            answering = asyncio.create_task(c.post("/api/resume", json=answer))
+            await _until(lambda: model.waiting)
+            seen.append(await shown(c))
+            model.release()
+            assert (await answering).status_code == 200
+            return [*seen, await shown(c)]
+
+    assert play(go()) == [
+        [("analyzing", True, False)] * 2,
+        [("pending", False, True)] * 2,
+        [("analyzing", False, False)] * 2,
+        [("review", False, True)] * 2,
+    ]
+
+
+def test_supplement_that_ends_while_the_case_is_being_read_is_still_told_as_a_supplement(world, model, monkeypatch):
+    """读案件、列案件的途中补充恰好跑完：这次仍报「分析中」，也要说得出跑的是补充材料，不然结束时的提醒会说错。"""
+    run_id = analyze([approval()])["run_id"]
+    body = request(run_id, [word("说明.docx")])
+    load_run, list_runs = checkpoint.load_run, checkpoint.list_runs
+    ending = False
+
+    def ends_after(read):
+        async def wrapped(*args):
+            found = await read(*args)
+            if ending:
+                model.release()
+                await _until(lambda: not runner.is_running(run_id))
+            return found
+
+        return wrapped
+
+    monkeypatch.setattr(checkpoint, "load_run", ends_after(load_run))
+    monkeypatch.setattr(checkpoint, "list_runs", ends_after(list_runs))
+
+    async def go(url: str) -> dict | list:
+        nonlocal ending
+        async with _async_client() as c:
+            model.hold()
+            assert (await c.post(f"/api/case/{run_id}/supplement", json=body)).status_code == 204
+            await _until(lambda: model.waiting)
+            ending = True
+            return (await c.get(url)).json()
+
+    world.last_step = _DOWN
+    detail = play(go(f"/api/case/{run_id}"))
+    ending = False
+    body = request(run_id)
+    [row] = play(go("/api/cases"))
+    assert [(c["status"], c["supplementing"]) for c in (detail, row)] == [("analyzing", True)] * 2
+
+
 def test_supplement_accepted_while_a_complaint_is_being_generated(world, model, monkeypatch):
     """生成先查过没有在跑，收尾的途中补充才受理：不能把就要换掉的结果记成已生成。"""
     case = analyze([approval()])

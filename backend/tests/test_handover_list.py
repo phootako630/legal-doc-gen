@@ -25,7 +25,9 @@ from tests.supplement_case import (
     analyze,
     approval,
     contract_pages,
+    fail,
     graph_values,
+    materials,
     report_text,
     supplement,
     word,
@@ -416,6 +418,30 @@ def test_supplemented_list_is_not_hinted(monkeypatch, world):
         case = supplement(run_id, add=[extra])
         assert case["status"] == "review" and _hinted(case) == set()
         assert [f["filename"] for f in graph_values(run_id)["files"] if f.get("is_handover_list")] == ["虚构移交单.pdf"]
+
+
+def _listed(run_id: str) -> list[tuple[str, str, bool]]:
+    return [(m["filename"], m["identified_type"], m["is_handover_list"]) for m in materials(run_id)["materials"]]
+
+
+def test_supplement_page_is_told_which_materials_are_lists(monkeypatch, world):
+    """补充材料页据此写提示（#629）：案件原有的、上次没成功的那次加的都带标记；状态里没有标记的（旧案件）是 False。"""
+    handover = _handover(monkeypatch, world, REPORT_LIST, scanned=True)
+    run_id = analyze([approval(), handover, word("002.docx")])["run_id"]
+    before_mark = [f["filename"] for f in graph_values(run_id)["files"] if "is_handover_list" not in f]
+    assert before_mark == ["审批表.docx", "002.docx"]
+    original = [("审批表.docx", "审批表", False), ("虚构移交单.pdf", "未知", True), ("002.docx", "未知", False)]
+    assert _listed(run_id) == original
+    fail(world, run_id, [word("虚构另一份清单.docx") | {"is_handover_list": True}, word("003.docx")])
+    assert _listed(run_id) == [*original, ("虚构另一份清单.docx", "未知", True), ("003.docx", "未知", False)]
+
+
+def test_supplement_page_keeps_the_mark_when_the_lawyer_changed_the_type(world):
+    """律师改了类型的，标记和系统识别的类型都照原样返回：页面写「已改」，改回来又是移交清单。"""
+    chosen = word("虚构移交单.docx", "补充协议") | {"detected_type": "未知", "is_handover_list": True}
+    run_id = analyze([approval(), chosen])["run_id"]
+    assert _listed(run_id)[1] == ("虚构移交单.docx", "补充协议", True)
+    assert materials(run_id)["materials"][1]["detected_type"] == "未知"
 
 
 def _marked(*files: dict) -> bool:

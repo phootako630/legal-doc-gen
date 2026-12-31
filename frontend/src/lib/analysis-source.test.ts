@@ -1,6 +1,6 @@
 // 等分析结束：只记着请求编号的凭编号接回；轮询时一次查询失败继续等、跑完取案件、离开页面后停下（数据均为虚构）
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { POLL_MS, waitForCase, type AnalysisSource } from './analysis-source';
+import { endedInFailure, POLL_MS, waitForCase, type AnalysisSource } from './analysis-source';
 import { fetchAnalyzeResult, fetchCase, fetchCaseProgress } from './api';
 import type { CaseState, LlmProgress } from './types';
 
@@ -62,4 +62,13 @@ it('离开页面后不再轮询、不再回报进度', async () => {
   await vi.advanceTimersByTimeAsync(POLL_MS * 5);
   expect(onProgress).not.toHaveBeenCalled();
   expect(fetchCaseProgress).toHaveBeenCalledTimes(1);
+});
+
+it('没成功的不显示全部完成；上次补充没成功、这次等的是回答断点的，照样算完成（#625）', () => {
+  const failedBefore = { status: 'review', supplement_failed: true } as CaseState;
+  expect(endedInFailure({ ...ACCEPTED, supplementing: true }, failedBefore)).toBe(true);
+  expect(endedInFailure({ ...ACCEPTED, supplementing: false }, failedBefore)).toBe(false);
+  expect(endedInFailure({ kind: 'key', analyzeKey: 'key-2' }, failedBefore)).toBe(false);
+  expect(endedInFailure({ ...ACCEPTED, supplementing: true }, { status: 'review' } as CaseState)).toBe(false);
+  expect(endedInFailure(ACCEPTED, { status: 'failed' } as CaseState)).toBe(true);
 });

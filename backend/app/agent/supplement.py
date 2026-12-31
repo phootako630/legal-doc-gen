@@ -34,6 +34,7 @@ class CaseMaterial(BaseModel):
     filename: str
     identified_type: DocType
     detected_type: DocType | None
+    is_handover_list: bool  # 标题写明是移交清单，补充页据此不叫律师选类型；旧案件的状态里没有这一项，按 False
     is_scanned: bool
     page_count: int
     origin: MergedOrigin | None  # 从合并文件拆出的，合并文件名与每页的原页码
@@ -155,6 +156,7 @@ async def case_materials(run_id: str, user: str | None) -> CaseMaterials:
                 filename=m.file.get("filename") or "",
                 identified_type=m.file.get("identified_type") or "未知",
                 detected_type=m.file.get("detected_type"),
+                is_handover_list=bool(m.file.get("is_handover_list")),
                 is_scanned=bool(m.file.get("is_scanned")),
                 page_count=m.file.get("page_count") or 0,
                 origin=m.file.get("origin"),
@@ -272,7 +274,7 @@ async def start(
         "retyped": sum(kept[ref] != originals[ref] for ref in stays),
     }
     work = partial(_rerun, record, rerun, attempt, uploaded, internet_allowed, counts)
-    entry = runner.start_work(run_id, work, user, failures=runner.supplement_failures)
+    entry = runner.start_work(run_id, work, user, supplementing=True)
     await asyncio.shield(entry.accepted)
 
 

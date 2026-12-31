@@ -29,6 +29,7 @@ export function savedMaterials(materials: CaseMaterial[], choices: SavedChoices)
       filename: m.filename,
       identified_type: choices[m.id]?.type ?? m.identified_type,
       detected_type: m.detected_type ?? undefined,
+      is_handover_list: m.is_handover_list,
       text: '',
       is_scanned: m.is_scanned,
       page_count: m.page_count,

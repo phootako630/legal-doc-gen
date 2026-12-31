@@ -117,7 +117,7 @@ function Workspace({ auth }: { auth: AuthState }) {
   };
   const supplement = useSupplement({
     flow,
-    onAnalyzing: watch.track,
+    onAnalyzing: (runId) => watch.track(runId, true),
     onUnsure: watch.recheck,
     confirmDiscard,
   });
