@@ -155,6 +155,31 @@ def _check_scans(files: list[dict]) -> None:
             raise runner.CannotContinue(f"《{f.get('filename')}》的扫描件已到期清除，请去掉这一份、重新上传后再分析")
 
 
+def _same_content(a: dict, b: dict) -> bool:
+    """两份材料的原件一字不差：比 source_id（原件内容的 sha256）；没存下原件的比暂存编号，都没有的认不出，算不同。不看文件名。"""
+    if a.get("source_id") and b.get("source_id"):
+        return a["source_id"] == b["source_id"]
+    return bool(a.get("file_id")) and a["file_id"] == b.get("file_id")
+
+
+def _not_in_case(added: list[dict], kept: list[dict]) -> list[dict]:
+    """
+    新增的里去掉和保留的内容完全相同的，用案件里那份：上次提交没收到答复、又原样提交的，不存两份。
+    两份选的类型不同时，系统不替律师定，抛 CannotContinue。
+    """
+    new = []
+    for f in added:
+        same = next((k for k in kept if _same_content(k, f)), None)
+        if same is None:
+            new.append(f)
+        elif f["identified_type"] != same["identified_type"]:
+            raise runner.CannotContinue(
+                f"新增的《{f['filename']}》和案件里的《{same['filename']}》内容完全相同，选的材料类型却不同，"
+                "请去掉其中一份，或改成同一个类型，再点「重新分析」"
+            )
+    return new
+
+
 async def _read_pages(thread: str, uploaded: list[dict]) -> ocr_reuse.DonePages:
     """这个 thread 的分析已识别的页，包括它开始时带来的。"""
     graph = await get_graph()
@@ -163,11 +188,17 @@ async def _read_pages(thread: str, uploaded: list[dict]) -> ocr_reuse.DonePages:
 
 
 async def start(
-    run_id: str, user: str | None, version: int, kept: dict[str, DocType], added: list[dict]
+    run_id: str,
+    user: str | None,
+    version: int,
+    kept: dict[str, DocType],
+    added: list[dict],
+    seen: list[str] | None,
 ) -> None:
     """
-    受理一次补充并放到后台，受理后返回。kept 是保留的材料（编号 → 类型），added 是新上传的。不能补充的抛的异常同 _open；
-    版本不是最新、编号对不上抛 CaseChanged；原有材料一份都没留、扫描件原件取不到抛 CannotContinue；另有名额已满、
+    受理一次补充并放到后台，受理后返回。kept 是保留的材料（编号 → 类型），added 是新上传的，seen 是律师看到的全部已有材料的编号，
+    None 是请求里没有（升级前打开的页面），不核对。不能补充的抛的异常同 _open；版本不是最新、编号对不上、已有的材料和律师看到的
+    不同抛 CaseChanged；原有材料一份都没留、扫描件原件取不到、内容相同的两份类型不同抛 CannotContinue；另有名额已满、
     服务准备重启（runner.start_work）。材料没有任何改动也受理：律师可能只是想让没读到的页再识别一次。
     """
     record = await _open(run_id, user)
@@ -178,17 +209,20 @@ async def start(
     last = await checkpoint.load_supplement(run_id)
     attempt = last if record.supplement_unfinished else None
     known = _known(run_id, uploaded, attempt)
-    if kept.keys() - known.keys():
+    # 没列在 kept 里的会被删掉：律师没看到过的不能当作他去掉的。看完到登记之间又变了的，由 _rerun 拦住
+    if kept.keys() - known.keys() or (seen is not None and set(seen) != known.keys()):
         raise runner.CaseChanged(run_id)
     if not any(known[ref].in_case for ref in kept):
         raise runner.CannotContinue("原有的材料至少要保留一份；材料要全部换掉的，请新建案件")
-    files = [{**m.file, "identified_type": kept[ref]} for ref, m in known.items() if ref in kept] + added
+    files = [{**m.file, "identified_type": kept[ref]} for ref, m in known.items() if ref in kept]
+    files += _not_in_case(added, files)
     # 保留的在前，名字不变；新加的与它们同名才编号
     names = unique_filenames([f.get("filename") or "" for f in files])
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     _check_scans(files)
     in_use = {f.get("file_id") for f in files}
-    before = [*(m.file.get("file_id") for m in known.values()), *(last.unused if last else [])]
+    everything = [*(m.file for m in known.values()), *added]
+    before = [*(f.get("file_id") for f in everything), *(last.unused if last else [])]
     rerun = checkpoint.Supplement(
         run_id=run_id,
         thread=uuid.uuid4().hex,
@@ -230,7 +264,7 @@ async def _rerun(
     kept_ids = {f.get("file_id") for f in rerun.files}
     done = {file_id: pages for file_id, pages in done.items() if file_id in kept_ids}
 
-    staged = [f["file_id"] for f in rerun.files if f.get("file_id")]
+    staged = [f["file_id"] for f in rerun.files if f.get("file_id")] + rerun.unused
     try:
         shared = await supplement_swap.used_elsewhere(record, staged)
     except Exception as exc:  # noqa: BLE001 — 别的案件读不出来：当作都在用，不改期限
@@ -238,7 +272,7 @@ async def _rerun(
         shared = set(staged)
 
     await checkpoint.register_supplement(rerun)
-    # 补充的文件随案件一起到期，不从各自上传时起另算 7 天
+    # 补充的文件随案件一起到期，不从各自上传时起另算 7 天；没用上、换好后才删的也一样
     for file_id in staged:
         if file_id not in shared:
             file_store.set_time(file_id, record.created_at)

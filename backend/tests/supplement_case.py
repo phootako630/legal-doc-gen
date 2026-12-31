@@ -145,6 +145,7 @@ def request(run_id: str, add=(), drop=(), retype=None) -> dict:
             for m in listed["materials"]
             if m["included"] and m["filename"] not in drop
         ],
+        "seen": [m["id"] for m in listed["materials"]],
         "added": list(add),
     }
 

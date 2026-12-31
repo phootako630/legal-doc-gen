@@ -1281,7 +1281,7 @@ def test_stale_version_unknown_material_and_nothing_kept_are_refused(world):
     failed = _fail(world, run_id, [word("乙.docx")])
     assert failed["supplement_failed"]
     only_new = [m for m in request(run_id)["kept"] if m["id"] == materials(run_id)["materials"][-1]["id"]]
-    assert len(only_new) == 1 and _post(run_id, {**body, "kept": only_new}).status_code == 422
+    assert len(only_new) == 1 and _post(run_id, {**request(run_id), "kept": only_new}).status_code == 422
 
 
 def test_nothing_else_can_change_the_case_while_it_reruns(world, model):

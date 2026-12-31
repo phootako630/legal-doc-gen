@@ -132,6 +132,8 @@ class KeptMaterial(BaseModel):
 class SupplementRequest(BaseModel):
     version: int  # 律师看到的版本
     kept: list[KeptMaterial] = Field(max_length=1000)  # 保留的，没列出的就是去掉
+    # 律师看到的全部已有材料的编号，保留的和去掉的都在内；升级前打开的页面不带
+    seen: list[Annotated[str, StringConstraints(max_length=64)]] | None = Field(default=None, max_length=1000)
     added: list[FileInput] = []  # 新上传的，同开始分析
 
 
@@ -141,7 +143,7 @@ async def supplement_case(run_id: str, req: SupplementRequest) -> Response:
     kept = {m.id: m.identified_type for m in req.kept}
     added = [f.as_state() for f in req.added]
     try:
-        await supplement.start(run_id, run_log.current_user(), req.version, kept, added)
+        await supplement.start(run_id, run_log.current_user(), req.version, kept, added, req.seen)
     except (KeyError, CaseChanged) as exc:
         return await rejected(run_id, exc)
     except REFUSALS as exc:

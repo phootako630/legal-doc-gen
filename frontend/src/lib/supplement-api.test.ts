@@ -11,22 +11,23 @@ const reply = (status: number, body: unknown = { detail: '虚构的说明' }) =>
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 };
-const submit = () => submitSupplement(RUN, { version: 3, kept: [], added: [] });
+const submit = () => submitSupplement(RUN, { version: 3, kept: [], seen: [], added: [] });
 const refused = () => submit().catch((e: unknown) => e);
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('提交保留的编号与类型、新增的材料；新材料的写法同第一次分析', async () => {
+it('提交保留的编号与类型、律师看到的全部编号、新增的材料；新材料的写法同第一次分析', async () => {
   const fetchMock = reply(204);
   const added = {
     filename: '虚构报告.pdf', identified_type: '验收报告', text: '正文', is_scanned: true, page_count: 4,
     pages: [], file_id: 'f'.repeat(32), upload_index: 0,
   } as ParsedFile;
-  await submitSupplement(RUN, { version: 3, kept: [{ id: 'x', identified_type: '合同' }], added: [added] });
+  const kept = [{ id: 'x', identified_type: '合同' as const }];
+  await submitSupplement(RUN, { version: 3, kept, seen: ['x', 'y'], added: [added] });
   const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
   expect(url).toBe(`/api/case/${RUN}/supplement`);
   const body = JSON.parse(String(init.body));
-  expect(body).toMatchObject({ version: 3, kept: [{ id: 'x', identified_type: '合同' }] });
+  expect(body).toMatchObject({ version: 3, kept, seen: ['x', 'y'] });
   expect(body.added[0]).toMatchObject({ page_count: 4, file_id: 'f'.repeat(32), detected_type: null });
   expect(body.added[0]).not.toHaveProperty('upload_index');
 });

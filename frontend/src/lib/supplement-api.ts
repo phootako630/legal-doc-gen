@@ -8,6 +8,8 @@ export interface SupplementRequest {
   version: number;
   /** 保留的已有材料与律师定的类型；没列的就是去掉 */
   kept: { id: string; identified_type: DocType }[];
+  /** 律师看到的全部已有材料的编号，去掉的也在内：和案件里的不同，后端就不受理 */
+  seen: string[];
   added: ParsedFile[];
 }
 
@@ -35,9 +37,9 @@ export async function fetchCaseMaterials(runId: string, signal?: AbortSignal): P
 
 /** 提交补充，受理后返回；没受理抛中文原因 */
 export async function submitSupplement(runId: string, body: SupplementRequest): Promise<void> {
-  const { version, kept, added } = body;
+  const { version, kept, seen, added } = body;
   try {
-    const sent = jsonBody({ version, kept, added: fileInputs(added) });
+    const sent = jsonBody({ version, kept, seen, added: fileInputs(added) });
     await send(urlOf(runId, 'supplement'), sent, '没能重新分析');
   } catch (err) {
     throw rejected(err);

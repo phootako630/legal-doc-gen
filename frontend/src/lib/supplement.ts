@@ -113,6 +113,7 @@ export function supplementRequest(
   return {
     version,
     kept: kept.map((m) => ({ id: m.id, identified_type: m.material.identified_type })),
+    seen: saved.map((m) => m.id),
     added,
   };
 }
