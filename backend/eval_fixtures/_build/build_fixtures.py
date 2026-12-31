@@ -3706,6 +3706,83 @@ def case_handover_list() -> None:
     )])
 
 
+def case_main_contract_with_orders() -> None:
+    """一份没有编号的扫描年度主合同加两张文字版订单，审批表的编号哪份都对不上（#635）→ 断点选「一份主合同加几张订单」：付款 / 违约 /
+    争议 / 质保条款与签约日期取自主合同，主合同约定仲裁 → 仲裁申请书；主合同的全年暂定总价 900 万元、40 台不当本案的。漏传了第三张
+    订单：两张订单合计 3 台、500,000 元，审批表 4 台、680,000 元，只提醒，金额仍按审批表。"""
+    case = "虚构主合同订单案BW"
+    materials = os.path.join(ROOT, case, "materials")
+    os.makedirs(materials, exist_ok=True)
+    buyer, seller = "南京虚构云栖置业有限公司", "日立电梯（中国）有限公司"
+    site = "南京市江宁区虚构云栖路74号虚构云栖府"
+    _approval(case, f"XX9000074{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000174", "title": f"XX9000074{buyer}虚构云栖府项目",
+        "contract_no": "XX9000074", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构申", "contact_phone": "13800000074",
+        "buyer_address": "南京市建邺区虚构路74号", "site": site,
+        "contract_type": "买卖合同", "amount_label": "设备", "sign_date": "2024-03-15", "qty": "4", "qty_actual": "4",
+        "total": "680,000.00", "paid": "476,000.00", "unpaid": "204,000.00",
+        "gov_accept": "2024-11-22", "last_pay_date": "2024-07-05",
+        "reason": "甲方分三张订单采购电梯4台，均已检验合格，付款条件已成就，甲方至今未支付剩余款项，多次催收未果。",
+    })
+    _scanned_pdf(os.path.join(materials, "虚构云栖2024年度电梯采购主合同.pdf"), [
+        f"""2024年度电梯采购主合同
+
+买方（甲方）：{buyer}
+卖方（乙方）：{seller}
+
+本合同为年度采购合同，具体项目、台数和金额以双方另行签订的订单为准。""",
+        """第一条 采购范围
+1.1 甲方在2024年度内向乙方采购电梯，全年暂定40台，每个项目由双方另签订单。
+1.2 订单未约定的商务条件，按本合同执行。
+
+第二条 合同价款
+2.1 本合同全年暂定总价为人民币9,000,000元（大写：玖佰万元整），含税，最终以各订单金额之和为准。""",
+        """第三条 付款方式
+3.1 每张订单签订后，发货前10个日历日内，甲方支付该订单合同总价的70%。
+3.2 该订单的电梯经特种设备检验机构检验合格后15个日历日内，甲方支付该订单合同总价的30%。""",
+        """第四条 交货与安装
+4.1 乙方按订单约定的地点交货，运输费用由乙方承担。
+4.2 甲方应在到货后3个日历日内组织开箱验收，逾期未验收的视为验收合格。""",
+        """第五条 质量保证
+5.1 质保期为电梯经特种设备检验机构检验合格之日起24个月。
+
+第六条 违约责任
+6.1 甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金。""",
+        """第七条 保密
+7.1 任何一方不得向第三方披露本合同的价格和技术资料，法律另有规定的除外。
+7.2 本条在合同终止后两年内继续有效。""",
+        f"""第八条 争议解决
+因本合同及各订单引起的争议，双方应协商解决；协商不成的，提交南京仲裁委员会仲裁。
+（以下无正文）
+
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}
+签订日期：2024年3月15日""",
+    ])
+    for n, (qty, price, total, spec) in enumerate([(2, "160,000.00", "320,000.00", "HGE 乘客电梯 1050kg"),
+                                                   (1, "180,000.00", "180,000.00", "HGE 无障碍电梯 1050kg")], 1):
+        _text_pdf(os.path.join(materials, f"虚构云栖府项目电梯采购合同订单{n}.pdf"), [f"""电梯采购合同订单
+
+订单编号：DD2024-0{n}
+项目名称：虚构云栖府项目
+交货地点：{site}
+
+序号  名称及规格  数量  单价（元）  金额（元）
+1  {spec}  {qty}台  {price}  {total}
+合计  {qty}台  人民币{total}元（含税）
+
+本订单的付款方式、违约责任、争议解决等商务条件与主合同一致。
+
+甲方（盖章）：{buyer}
+乙方（盖章）：{seller}"""])
+    for n in range(1, 5):
+        _report(case, f"电梯监督检验报告{n}.pdf", {
+            "report_no": f"SDTS2024000174{n}", "user": buyer, "installer": seller, "site": site, "model": "HGE-1050-CO105",
+            "device_code": f"3110320120240000074{n}", "inspect_date": "2024年11月20日", "approve_date": "2024年11月22日",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3779,4 +3856,5 @@ if __name__ == "__main__":
     case_report_ids_away_from_labels()
     case_text_and_scan_of_same_report()
     case_handover_list()
+    case_main_contract_with_orders()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
