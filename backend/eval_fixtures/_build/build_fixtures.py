@@ -3681,6 +3681,31 @@ def case_text_and_scan_of_same_report() -> None:
         ])
 
 
+def case_handover_list() -> None:
+    """
+    虚构移交清单案 BV：材料里多一份扫描的移交清单，表里列着「电梯监督检验报告」「电梯安装合同」（#621）；其余材料同虚构扫描
+    未约定管辖案AV（须先生成）。清单按首页标题归「未知」→ 不当成验收报告，台数出处不写「有报告数不出台数」、显示「正常」。
+    """
+    case, same_as = "虚构移交清单案BV", "虚构扫描未约定管辖案AV"
+    materials = os.path.join(ROOT, case, "materials")
+    shutil.copytree(os.path.join(ROOT, same_as, "materials"), materials, dirs_exist_ok=True)
+    _scanned_pdf(os.path.join(materials, "无锡虚构广场项目移交单.pdf"), [(
+        """虚构广场项目
+电梯部件、资料移交清单
+
+移交日期：2024年11月25日
+移交单位（盖章）：日立电梯（中国）有限公司梧桐分公司
+接收单位（盖章）：无锡虚构物业服务有限公司""",
+        [
+            ["序号", "部件、资料名称", "数量", "备注"],
+            ["1", "特种设备使用标识", "2份", "原件"],
+            ["2", "电梯监督检验报告", "2份", "原件"],
+            ["3", "电梯安装合同", "1份", "复印件"],
+            ["4", "机房钥匙", "2份", ""],
+        ],
+    )])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3753,4 +3778,5 @@ if __name__ == "__main__":
     case_variation_quote_settlement()
     case_report_ids_away_from_labels()
     case_text_and_scan_of_same_report()
+    case_handover_list()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

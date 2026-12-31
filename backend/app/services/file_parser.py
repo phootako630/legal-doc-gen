@@ -194,13 +194,17 @@ async def _parse_pdf(
         # 先看文件名，认得出（含起诉状）就不花 OCR；认不出的、写成「某某安装合同结算书」的才看首页标题，看不成的仍按文件名
         identified = identify(name_for_type)
         if identified == Identified("未知") or (identified.type == "合同" and title_decides(name_for_type)):
-            title = TitlePage()
+            title = TitlePage(multi_page=page_count > 1)
     else:
         # 第一个非空白页（真正的空白页跳过）是不是没有文字的扫描图
         first = next((i for i, (t, _) in enumerate(traced, 1) if t.strip() or i in image_pages), None)
         first_page = without_watermark_lines(traced[first - 1][0]) if first else ""
         identified = identify(
-            name_for_type, title_text, first_page=first_page, first_page_unread=first in image_pages
+            name_for_type,
+            title_text,
+            first_page=first_page,
+            first_page_unread=first in image_pages,
+            multi_page=page_count > 1,
         )
         # 首页没有可读的文字（扫描图，或只有签章水印），后面是报价单
         if first and not first_page.strip() and _unread_behind_scan(name_for_type, [t for t, _ in traced]):
@@ -216,6 +220,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
+            "is_handover_list": identified.is_handover_list,
             "text": text,
             "is_scanned": True,
             "page_count": page_count,
@@ -232,6 +237,7 @@ async def _parse_pdf(
             "filename": filename,
             "identified_type": identified.type,
             "pleading": identified.pleading,
+            "is_handover_list": identified.is_handover_list,
             "text": "",  # 暂无文本；build_combined_text 会以占位文案呈现
             "is_scanned": True,
             "page_count": page_count,
@@ -253,6 +259,7 @@ async def _parse_pdf(
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
+        "is_handover_list": identified.is_handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": page_count,
@@ -269,10 +276,11 @@ async def _parse_pdf(
 
 
 class TitlePage(NamedTuple):
-    """要识别一页的标题才能定类型的：哪一页（1 起）；otherwise 见 identify_by_title。"""
+    """要识别一页的标题才能定类型的：哪一页（1 起）；multi_page 见 `identify`，otherwise 见 identify_by_title。"""
 
     page: int = 1
     otherwise: Identified | None = None
+    multi_page: bool = False
 
 
 async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> Identified | None:
@@ -292,7 +300,7 @@ async def identify_by_title(filename: str, content: bytes, title: TitlePage) -> 
         logger.warning("扫描件首页识别失败（%s），类型留给律师选择", type(exc).__name__)
         return None
     if title.otherwise is None:
-        return identify(filename, text)
+        return identify(filename, text, multi_page=title.multi_page)
     unread = page_title_type(without_watermark_lines(text)) == UNREAD_TYPE
     return Identified(UNREAD_TYPE) if unread else title.otherwise
 
@@ -314,6 +322,7 @@ def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
     import zipfile
 
     from docx import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE
 
     try:
         doc = Document(io.BytesIO(content))
@@ -326,12 +335,14 @@ def _parse_docx(filename: str, content: bytes) -> dict[str, Any]:
 
     if not text.strip():
         raise UnsupportedFileError(f"文件《{filename}》内容为空，无法提取有效文本")
-    identified = identify(filename, text, paged=False)
+    has_images = any(rel.reltype == RELATIONSHIP_TYPE.IMAGE for rel in doc.part.rels.values())
+    identified = identify(filename, text, paged=False, multi_page=has_images)
 
     return {
         "filename": filename,
         "identified_type": identified.type,
         "pleading": identified.pleading,
+        "is_handover_list": identified.is_handover_list,
         "text": text,
         "is_scanned": False,
         "page_count": 1,

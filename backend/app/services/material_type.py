@@ -1,5 +1,6 @@
 # 认材料类型：按文件名关键词、正文标题区和开头文字判断一份材料是审批表、合同还是验收报告等；起诉状、仲裁申请书归「未知」并注明，
-# 签证、报价、结算资料单独归一类；签章平台的水印行先去掉再认。纯规则，不读文件、不调 OCR / LLM；解析与扫描件首页 OCR 在 file_parser
+# 签证、报价、结算资料单独归一类；标题写明的移交清单归「未知」并注明；签章平台的水印行先去掉再认。
+# 纯规则，不读文件、不调 OCR / LLM；解析与扫描件首页 OCR 在 file_parser
 from __future__ import annotations
 
 import re
@@ -11,6 +12,7 @@ from app.services.pdf_segments import (
     TRAILING_NOTE_RE,
     UNREAD_NAMES,
     head_lines,
+    is_handover_head,
     is_unread_head,
     title_type,
 )
@@ -181,10 +183,14 @@ def _pleading_in_title(head: list[str]) -> PleadingKind | None:
 
 
 class Identified(NamedTuple):
-    """认出的材料类型；pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。"""
+    """
+    认出的材料类型。pleading：看着是律师写的文书，类型归「未知」，上传页据此提醒律师移除。is_handover_list：标题写明是移交
+    清单，类型归「未知」；不可能是本案合同，分析时不当成「类型不明的材料」提醒（`clause_source.mark_unknown_materials`，#621）。
+    """
 
     type: DocType
     pleading: PleadingKind | None = None
+    is_handover_list: bool = False
 
 
 def _names_another_material(filename: str) -> bool:
@@ -220,14 +226,18 @@ def identify(
     *,
     first_page: str | None = None,
     first_page_unread: bool = False,
+    multi_page: bool = False,
     paged: bool = True,
 ) -> Identified:
     """
-    text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；Word 没有页边界，paged 为假。后两个只
-    用来认签证、报价、结算资料的标题，这个标题只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成
+    text 是整份文字；first_page 是第一个非空白页的文字，text 本来就是一页的不传；Word 没有页边界，paged 为假，认移交清单
+    和签证、报价、结算资料的标题时用。后一种标题只看首页：第 1 页是合同封面、第 2 页是「报价单」的，两页连着看会当成
     「合同名 + 结算书」。首页没有文字、或只有签章水印的，看不出标题，不拿后面页的顶替。
 
-    先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
+    标题写明是移交清单、文件名看不出类型的，最先归「未知」（#621）：标题下面列着的材料名称不用来认类型。multi_page（PDF
+    不止一页，或 Word 里有图片）为真时不认，后面可能附着真的合同、检验报告。
+
+    其余的先认起诉状、仲裁申请书，归「未知」（#572）：文件名常带案由「安装合同纠纷」，正文开头也写着合同名，按下面的
     关键词会认成合同。认错会劝律师移除真正的材料，所以：
     - 文件名写明是审批表的不看这一步；
     - 开头几行里有别的材料标题（整行才算，`pdf_segments.title_type`）时一律不算诉状，文件名写着「诉状」的也以标题
@@ -242,6 +252,10 @@ def identify(
     """
     text = without_watermark_lines(text)
     lines = head_lines(text)
+    handover = not multi_page and is_handover_head(lines, paged=paged)
+    # 文件名写着「起诉状及安装合同」的也归「未知」，但说到了别的材料，不算
+    if handover and identify(filename) == Identified("未知") and not _pleading_in_filename(filename):
+        return Identified("未知", is_handover_list=True)
     if not _APPROVAL_FILENAME.search(filename):
         head = lines[:3]
         material = next((found for line in head if (found := title_type(line))), None)

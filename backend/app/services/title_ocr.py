@@ -25,7 +25,7 @@ _READ_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="title-read")
 class UntypedScan(Protocol):
     """
     等着看首页标题的材料（上传接口的 ParsedFile）：多是扫描件，也可能是首页为扫描图的文字版 PDF，可能已有按文件名、文字
-    认出的类型。认出后直接写回 identified_type 与 pleading。
+    认出的类型。认出后直接写回这三项（`Identified`）。
     """
 
     filename: str
@@ -33,6 +33,7 @@ class UntypedScan(Protocol):
     upload_index: int | None
     identified_type: DocType
     pleading: PleadingKind | None
+    is_handover_list: bool
 
 
 class PendingTitle(NamedTuple):
@@ -66,7 +67,7 @@ async def _read_title(pending: PendingTitle) -> Identified | None:
     except Exception as exc:  # noqa: BLE001 见上
         # 不记文件名与异常原文：案卷名常含当事人名称（#84 评审）
         logger.warning("按首页标题认类型出错（%s），类型留给律师选择", type(exc).__name__)
-    return Identified(scan.identified_type, scan.pleading)
+    return Identified(scan.identified_type, scan.pleading, scan.is_handover_list)
 
 
 async def identify_scans(scans: list[PendingTitle]) -> None:
@@ -94,4 +95,4 @@ async def identify_scans(scans: list[PendingTitle]) -> None:
     # 按先后对应，不按文件名：同名文件这时还没编号。停下时 titles 比 scans 短，后面的不动
     for (scan, _, _), title in zip(scans, titles):
         if title:
-            scan.identified_type, scan.pleading = title
+            scan.identified_type, scan.pleading, scan.is_handover_list = title

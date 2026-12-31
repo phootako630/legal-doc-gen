@@ -35,6 +35,25 @@ describe('startAnalysis', () => {
     expect(body.files.map((f) => f.page_count)).toEqual([12]);
   });
 
+  it('分析请求带回「标题写明是移交清单」：后端据此不提醒「另有类型不明的材料」；旧数据没有的按不是', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"run_id":"run-1"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    const file: ParsedFile = {
+      filename: '虚构梧桐项目移交单.pdf',
+      identified_type: '未知',
+      text: '',
+      is_scanned: true,
+      page_count: 1,
+      pages: [],
+    };
+
+    await startAnalysis([{ ...file, is_handover_list: true }, file], 'key-handover-01');
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body)) as { files: { is_handover_list: boolean }[] };
+    expect(body.files.map((f) => f.is_handover_list)).toEqual([true, false]);
+  });
+
   it('没受理：说明原因；登录过期、编号不能再用的分得开', async () => {
     const refuse = async (status: number) => {
       vi.stubGlobal('window', new EventTarget());

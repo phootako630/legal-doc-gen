@@ -95,11 +95,14 @@ def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
 def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[str] | set[str] = frozenset()) -> bool:
     """
     另有类型不明的材料时，出自扫描合同的字段（#369）和因引述从合同重新取的字段（reread，#366）标待核实，标了返回 True：本案合同
-    可能就是那份类型不明的，取到的是另一份合同的。代码分不清扫描的催款函和扫描的合同，所以照常取、只作提醒；工商登记材料
-    不算，初次抽取就取自文字版合同的不标。
+    可能就是那份类型不明的，取到的是另一份合同的。代码分不清扫描的催款函和扫描的合同，所以照常取、只作提醒；工商登记材料、
+    标题写明的移交清单（is_handover_list，上传时认的，#621）不算，初次抽取就取自文字版合同的不标。
     重新锚定会改写出处，在其后调用；已标过的不重复标。
     """
-    unknown = [f for f in files if f.get("identified_type") == "未知" and not is_registry_file(f)]
+    unknown = [
+        f for f in files
+        if f.get("identified_type") == "未知" and not (f.get("is_handover_list") or is_registry_file(f))
+    ]
     if not unknown:
         return False
     scans = {f.get("filename") for f in files if f.get("identified_type") == "合同" and f.get("is_scanned")}

@@ -181,6 +181,7 @@ export function fileInputs(files: ParsedFile[]) {
     file_id: f.file_id ?? null,
     source_id: f.source_id ?? null,
     origin: f.origin ?? null,
+    is_handover_list: f.is_handover_list ?? false,
   }));
 }
 

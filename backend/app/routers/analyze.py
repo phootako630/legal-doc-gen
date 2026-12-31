@@ -54,10 +54,12 @@ class FileInput(BaseModel):
     source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # 从合并文件拆出的材料：合并文件名与每页的原页码，审核页据此显示「合并文件第 N 页」
     origin: MergedOrigin | None = None
+    # 标题写明是移交清单（#621）：类型仍是「未知」时，不当成「类型不明的材料」提醒；旧客户端可不带
+    is_handover_list: bool = False
 
     def as_state(self) -> dict[str, Any]:
-        """进会话状态的字典。没拆过的材料不带 origin：请求摘要（幂等比对）与升级前一致。"""
-        return self.model_dump(exclude={"origin"} if self.origin is None else None)
+        """进会话状态的字典。没拆过的材料不带 origin，不是移交清单的不带 is_handover_list：请求摘要（幂等比对）与升级前一致。"""
+        return self.model_dump(exclude={k for k in ("origin", "is_handover_list") if not getattr(self, k)})
 
 
 class AnalyzeRequest(BaseModel):
