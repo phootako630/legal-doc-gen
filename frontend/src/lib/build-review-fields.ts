@@ -188,16 +188,18 @@ export function applyEditMap(
 }
 
 /**
- * 律师改过的那些字段（见 applyEditMap）在 original 里的原样：重算时带给后端，推它们的来源（#541）。
+ * 律师改过的那些字段（见 applyEditMap）在 original 里的原样：重算时带给后端，推它们的来源（#541）。original 里没有的一栏
+ * 给空的（withEditedKeys）：按律师其他的修改可能推得出来，不带就不知道改用系统的值会是什么（#598）。
  * 联系人是列表、没有来源一栏，不带
  */
 export function editedOriginals(
   original: ExtractedFields,
   edits: Record<string, string>,
 ): EditedOriginals {
+  const fields = withEditedKeys(original, edits);
   const found: EditedOriginals = {};
   for (const key of Object.keys(edits)) {
-    const fv = fieldOf(original, key);
+    const fv = fieldOf(fields, key);
     if (fv) found[key] = fv;
   }
   return found;

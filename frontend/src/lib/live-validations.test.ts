@@ -125,6 +125,17 @@ describe('改字段后重算', () => {
     expect(fields.paid_amount).toEqual({ value: 638667.2, src: '《审批表》' });
   });
 
+  it('律师改过、结果里没有的一栏（补充材料后推不出来）：原来的样子带空的，后端才会按律师其他的修改去推', async () => {
+    const edits = { total_amount: '100000', contract_total_stated: '120000' };
+    const originals = { total_amount: FIELDS.total_amount, contract_total_stated: { value: null, src: '' } };
+    expect(editedOriginals(FIELDS, edits)).toEqual(originals);
+    const recheck = vi.fn(async () => fresh(AMOUNT_OK));
+    scheduleRecheck({ original: FIELDS, edits, recheck, onDone: vi.fn(), onFail: vi.fn() });
+    await vi.advanceTimersByTimeAsync(RECHECK_DELAY_MS);
+    expect(recheck).toHaveBeenCalledWith(applyEditMap(FIELDS, edits), originals, expect.any(AbortSignal));
+    expect(FIELDS).not.toHaveProperty('contract_total_stated');
+  });
+
   it('新结论更新面板与字段表冲突标记：金额改正后冲突消失，律师确认的台数照后端结论显示', () => {
     const edits = { total_amount: '894934' };
     const outcome = nextOutcome(null, BASE, fresh(AMOUNT_OK, QTY_CONFIRMED));

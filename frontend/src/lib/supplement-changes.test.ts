@@ -118,7 +118,7 @@ describe('审核页和断点页', () => {
       failed: false,
       refreshed: { edited_refreshed_fields: { contract_no: { value, src: '重算' } } },
     });
-    const offered = (html: string) => /补充材料后的新值：<\/span>([^<]*)/.exec(html)?.[1];
+    const offered = (html: string) => /改用后的值：<\/span>([^<]*)/.exec(html)?.[1];
     expect(offered(page())).toBe('虚构-002');
     expect(offered(page({}, EDITS, undefined, recalculated('虚构-003')))).toBe('虚构-003');
     expect(offered(page({}, EDITS, undefined, recalculated(null)))).toBe('（空）');

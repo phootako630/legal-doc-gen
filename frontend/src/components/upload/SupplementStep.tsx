@@ -51,7 +51,8 @@ function Materials({ supplement }: { supplement: Supplement }) {
           onUndoSplit={split.undo}
         />
       )}
-      {saved && <MaterialReminders materials={materials} />}
+      {/* 重新读取时、没读到时，提醒按上一次的材料先留着，下面的按钮不移位 */}
+      {(saved || materials.length > 0) && <MaterialReminders materials={materials} />}
     </>
   );
 }

@@ -22,6 +22,7 @@ import {
   savedMaterials,
   supplementRequest,
   type SavedChoices,
+  withSent,
 } from './supplement';
 import type { CaseMaterial, CaseState, CaseSummary, ParsedFile } from './types';
 
@@ -101,19 +102,20 @@ describe('和新增的合起来', () => {
 
 describe('没收到答复的那次提交，新增的材料是不是已在列表里', () => {
   const file = (filename: string, over: Partial<ParsedFile> = {}) =>
-    ({ filename, identified_type: '合同', detected_type: '合同', is_scanned: false, page_count: 3, origin: null, ...over }) as ParsedFile;
-  const before = new Set(['a', 'b']);
+    ({ filename, identified_type: '合同', detected_type: '合同', is_scanned: false, page_count: 3, origin: null, text: '虚构正文', ...over }) as ParsedFile;
   const ADDED = [file('虚构新合同.pdf'), file('虚构补充协议.pdf', { identified_type: '补充协议' })];
   const FIRST = material('n1', '虚构新合同.pdf');
   const SECOND = material('n2', '虚构补充协议.pdf', { identified_type: '补充协议', in_case: false });
-  const listed = (added: ParsedFile[], more: CaseMaterial[], seen: ReadonlySet<string> | null = before) =>
-    alreadyListed(added, [APPROVAL, CONTRACT, ...more], seen);
+  const IN_CASE = [APPROVAL, CONTRACT];
+  /** 案件里原来有两份；sent 是没收到答复的那次提交的，默认就是现在新增的这些 */
+  const listed = (added: ParsedFile[], more: CaseMaterial[], sent: ParsedFile[] = added) =>
+    alreadyListed(added, [...IN_CASE, ...more], withSent([], sent, IN_CASE));
 
   it('全在才算；只在一部分、一份都没有、没有这样的提交、没有新增的都不算', () => {
     expect(listed(ADDED, [FIRST, SECOND])).toBe(true);
     expect(listed(ADDED, [FIRST])).toBe(false);
     expect(listed(ADDED, [])).toBe(false);
-    expect(listed(ADDED, [FIRST, SECOND], null)).toBe(false);
+    expect(listed(ADDED, [FIRST, SECOND], [])).toBe(false);
     expect(listed([], [FIRST])).toBe(false);
   });
 
@@ -131,6 +133,32 @@ describe('没收到答复的那次提交，新增的材料是不是已在列表�
     expect(listed([file('虚构新合同.pdf', part([1, 2]))], [material('n1', '虚构新合同.pdf', part([1, 2]))])).toBe(true);
     expect(listed([file('虚构新合同.pdf', part([1, 2]))], [material('n1', '虚构新合同.pdf', part([3, 4]))])).toBe(false);
     expect(listed([file('虚构新合同.pdf'), file('虚构新合同(2).pdf')], [FIRST])).toBe(false);
+  });
+
+  it('换成同名、同页数、同类型的另一份：不当成提交过的那份', () => {
+    const scan = (file_id: string) => file('虚构新合同.pdf', { file_id, is_scanned: true, text: '' });
+    const arrived = [material('n1', '虚构新合同.pdf', { is_scanned: true })];
+    expect(listed([scan('f1')], arrived)).toBe(true);
+    expect(listed([scan('f2')], arrived, [scan('f1')])).toBe(false);
+    // Word 没有 file_id，按文字分；缺 file_id 和写成 null 是一回事
+    const word = (text: string, over: Partial<ParsedFile> = {}) => file('虚构新合同.docx', { text, page_count: 1, ...over });
+    const saved = [material('n1', '虚构新合同.docx', { page_count: 1 })];
+    expect(listed([word('旧稿')], saved, [word('旧稿', { file_id: null })])).toBe(true);
+    expect(listed([word('新稿')], saved, [word('旧稿')])).toBe(false);
+  });
+
+  it('两次没收到答复的合起来算；每份只在它提交之后多出来的里面找', () => {
+    const once = withSent([], [ADDED[0]], IN_CASE);
+    const twice = withSent(once, ADDED, IN_CASE);
+    expect(alreadyListed(ADDED, [...IN_CASE, FIRST, SECOND], once)).toBe(false);
+    expect(alreadyListed(ADDED, [...IN_CASE, FIRST, SECOND], twice)).toBe(true);
+    // 第一次的已在案件里，换成同名的另一份再提交又没收到答复：列表里那份是换之前的
+    const replaced = file('虚构新合同.pdf', { text: '另一份' });
+    const sent = withSent(once, [replaced], [...IN_CASE, FIRST]);
+    expect(alreadyListed([replaced], [...IN_CASE, FIRST], sent)).toBe(false);
+    expect(alreadyListed([replaced], [...IN_CASE, FIRST, material('n2', '虚构新合同(2).pdf')], sent)).toBe(true);
+    // 原样再点，后来又没收到答复：仍按第一次提交时的列表找
+    expect(alreadyListed([ADDED[0]], [...IN_CASE, FIRST], withSent(once, [ADDED[0]], [...IN_CASE, FIRST]))).toBe(true);
   });
 });
 
@@ -188,7 +216,6 @@ describe('补充材料页', () => {
     expect(dropzoneOff(html)).toBe(true);
     expect(dropzoneOff(page())).toBe(false);
     expect(canStart(html)).toBe(false);
-    expect(html).not.toContain('缺少');
   });
 
   it('已有的材料没读到：写明原因，可以重试，不能提交；占的高度不变', () => {
@@ -199,20 +226,38 @@ describe('补充材料页', () => {
     expect(html).toContain('重试');
     expect(canStart(html)).toBe(false);
   });
+
+  it('重新读取时、没读到时，缺材料的提醒按上一次的材料先留着；第一次打开还没有材料，不提醒', () => {
+    const materials = allMaterials(savedMaterials([CONTRACT], {}), []);
+    expect(page({ saved: null, placeholderRows: 1, materials })).toContain('缺少审批表');
+    expect(page({ saved: null, placeholderRows: 1, materials, loadError: '网络连接失败' })).toContain('缺少审批表');
+    expect(page({ saved: null, placeholderRows: 3, materials: [] })).not.toContain('缺少');
+    expect(page({ saved: savedMaterials([CONTRACT], { b: { included: false } }), materials: [] })).toContain('缺少');
+  });
 });
 
 describe('系统不读的材料', () => {
-  const settlement = (upload_index: number | null) =>
-    ({ filename: '虚构结算单.pdf', identified_type: UNREAD_TYPE, page_count: 5, upload_index }) as ParsedFile;
-  const page = (materials: ParsedFile[]) =>
-    renderToStaticMarkup(createElement(MaterialReminders, { materials }));
+  const settlement = (over: Partial<ParsedFile> = {}) =>
+    ({ filename: '虚构结算单.pdf', identified_type: UNREAD_TYPE, page_count: 5, upload_index: 0, ...over }) as ParsedFile;
+  /** 「请改正类型」起的那半句 */
+  const advice = (...materials: ParsedFile[]) =>
+    /请改正类型([^<]*)</.exec(renderToStaticMarkup(createElement(MaterialReminders, { materials })))?.[1];
+  const REUPLOAD = '；几份材料合在一份 PDF 里的，请去掉后重新上传再拆分。';
 
-  it('能拆分的才叫律师先拆分；案件里已有的不能拆，写明要重新上传', () => {
-    expect(page([settlement(0)])).toContain('请改正类型或先拆分');
+  it('这次上传的整份多页 PDF 能直接拆；案件里已有的不能拆，写明要重新上传', () => {
+    expect(advice(settlement())).toBe('或先拆分。');
+    expect(advice(settlement({ upload_index: null }))).toBe(REUPLOAD);
     const other = { filename: '虚构合并.pdf', identified_type: '合同', page_count: 9, upload_index: 0 } as ParsedFile;
-    const html = page([settlement(null), other]);
-    expect(html).not.toContain('先拆分');
-    expect(html).toContain('请去掉后重新上传再拆分');
+    expect(advice(settlement({ upload_index: null }), other)).toBe(REUPLOAD); // 能拆的是别的材料
+  });
+
+  it('拆出来的一份、单页、Word 不用再拆，不叫律师重新上传', () => {
+    const origin = { filename: '虚构合并.pdf', pages: [3, 4, 5, 6, 7] };
+    for (const upload_index of [0, null]) {
+      expect(advice(settlement({ upload_index, origin }))).toBe('。');
+      expect(advice(settlement({ upload_index, page_count: 1 }))).toBe('。');
+      expect(advice(settlement({ upload_index, filename: '虚构结算单.docx' }))).toBe('。');
+    }
   });
 });
 

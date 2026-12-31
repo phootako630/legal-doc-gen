@@ -222,6 +222,21 @@ def test_edited_row_keeps_analyzed_source_when_nothing_moves_it(scanned_contract
         assert body["edited_refreshed_fields"] == body["edited_refreshed_locations"] == {}
 
 
+def test_edited_row_missing_from_the_result_is_derived_from_other_edits():
+    """
+    律师改过合同总额和「合同总价（写入起诉状）」，补充材料后审批表的合同总额没读到，结果里没有后一栏（#598）：前端带空的原样
+    （editedOriginals），这里按律师改的合同总额推出来，审核页「改用新值」旁写的就是点了以后的值。
+    """
+    analyzed = prepare_fields({"total_amount": _node(None, "未读到"), "contract_no": _node("XX-虚构-001")})
+    assert "contract_total_stated" not in analyzed
+    blank = {"contract_total_stated": {"value": None, "src": ""}}
+    edits = {"total_amount": "100000", "contract_total_stated": "120000"}
+    offered = _validate_edited(analyzed | blank, edits)["edited_refreshed_fields"]["contract_total_stated"]
+    assert offered["value"] == "100000"
+    del edits["contract_total_stated"]  # 改用以后
+    assert _validate_edited(analyzed, edits)["refreshed_fields"]["contract_total_stated"]["value"] == "100000"
+
+
 @pytest.mark.parametrize("src", ["律师确认", "律师确认修改"])
 def test_answer_at_the_pause_keeps_its_own_source(src):
     # 台数在分析暂停时由律师定过：律师改了审批表台数，或在审核页又改了台数，它的来源都还是当时确认的那个

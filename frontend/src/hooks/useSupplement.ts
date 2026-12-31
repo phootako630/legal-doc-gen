@@ -18,6 +18,8 @@ import {
   supplementRequest,
   type SavedChoice,
   type SavedChoices,
+  type SentFile,
+  withSent,
 } from '@/lib/supplement';
 import { canRetryLater, fetchCaseMaterials, submitSupplement } from '@/lib/supplement-api';
 import { submitSaved } from '@/lib/supplement-submit';
@@ -72,8 +74,8 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
   const added = upload.session?.result.files ?? [];
   // 每次提交、清空加一：清空之后才有结果的那次提交，不能动页面
   const seq = useRef(0);
-  // 没收到答复的提交：其中最早一次提交时，列表里的材料编号
-  const unanswered = useRef<ReadonlySet<string> | null>(null);
+  // 没收到答复的那几次提交加的材料
+  const unanswered = useRef<SentFile[]>([]);
 
   // 案件在别处又开始分析时转到进度页，选好的先留着，分析完回来接着选
   const visible = runId !== null && flow.step === 'review' && flow.caseState?.run_id === runId;
@@ -81,7 +83,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
 
   const clear = () => {
     seq.current++;
-    unanswered.current = null;
+    unanswered.current = [];
     upload.clear();
     split.clear();
     setRunId(null);
@@ -98,7 +100,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
     setListed({ key: listKey, list });
     setLoadError(null);
     if (upload.pending.length > 0 || !alreadyListed(added, list.materials, unanswered.current)) return;
-    unanswered.current = null;
+    unanswered.current = [];
     upload.clear();
     split.clear();
     setRefusal((r) => r && { ...r, session: null }); // 说明照样显示
@@ -137,7 +139,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
         fetchList: () => fetchCaseMaterials(runId),
         send: (version) =>
           submitSupplement(runId, supplementRequest(version, saved, added)).catch((err: unknown) => {
-            if (canRetryLater(err)) unanswered.current ??= new Set(materials.map((m) => m.id));
+            if (canRetryLater(err)) unanswered.current = withSent(unanswered.current, added, materials);
             throw err;
           }),
       });

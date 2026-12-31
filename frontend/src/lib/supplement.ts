@@ -87,21 +87,38 @@ function numberedFrom(filename: string, original: string): boolean {
   return filename === stem + middle + ext && /^\(\d+\)$/.test(middle);
 }
 
+/** 提交过、没收到答复的一份新增材料 */
+export interface SentFile {
+  file: ParsedFile;
+  /** 第一次提交它时，列表里的材料编号 */
+  before: ReadonlySet<string>;
+}
+
+/** 是不是同一份文件：同后端给材料编号的口径（supplement.py 的 _material_id），换成同名的另一份不算 */
+const sameFile = (a: ParsedFile, b: ParsedFile) =>
+  a.filename === b.filename && (a.file_id ?? null) === (b.file_id ?? null) && a.text === b.text;
+
+/** 又一次提交没收到答复：记下这次新增的材料，已经记过的不动 */
+export function withSent(sent: SentFile[], added: ParsedFile[], materials: CaseMaterial[]): SentFile[] {
+  const before = new Set(materials.map((m) => m.id));
+  const unrecorded = added.filter((f) => !sent.some((s) => sameFile(s.file, f)));
+  return [...sent, ...unrecorded.map((file) => ({ file, before }))];
+}
+
 /**
- * 没收到答复的那次提交，加的材料是不是都已在重新读到的列表里：在就是其实受理了，留着会再加一遍。
- * before 是那次提交时列表里的编号，没有这样的提交为 null。只在此后多出来的里面找，案件里原来就有的同名文件不会当成
- * 刚加的那份；名称、类型、页数等都对得上才算，一份只对一份。
+ * 新增的材料是不是都提交过、没收到答复，却已在重新读到的列表里：在就是其实受理了，留着会再加一遍。
+ * 列表里没有文件内容，看不出换过：没提交过的（换成同名的另一份）先排除。每份只在提交它之后多出来的里面找，案件里
+ * 原来就有的同名文件不会当成刚加的那份；名称、类型、页数等都对得上才算，一份只对一份。
  */
-export function alreadyListed(
-  added: ParsedFile[],
-  materials: CaseMaterial[],
-  before: ReadonlySet<string> | null,
-): boolean {
-  if (!before || added.length === 0) return false;
-  const arrived = materials.filter((m) => !before.has(m.id));
+export function alreadyListed(added: ParsedFile[], materials: CaseMaterial[], sent: SentFile[]): boolean {
+  if (added.length === 0) return false;
+  const left = [...materials];
   return added.every((f) => {
-    const alike = arrived.filter(
+    const before = sent.find((s) => sameFile(s.file, f))?.before;
+    if (!before) return false;
+    const alike = left.filter(
       (m) =>
+        !before.has(m.id) &&
         m.identified_type === f.identified_type &&
         m.detected_type === (f.detected_type ?? null) &&
         m.is_scanned === f.is_scanned &&
@@ -112,7 +129,7 @@ export function alreadyListed(
     const found =
       alike.find((m) => m.filename === f.filename) ??
       alike.find((m) => numberedFrom(m.filename, f.filename));
-    if (found) arrived.splice(arrived.indexOf(found), 1);
+    if (found) left.splice(left.indexOf(found), 1);
     return found !== undefined;
   });
 }

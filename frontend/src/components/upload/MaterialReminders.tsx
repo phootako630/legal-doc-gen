@@ -1,7 +1,7 @@
 // 按当前选的类型提醒：有几份合同要核对、哪类材料系统不读、缺哪些材料。上传页、补充材料页共用
 import { TriangleAlert } from 'lucide-react';
 import { Notice } from '@/components/layout/Notice';
-import { canSplit } from '@/lib/material-split';
+import { canSplit, maybeMerged } from '@/lib/material-split';
 import {
   contractsToCheck,
   docTypeLabel,
@@ -16,7 +16,11 @@ export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
   const status = materialStatus(materials);
   const contracts = contractsToCheck(materials);
   const unread = materialCount(materials, UNREAD_TYPE);
-  const canSplitUnread = materials.some((m) => m.identified_type === UNREAD_TYPE && canSplit(m));
+  const unreadMerged = materials.filter((m) => m.identified_type === UNREAD_TYPE && maybeMerged(m));
+  // 能拆的直接拆；案件里已有的浏览器里没有文件，要重新上传；单页、Word、拆出来的不用拆
+  let splitText = '。';
+  if (unreadMerged.some(canSplit)) splitText = '或先拆分。';
+  else if (unreadMerged.length > 0) splitText = '；几份材料合在一份 PDF 里的，请去掉后重新上传再拆分。';
 
   return (
     <div className="flex flex-col gap-2 empty:hidden">
@@ -30,7 +34,7 @@ export function MaterialReminders({ materials }: { materials: ParsedFile[] }) {
         <Notice dense role="status" icon={null} className="text-xs">
           有 {unread} 份材料的类型是「{docTypeLabel(UNREAD_TYPE)}
           」，系统没有读这些材料，签证、报价、结算金额请自行核对。如果里面有合同等其他材料，请改正类型
-          {canSplitUnread ? '或先拆分。' : '；几份材料合在一份 PDF 里的，请去掉后重新上传再拆分。'}
+          {splitText}
         </Notice>
       )}
 

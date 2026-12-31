@@ -131,41 +131,41 @@ export function FieldRow({
 
       {/* 值（可编辑） */}
       <td className="px-3 py-2 align-top min-w-0">
-        <div className="flex flex-col gap-1">
-          {editing ? (
-            <textarea
-              ref={inputRef}
-              value={draft}
-              aria-label={`编辑${field.label}`}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={commit}
-              onKeyDown={handleKeyDown}
-              rows={Math.max(2, (draft.match(/\n/g)?.length ?? 0) + 1)}
-              className="w-full resize-none rounded-lg border border-primary bg-card px-2 py-1 text-sm tabular-nums outline-none ring-3 ring-ring/50"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={startEdit}
-              title="点击编辑"
-              className="group/val flex w-full items-start gap-1.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        {editing ? (
+          <textarea
+            ref={inputRef}
+            value={draft}
+            aria-label={`编辑${field.label}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={handleKeyDown}
+            rows={Math.max(2, (draft.match(/\n/g)?.length ?? 0) + 1)}
+            className="w-full resize-none rounded-lg border border-primary bg-card px-2 py-1 text-sm tabular-nums outline-none ring-3 ring-ring/50"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={startEdit}
+            title="点击编辑"
+            className="group/val flex w-full items-start gap-1.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <span
+              className={cn(
+                'flex-1 break-words text-sm tabular-nums',
+                !displayValue && 'text-status-missing/70',
+                isEdited && 'font-medium text-primary',
+              )}
             >
-              <span
-                className={cn(
-                  'flex-1 break-words text-sm tabular-nums',
-                  !displayValue && 'text-status-missing/70',
-                  isEdited && 'font-medium text-primary',
-                )}
-              >
-                {displayValue ?? '【待补充】'}
-              </span>
-              <Pencil className="mt-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition-all group-hover/val:text-primary/40" />
-            </button>
-          )}
-          {isEdited && hasNewValue && (
+              {displayValue ?? '【待补充】'}
+            </span>
+            <Pencil className="mt-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition-all group-hover/val:text-primary/40" />
+          </button>
+        )}
+        {isEdited && hasNewValue && (
+          <div className="pt-1">
             <NewValue value={field.value} onUse={() => onSave(field.key, undefined)} />
-          )}
-        </div>
+          </div>
+        )}
       </td>
 
       {/* 来源（hover 显示完整文本）；页码为后端逐页锚定验证所得 */}
