@@ -12,6 +12,7 @@ import type {
   SplitPiece,
   CaseState,
   CaseSummary,
+  Decisions,
   FeedbackRequest,
 } from './types';
 import type { SaveResult } from './auto-save';
@@ -297,7 +298,7 @@ export async function saveCaseEdits(
 /** 在断点处提交律师决定并恢复 agent；可能再次返回 pending，直至 pending=null */
 export async function resumeCase(
   runId: string,
-  decisions: Record<string, string | number | null>,
+  decisions: Record<string, Decisions[string] | number>,
   version: number,
 ): Promise<CaseState> {
   const res = await safeFetch(`${BASE}/resume`, {

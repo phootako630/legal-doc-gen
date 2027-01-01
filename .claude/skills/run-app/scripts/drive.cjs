@@ -85,6 +85,9 @@ const ANALYSIS_TIMEOUT_MS = 15 * 60 * 1000;
         await browser.close();
         return;
       }
+      // 问本案是哪份合同的，页面不预选，不选交不了
+      const unsure = page.getByRole('radio', { name: '不确定' });
+      if (await unsure.count()) await unsure.click();
       await page.getByRole('button', { name: '提交并继续' }).click();
       await page.waitForTimeout(5000);
       continue;

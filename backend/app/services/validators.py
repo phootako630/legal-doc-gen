@@ -8,6 +8,7 @@
 #   这样上层能把「缺失」与「冲突」分开——缺失走 missing，冲突才是最高优先级的 conflict。
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -20,6 +21,15 @@ from app.services.payment_nodes import (
     match_cumulative,
     parse_payment_stages,
 )
+
+# 律师指定了一份主合同加几张订单时，主合同写的总价、台数的出处里带这句（services/order_totals.py 写入，#635）
+MAIN_CONTRACT_HINT = "不是本案几张订单的"
+
+
+def _main_not_taken(src: object, label: str) -> str:
+    """合同这一栏没有值，是因为主合同写了、但没有采用：不能说没读到。不是这种情况返回空串。"""
+    return f"主合同写的{label}{MAIN_CONTRACT_HINT}，没有采用" if MAIN_CONTRACT_HINT in str(src or "") else ""
+
 
 # ── 结果模型 ──────────────────────────────────────────────────────────────────
 
@@ -48,19 +58,18 @@ class ValidationCheck:
 
 
 def parse_amount(raw: object) -> float | None:
-    """把金额（可能带千分位/货币符号/单位）解析为浮点数，失败返回 None。"""
+    """把金额（可能带千分位/货币符号/单位）解析为浮点数，失败、或大到浮点数放不下的返回 None。"""
     if raw is None:
         return None
-    if isinstance(raw, (int, float)):
-        return float(raw)
-    cleaned = re.sub(r"[，,\s]", "", unicodedata.normalize("NFKC", str(raw)))
-    cleaned = re.sub(r"[^\d.\-]", "", cleaned)
-    if cleaned in ("", "-", ".", "-."):
-        return None
+    number = raw
+    if not isinstance(raw, (int, float)):
+        number = re.sub(r"[，,\s]", "", unicodedata.normalize("NFKC", str(raw)))
+        number = re.sub(r"[^\d.\-]", "", number)
     try:
-        return float(cleaned)
-    except ValueError:
+        value = float(number)
+    except (ValueError, OverflowError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def parse_qty(raw: object) -> int | None:
@@ -195,6 +204,7 @@ def check_elevator_qty(
     final_qty: object = None,
     final_src: object = None,
     vge_qty: object = None,
+    contract_src: object = None,
 ) -> ValidationCheck:
     """
     台数三源比对。少于两源不适用；有验收报告、或律师已确认起诉状台数时不算冲突（需律师留意），
@@ -208,6 +218,7 @@ def check_elevator_qty(
     待确认单（十一）第 15 题）：台数断点已请律师选过，validate 不再因台数冲突再停一次，起诉状重算冲突时
     也不标高亮；律师清空了台数按未确认处理。
     vge_qty 为合同设备清单里 VGE 家用电梯台数（nodes.contract_scan_node 数出）。
+    contract_src 是合同台数的出处：没有值时据此分清是没读到，还是主合同写了、没有采用。
 
     律师留空或清空了台数（出处是律师、没有值）：起诉状写【待补充】，说明照此写，不写「按验收报告」（#545）；
     合同与报告的差额正好是 VGE 时提醒家用电梯，其余不一致的才请律师核对报告是否齐全等（补充确认单第 2 题）。
@@ -232,10 +243,10 @@ def check_elevator_qty(
     }
     present = {name: qty for name, qty in sources.items() if qty is not None}
 
+    not_taken = _main_not_taken(contract_src, "台数")
     if len(present) < 2:
-        return ValidationCheck(
-            key, False, "写明台数的材料不足两份，未比对台数。", related, applicable=False
-        )
+        short = f"{not_taken}；其余写明台数的材料不足两份" if not_taken else "写明台数的材料不足两份"
+        return ValidationCheck(key, False, f"{short}，未比对台数。", related, applicable=False)
 
     lawyer_qty = parse_qty(final_qty) if is_lawyer_src(final_src) else None
     confirmed = f"律师已确认按 {lawyer_qty} 台" if lawyer_qty is not None else ""
@@ -285,7 +296,7 @@ def check_elevator_qty(
                 "请核对验收报告是否齐全、有无补充协议或口头取消部分电梯"
             )
     elif contract is None:
-        note = f"合同台数未读到，按验收报告 {acceptance} 台写，请核验"
+        note = f"{not_taken or '合同台数未读到'}，按验收报告 {acceptance} 台写，请核验"
     else:
         note = f"按律师规则以验收报告 {acceptance} 台为准"
     return ValidationCheck(key, True, f"台数不一致：{detail}。{note}。", related, needs_review=True)
@@ -458,6 +469,7 @@ def check_contract_total(
     contract_total: object,
     has_supplement: bool,
     integrated_parts: tuple[object, object] = (None, None),
+    contract_src: object = None,
 ) -> ValidationCheck:
     """
     合同里读到的合同总价与审批表合同总额不一致：只提醒，起诉金额仍按审批表未付款金额（确认单（七）
@@ -471,9 +483,9 @@ def check_contract_total(
     if has_supplement:
         return ValidationCheck(key, True, "有补充协议，不比对合同总价与审批表合同总额。", related, applicable=False)
     if approval is None or contract is None:
-        return ValidationCheck(
-            key, False, "没有读到合同正文里的总价或审批表合同总额，两者未核对。", related, applicable=False
-        )
+        not_taken = _main_not_taken(contract_src, "总价")
+        note = f"{not_taken}，没有与审批表合同总额核对。" if not_taken else "没有读到合同正文里的总价或审批表合同总额，两者未核对。"
+        return ValidationCheck(key, False, note, related, applicable=False)
     parts = [parse_amount(p) for p in integrated_parts]
     if (
         all(p is not None for p in parts)
@@ -560,6 +572,7 @@ def run_all_checks(fields: dict) -> list[ValidationCheck]:
             final_qty=_field_value(fields, "elevator_qty"),
             final_src=_field_src(fields, "elevator_qty"),
             vge_qty=_field_value(fields, "elevator_qty_vge"),
+            contract_src=_field_src(fields, "elevator_qty_by_contract"),
         ),
         validate_credit_code(_field_value(fields, "defendant_credit_code")),
         check_date_valid(_field_value(fields, "contract_sign_date"), "contract_sign_date"),
@@ -585,6 +598,7 @@ def run_all_checks(fields: dict) -> list[ValidationCheck]:
             _field_value(fields, "contract_total_in_contract"),
             bool(_field_value(fields, "supplement_agreement")),
             (_field_value(fields, "contract_equipment_amount"), _field_value(fields, "contract_install_amount")),
+            contract_src=_field_src(fields, "contract_total_in_contract"),
         ),
     ]
     return checks

@@ -28,6 +28,7 @@ from typing import Any
 from app import config
 from app.services import case_snapshot, final_draft, run_log
 from app.services.complaint_readiness import conflict_keys, readiness
+from app.services.contract_choice import choice_label
 from app.services.ocr_source import is_ocr_src
 from app.services.validators import run_all_checks
 from scripts.case_eval.draft_export import edited_in_word
@@ -203,6 +204,9 @@ def decision_choices(case: dict[str, Any]) -> tuple[list[tuple[str, str, str]], 
             continue
         kind = str(pending.get("kind") or "未知")
         for key, answer in (rnd.get("answers") or {}).items():
+            if label := choice_label(answer):  # 本案是哪份合同（#635）：只记选了哪一种，不记合同名称
+                choices.append((kind, key, label))
+                continue
             options = _options(pending, key)
             hit = next((i for i, opt in enumerate(options, 1) if not _blank(opt) and _same(opt, answer)), None)
             choices.append((kind, key, f"候选 {hit}" if hit else CUSTOM))

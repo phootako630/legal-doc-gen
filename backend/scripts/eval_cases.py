@@ -25,7 +25,10 @@
 expected.json：
     {
       "title": "安装案 2（AH1234567 安装）",
-      "decisions": {"payable_ratio": "100%"},          断点时代替律师作答：{字段: 取值}
+      "decisions": {"payable_ratio": "100%"},          断点时代替律师作答：{字段: 取值}；「本案是哪份合同」断点写
+                                                         "case_contract": {"choice": "main_orders", "contract": "主合同.pdf",
+                                                         "orders": ["订单.pdf"]}（choice 见 services/contract_choice.py），
+                                                         不写的按「不确定」答
       "decision_rounds": [{"payable_ratio": "100%"}],  选填，代替 decisions：每次断点按顺序原样提交一轮（线上案件快照导出）
       "as_of": "2025-03-01",                            选填：当作生成日（质保期是否届满、违约金暂计日按这天算）
       "internet_allowed": true,                         选填：默认 false；它会写进提示词，线上案件按律师当时的选择

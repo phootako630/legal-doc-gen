@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.agent.runner import CaseChanged, Draining, run_resume
+from app.agent.runner import CaseChanged, Draining, InvalidAnswer, run_resume
 from app.agent.state import CaseState
 from app.routers.analyze import DRAINING_DETAIL, failure_detail
 from app.routers.cases import rejected
@@ -16,7 +16,7 @@ router = APIRouter()
 
 class ResumeRequest(BaseModel):
     run_id: str
-    # 冲突选值 / 补录：{字段key: 取值}
+    # 冲突选值 / 补录：{字段key: 取值}；选本案合同的（#635）取值是一个对象，见 services/contract_choice
     decisions: dict[str, Any] = {}
     # 律师看到的版本；升级前就开着的旧页面不带，按旧规则处理（见 runner.run_resume）
     version: int | None = None
@@ -33,6 +33,8 @@ async def resume(req: ResumeRequest) -> CaseState | JSONResponse:
         )
     except (KeyError, CaseChanged) as e:
         return await rejected(req.run_id, e)
+    except InvalidAnswer as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Draining as e:
         raise HTTPException(status_code=503, detail=DRAINING_DETAIL) from e
     except RuntimeError as e:

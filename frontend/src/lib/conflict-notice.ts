@@ -1,12 +1,13 @@
 // 载入最新内容后要向律师说明什么：哪些修改没存上；断点作答没被接受时，这次的选择有没有生效。
 // 作答被拒不等于没生效：可能是自己上一次提交已经执行、只是响应丢了。所以记下这次的选择，等有了结果再对照。
 import { lostEdits, type Edits, type SaveState } from './auto-save';
-import type { CaseState, FieldValue } from './types';
+import { answerText, CONTRACT_CHOICE_KEY } from './contract-choice';
+import type { CaseState, ContractAnswer, Decisions, FieldValue } from './types';
 
 /** 一次没被接受的断点作答：提交时的版本与各字段的选择（留空为 null） */
 export interface SubmittedAnswer {
   version: number;
-  decisions: Record<string, string | null>;
+  decisions: Decisions;
 }
 
 /**
@@ -35,8 +36,8 @@ export function reloadNotice(save: SaveState | null, latest: CaseState): Conflic
 /** 律师重新填了说明里列的字段（填成什么都算）：这一项不用再说，全部填过整条去掉 */
 export function noticesAfterEdit(
   notices: ConflictNotice[],
-  before: Record<string, string | null>,
-  after: Record<string, string | null>,
+  before: Decisions,
+  after: Decisions,
 ): ConflictNotice[] {
   return notices.flatMap((n): ConflictNotice[] => {
     if (!('lost' in n)) return [n];
@@ -47,7 +48,10 @@ export function noticesAfterEdit(
   });
 }
 
-const asText = (value: unknown) => String(value ?? '').trim();
+const asText = (value: unknown) =>
+  value !== null && typeof value === 'object'
+    ? answerText(value as ContractAnswer)
+    : String(value ?? '').trim();
 
 /** 对照最新内容，这次作答要说明什么；采用的正是律师选的就不用说明 */
 export function answerNotice(submitted: SubmittedAnswer, latest: CaseState): ConflictNotice | null {
@@ -58,9 +62,12 @@ export function answerNotice(submitted: SubmittedAnswer, latest: CaseState): Con
     return { kind: 'retry' };
   }
   const fields = latest.extracted_fields as unknown as Record<string, FieldValue | undefined>;
+  // 本案是哪份合同不是一栏字段，实际采用的另有一项
+  const adopted = (key: string) =>
+    key === CONTRACT_CHOICE_KEY ? latest.contract_choice : (latest.edits[key] ?? fields[key]?.value);
   const lost = Object.entries(submitted.decisions)
     .map(([key, chosen]) => [key, asText(chosen)])
-    .filter(([key, chosen]) => chosen !== asText(latest.edits[key] ?? fields[key]?.value));
+    .filter(([key, chosen]) => chosen !== asText(adopted(key)));
   return lost.length > 0 ? { kind: 'answered', lost: Object.fromEntries(lost) } : null;
 }
 

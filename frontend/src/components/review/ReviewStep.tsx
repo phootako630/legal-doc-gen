@@ -1,16 +1,14 @@
 // 第三步：核对信息——先消解 agent 断点（pending），无待决后进入字段审核并生成起诉状。
-// 冲突/确认断点经 /api/resume 往返（可多轮）；材料缺失断点为终止态，引导律师补充材料（MissingStep）。
+// 断点经 /api/resume 往返（可多轮），各种断点显示哪一页见 BreakpointStep。
 // 律师改字段后重算校验（#216，useLiveValidations），右侧「需处理」清单（#586）与字段表冲突标记都按重算结论显示；
 // 系统重新推出的字段（#422）换进字段表与材料面板，只用来显示，不当成律师的修改。
-// 冲突 / 确认断点也放进审核工作区布局（#255，PendingStep）。
 import { useState } from 'react';
 import { Notice } from '@/components/layout/Notice';
 import { Card } from '@/components/ui/card';
 import { AttentionPanel } from './AttentionPanel';
+import { BreakpointStep } from './BreakpointStep';
 import { FieldTable } from './FieldTable';
-import { MissingStep } from './MissingStep';
 import { ReviewSidebar } from './ReviewSidebar';
-import { PendingStep } from './PendingStep';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
 import { ReviewActionBar } from './ReviewActionBar';
 import { ReviewWorkspaceLayout } from './ReviewWorkspaceLayout';
@@ -29,7 +27,7 @@ import {
   refreshedCase,
 } from '@/lib/review-workspace';
 import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
-import type { CaseState } from '@/lib/types';
+import type { CaseState, Decisions } from '@/lib/types';
 
 interface ReviewStepProps {
   caseState: CaseState;
@@ -40,7 +38,7 @@ interface ReviewStepProps {
   recheckOutcome: RecheckOutcome | null;
   onRecheckOutcome: UpdateOutcome;
   /** 提交断点决定；失败抛中文错误。新状态由流程状态换进来，可能仍带 pending */
-  onAnswer: (decisions: Record<string, string | null>) => Promise<void>;
+  onAnswer: (decisions: Decisions) => Promise<void>;
   /** 存完修改后生成起诉状并进入预览；失败抛中文错误 */
   onGenerate: () => Promise<void>;
   onBack: () => void;
@@ -79,12 +77,12 @@ export function ReviewStep({
   // 律师改字段后重算的校验结论；没有修改时就是分析时的
   const live = useLiveValidations(current, edits, recheckOutcome, onRecheckOutcome);
 
-  const handleResume = async (decisions: Record<string, string>) => {
+  const handleResume = async (decisions: Decisions) => {
     setResumeLoading(true);
     setResumeError(null);
     try {
       // decisions 里空串按 null 提交（表示该字段仍缺失，交由后端校验重判）
-      const normalized: Record<string, string | null> = {};
+      const normalized: Decisions = {};
       for (const [k, v] of Object.entries(decisions)) normalized[k] = v === '' ? null : v;
       await onAnswer(normalized);
       // 答题时点候选值会转到「材料」；答完回到「需处理」，补充材料后的变化列在那里
@@ -108,26 +106,17 @@ export function ReviewStep({
     }
   };
 
-  // ── 断点：材料缺失（终止态，无法 resume）────────────────────────────────
-  if (pending && pending.kind === 'missing') {
-    return (
-      <MissingStep question={pending.question} onBack={onBack} onSupplement={onSupplement} />
-    );
-  }
-
-  // ── 断点：冲突 / 确认（可 resume，往返直至 pending=null）────────────────────
+  // ── 断点：先由律师处理 ───────────────────────────────────────────────────
   if (pending) {
     return (
-      <PendingStep
+      <BreakpointStep
         caseState={{ ...current, pending }}
         loading={resumeLoading}
         error={resumeError}
         onResume={handleResume}
         onBack={onBack}
         onSupplement={onSupplement}
-        workspace={{ tab: selection.tab, drawerOpen: selection.drawerOpen }}
-        onTabChange={selection.setTab}
-        onDrawerOpenChange={selection.setDrawerOpen}
+        selection={selection}
       />
     );
   }

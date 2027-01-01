@@ -1,0 +1,49 @@
+{
+  "title": "虚构主合同订单案 BW（没有编号的扫描年度主合同 + 两张文字版订单，律师选一份主合同加几张订单）",
+  "as_of": "2025-06-01",
+  "decisions": {
+    "case_contract": {
+      "choice": "main_orders",
+      "contract": "虚构云栖2024年度电梯采购主合同.pdf",
+      "orders": ["虚构云栖府项目电梯采购合同订单1.pdf", "虚构云栖府项目电梯采购合同订单2.pdf"]
+    }
+  },
+  "reminders": ["order_amount", "order_qty"],
+  "fields": {
+    "contract_no": "XX9000074",
+    "defendant_name": "南京虚构云栖置业有限公司",
+    "total_amount": {"value": 680000, "source": "审批表"},
+    "unpaid_amount": 204000,
+    "contract_total_stated": 680000,
+    "contract_total_in_contract": null,
+    "elevator_qty_by_contract": null,
+    "elevator_qty_contract": {"value": 4, "review": "待核实"},
+    "elevator_qty": 4,
+    "contract_sign_date": {"value": "2024年3月15日", "review": "待核实"},
+    "payment_clause_text": {
+      "value": "该订单的电梯经特种设备检验机构检验合格后15个日历日内，甲方支付该订单合同总价的30%",
+      "match": "contains",
+      "source": "主合同",
+      "page": 3
+    },
+    "payment_cite_location": {"value": "第3.2条", "review": "待核实"},
+    "payable_ratio": "100%",
+    "breach_clause_text": {
+      "value": "甲方逾期付款的，每逾期一日，按应付未付款的万分之三向乙方支付违约金",
+      "match": "contains",
+      "source": "主合同",
+      "page": 5
+    },
+    "interest_term": "违约金",
+    "interest_rate_basis": {"value": "万分之三", "match": "contains"},
+    "warranty_period": {"value": "24个月", "source": "主合同", "page": 5},
+    "dispute_clause_text": {
+      "value": "提交南京仲裁委员会仲裁",
+      "match": "contains",
+      "source": "主合同",
+      "page": 7
+    },
+    "document_kind": "仲裁申请书",
+    "arbitration_institution": "南京仲裁委员会"
+  }
+}

@@ -5,11 +5,18 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.services.contract_choice import PENDING_KIND, answer_text, contract_set
+
 Answers = list[dict[str, Any]]
 
 
 def _question(pending: Mapping[str, Any]) -> tuple:
-    """断点问的是什么。候选只比值，来源文字、来源字段不算：同一个值换了出处，律师要定的事没变。"""
+    """
+    断点问的是什么。候选只比值，来源文字、来源字段不算：同一个值换了出处，律师要定的事没变。
+    问本案是哪份合同的（#635），只看是不是同样几份合同：认不准的原因变了（如换了审批表），要定的事没变。
+    """
+    if pending.get("kind") == PENDING_KIND:
+        return PENDING_KIND, contract_set(pending["contracts"])
     options = pending.get("field_options") or {}
     return (
         pending.get("kind"),
@@ -61,5 +68,6 @@ def previous_values(
     for key in field_keys:
         given = [edits[key]] if key in edits else [e["answers"][key] for e in reversed(answers) if key in e["answers"]]
         if given:
-            found[key] = "" if given[0] is None else str(given[0]).strip()
+            value = answer_text(given[0]) if isinstance(given[0], dict) else given[0]
+            found[key] = "" if value is None else str(value).strip()
     return found

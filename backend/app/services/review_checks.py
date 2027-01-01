@@ -3,7 +3,7 @@
 #
 # 设计意图：审核页的结论要与起诉状一致。重算前的字段预处理与起诉状渲染判冲突用同一个函数
 # （complaint_renderer.prepare_fields），字段级校验同为 validators.run_all_checks；另几项提醒
-# （审批表未付款总金额、签约日期疑似识别有误、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
+# （审批表未付款总金额、签约日期疑似识别有误、订单合计、材料是否齐全）要读上传材料原文或清点结论，只在拿得到会话时算。
 # 律师确认的取值（出处以「律师」开头，如审核页改过的台数）由各校验按出处自行体现（「律师已确认按 N 台」）。
 # 审核页重算时，系统按律师的修改重新推出的字段一并返回（#422）：律师看到的值与出处就是起诉状会写的那一份。
 # 律师改过的字段另由 recheck_edited 推一遍（#541）：只用来显示它的来源，不是起诉状会写的。
@@ -20,6 +20,7 @@ from app.services.extraction import (
 )
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.materials import MaterialStatus, material_lawyer_note
+from app.services.order_totals import order_checks
 from app.services.validators import (
     ValidationCheck,
     check_materials,
@@ -51,6 +52,7 @@ def case_checks(fields: dict, files: list[dict], checklist: dict | None) -> list
             approval_sign[0] if approval_sign else None, approval_sign[1] if approval_sign else "",
         )
     )
+    checks += order_checks(fields, files)  # 律师指定了订单的：订单合计与审批表比对，只提醒（#635）
     if checklist:  # 没跑过清点（如单测直接调校验节点）时不报「材料齐全」
         # 说明按清点结论现写，不用 checklist 的 notes：那是写进抽取提示词的文字，不给律师看（#349）
         status = MaterialStatus(checklist.get("missing") or [], bool(checklist.get("can_proceed")))

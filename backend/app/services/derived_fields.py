@@ -70,7 +70,12 @@ from app.services.payment_nodes import (
     split_payment_sections,
 )
 from app.services.register_match import strip_invisible
-from app.services.validators import parse_amount, parse_date, parse_qty
+from app.services.validators import (
+    MAIN_CONTRACT_HINT,
+    parse_amount,
+    parse_date,
+    parse_qty,
+)
 
 # 逾期付款利息的常规话术（诉状中"按照……计至实际付清之日止"）
 # 补充确认单第 3 题：以「全国银行间同业拆借中心公布的一年期贷款市场报价利率」为准
@@ -935,7 +940,12 @@ def _contract_unclear(fields: dict, *keys: str) -> str:
 
 
 def _not_taken(fields: dict, key: str, label: str, unread: str = "") -> str:
-    """派生字段的出处里，合同字段（key）没有值怎么写：分不清本案合同的写明原因和「未取」，其余写 unread（缺省「……未识别」）。"""
+    """
+    派生字段的出处里，合同字段（key）没有值怎么写：分不清本案合同的写明原因和「未取」，主合同写了但不是本案订单的写「没有采用」，
+    其余写 unread（缺省「……未识别」）。
+    """
+    if _empty_with(fields, MAIN_CONTRACT_HINT, key):
+        return f"{label}取自主合同，{MAIN_CONTRACT_HINT}，没有采用"
     why = _contract_unclear(fields, key)
     return f"{why}，{label}未取" if why else unread or f"{label}未识别"
 
@@ -3384,7 +3394,7 @@ def supplement_sentence_field(fields: dict) -> dict:
         return {"value": "", "src": "未识别到补充协议"}
     if total is None:
         return {"value": "后双方签订补充协议，确认合同总价变更为¥【待补充】元。",
-                "src": f"识别到补充协议 {files}；合同总额未识别，请律师核对表述，待核实"}
+                "src": f"识别到补充协议 {files}；{_not_taken(fields, 'total_amount', '合同总额')}，请律师核对表述，待核实"}
     return {
         "value": f"后双方签订补充协议，确认合同总价变更为¥{_plain_number(total)}元。",
         "src": f"按律师规则：识别到补充协议 {files}，表述请律师核对（可能调整单价、数量、规格或税率），待核实",

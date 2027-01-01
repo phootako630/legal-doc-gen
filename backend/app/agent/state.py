@@ -36,10 +36,12 @@ class GraphState(TypedDict, total=False):
 
     # 补充材料后重跑才有（services/ocr_reuse）：之前识别过的页 {暂存编号: [页, …]}，只有识别那一层取用
     ocr_done: dict[str, list[dict]]
+    # 补充材料之前律师指定过本案合同（#635）才有：当时列出的几份合同，见 contract_choice.contract_pending
+    chosen_contracts: list[dict]
 
 
 # ── 对外 API 契约（Pydantic）─────────────────────────────────────────────────
-PendingKind = Literal["missing", "conflict", "confirm"]
+PendingKind = Literal["missing", "conflict", "confirm", "contract"]
 
 
 class ConflictOption(BaseModel):
@@ -50,6 +52,14 @@ class ConflictOption(BaseModel):
     # 结构化来源（#255）：值取自哪些抽取字段，材料面板按这些字段的材料定位显示候选的来源；推算值为空列表。
     # 升级前的会话（checkpoint 里的候选没有这一项）为 None，前端退回显示 source 文字
     source_fields: list[str] | None = None
+
+
+class ContractOption(BaseModel):
+    """「本案是哪份合同」断点（#635）里可选的一份合同。同一案件里文件名不重复，答案以文件名指代。"""
+
+    filename: str
+    is_scanned: bool
+    page_count: int
 
 
 class PendingDecision(BaseModel):
@@ -65,6 +75,8 @@ class PendingDecision(BaseModel):
     # 补充材料后重新问的断点（#598）：律师之前给这几栏定的值 {字段 key: 取值}，取审核页的修改，没有改过的取上次断点答案。
     # 没定过的不在里面，当时留空的为空串。只供显示，不当作这次的答案
     previous_values: dict[str, str] = {}
+    # kind 为 contract 时可选的几份合同；答案的形状见 services/contract_choice
+    contracts: list[ContractOption] = []
 
 
 class HighlightBox(BaseModel):
@@ -355,6 +367,8 @@ class CaseState(BaseModel):
     validations: list[dict[str, Any]] = []
     # 分不清本案合同（#369）时给：审核页把受影响的字段合成一件事（#586）；认准了、只有一份合同的为 None
     contract_unclear: ContractUnclear | None = None
+    # 律师在「本案是哪份合同」断点（#635）选了什么，形状见 services/contract_choice；没问过的为 None
+    contract_choice: dict[str, Any] | None = None
     # 不再生成（#586），固定为空：升级前打开、还没刷新的页面仍在读，缺了会白屏
     validation_report: str = ""
     highlight_list: str = ""

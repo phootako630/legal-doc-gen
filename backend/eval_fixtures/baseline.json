@@ -249,6 +249,112 @@
         "verdict": "正确"
       }
     },
+    "虚构主合同订单案BW": {
+      "arbitration_institution": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "breach_clause_text": {
+        "page_ok": true,
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
+      "contract_no": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_total_in_contract": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_total_stated": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "defendant_name": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "dispute_clause_text": {
+        "page_ok": true,
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty_by_contract": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty_contract": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_rate_basis": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_term": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payable_ratio": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payment_cite_location": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payment_clause_text": {
+        "page_ok": true,
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "warranty_period": {
+        "page_ok": true,
+        "silent": false,
+        "source_ok": true,
+        "verdict": "正确"
+      }
+    },
     "虚构买卖案B": {
       "acceptance_latest_date": {
         "silent": false,

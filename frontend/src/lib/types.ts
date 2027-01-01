@@ -196,7 +196,7 @@ export interface ValidationCheck {
 
 /** agent 命中的待决断点（interrupt）——审核页据此渲染让律师决定 */
 export interface PendingDecision {
-  kind: 'missing' | 'conflict' | 'confirm';
+  kind: 'missing' | 'conflict' | 'confirm' | 'contract';
   question: string; // 中文，问律师
   options: string[]; // 冲突时的候选值（可空，律师可自由编辑）
   /** options 里的值选了是什么意思，如 90% → 不含质保金（旧会话可能没有） */
@@ -206,7 +206,26 @@ export interface PendingDecision {
   field_options?: Record<string, FieldOption[]>;
   /** 补充材料后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
   previous_values?: Record<string, string>;
+  /** kind 为 contract 时可选的几份合同（#635）；旧会话没有 */
+  contracts?: ContractOption[];
 }
+
+/** 「本案是哪份合同」断点里可选的一份合同；同一案件里文件名不重复，回答时用文件名指代 */
+export interface ContractOption {
+  filename: string;
+  is_scanned: boolean;
+  page_count: number;
+}
+
+/** 律师对「本案是哪份合同」的选择：contract 是只诉的那份或主合同；合并起诉、不确定的只有 choice */
+export interface ContractAnswer {
+  choice: 'single' | 'main_orders' | 'merge' | 'unsure';
+  contract?: string;
+  orders?: string[];
+}
+
+/** 断点作答：字段 key → 取值，留空为 null；选本案合同的取值是一个对象 */
+export type Decisions = Record<string, string | ContractAnswer | null>;
 
 /** 冲突字段的一个候选值：value 可直接回填，source 说明出处或算法 */
 export interface FieldOption {
@@ -338,6 +357,8 @@ export interface CaseState extends SupplementState {
   validations: ValidationCheck[];
   /** 分不清本案合同：是哪几份、为什么、影响哪些字段（字段 key）；认准了、只有一份合同的为 null。旧后端不返回 */
   contract_unclear?: { contracts: string[]; reason: string; fields: string[] } | null;
+  /** 律师在「本案是哪份合同」断点选了什么；没问过的为 null。旧后端不返回 */
+  contract_choice?: ContractAnswer | null;
   readiness: number;
   pending: PendingDecision | null;
   /**
