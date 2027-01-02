@@ -119,7 +119,7 @@ def test_field_value_kind():
     for key in ("elevator_qty", "elevator_qty_by_approval", "elevator_qty_by_contract",
                 "elevator_qty_by_acceptance", "elevator_qty_vge"):
         assert field_value_kind(key) == "qty"
-    for key in ("total_amount", "defendant_address", "qty_consistency", None):
+    for key in ("claim_amount", "defendant_address", "qty_consistency", None):
         assert field_value_kind(key) == "text"
     for key in ("contract_no", "defendant_credit_code", "plaintiff_credit_code", "phone", "plaintiff_phone"):
         assert field_value_kind(key) == "code"

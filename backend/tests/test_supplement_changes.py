@@ -16,6 +16,7 @@ def _changed(key: str, old, new) -> bool:
 @pytest.mark.parametrize("key, old, new", [
     ("total_amount", "894934", "894,934.00元"),
     ("total_amount", "90万元", "900000"),
+    ("unpaid_amount", "45000", "45,000.00元"),
     ("total_amount", "￥１００", "100.0"),
     ("acceptance_latest_date", "2023年5月1日", "2023-05-01"),
     ("elevator_qty", "3", "3台"),

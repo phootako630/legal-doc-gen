@@ -3893,6 +3893,64 @@
         "verdict": "正确"
       }
     },
+    "虚构相等金额案CD": {
+      "acceptance_latest_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "contract_sign_date": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "defendant_name": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "document_kind": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "elevator_qty": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "interest_term": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "paid_amount": {
+        "review_ok": true,
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "payable_ratio": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "plaintiff_name_final": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "正确"
+      },
+      "total_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "错误"
+      },
+      "unpaid_amount": {
+        "silent": false,
+        "source_ok": null,
+        "verdict": "错误"
+      }
+    },
     "虚构移交清单案BV": {
       "acceptance_latest_date": {
         "silent": false,

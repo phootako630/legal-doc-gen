@@ -303,7 +303,7 @@ def test_approved_quantity_taken_from_the_main_contract_is_dropped():
 
 @pytest.mark.parametrize("key, value, approval, main", [
     ("elevator_qty_by_approval", 5, "签约台数：五台", "合计 5 台起订"),
-    ("total_amount", 500000, "合同总额：伍拾万元整", "最低采购额 500,000.00 元"),
+    ("total_amount", 500000, "合同总额：伍拾万元整", "全年暂定总价 500,000.00 元"),
 ])
 def test_approved_value_found_only_in_the_main_contract_is_left_to_the_lawyer(key, value, approval, main):
     """审批表的写法不同，在主合同里碰巧找到同一个数：与误取主合同的分不开，清空，请律师按审批表填写。"""
@@ -315,6 +315,20 @@ def test_approved_value_found_only_in_the_main_contract_is_left_to_the_lawyer(ke
     enrich_provenance(fields, files)
     drop_main_contract_totals(fields, files)
     assert fields[key]["value"] is None and fields[key]["src"].endswith("没有采用，请按审批表填写")
+
+
+def test_approved_total_equal_to_another_amount_in_the_main_contract_is_kept_for_review():
+    """主合同里碰巧相等的是最低采购额、不是总价（#303）：不算在主合同里找到，不清空，标待核实。"""
+    main = "最低采购额 500,000.00 元"
+    files = [
+        {"filename": "审批表.docx", "identified_type": "审批表", "is_scanned": False, "text": "合同总额：伍拾万元整"},
+        MAIN_FILES[0] | {"is_scanned": False, "page_count": 1, "text": main, "pages": [{"page": 1, "text": main}]},
+    ]
+    fields = {"total_amount": {"value": 500000, "src": "《审批表.docx》"}}
+    enrich_provenance(fields, files)
+    drop_main_contract_totals(fields, files)
+    node = fields["total_amount"]
+    assert node["value"] == 500000 and node["verified"] is False and "原文未找到，待核实" in node["src"]
 
 
 def test_numbers_of_the_main_contract_not_used_are_not_said_to_be_unread():

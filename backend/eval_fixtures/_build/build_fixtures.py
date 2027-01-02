@@ -3844,6 +3844,17 @@ def case_spaced_decimal_amounts() -> None:
     })
 
 
+def case_equal_amount_in_other_column() -> None:
+    """金额等价命中要看旁边的栏名（#303）：审批表同一页「已付款金额 45,000.00」「未付款金额 45,000.50」。**LLM 缓存是手工构造的**——
+    未付款读成「45000」（模拟模型丢了小数部分）→ 数值相等的只有已付款那一格，栏名对不上，标待核实。只比数值时未付款显示正常
+    （静默错误），门槛失败。"""
+    _amount_anchor_case("虚构相等金额案CD", {
+        "buyer": "松溪虚构白榆置业有限公司", "site": "虚构省松溪市白榆区虚构路182号虚构榆庭", "project": "虚构榆庭",
+        "contract_no": "AH9000182", "contact": "虚构榆",
+        "contract_total": "90000.50", "total": "90,000.50", "paid": "45,000.00", "unpaid": "45,000.50",
+    })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3919,4 +3930,5 @@ if __name__ == "__main__":
     case_handover_list()
     case_main_contract_with_orders()
     case_spaced_decimal_amounts()
+    case_equal_amount_in_other_column()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
