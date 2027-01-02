@@ -1,11 +1,11 @@
-// 「补充材料后有变化」：列哪些、怎么写、哪几栏能「改用新值」；断点重新问时写明之前定的值。数据全部虚构
+// 「重新分析后有变化」：列哪些、怎么写、哪几栏能「改用新值」；断点重新问时写明之前定的值。数据全部虚构
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import type { RecheckOutcome } from './live-validations';
-import { newValueKeys, previousAnswer, shownChanges } from './supplement-changes';
-import type { CaseState, ExtractedFields, PendingDecision, SupplementChange } from './types';
+import { editsToCheck, newValueKeys, previousAnswer, shownChanges } from './supplement-changes';
+import type { CaseState, ContractAnswer, ExtractedFields, PendingDecision, SupplementChange } from './types';
 
 const change = (key: string, over: Partial<SupplementChange> = {}): SupplementChange => ({
   key,
@@ -85,6 +85,7 @@ describe('审核页和断点页', () => {
     edits: Record<string, string> = EDITS,
     onSupplement?: () => void,
     recheckOutcome: RecheckOutcome | null = null,
+    onRechoose?: () => void,
   ) =>
     renderToStaticMarkup(
       createElement(ReviewStep, {
@@ -97,18 +98,49 @@ describe('审核页和断点页', () => {
         onGenerate: async () => {},
         onBack: () => {},
         onSupplement,
+        onRechoose,
       }),
     );
   const count = (html: string, text: string) => html.split(text).length - 1;
 
   it('单独一组，写明补充前后的值；律师改过的那一栏给「改用新值」，改用以后就没有了', () => {
     const html = page();
-    expect(html).toContain('补充材料后有变化');
+    expect(html).toContain('重新分析后有变化');
     expect(html).toContain('虚构-001');
     expect(html).not.toContain(HIDDEN.key);
     expect(count(html, '>改用新值<')).toBe(2);
     expect(count(page({}, { project_site: '' }), '>改用新值<')).toBe(1);
-    expect(page({ supplement_changes: [] }, {})).not.toContain('补充材料后有变化');
+    expect(page({ supplement_changes: [] }, {})).not.toContain('重新分析后有变化');
+  });
+
+  it('写明当时选的本案合同，旁边能改选；没问过这一题的不显示', () => {
+    const contract_choice: ContractAnswer = {
+      choice: 'main_orders',
+      contract: '虚构主合同.pdf',
+      orders: ['虚构订单.pdf'],
+    };
+    const text = '一份主合同加几张订单（主合同《虚构主合同.pdf》，订单《虚构订单.pdf》）';
+    const html = page({ contract_choice }, {}, undefined, null, () => {});
+    expect(html).toContain(text);
+    expect(html).toContain('>改选</button>');
+    for (const unasked of [null, undefined]) {
+      const never = page({ contract_choice: unasked }, {}, undefined, null, () => {});
+      expect(never).not.toContain('本案合同：');
+      expect(never).not.toContain('改选');
+    }
+  });
+
+  it('改选之前改过的几栏，在页面上方叫律师核对；后来又改了的、改用新值的不再列', () => {
+    const before = { contract_no: '虚构-改', project_site: '', 某个审核页不显示的字段: 'x' };
+    expect(editsToCheck({ edits_before_choice: before }, before)).toEqual([
+      { key: 'contract_no', label: '合同编号' },
+      { key: 'project_site', label: expect.any(String) },
+    ]);
+    expect(editsToCheck({ edits_before_choice: before }, { contract_no: '虚构-再改' })).toEqual([]);
+    expect(editsToCheck({}, EDITS)).toEqual([]);
+    const over = { contract_choice: { choice: 'unsure' as const }, edits_before_choice: before };
+    expect(page(over)).toContain('请核对是否适用于现在的本案合同');
+    expect(page(over, {})).not.toContain('请核对是否适用于现在的本案合同');
   });
 
   it('「改用新值」写的是按律师其他修改重算后的值，不是补充那一刻的；空的写「（空）」', () => {

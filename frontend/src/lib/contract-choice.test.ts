@@ -1,6 +1,15 @@
-// 「本案是哪份合同」断点（#635）：选什么交什么，缺了的不让提交，同一份不会既是主合同又是订单
+// 「本案是哪份合同」（#635）：选什么交什么，缺了的不让提交，同一份不会既是主合同又是订单；改选（#640）时带出原来的选择
 import { describe, expect, it } from 'vitest';
-import { answerText, EMPTY_DRAFT, toAnswer, toggleRole, type ContractDraft } from './contract-choice';
+import {
+  answerText,
+  EMPTY_DRAFT,
+  toAnswer,
+  toDraft,
+  toggleRole,
+  toNewAnswer,
+  type ContractDraft,
+} from './contract-choice';
+import type { ContractAnswer } from './types';
 
 const CONTRACTS = ['主合同.pdf', '订单1.pdf', '订单2.pdf'].map((filename) => ({
   filename,
@@ -47,6 +56,35 @@ describe('给合同标上是什么', () => {
     expect(roles(['a', 'contract'], ['b', 'contract'])).toEqual({ b: 'contract' });
     expect(roles(['a', 'contract'], ['a', 'order'])).toEqual({ a: 'order' });
     expect(roles(['a', 'order'], ['b', 'order'], ['a', 'order'])).toEqual({ b: 'order' });
+  });
+});
+
+describe('改选', () => {
+  const MAIN_ORDERS: ContractAnswer = {
+    choice: 'main_orders',
+    contract: '主合同.pdf',
+    orders: ['订单2.pdf', '订单1.pdf'],
+  };
+  const same = { same: '和原来的选择相同，没有重新分析。' };
+
+  it('带出原来的选择，不改就提交的不重新分析，订单先后不同也算相同', () => {
+    for (const current of [MAIN_ORDERS, { choice: 'single', contract: '订单1.pdf' }, { choice: 'merge' }, { choice: 'unsure' }]) {
+      const answer = current as ContractAnswer;
+      expect(toNewAnswer(toDraft(answer), CONTRACTS, answer)).toEqual(same);
+    }
+  });
+
+  it('改了情形、换了合同、少一张订单都算改了；没选全的照样写明缺什么', () => {
+    const draft = toDraft(MAIN_ORDERS);
+    expect(toNewAnswer({ ...draft, choice: 'single' }, CONTRACTS, MAIN_ORDERS)).toEqual({
+      answer: { choice: 'single', contract: '主合同.pdf' },
+    });
+    expect(toNewAnswer(toggleRole(draft, '订单1.pdf', 'order'), CONTRACTS, MAIN_ORDERS)).toEqual({
+      answer: { choice: 'main_orders', contract: '主合同.pdf', orders: ['订单2.pdf'] },
+    });
+    expect(toNewAnswer(toggleRole(draft, '主合同.pdf', 'contract'), CONTRACTS, MAIN_ORDERS)).toEqual({
+      error: '请选择哪一份是主合同',
+    });
   });
 });
 

@@ -8,7 +8,7 @@ export const WATCH_MS = 3000;
 /** 列表没取到：隔久一点再取。一次都没取到过的按 WATCH_MS，那时还不知道有哪些在分析 */
 export const RETRY_MS = 15_000;
 
-/** 要提醒的案件。supplement_failed 在律师回答断点后仍为真，要另记这次等的是不是补充材料（#625） */
+/** 要提醒的案件。supplement_failed 在律师回答断点后仍为真，要另记这次等的是不是补充材料（或改选本案合同）（#625） */
 export interface CaseNotice extends CaseSummary {
   waitedSupplement: boolean;
 }
@@ -38,7 +38,7 @@ export interface CaseWatch {
   /** 退出、登录过期、换人：立即停下，清掉提醒与名称；没来得及看的，本人重新登录后再提醒 */
   stop: () => void;
   reload: () => Promise<void>;
-  /** 有案件开始分析：首次、重新分析、答完断点；补充材料的 supplementing 为 true */
+  /** 有案件开始分析：首次、重新分析、答完断点；补充材料、改选本案合同的 supplementing 为 true */
   track: (runId: string, supplementing?: boolean) => void;
   /**
    * 提交没成功、或没收到答复（断网、出错）：不知道分析开始了没有，重新取列表，以服务器为准。
@@ -175,7 +175,11 @@ export interface NoticeText {
 
 /** 提醒的文案：完成、等您选择、失败各不相同 */
 export function noticeText(c: CaseNotice): NoticeText {
-  // 案件回到补充之前的样子，状态仍是「待核对」等，不能说成分析完成
+  // 案件回到重新分析之前的样子，状态仍是「待核对」等，不能说成分析完成
+  if (c.waitedSupplement && c.supplement_failed && c.failed_contract_choice) {
+    const detail = '案件仍按原来的选择，打开后可以再试';
+    return { title: '改选本案合同没有分析成功', detail, tone: 'failed' };
+  }
   if (c.waitedSupplement && c.supplement_failed) {
     const detail = '案件还是补充前的样子，打开后可以再试';
     return { title: '补充的材料没有分析成功', detail, tone: 'failed' };

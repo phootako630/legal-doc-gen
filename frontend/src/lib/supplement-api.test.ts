@@ -1,7 +1,7 @@
 // 补充材料的接口：提交的内容，以及各种拒绝给律师什么说明、能不能稍后再点。数据全部虚构
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CaseChangedError, CaseGoneError, LoginRequiredError } from './api';
-import { canRetryLater, fetchCaseMaterials, submitSupplement } from './supplement-api';
+import { canRetryLater, fetchCaseMaterials, rechooseContract, submitSupplement } from './supplement-api';
 import type { ParsedFile } from './types';
 
 const RUN = 'a'.repeat(32);
@@ -30,6 +30,18 @@ it('提交保留的编号与类型、律师看到的全部编号、新增的材�
   expect(body).toMatchObject({ version: 3, kept, seen: ['x', 'y'] });
   expect(body.added[0]).toMatchObject({ page_count: 4, file_id: 'f'.repeat(32), detected_type: null });
   expect(body.added[0]).not.toHaveProperty('upload_index');
+});
+
+it('改选本案合同：交版本与新的选择；没受理的说明与补充材料相同', async () => {
+  const fetchMock = reply(204);
+  const answer = { choice: 'single' as const, contract: '虚构合同.pdf' };
+  await rechooseContract(RUN, 3, answer);
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe(`/api/case/${RUN}/contract-choice`);
+  expect(JSON.parse(String(init.body))).toEqual({ version: 3, answer });
+  const latest = { run_id: RUN, version: 9, status: 'review' };
+  reply(409, { detail: '在别处改过', case: latest });
+  await expect(rechooseContract(RUN, 3, answer)).rejects.toBeInstanceOf(CaseChangedError);
 });
 
 describe('没受理', () => {

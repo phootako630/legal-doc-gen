@@ -1,36 +1,15 @@
 // 审核页「需处理」清单（#586）：还有哪些要处理、为什么（归组见 lib/attention-list）；点名称跳到字段表那一行
-import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Notice } from '@/components/layout/Notice';
 import { RECHECK_FAILED_NOTE } from '@/lib/live-validations';
 import type { AttentionItem, AttentionList } from '@/lib/attention-list';
 import type { ShownChange } from '@/lib/supplement-changes';
 import type { ReviewField } from '@/lib/types';
-import { FieldLink, GroupTitle, PREVIEW, ShowAll, type Select } from './AttentionParts';
+import { FieldLinks, GroupTitle, type Select } from './AttentionParts';
 import { SupplementChanges } from './SupplementChanges';
 
 /** 清单里带的值最多这么长：条款原文整段列出来就看不到重点了，全文点名称看 */
 const VALUE_MAX = 40;
-
-function FieldLinks({ rows, onSelect }: { rows: ReviewField[]; onSelect: Select }) {
-  const [all, setAll] = useState(false);
-  const listed = all ? rows : rows.slice(0, PREVIEW);
-  return (
-    <>
-      {listed.map((r, i) => (
-        <span key={r.key}>
-          {i > 0 && '、'}
-          <FieldLink label={r.label} onClick={() => onSelect(r.key)} />
-        </span>
-      ))}
-      {rows.length > PREVIEW && (
-        <span className="ml-2">
-          <ShowAll all={all} count={rows.length} onToggle={() => setAll(!all)} />
-        </span>
-      )}
-    </>
-  );
-}
 
 interface GroupProps {
   title: string;
@@ -111,7 +90,7 @@ function Folded({ title, lines }: { title: string; lines: string[] }) {
 
 interface AttentionPanelProps {
   list: AttentionList;
-  /** 补充材料后系统给出的值变了的几栏（#598），不影响生成；没补充过为空 */
+  /** 重新分析后系统给出的值变了的几栏（#598），不影响生成；没重新分析过为空 */
   changes?: ShownChange[];
   /** 最近一次重算失败：清单可能不是最新 */
   stale: boolean;

@@ -7,6 +7,7 @@ import { Notice } from '@/components/layout/Notice';
 import { Card } from '@/components/ui/card';
 import { AttentionPanel } from './AttentionPanel';
 import { BreakpointStep } from './BreakpointStep';
+import { CaseContract } from './CaseContract';
 import { FieldTable } from './FieldTable';
 import { ReviewSidebar } from './ReviewSidebar';
 import { FeedbackDialog, type FeedbackTarget } from './FeedbackDialog';
@@ -44,6 +45,8 @@ interface ReviewStepProps {
   onBack: () => void;
   /** 打开补充材料页；不能补充的案件不传，不显示按钮 */
   onSupplement?: () => void;
+  /** 打开改选本案合同的页面；不能改选的案件不传，不显示按钮 */
+  onRechoose?: () => void;
 }
 
 export function ReviewStep({
@@ -56,6 +59,7 @@ export function ReviewStep({
   onGenerate,
   onBack,
   onSupplement,
+  onRechoose,
 }: ReviewStepProps) {
   // 会话状态由流程状态持有：resume 往返替换它，字段表格 / 需处理清单均从这里渲染
   const [genLoading, setGenLoading] = useState(false);
@@ -140,11 +144,7 @@ export function ReviewStep({
       onSelect={selection.select}
       pageNote={(f) => mergedPageOfField(current, f)}
       onFeedback={(f) =>
-        openFeedback({
-          key: f.key,
-          label: f.label,
-          value: f.editedValue !== undefined ? f.editedValue : f.value,
-        })
+        openFeedback({ key: f.key, label: f.label, value: f.editedValue ?? f.value })
       }
     />
   );
@@ -171,6 +171,14 @@ export function ReviewStep({
           没有从材料里读到任何有效信息。请检查文件内容是否完整，{howToAdd(onSupplement !== undefined)}
         </Notice>
       )}
+
+      <CaseContract
+        caseState={current}
+        edits={edits}
+        disabled={genLoading}
+        onSelect={selection.jumpTo}
+        onRechoose={onRechoose}
+      />
 
       {/* 审核工作区（#257）：按网页可用宽度分三档，分隔条可拖动；<1280 侧栏改为右侧抽屉 */}
       <ReviewWorkspaceLayout

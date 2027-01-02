@@ -1,5 +1,5 @@
-// 「需处理」清单各组共用的几小块：分组标题、点了跳到字段表那一行的字段名、「显示全部」
-import type { ReactNode } from 'react';
+// 「需处理」清单各组共用的几小块：分组标题、点了跳到字段表那一行的字段名、「显示全部」。改选后要核对的几栏也用它列
+import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /** 一次先列这么多，其余点「显示全部」 */
@@ -46,5 +46,26 @@ export function ShowAll({ all, count, onToggle }: ShowAllProps) {
     >
       {all ? '收起' : `显示全部 ${count} 项`}
     </button>
+  );
+}
+
+/** 一串字段名，点哪个跳到哪一行 */
+export function FieldLinks({ rows, onSelect }: { rows: { key: string; label: string }[]; onSelect: Select }) {
+  const [all, setAll] = useState(false);
+  const listed = all ? rows : rows.slice(0, PREVIEW);
+  return (
+    <>
+      {listed.map((r, i) => (
+        <span key={r.key}>
+          {i > 0 && '、'}
+          <FieldLink label={r.label} onClick={() => onSelect(r.key)} />
+        </span>
+      ))}
+      {rows.length > PREVIEW && (
+        <span className="ml-2">
+          <ShowAll all={all} count={rows.length} onToggle={() => setAll(!all)} />
+        </span>
+      )}
+    </>
   );
 }

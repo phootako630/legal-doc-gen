@@ -29,6 +29,7 @@ const QUOTED: Record<string, string> = {
   补充材料: 'review/ReviewActionBar.tsx',
   重新分析: 'upload/SupplementStep.tsx',
   改用新值: 'review/NewValue.tsx',
+  改选: 'review/CaseContract.tsx',
   我的案件: 'layout/AppSidebar.tsx',
   意见反馈: 'layout/GeneralFeedbackDialog.tsx',
   已收到: 'cases/AssignedEntries.tsx',
