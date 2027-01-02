@@ -3876,6 +3876,42 @@ def case_strategic_supplement_scanned_first() -> None:
     ])
 
 
+def case_payment_in_both_contracts() -> None:
+    """主合同与战略合同（都是文字版）都写了付款条款、内容不同（#285）→ 付款条款取自主合同第五条。两份的违约条款也不同，
+    同样取主合同的；主合同没写质保期，用战略合同的。**LLM 缓存是人为改过的**，见该案 NOTES.md。"""
+    case, buyer = "虚构两份都有付款案BZ", "泰州虚构城建有限公司"
+    _sales_case(
+        case, "76", buyer, "海陵区", "泰州市", "虚构澜", "虚构戌",
+        {"buyer_address": "泰州市高港区虚构路76号", "sign_iso": "2024-05-16", "sign_cn": "2024年5月16日",
+         "accept_iso": "2024-11-20", "accept_cn": "2024年11月20日", "inspect_cn": "2024年11月13日", "last_pay": "2024-12-06"},
+        {"total": "360,000.00", "paid": "324,000.00", "unpaid": "36,000.00"},
+        _BREACH_PENALTY, "因本合同引起的争议，双方协商解决；协商不成的，向工程所在地人民法院提起诉讼。",
+    )
+    _text_pdf(os.path.join(ROOT, case, "materials", "泰州虚构集团电梯采购战略合同.pdf"), [
+        """电梯采购战略合同
+
+甲方：泰州虚构集团有限公司（含其下属项目公司）
+乙方：日立电梯（中国）有限公司
+
+第一条 合作范围
+甲方及其下属项目公司在合作期内采购电梯，按本合同约定的条件与乙方签订具体合同。
+
+第三条 付款方式
+3.1 各项目具体合同签订后15日内，甲方支付合同总价的20%作为预付款。
+3.2 电梯到货验收合格后30日内，甲方支付至合同总价的70%。
+3.3 电梯经政府验收合格后60日内，甲方支付至合同总价的100%。
+
+第六条 质保期
+电梯质保期为自政府验收合格之日起24个月。
+
+第七条 违约责任
+甲方逾期付款的，应按应付未付款的每日万分之一向乙方支付违约金。
+
+第十条 其他
+本合同有效期三年，自双方盖章之日起生效。""",
+    ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3952,4 +3988,5 @@ if __name__ == "__main__":
     case_main_contract_with_orders()
     case_other_matters_by_strategic()
     case_strategic_supplement_scanned_first()
+    case_payment_in_both_contracts()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

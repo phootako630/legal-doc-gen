@@ -37,7 +37,7 @@ _APPROVAL_FIRST_RE = re.compile(r"《?[^《》]*审批表")
 _REPLACEABLE_NOTE = "（不是取自合同原文，待核实）"
 
 
-def _named_source(node: dict) -> str:
+def named_source(node: dict) -> str:
     """字段出自哪份文件；命中几份材料（source_file 为 None）时按出处写的那份算，《文件名｜类型》里的类型在锚定时已去掉。"""
     return field_source_file(node) or field_source_file({"src": str(node.get("src") or "")}) or ""
 
@@ -50,7 +50,7 @@ def _quoted_from(node: object, files: list[dict]) -> str | None:
     if not isinstance(node, dict) or node.get("value") in (None, ""):
         return None
     src = str(node.get("src") or "")
-    name = _named_source(node)
+    name = named_source(node)
     cited = next((f for f in files if f.get("filename") == name), None)
     if cited is None:
         return "审批表" if _APPROVAL_FIRST_RE.match(src) else None  # 没写完整文件名：「审批表沟通说明引述合同第3.5条」
@@ -112,7 +112,7 @@ def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[st
         if not isinstance(node, dict) or is_missing(fields, key) or is_quoted(node):
             continue
         src = str(node.get("src") or "")
-        if (key in reread or _named_source(node) in scans) and UNKNOWN_MATERIAL_LEAD not in src:
+        if (key in reread or named_source(node) in scans) and UNKNOWN_MATERIAL_LEAD not in src:
             node["src"] = f"{src}{note}"
             marked = True
     return marked
@@ -128,7 +128,7 @@ def mark_contract_unclear(fields: dict, files: list[dict], why: str, keys: list[
     note = f"{CONTRACT_UNCLEAR_HINT}：{cited_names(contracts)}（{why}），没有从扫描的合同里取，请律师核对"
     for key in dict.fromkeys([*keys, *(k for k, node in fields.items() if isinstance(node, dict))]):
         node = fields.get(key) if isinstance(fields.get(key), dict) else {}
-        src, source = str(node.get("src") or ""), _named_source(node)
+        src, source = str(node.get("src") or ""), named_source(node)
         if not is_missing(fields, key):
             if source in names or (key in keys and source not in others):
                 node["src"] = f"{src}（{CONTRACT_UNCLEAR_HINT}，请核对，待核实）"

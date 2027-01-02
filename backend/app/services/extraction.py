@@ -958,9 +958,9 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
     - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
       交给按需读取去战略合同里找（律师反馈，PR #56）；
     - 主合同自己约定了起诉、没约定仲裁时，取自战略合同的仲裁机构清空（#554）。
-    白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有。现状：初次抽取时文字版战略合同的
-    正文与其他材料一起交给模型，主合同已有付款 / 违约 / 质保条款时，模型仍可能取战略合同里的这些条款，这里不拦；
-    只有按需读取才保证「只补主合同缺的」。这与律师规则「只补缺的」不完全一致，已登记待修。
+    白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有：初次抽取时文字版战略合同的正文与其他材料
+    一起交给模型，主合同已有的条款也可能取成战略合同的，由按需读取改用主合同的
+    （`strategic_clauses.InitialStrategicClauses`，#285）。
     """
     names = [f.get("filename", "") for f in files if f.get("identified_type") == "战略合同"]
     if not names:

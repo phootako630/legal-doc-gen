@@ -165,6 +165,7 @@ from app.services.report_reads import (
 from app.services.review_checks import case_checks
 from app.services.strategic_clauses import (
     DISPUTE_KEYS,
+    InitialStrategicClauses,
     SupplementDispute,
     snapshot,
 )
@@ -862,6 +863,8 @@ async def ocr_augment_node(state: GraphState) -> dict:
     重新取：只要有这样的字段，文字版主合同就定向抽取一遍，只取这些字段；扫描合同不为取自引述的质保期等多识别页，
     欠款就是质保金时除外。这些字段不从战略合同补，也不为它们读战略合同（例外见 `clause_source.barred_from_strategic`）；
     有几份文字版主合同时，引述的只从按编号认准的那一份里补，认不准不补。
+    初次抽取就取自战略合同的条款（#285，`strategic_clauses.InitialStrategicClauses`）先置缺，同样从主合同里重新取；主合同没写的
+    再放回来，扫描的主合同没读全的标待核实。
     有几份合同、其中有扫描件的（#369），这里只看 `case_files` 给的材料：认准了，与只上传了本案合同时一样处理；认不准，哪份都
     不读、也不拿战略合同代替，缺的留空、出处写明原因。
     """
@@ -875,14 +878,19 @@ async def ocr_augment_node(state: GraphState) -> dict:
     picked = pick_case_contract(files)
     reread = set() if picked.why else quoted_keys
     blocked = quoted_keys if picked.why else set()  # 分不清引述的是哪一份：哪份合同都不许补的字段
+    initial = InitialStrategicClauses.hold(fields, files, picked.case)  # 初次抽取取自战略合同的，先看主合同有没有
     missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key) and key not in blocked}
     need_signature = _needs_signature_page(fields, files)
     # 欠款是质保金、违约金可能按日计时，起算日要用质保期推算：质保期还没读到也要 OCR 找
     need_warranty = "warranty_period" not in blocked and needs_warranty_period(fields)
     contracts = _clause_ocr_targets(files)
-    rereads = [f for f in _text_contracts_to_reread(files) if reread and f is picked.case]
+    rereads = [f for f in _text_contracts_to_reread(files) if (reread or initial.held) and f is picked.case]
     if not rereads and not ((missing or need_signature or need_warranty) and contracts):
-        return _unknown_marked_only(state)
+        initial.settle(fields)
+        if not initial.mark_unread(fields, [], False):
+            return _unknown_marked_only(state)
+        mark_unknown_materials(fields, files)
+        return {"extracted_fields": fields}
 
     used = state.get("ocr_pages_used") or 0
     done = state.get("ocr_done")
@@ -904,9 +912,13 @@ async def ocr_augment_node(state: GraphState) -> dict:
         if not (missing or need_signature or need_warranty or text_reread):
             break
         strategic = f.get("identified_type") == "战略合同"
+        if strategic:
+            initial.settle(fields)
+            missing = {c for c in missing if _is_missing(fields, _CLAUSE_INDICATOR[c])}
+            need_warranty = "warranty_period" not in blocked and needs_warranty_period(fields)
         # 主合同读完才知道争议是否转引战略合同，逐份判断；放开后不再收回（战略合同原文填入后转引标记就没了）
         quoted_keys = barred_from_strategic(fields, quoted_keys)
-        barred = blocked | (quoted_keys if strategic else set())  # 不从这一份补的字段
+        barred = blocked | (quoted_keys | initial.barred if strategic else set())  # 不从这一份补的字段
         wanted = {c for c in missing if _CLAUSE_INDICATOR[c] not in barred}
         if supplement.held and is_strategic_supplement(f):
             wanted.discard("dispute")  # 已有一份补充协议的争议条款备用，不为它再读别的补充协议
@@ -976,7 +988,9 @@ async def ocr_augment_node(state: GraphState) -> dict:
         mark = _mark_ocr_src if f.get("is_scanned") else _mark_file_src
         dispute_before = snapshot(fields, DISPUTE_KEYS)
         for key in _ALL_CLAUSE_KEYS:
-            if key in barred or (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (text_reread and key not in reread):
+            if key in barred or (strategic and key not in STRATEGIC_CLAUSE_KEYS) or (
+                text_reread and key not in reread | initial.keys
+            ):
                 continue
             if _is_missing(fields, key) or is_quoted(fields[key]):
                 node = extracted.get(key)
@@ -1000,7 +1014,10 @@ async def ocr_augment_node(state: GraphState) -> dict:
         need_signature = need_signature and _needs_signature_page(fields, files)
         need_warranty = "warranty_period" not in blocked and needs_warranty_period(fields)
 
+    initial.settle(fields)
     from_supplement = supplement.restore(fields)
+    if name := initial.fall_back(fields):
+        _mark_strategic_dispute_location(fields, initial.held["dispute"], name)
     missing = {c for c in missing if _is_missing(fields, _CLAUSE_INDICATOR[c])}
     if did_ocr:
         # 有新 OCR 文本：重新逐页锚定，令条款字段拿到真实页码 + channel=ocr
@@ -1008,6 +1025,8 @@ async def ocr_augment_node(state: GraphState) -> dict:
         apply_strategic_guards(fields, files)  # 按锚定后的实际来源再把关
         apply_registry_source_guard(fields, files)
         drop_main_contract_totals(fields, files)
+    main_hit_limit = hit_limit and not (picked.case and picked.case.get("file_id") in stopped_early)
+    unsure = initial.mark_unread(fields, failures, main_hit_limit)
     if from_supplement:
         supplement.note_originals(fields, failures, hit_limit)
     if hit_limit or failures:
@@ -1018,7 +1037,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
         fields["contract_sign_date"] = {**node, "value": None, "src": f"{'；'.join(failures)}，签约日期未读到，请查看合同材料"}
     # 合同都读完了、或因找到目标条款提前停，仍没有违约条款：换掉上传阶段「扫描件暂未识别」的出处（#344）
     breach_absent = mark_breach_absent(fields, files, stopped_early)
-    if not (did_ocr or hit_limit or failures or breach_absent):
+    if not (did_ocr or hit_limit or failures or breach_absent or unsure):
         return _unknown_marked_only(state)
     mark_unknown_materials(fields, files, reread)
     update: dict = {"extracted_fields": fields, "ocr_pages_used": used}
