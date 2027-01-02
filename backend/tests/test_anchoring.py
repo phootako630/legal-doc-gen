@@ -622,6 +622,13 @@ def test_pieces_of_amounts_written_together_are_not_hits(part):
     assert anchor_value(part, "5,000.0045,000.50").hit is False
 
 
+def test_small_spaced_decimal_at_sentence_end_is_not_a_list_number():
+    # 「80.」与下一行的「2」不连成「80.2」，「35.」也就不是列表序号
+    source = "合同总价：35. 80.\n2. 付款方式"
+    assert anchor_value("35", source).hit is False
+    assert anchor_value("35.80", source).hit is True
+
+
 def test_list_number_after_a_page_number_line():
     source = "3\n1. 100,000.00元"
     assert anchor_value("100000", source).hit is True
