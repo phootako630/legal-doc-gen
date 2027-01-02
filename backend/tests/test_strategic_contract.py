@@ -9,6 +9,7 @@ from app.agent import nodes as nodes_mod
 from app.agent.nodes import _clause_ocr_targets
 from app.services import file_store
 from app.services.complaint_renderer import rendered_paragraph
+from app.services.derived_fields import apply_derived_fields
 from app.services.extraction import (
     apply_strategic_guards,
     enrich_provenance,
@@ -36,10 +37,64 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
         ("其他事项按战略合同执行。争议向工程所在地人民法院提起诉讼，诉讼费用由败诉方承担", False),
         ("向工程所在地人民法院提起诉讼", False),
         (None, False),
+        # 转引的是「其他事项」、主合同自己约定了起诉：按主合同（#554）
+        ("协商不成的，向甲方所在地起诉；其他事项按战略合同执行。", False),
+        ("协商不成的，可依法起诉；其他事项按战略合同执行。", False),
+        ("可依法向人民法院起诉，其他事项按战略合同执行。", False),
+        ("除争议解决外的其他事项按战略合同执行；协商不成的，可依法起诉。", False),
+        ("争议解决：其他事项按战略合同执行，\n协商不成的，可依法起诉。", False),
+        ("违约责任按战略合同执行，争议向甲方所在地起诉。", False),
+        ("本合同未约定的，按双方依法签订的《战略合作协议》执行；协商不成的，可依法起诉。", False),
+        ("向工程所在地人民法院起诉其他事项按战略合同执行", False),  # 识别丢了标点
+        ("争议向工程所在地人民法院起诉，本合同与战略合同不一致的，以本合同为准。", False),
+        ("争议按战略合同约定提交虚构仲裁委员会仲裁。", False),  # 转引争议，但接着写明了机构
+        # 模型把主合同的转引句和战略合同的争议条款拼成一段
+        ("本合同争议的解决，按《电梯战略合作协议》约定执行。10.1 因本协议引起的争议，提交虚构仲裁委员会仲裁。", False),
+        ("争议按战略合同执行\n因本合同引起的争议，向甲方所在地人民法院起诉", False),
+        # 争议条款取自战略合同时，原文提到战略合同自己，不是转引
+        ("关于本战略合同争议的解决：因本合同及各项目具体合同引起的争议，提交虚构仲裁委员会仲裁。", False),
+        ("依据战略合同签订的各项目合同发生争议的，提交虚构仲裁委员会仲裁。", False),
+        ("因本合同与战略合同引起的争议，向甲方所在地人民法院起诉。", False),
+        # 转引的是争议：后面再写起诉、法院也留给律师
+        ("争议按战略合同执行，协商不成的，可依法起诉。", True),
+        ("争议按战略合同执行，协商不成的，可依法向人民法院起诉。", True),
+        ("因本合同引起的争议，按战略合同执行，协商不成的，向甲方所在地人民法院起诉。", True),
+        ("争议解决方式：按战略合同执行；协商不成的，可依法起诉。", True),
+        ("争议等其他事项按战略合同执行；协商不成的，可依法起诉。", True),
+        ("其他事项，包括争议解决，按战略合同执行；协商不成的，可依法起诉。", True),
+        ("其他事项按战略合同关于争议解决的条款执行；可依法起诉。", True),
+        # 主合同没约定，或看不出转引什么、又只写了起诉
+        ("其他事项按战略合同执行。", True),
+        ("逾期利息自起诉之日起算；其他事项按战略合同执行。", True),
+        ("可依法起诉，具体按战略合同执行。", True),
     ],
 )
 def test_refers_to_strategic(text, expected):
     assert refers_to_strategic(text) is expected
+
+
+@pytest.mark.parametrize(("text", "kind", "court", "addressee"), [
+    ("协商不成的，向甲方所在地起诉；其他事项按战略合同执行。", "民事起诉状", "南京市鼓楼区", "南京市鼓楼区人民法院"),
+    ("协商不成的，可依法起诉；其他事项按战略合同执行。", "民事起诉状", "南京市鼓楼区", "南京市鼓楼区人民法院"),
+    ("可依法向人民法院起诉，其他事项按战略合同执行。", "民事起诉状", "南京市鼓楼区", "南京市鼓楼区人民法院"),
+    ("争议按战略合同执行，协商不成的，可依法起诉。", None, None, None),
+])
+@pytest.mark.parametrize("uploaded", [True, False], ids=["已上传战略合同", "没上传"])
+def test_document_follows_the_main_contract_unless_disputes_are_referred(text, kind, court, addressee, uploaded):
+    fields = {
+        "dispute_clause_location": {"value": "第十条", "src": "《主合同.pdf》"},
+        "dispute_clause_text": {"value": text, "src": "《主合同.pdf》第十条"},
+        "defendant_address": {"value": "南京市鼓楼区虚构路1号", "src": "《虚构企查查.pdf》"},
+    }
+    if uploaded and kind:
+        # 模型把战略合同的仲裁机构也抽了出来：不能据此写成仲裁申请书
+        fields["arbitration_institution"] = {"value": "南京仲裁委员会", "src": "《集团战略合同.pdf》第三条"}
+    apply_strategic_guards(fields, _FILES if uploaded else _FILES[:1])
+    assert fields["dispute_clause_text"]["value"] == (text if kind or not uploaded else None)
+    apply_derived_fields(fields)
+    assert fields["document_kind"]["value"] == kind
+    assert fields["court_district"]["value"] == court
+    assert fields["addressee"]["value"] == addressee
 
 
 def test_strategic_contract_read_after_main_contract():

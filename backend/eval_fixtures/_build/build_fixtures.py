@@ -3783,6 +3783,53 @@ def case_main_contract_with_orders() -> None:
         })
 
 
+def _registry_pdf(case: str, buyer: str, seat: str) -> None:
+    """被告的企查查查询结果（文字版）：有了它才推得出被告住所地法院。"""
+    _text_pdf(os.path.join(ROOT, case, "materials", "被告企查查信息.pdf"), [
+        f"""企查查 企业信息
+{buyer}
+登记状态
+存续
+法定代表人
+虚构戊
+住所
+{seat}""",
+    ])
+
+
+def case_other_matters_by_strategic() -> None:
+    """主合同自己约定了起诉，同一条又写「其他事项按战略合同执行」，战略合同也上传了、约定仲裁（#554）→ 按主合同写民事
+    起诉状、被告住所地法院，主合同的争议条款不清空，不取战略合同的仲裁机构。"""
+    case, buyer, seat = "虚构其他事项转引案BX", "镇江虚构置业有限公司", "镇江市润州区虚构大道73号"
+    _sales_case(
+        case, "73", buyer, "京口区", "镇江市", "虚构湾", "虚构申",
+        {"buyer_address": seat, "sign_iso": "2024-03-05", "sign_cn": "2024年3月5日",
+         "accept_iso": "2024-09-12", "accept_cn": "2024年9月12日", "inspect_cn": "2024年9月5日", "last_pay": "2024-10-08"},
+        {"total": "280,000.00", "paid": "252,000.00", "unpaid": "28,000.00"},
+        _BREACH_PENALTY,
+        "因本合同引起的争议，双方协商解决；协商不成的，向甲方所在地起诉；其他事项按战略合同执行。",
+    )
+    _registry_pdf(case, buyer, seat)
+    _text_pdf(os.path.join(ROOT, case, "materials", "镇江虚构集团电梯采购战略合同.pdf"), [
+        """电梯采购战略合同
+
+甲方：镇江虚构集团有限公司（含其下属项目公司）
+乙方：日立电梯（中国）有限公司
+
+第一条 合作范围
+甲方及其下属项目公司在合作期内采购电梯，按本合同约定的条件与乙方签订具体合同。
+
+第二条 配合事项
+乙方应配合甲方各项目公司办理进场、交接手续。
+
+第九条 争议解决
+因本合同及各项目具体合同引起的争议，提交镇江虚构仲裁委员会仲裁。仲裁裁决是终局的。
+
+第十条 其他
+本合同有效期三年，自双方盖章之日起生效。""",
+    ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3857,4 +3904,5 @@ if __name__ == "__main__":
     case_text_and_scan_of_same_report()
     case_handover_list()
     case_main_contract_with_orders()
+    case_other_matters_by_strategic()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))

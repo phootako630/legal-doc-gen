@@ -1,0 +1,26 @@
+{
+  "title": "虚构其他事项转引案 BX（主合同约定向甲方所在地起诉、又写「其他事项按战略合同执行」，战略合同约定仲裁 → 民事起诉状、被告住所地法院）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "镇江虚构置业有限公司",
+    "contract_sign_date": "2024年3月5日",
+    "total_amount": 280000,
+    "paid_amount": 252000,
+    "unpaid_amount": 28000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年9月12日",
+    "dispute_clause_text": {
+      "value": "向甲方所在地起诉",
+      "match": "contains",
+      "source": "虚构湾项目电梯采购合同",
+      "note": "转引的是其他事项，争议按主合同自己的约定（#554）"
+    },
+    "dispute_clause_location": "第十五条",
+    "document_kind": "民事起诉状",
+    "court_district": "镇江市润州区",
+    "addressee": {
+      "value": "镇江市润州区人民法院",
+      "match": "contains"
+    }
+  }
+}
