@@ -60,7 +60,7 @@
 ### 效果评估
 
 - **真实案卷**：`backend/scripts/eval_cases.py` 不经浏览器，在律师已写好诉状的真实案件上跑完整流程，逐字段打分。最近一次 14 个真实案件、312 个计分字段对了 311 个（超过 99%），没有静默错误。真实案卷只放服务器，不进仓库。
-- **虚构案卷进 CI**：每个 PR 用录制好的 OCR 与 LLM 返回严格回放 [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里 62 个完全虚构的案件，不联网、不花钱。任一字段比提交的基线变差、本应显示「正常」的字段多了提醒、核对过的页码由对变错，或者改动发出了没录过的请求，CI 即失败。
+- **虚构案卷进 CI**：每个 PR 用录制好的 OCR 与 LLM 返回严格回放 [`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里 74 个完全虚构的案件，不联网、不花钱。任一字段比提交的基线变差、本应显示「正常」的字段多了提醒、核对过的页码由对变错，或者改动发出了没录过的请求，CI 即失败。
 - **不只看准确率**：报告还统计：
   - 来源文件取错的字段；
   - **静默错误**：值是错的，审核页却显示正常。
@@ -320,7 +320,7 @@ legal-doc-gen/
 │   ├── scripts/judge_calibrate.py                            # LLM 裁判校准（与人工判断对照）
 │   ├── scripts/{prompt_length_report,payment_phrasing_stats,text_layer_diagnose}.py  # 诊断脚本
 │   ├── scripts/{export_snapshots,snapshot_quality}.py        # 线上快照 → eval 案卷 / 抽取质量信号
-│   ├── eval_fixtures/                                        # 62 个虚构案件 + 录制返回 + 基线（CI 用）
+│   ├── eval_fixtures/                                        # 74 个虚构案件 + 录制返回 + 基线（CI 用）
 │   └── tests/                                                # pytest（虚构数据）
 │
 ├── deploy/                          # nginx 配置、cert.sh、deploy.sh、backup.sh、中文部署指南
@@ -372,7 +372,7 @@ cd frontend && pnpm lint && pnpm test && pnpm build
   - 确认单（六）的律师答复已落实：质保期未届满只诉已到期部分（[#138](https://github.com/phootako630/legal-doc-gen/issues/138)）、合同甲方是项目部时起诉所属公司（[#139](https://github.com/phootako630/legal-doc-gen/issues/139)）、一体化合同写全部总价并括注设备款 + 安装款（[#140](https://github.com/phootako630/legal-doc-gen/issues/140)）、战略合作合同原文优先于补充协议（[#141](https://github.com/phootako630/legal-doc-gen/issues/141)）、条款号由代码对照原文兜底，不再随模型写法变化（[#142](https://github.com/phootako630/legal-doc-gen/issues/142)）。
   - 剩下没对上的 1 处是 OCR 把条款号识别错了。系统按设计不擅自纠正 OCR 文字，扫描件来源的值都会标待核实交律师确认。
 - **案件怎么识别**：案件目录按「合同号_合同类型」命名（如 `AH1234567_安装`），不用「安装案1」这类序号。曾有本地副本在序号目录下把一个案件的标准答案和另一个案件的材料放在了一起。
-- **虚构案卷集进 CI**：[`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里有 62 个完全虚构的案件，连同录制好的返回一起提交。每个案件固定一条业务路径或一个修过的 bug，例如：
+- **虚构案卷集进 CI**：[`backend/eval_fixtures/`](./backend/eval_fixtures/README.md) 里有 74 个完全虚构的案件，连同录制好的返回一起提交。每个案件固定一条业务路径或一个修过的 bug，例如：
   - 按需 OCR：按目录读页、首批即停、扫描仪文字层认错、签约日期被印章遮挡；
   - 质保金断点、质保金未到期（含质保期写成几年几个月、断行）、律师确认台数；
   - 战略 / 框架合同（有无原文）、争议条款列出诉讼与仲裁时的打勾、留空或列表后选定；
