@@ -1623,12 +1623,14 @@ def _states_defendant_penalty(clause: str) -> bool:
     return False
 
 
+# 两方都管的说法与别的称谓、没结算的写法：条款其余部分（_MAYBE_DEFENDANT_PAYS_RE）与甲方要求违约金的条件（_CLAIM_COND_UNSURE_RE）共用
+_EITHER_PARTY = r"一方|[双各对]方|违约方|守约方|责任方|业主|定作|采购方|建设单位|反之"
+_UNSETTLED = r"(?:未|不|逾期)[^，,]{0,4}?(?:结算|结清)"
 # 只写了乙方违约责任（#569）的认法。从严：条款里任何地方出现下面这些字样，就可能写到甲方要付什么，认不准、照旧处理——
 # 两方都管的说法与别的称谓（「任何一方」「违约方」「业主」）、「反之亦然」，没付钱 / 没收到钱（另看 _LATE_PAYMENT_RE），
 # 乙方是收款方或权利人（「向乙方支付」「乙方有权收取」）
 _MAYBE_DEFENDANT_PAYS_RE = re.compile(
-    r"一方|[双各对]方|违约方|守约方|责任方|业主|定作|采购方|建设单位|反之|欠|未付|未支付|逾期(?:付款)?[金款]|收到[^，,]{0,6}?[款费]|收款"
-    r"|(?:未|不|逾期)[^，,]{0,4}?(?:结算|结清)"
+    rf"{_EITHER_PARTY}|{_UNSETTLED}|欠|未付|未支付|逾期(?:付款)?[金款]|收到[^，,]{{0,6}}?[款费]|收款"
     rf"|[向给付偿予](?:{_PLAINTIFF_SIDE})|(?:{_PLAINTIFF_SIDE})[^，,不]{{0,4}}?(?:有权|可|要求|主张|收取)"
 )
 # 甲方在句里不付钱：收款方 / 受损方（「向甲方支付」「造成甲方损失」「经甲方催告」）……
@@ -1788,38 +1790,67 @@ _CLAIM_BASIS = (
 # 甲方作主语，后面是「要求（乙方）支付」或「扣除 / 收取」，宾语是违约金。「要求」与「支付」之间只许写怎么付：
 # 「甲方要求乙方停工的应承担违约金」「要求解除合同并支付违约金」付钱的可能是甲方；「要求扣除违约金」也可能是要求少付
 _DEFENDANT_CLAIM_RE = re.compile(
-    rf"(?:{_DEFENDANT_SIDE})(?:还|亦|也|均|则|并|另|同时)*(?:有权|可以?|应当?|须|将)?(?:(?:解除|终止)(?:本)?合同(?:并|且|同时)+(?:有权|可以?)?)?"
+    rf"(?:{_DEFENDANT_SIDE})(?:还|亦|也|均|则|并|另|同时)*(?:有权|可以?|应当?|须|将)?"
     rf"{_TO_PLAINTIFF}{_CLAIM_BASIS}{_TO_PLAINTIFF}"
-    rf"(?:(?:要求|主张)(?:{_PLAINTIFF_SIDE}|其)?{_CLAIM_BASIS}(?:{_PENALTY_PAY_VERB_RE.pattern})"
+    rf"(?:(?:要求|请求|主张)(?:{_PLAINTIFF_SIDE}|其)?{_CLAIM_BASIS}(?:{_PENALTY_PAY_VERB_RE.pattern})"
     r"|主张|扣除|扣减|扣收|扣留|扣罚|收取|计收|计取|索要|追究|追索)"
-    rf"(?:(?!违约金|并|后|(?:{_PENALTY_PAY_VERB_RE.pattern})(?!的))[^，,])*?违约金.*(?<![的时后者])"
+    rf"(?P<object>(?:(?!违约金|并|后|(?:{_PENALTY_PAY_VERB_RE.pattern})(?!的))[^，,])*?)违约金.*(?<![的时后者])"
 )
+# 要求 / 扣除的是别的东西，不是违约金本身：「扣留货款的违约金」是甲方扣着货款不付该付的违约金。「扣除合同价款5%的违约金」
+# 「扣除履约保证金作为违约金」不是；「扣除逾期交付设备的违约金」说的是乙方的违约，也不是
+_CLAIM_OTHER_OBJECT_RE = re.compile(
+    rf"[款金费](?!(?:总?额)?的?(?:[万千百]分之[{_CN_NUM}\d.]+|[\d.]+[%％‰])的?$)(?:.*的)?$"
+    rf"|^(?!.*(?:{_FAULT}|{_PLAINTIFF_SIDE})).*(?:货物|设备|电梯|材料).*的$"
+)
+# 按没付的钱算：「按迟付货款的日万分之五」，那是甲方逾期付款的算法
+_UNPAID_BASIS = r"(?:(?<!交)付|欠|逾期金额)"
 # 带这些字样就认不准：要求少付、缓付、退回，否定，转折，按欠款计，又写到甲方或乙方的权利（「从欠付工程款中扣除」不算）
 _CLAIM_UNSURE_RE = re.compile(
     r"减(?!速)|免|调整|调低|降低|酌|无需|被|但|退|返还|已[支扣]?付|多[付扣收支]|暂[缓停]|缓|分期|(?:延期|推迟|延迟|迟延|逾期)(?:支付|给付|缴纳)"
     r"|不(?!足|合格|符|良|[得应]?(?:超过|高于|低于|少于))|过高|给(?:乙方|原告)|(?<!从)(?<!在)(?:未付|欠)"
+    rf"|[按以](?:(?!从|违约金|{_PENALTY_PAY_VERB_RE.pattern})[^，,])*?{_UNPAID_BASIS}"
     rf"|(?<![向成])(?:{_DEFENDANT_SIDE})(?!(?:的|因此)?[^，,]{{0,6}}损失)|(?<!向)(?:{_PLAINTIFF_SIDE})(?:有权|可|要求|主张|收取)"
 )
 # 引出甲方要求 / 扣除违约金的条件里出现这些，就与「甲方是要求的一方」矛盾或管着两方，认不准：甲方自己违约、两方都管的说法、
 # 乙方没收到钱。条件另写了什么违约、写没写乙方都不看
 _CLAIM_COND_UNSURE_RE = re.compile(
-    r"一方|[双各对]方|违约方|守约方|责任方|业主|定作|采购方|建设单位|反之|有权"
+    rf"{_EITHER_PARTY}|{_UNSETTLED}|有权"
     rf"|(?<![按经向对致])(?<!造成)(?<!导致)(?<!符合)(?:{_DEFENDANT_SIDE})(?:(?!后)[^，,]){{0,6}}?(?:{_FAULT}|原因|责任|欠|不)"
     r"|未[^，,]{0,4}?(?:收到|收取|取得|获得|得到)[^，,]{0,8}?[款费价]"
-    rf"|[款费价](?:(?!后)[^，,]){{0,6}}?(?:{_DELAY_WORDS}|未|不)|(?:未|不|逾期)[^，,]{{0,4}}?(?:结算|结清)"
+    rf"|[款费价](?:(?!后)[^，,]){{0,6}}?(?:{_DELAY_WORDS}|未|不)"
 )
 _OWED_TO_PLAINTIFF_RE = re.compile(rf"欠付?(?:{_PLAINTIFF_SIDE})的?[^，,]{{0,6}}?[款费价]")
 # 欠的是别人的钱：「拖欠乙方分包单位工程款」。只有没按时付款的条件才看这个，不是在列举违约条件
 _OTHER_CREDITOR_RE = re.compile(r"工人|民工|员工|分包|劳务|供应商|第三[人方]")
 _COND_END_RE = re.compile(r"(?:的|时|后|者)$|^每")
 _DEFENDANT_LOSS_RE = re.compile(rf"(?:给|造成|致使)(?:{_DEFENDANT_SIDE})[^，,]*损失")
-# 接着写那笔违约金是多少：「违约金按每日合同总价的万分之三计算」
-_CLAIMED_AMOUNT_RE = re.compile(rf"(?:该|此|上述)?违约金(?![^，,]*?(?:{_PENALTY_PAY_VERB_RE.pattern}))")
+# 接着写那笔违约金是多少：「违约金按每日合同总价的万分之三计算」。按货款、应付款算的不算，合同价款和「从货款中扣除」除外
+_CLAIMED_AMOUNT_RE = re.compile(
+    rf"(?:该|此|上述)?违约金(?!(?:(?![从在][^，,]*?中)[^，,])*?(?:{_PENALTY_PAY_VERB_RE.pattern}|{_UNPAID_BASIS}|(?<!合同价)(?<!合同总价)款))"
+)
+# 赔甲方的损失：「还应赔偿全部损失」
+_LOSS_PAYMENT_RE = re.compile(rf"(?:{_PLAINTIFF_SIDE}|其)?(?:还|另|并|且|则|仍|均|也)*(?:应当?|须|需)?(?:另行|一并|负责|全额)?(?:承担)?赔偿")
 # 扣完自己还要付：「甲方扣除违约金并支付利息」。写着「要求」的，后面连着的也是要求乙方付（「要求支付违约金并赔偿损失」），写了「应」的除外
 _CLAIMANT_ALSO_PAYS_RE = re.compile(
-    rf"^(?:(?!要求|主张)[^，,])*?违约金(?:(?!要求|主张)[^，,])*?(?:{_PENALTY_PAY_VERB_RE.pattern})[^，,]*?(?:{_PENALTY_WORD_RE.pattern}|责任|损失)"
+    rf"^(?:(?!要求|请求|主张)[^，,])*?违约金(?:(?!要求|请求|主张)[^，,])*?(?:{_PENALTY_PAY_VERB_RE.pattern})[^，,]*?(?:{_PENALTY_WORD_RE.pattern}|责任|损失)"
     rf"|违约金[^，,]*?[应须][^，,]*?(?:{_PENALTY_PAY_VERB_RE.pattern})"
 )
+
+
+# 「甲方有权解除合同，并要求乙方支付违约金」：甲方还有别的什么权利都不看，写到付什么、应当做什么的除外
+_OTHER_RIGHT_RE = re.compile(
+    rf"((?:{_DEFENDANT_SIDE})(?:有权|可以?))(?:(?!{_CONSEQUENCE_RE.pattern}|{_RATE_RE.pattern}|元|补偿|应(?!付)|须|但)[^，,])+(?<!的)，?"
+    r"(?:并|且|同时)+(?:有权|可以?)?(?=要求|请求)"
+)
+# 「违约金10000元由甲方从货款中扣除」
+_PENALTY_TAKEN_RE = re.compile(rf"((?:该|此|上述)?违约金[^，,由]*)由((?:{_DEFENDANT_SIDE})[^，,]*(?:扣除|扣减|扣收|收取))")
+
+
+def _claim_parts(parts: list[str]) -> list[str]:
+    """把一句的分句换成「甲方……要求 / 扣除……违约金」的语序，省得下面逐种写法去认；去掉开头的条款号。"""
+    parts = [p for ps in _sentence_parts(_OTHER_RIGHT_RE.sub(r"\1", "，".join(parts))) for p in ps]
+    parts[:1] = [_CLAUSE_HEAD_RE.sub("", p) for p in parts[:1]]
+    return [m[2] + m[1] if (m := _PENALTY_TAKEN_RE.fullmatch(p)) else p for p in parts]
 
 
 def _claim_condition(part: str) -> str | None:
@@ -1828,12 +1859,23 @@ def _claim_condition(part: str) -> str | None:
     不是、或认不准的返回 None。
     """
     for m in re.finditer(_DEFENDANT_SIDE, part):
-        cond = part[: m.start()]
-        if (not cond or re.search(r"(?:的|时|后|[:：])$", cond)) and _DEFENDANT_CLAIM_RE.fullmatch(part, m.start()):
+        cond = re.sub(r"(?:则|应?由)+$", "", part[: m.start()])
+        if cond and not re.search(r"(?:的|时|后|[:：])$", cond):
+            continue
+        if matched := _DEFENDANT_CLAIM_RE.fullmatch(part, m.start()):
+            if _CLAIM_OTHER_OBJECT_RE.search(matched["object"]):
+                return None
             claim = part[m.end() :]
             unsure = (_CLAIM_UNSURE_RE, _CLAIMANT_ALSO_PAYS_RE, _LATE_PAYMENT_RE)
             return None if any(p.search(claim) for p in unsure) else cond
     return None
+
+
+def _only_pays_loss(part: str) -> bool:
+    """分句只写了造成甲方损失，或赔偿损失：带费率、金额、违约金、利息的不算，那可能是甲方付款的计付标准。"""
+    if _has_mark(part) or _PENALTY_WORD_RE.search(part) or _LOAN_RATE_RE.search(part):
+        return False
+    return bool(_DEFENDANT_LOSS_RE.search(part) or _LOSS_PAYMENT_RE.match(part))
 
 
 def _claim_condition_unsure(cond: str) -> bool:
@@ -1856,13 +1898,8 @@ def _defendant_claims_penalty(clause: str) -> bool:
     """
     found = False
     for parts in _sentence_parts(clause):
-        # 「甲方有权解除合同，并要求乙方支付违约金」：后一分句的主语还是甲方
-        sentence = re.sub(
-            rf"((?:{_DEFENDANT_SIDE})(?:有权|可以?)(?:解除|终止)(?:本)?合同)，(?=(?:并|且|同时)+(?:有权|可以?)?要求)", r"\1", "，".join(parts)
-        )
-        parts = [p for ps in _sentence_parts(sentence) for p in ps]
-        if parts:
-            parts[0] = _CLAUSE_HEAD_RE.sub("", parts[0])
+        sentence = "，".join(parts)
+        parts = _claim_parts(parts)
         conds = [_claim_condition(p) for p in parts]
         if all(c is None for c in conds):
             if _states_plaintiff_paying(sentence) or (len(parts) == 1 and _WHOLE_LIMIT_RE.fullmatch(parts[0])):
@@ -1896,7 +1933,7 @@ def _defendant_claims_penalty(clause: str) -> bool:
             if _NEW_CONDITION_RE.search(_SAME_BREACH_RE.sub("", part)):
                 return False
             if (_has_mark(part) or _CONSEQUENCE_RE.search(part)) and not (
-                loss or _CLAIMED_AMOUNT_RE.match(part) or _WHOLE_LIMIT_RE.fullmatch(part)
+                (loss and _only_pays_loss(part)) or _CLAIMED_AMOUNT_RE.match(part) or _WHOLE_LIMIT_RE.fullmatch(part)
             ):
                 return False
     return found
