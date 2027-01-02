@@ -32,7 +32,7 @@ import {
 } from '@/lib/conflict-notice';
 import { commitDraft } from '@/lib/draft';
 import { setErrorContext } from '@/lib/error-report';
-import { generateSaved } from '@/lib/generate-saved';
+import { generatedCase, generateSaved } from '@/lib/generate-saved';
 import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
 import {
   leaveRisk,
@@ -346,12 +346,7 @@ export function useComplaintFlow(
       ...s,
       step: 'preview',
       complaint,
-      caseState: s.caseState && {
-        ...s.caseState,
-        status: 'generated',
-        generated_version: version,
-        generated_before_supplement: false,
-      },
+      caseState: s.caseState && generatedCase(s.caseState, version),
     }));
   };
 

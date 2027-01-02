@@ -497,7 +497,7 @@ def test_blank_after_an_edit_on_the_review_page(world):
     assert case["edits"] == {}
 
 
-# ── 「补充材料后有变化」 ─────────────────────────────────────────────────────
+# ── 「重新分析后有变化」 ─────────────────────────────────────────────────────
 
 
 def test_only_real_changes_are_listed_and_edited_fields_come_first(world):

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Loader2, RotateCcw, TriangleAlert, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { reanalyzeError } from '@/lib/supplement-api';
 import type { CaseState } from '@/lib/types';
 
 interface FailedCaseProps {
@@ -22,7 +23,7 @@ export function FailedCase({ caseState, onReanalyze, onReupload }: FailedCasePro
     try {
       await onReanalyze();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '没能重新分析，请重试');
+      setError(reanalyzeError(err));
     } finally {
       setSubmitting(false);
     }

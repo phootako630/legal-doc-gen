@@ -1,4 +1,4 @@
-# 「补充材料后有变化」（#598）怎样算变了，以及断点问题怎样算没变：两组纯函数。取值均为虚构。
+# 「重新分析后有变化」（#598）怎样算变了，以及断点问题怎样算没变：两组纯函数。取值均为虚构。
 import pytest
 
 from app.services.breakpoint_answers import kept_answer, previous_values, with_answer

@@ -353,7 +353,7 @@ export interface CaseState extends SupplementState {
   can_reanalyze: boolean;
   /** 分析失败的原因；服务重启打断的、说不清原因的为 null */
   failure: string | null;
-  /** 「补充材料后有变化」，律师改过的在前；停在断点时为空。可能有审核页不显示的字段 */
+  /** 「重新分析后有变化」，律师改过的在前；停在断点时为空。可能有审核页不显示的字段 */
   supplement_changes?: SupplementChange[];
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];

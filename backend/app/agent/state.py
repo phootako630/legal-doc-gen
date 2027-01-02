@@ -364,7 +364,7 @@ class CaseState(BaseModel):
     failed_contract_choice: dict[str, Any] | None = None
     # 生成过起诉状，但那是补充材料（或改选）之前的内容，要重新生成
     generated_before_supplement: bool = False
-    # 「补充材料后有变化」，律师改过的排最前；停在断点时为空，一直显示到下次补充
+    # 「重新分析后有变化」，律师改过的排最前；停在断点时为空，一直显示到下次补充材料或改选本案合同
     supplement_changes: list[SupplementChange] = []
     extracted_fields: dict[str, Any] = {}
     validations: list[dict[str, Any]] = []

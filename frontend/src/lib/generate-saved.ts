@@ -23,6 +23,15 @@ export type GenerateOutcome<T> =
   | { type: 'changed'; latest: CaseState }
   | { type: 'left' };
 
+/** 用 version 这一版生成成功后的案件，与重新打开时后端给的一致：不再是重新分析之前生成的，改选之前改过的几栏算核对过 */
+export const generatedCase = (caseState: CaseState, version: number): CaseState => ({
+  ...caseState,
+  status: 'generated',
+  generated_version: version,
+  generated_before_supplement: false,
+  edits_before_choice: {},
+});
+
 /** 存完修改后生成；存不上、请求失败、一直在改时抛中文错误 */
 export async function generateSaved<T>(options: GenerateOptions<T>): Promise<GenerateOutcome<T>> {
   const { saver, isCurrent, collectDraft, request } = options;

@@ -397,6 +397,34 @@ def test_edits_are_kept_and_listed_for_checking(world):
     assert _to_end(supplement(case["run_id"], add=[word("说明二.docx")]))["edits_before_choice"] == {}
 
 
+def test_edits_are_still_listed_when_the_question_is_no_longer_needed(world):
+    """改选之后去掉订单，只剩主合同，不用再选；按订单改的条款还在，照样要核对。"""
+    case = _new(_materials(world), ONLY_ORDER)
+    edits = {"payment_clause_text": "虚构订单写的付款条款"}
+    _save(_client(), case["run_id"], case["version"], edits)
+    _to_end(_rechoose(opened(case["run_id"]), MAIN_ORDERS))
+    done = _to_end(supplement(case["run_id"], drop={ORDER1, ORDER2}))
+    assert done["contract_choice"] is None
+    assert done["edits"] == done["edits_before_choice"] == edits
+
+
+@pytest.mark.parametrize(
+    ("before", "generated", "expected"),
+    [
+        (None, None, {}),
+        ({"fields": {}, "finished": True, "edits": {"contract_no": "XX-改"}}, None, {}),
+        ({"edits_before_choice": {"contract_no": "XX-改"}}, None, {"contract_no": "XX-改"}),
+        ({"edits_before_choice": {"contract_no": "XX-改"}}, 2, {}),
+    ],
+    ids=["没补充过", "旧数据没有这个键", "改选过", "生成过起诉状"],
+)
+def test_edits_to_check_on_the_record(before, generated, expected):
+    record = checkpoint.RunRecord(
+        run_id="a" * 32, created_at=0, owner=None, version=2, edits={}, generated_version=generated, before_supplement=before
+    )
+    assert record.edits_before_choice == expected
+
+
 def _two_questions(world: _World) -> dict:
     """只诉安装合同（4 台）：验收报告 1 台对不上，问台数；再问质保金。两个都答了。"""
     world.fields = {"retention_ratio": "5%"}

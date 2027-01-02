@@ -1,10 +1,9 @@
 // 改选本案合同的页面状态（#640）：打开着没有、选了什么，以及提交和没受理的原因。放在工作台一级，切换页面回来还在。
 // 记着是在哪一次载入的案件上打开的：案件重新载入、转到进度页后自动关掉，不会拿旧的选项去提交
 import { useState } from 'react';
-import type { useComplaintFlow } from '@/hooks/useComplaintFlow';
+import type { ReanalyzeOptions } from '@/hooks/useSupplement';
 import { toDraft, toNewAnswer, type ContractDraft } from '@/lib/contract-choice';
-import type { LeaveRisk } from '@/lib/opened-case';
-import { canRetryLater, rechooseContract } from '@/lib/supplement-api';
+import { canRetryLater, reanalyzeError, rechooseContract } from '@/lib/supplement-api';
 import { submitAfterSaving } from '@/lib/supplement-submit';
 
 export type Rechoose = ReturnType<typeof useRechoose>;
@@ -23,16 +22,7 @@ interface Page {
   refusal: Refusal | null;
 }
 
-interface RechooseOptions {
-  flow: ReturnType<typeof useComplaintFlow>;
-  /** 受理了：律师离开了也要在结束时提醒 */
-  onAnalyzing: (runId: string) => void;
-  /** 没成功或没收到答复，要向服务器核对到底开始了没有 */
-  onUnsure: () => void;
-  confirmDiscard: (risk: LeaveRisk) => Promise<boolean>;
-}
-
-export function useRechoose({ flow, onAnalyzing, onUnsure, confirmDiscard }: RechooseOptions) {
+export function useRechoose({ flow, onAnalyzing, onUnsure, confirmDiscard }: ReanalyzeOptions) {
   const [page, setPage] = useState<Page | null>(null);
   const { caseSeq, caseState, step } = flow;
   const visible = page !== null && page.caseSeq === caseSeq && step === 'review';
@@ -72,7 +62,7 @@ export function useRechoose({ flow, onAnalyzing, onUnsure, confirmDiscard }: Rec
       update({ starting: false });
     } catch (err) {
       onUnsure();
-      const reason = err instanceof Error ? err.message : '没能重新分析，请重试';
+      const reason = reanalyzeError(err);
       update({ starting: false, refusal: { tone: 'warning', reason, canRetry: canRetryLater(err) } });
     }
   };

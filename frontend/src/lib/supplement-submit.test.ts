@@ -71,7 +71,7 @@ it('等保存的途中律师离开了、案件关掉了：不提交', async () =
   expect(closed.options.send).not.toHaveBeenCalled();
 });
 
-it('存的时候换了一页（在别处改过，已载入最新内容）：不问要不要放弃，也不提交', async () => {
+it('存的时候页面已不是提交时那一页：不问要不要放弃，也不提交', async () => {
   const t = setup(LOST);
   t.options.settle.mockImplementationOnce(async () => {
     t.page.current = false;

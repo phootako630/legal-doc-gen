@@ -18,7 +18,7 @@ import {
   type SavedChoice,
   type SavedChoices,
 } from '@/lib/supplement';
-import { canRetryLater, fetchCaseMaterials, submitSupplement } from '@/lib/supplement-api';
+import { canRetryLater, fetchCaseMaterials, reanalyzeError, submitSupplement } from '@/lib/supplement-api';
 import { submitSaved } from '@/lib/supplement-submit';
 import type { CaseMaterials } from '@/lib/types';
 import type { UploadSession } from '@/lib/upload-session';
@@ -41,7 +41,8 @@ interface Refusal {
   session: UploadSession | null;
 }
 
-interface SupplementOptions {
+/** 重新分析（补充材料、改选本案合同）都要的几样 */
+export interface ReanalyzeOptions {
   flow: ReturnType<typeof useComplaintFlow>;
   /** 受理了：律师离开了也要在结束时提醒 */
   onAnalyzing: (runId: string) => void;
@@ -50,9 +51,7 @@ interface SupplementOptions {
   confirmDiscard: (risk: LeaveRisk) => Promise<boolean>;
 }
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : '没能重新分析，请重试');
-
-export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: SupplementOptions) {
+export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: ReanalyzeOptions) {
   /** 正在给哪个案件补充；没在补充为 null */
   const [runId, setRunId] = useState<string | null>(null);
   const [listed, setListed] = useState<Listed | null>(null);
@@ -96,7 +95,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
   };
   const onListFailed = useRef<(err: unknown) => void>(() => {});
   onListFailed.current = (err) => {
-    if (!(err instanceof CaseChangedError)) return setLoadError(messageOf(err));
+    if (!(err instanceof CaseChangedError)) return setLoadError(reanalyzeError(err));
     flow.loadCase(err.latest, reloadNotice(flow.save, err.latest)); // 正在分析：转到进度页
     if (!busy) clear();
   };
@@ -150,7 +149,7 @@ export function useSupplement({ flow, onAnalyzing, onUnsure, confirmDiscard }: S
       onUnsure();
       if (!isCurrent()) return;
       setStarting(false);
-      const reason = messageOf(err);
+      const reason = reanalyzeError(err);
       setRefusal({ reason, canRetry: canRetryLater(err), choices, session: upload.session });
     }
   };

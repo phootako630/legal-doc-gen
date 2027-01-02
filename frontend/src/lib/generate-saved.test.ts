@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest';
 import { CaseChangedError } from './api';
 import { openState, type Edits } from './auto-save';
-import { generateSaved } from './generate-saved';
+import { generatedCase, generateSaved } from './generate-saved';
 import type { CaseState } from './types';
 
 /** 简化的自动保存：flush 把页面上的修改存到「服务器」，版本加一 */
@@ -124,4 +124,21 @@ it('请求失败：原因原样抛出，不重来', async () => {
   });
   await expect(t.run()).rejects.toThrow('虚构故障');
   expect(t.sent).toHaveLength(1);
+});
+
+it('生成成功后的案件：记下生成的版本，不再是重新分析之前生成的，改选之前改过的几栏不再要核对', () => {
+  const before = {
+    run_id: 'a'.repeat(32),
+    status: 'review',
+    generated_version: null,
+    generated_before_supplement: true,
+    edits_before_choice: { contract_no: '虚构-改' },
+  } as unknown as CaseState;
+  expect(generatedCase(before, 4)).toEqual({
+    run_id: before.run_id,
+    status: 'generated',
+    generated_version: 4,
+    generated_before_supplement: false,
+    edits_before_choice: {},
+  });
 });

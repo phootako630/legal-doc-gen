@@ -326,11 +326,10 @@ def _contract_choice(values: dict, record: checkpoint.RunRecord) -> dict:
     """本案合同选的是什么、改选时可选哪几份，以及改选之前律师改过、要核对的字段。"""
     choice = current_choice(values, record)
     contracts = listed_contracts(values.get("files") or [], values.get("source_ids")) if choice else []
-    before = record.before_supplement or {}
     return {
         "contract_choice": choice,
         "contract_options": [ContractOption(**c) for c in contracts],
-        "edits_before_choice": before.get("edits_before_choice", {}) if record.generated_version is None else {},
+        "edits_before_choice": record.edits_before_choice,
     }
 
 
@@ -345,7 +344,7 @@ def _pending_decision(pending: dict, record: checkpoint.RunRecord) -> PendingDec
 
 
 def _changes(record: checkpoint.RunRecord, status: CaseStatus, fields: dict) -> list[SupplementChange]:
-    """「补充材料后有变化」。停在断点时派生字段还没算出来，跑完才列。"""
+    """「重新分析后有变化」。停在断点时派生字段还没算出来，跑完才列。"""
     before = record.before_supplement
     if before is None or status not in ("review", "generated"):
         return []

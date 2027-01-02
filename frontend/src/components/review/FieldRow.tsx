@@ -31,7 +31,7 @@ interface FieldRowProps {
   field: ReviewField;
   /** value 为 undefined 是去掉律师的修改，用系统的值 */
   onSave: (key: string, value: string | undefined) => void;
-  /** 补充材料后系统给出了和律师改的不同的值：律师改过的这一行给「改用新值」 */
+  /** 重新分析后系统给出了和律师改的不同的值：律师改过的这一行给「改用新值」 */
   hasNewValue?: boolean;
   isEven: boolean;
   /** 律师觉得该字段有问题时点「反馈问题」；不传则不显示按钮 */

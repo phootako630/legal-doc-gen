@@ -59,6 +59,10 @@ export async function rechooseContract(
   }
 }
 
+/** 没能重新分析时给律师看的原因 */
+export const reanalyzeError = (err: unknown) =>
+  err instanceof Error ? err.message : '没能重新分析，请重试';
+
 /** 同一组材料稍后再点一次就行：名额已满、系统更新、断网、登录过期。其余要先照原因改 */
 export function canRetryLater(err: unknown): boolean {
   if (err instanceof CaseGoneError || err instanceof CaseChangedError) return false;

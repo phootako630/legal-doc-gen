@@ -2,6 +2,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CaseContract } from '@/components/review/CaseContract';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import type { RecheckOutcome } from './live-validations';
 import { editsToCheck, newValueKeys, previousAnswer, shownChanges } from './supplement-changes';
@@ -103,7 +104,7 @@ describe('审核页和断点页', () => {
     );
   const count = (html: string, text: string) => html.split(text).length - 1;
 
-  it('单独一组，写明补充前后的值；律师改过的那一栏给「改用新值」，改用以后就没有了', () => {
+  it('单独一组，写明重新分析前后的值；律师改过的那一栏给「改用新值」，改用以后就没有了', () => {
     const html = page();
     expect(html).toContain('重新分析后有变化');
     expect(html).toContain('虚构-001');
@@ -141,6 +142,27 @@ describe('审核页和断点页', () => {
     const over = { contract_choice: { choice: 'unsure' as const }, edits_before_choice: before };
     expect(page(over)).toContain('请核对是否适用于现在的本案合同');
     expect(page(over, {})).not.toContain('请核对是否适用于现在的本案合同');
+  });
+
+  it('改选后又补充材料、不再需要选合同：没有「本案合同」那一行，要核对的栏照样列', () => {
+    const contract = (over: Partial<CaseState>, edits = EDITS) =>
+      renderToStaticMarkup(
+        createElement(CaseContract, { caseState: { ...CASE, ...over }, edits, disabled: false, onSelect: () => {} }),
+      );
+    const edits_before_choice = { contract_no: '虚构-改' };
+    const said = '改选本案合同之前您改过这几栏，仍按您改的，请核对是否适用于现在的本案合同：';
+    for (const contract_choice of [null, undefined]) {
+      const html = contract({ contract_choice, edits_before_choice });
+      expect(html).toContain(said);
+      expect(html).toContain('>合同编号</button>');
+      expect(html).not.toContain('>本案合同：');
+      expect(html).not.toContain('>改选</button>');
+      expect(contract({ contract_choice, edits_before_choice }, {} as typeof EDITS)).toBe('');
+      expect(contract({ contract_choice })).toBe('');
+    }
+    const chosen = contract({ contract_choice: { choice: 'unsure' }, edits_before_choice });
+    expect(chosen).toContain('>本案合同：</span>不确定');
+    expect(chosen).toContain(said);
   });
 
   it('「改用新值」写的是按律师其他修改重算后的值，不是补充那一刻的；空的写「（空）」', () => {

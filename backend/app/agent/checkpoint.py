@@ -51,9 +51,9 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
 # generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
 # 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
-# before_supplement 是「补充材料后有变化」拿来比的旧值：{"fields": 系统值, "finished": 那时流程是否已跑完, "edits": 最近一次替换时律师的
+# before_supplement 是「重新分析后有变化」拿来比的旧值：{"fields": 系统值, "finished": 那时流程是否已跑完, "edits": 最近一次替换时律师的
 # 修改, "edits_before_choice": 最近一次改选本案合同（#640）之前律师的修改，生成起诉状之后不再带}，没补充过、没改选过为空。
-# 旧值一般是上一次补充之前的；停在断点又补充的，是更早那一次的，见 swap_in_supplement
+# 旧值一般是上一次重新分析之前的；停在断点又重新分析的，是更早那一次的，见 swap_in_supplement
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
@@ -124,6 +124,13 @@ class RunRecord:
     def generated_before_supplement(self) -> bool:
         """生成过起诉状，但那是补充材料（或改选本案合同）之前的内容。"""
         return self.first_generated_at is not None and self.generated_version is None
+
+    @property
+    def edits_before_choice(self) -> dict[str, str]:
+        """最近一次改选本案合同之前律师的修改，要律师核对；生成过起诉状的算核对过，没改选过的为空。"""
+        if self.generated_version is not None:
+            return {}
+        return (self.before_supplement or {}).get("edits_before_choice", {})
 
     @property
     def changed_since_generated(self) -> bool:
@@ -534,8 +541,7 @@ async def swap_in_supplement(
     def to_check(record: RunRecord) -> dict[str, str]:
         if attempt.choice:
             return record.edits
-        earlier = record.before_supplement or {}
-        return earlier.get("edits_before_choice", {}) if record.generated_version is None else {}
+        return record.edits_before_choice
 
     def before(record: RunRecord) -> dict[str, Any]:
         kept = None if old_finished else record.before_supplement

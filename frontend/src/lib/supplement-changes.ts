@@ -12,7 +12,7 @@ export interface ShownChange {
   after: string;
   /** 律师改过、现在仍按律师的：律师填的值，空串是清空了。没改过、已改用新值的为 null */
   lawyer: string | null;
-  /** 字段表里有这一行，点名称能跳过去；补充后没有这一栏、律师也没改过的没有 */
+  /** 字段表里有这一行，点名称能跳过去；重新分析后没有这一栏、律师也没改过的没有 */
   hasRow: boolean;
 }
 
@@ -36,7 +36,7 @@ export function shownChanges(
   }));
 }
 
-/** 律师改过、补充后系统给出别的值的几栏：字段表那一栏给「改用新值」 */
+/** 律师改过、重新分析后系统给出别的值的几栏：字段表那一栏给「改用新值」 */
 export function newValueKeys(changes: SupplementChange[] = []): ReadonlySet<string> {
   return new Set(changes.filter((c) => c.lawyer_value !== null).map((c) => c.key));
 }
