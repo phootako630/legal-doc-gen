@@ -564,13 +564,56 @@ def test_amount_read_right_from_spaced_decimal_is_a_literal_hit(source):
         # 句末句点后面正好是数字：与夹空格的小数分不清，标待核实
         ("90000", "合同总价为90000. 5台设备另行报价"),
         ("90000", "合同总价为90000.\n2. 付款方式"),
-        # 列表序号后面直接是金额：同样分不清
+        # 列表序号后面直接是整数金额：同样分不清
         ("100000", "付款安排：\n2. 100000元于验收后支付"),
-        ("100000", "付款安排：\n2. 100,000元于验收后支付"),
     ],
 )
 def test_period_then_digit_is_treated_as_decimal(value, source):
     assert anchor_value(value, source).hit is False
+
+
+@pytest.mark.parametrize(
+    ("value", "amount"),
+    [("100000", "100,000"), ("100000", "100,000.00"), ("50000.50", "50000.50"), ("100", "100.00"), ("234500", "234,500.00"),
+     ("260000", "260,00 0"), ("300000", "3 0 0 ,0 0 0")],
+)
+@pytest.mark.parametrize("number", ["1. ", "12. ", "1 . ", "1.\n", "１．　"])
+def test_amount_with_its_own_separator_after_list_number_is_whole(value, amount, number):
+    # 点后面的数自带千分位或小数点：前面是列表序号，金额整个认，不从中间切出 0、50、500
+    source = f"已付款：\n{number}{amount}元"
+    assert anchor_value(value, source, "amount_paid").hit is True
+    for part in ("0", "50", "500"):
+        if part not in amount.split():
+            assert anchor_value(part, source).hit is False, part
+
+
+def test_thousands_right_after_list_number_without_space():
+    source = "已付款：1.100,000.00元"
+    assert anchor_value("0", source).hit is False
+    assert anchor_value("100000", source, "amount_paid").hit is True
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("5‰/天", "按欠款的0. 5‰/天支付违约金"),
+        ("5‰/日", "按欠款的3. 5‰/日支付违约金"),
+        ("5元/天", "每台0 .5元/天"),
+        ("5%的违约金", "支付欠款0. 5%的违约金"),
+        ("5%的违约金作为赔偿", "按3. 5%的违约金作为赔偿"),  # 点前面的 3 紧跟在文字后面，不是序号
+        ("5%的违约金作为赔偿", "支付100. 5%的违约金作为赔偿"),
+    ],
+)
+def test_rate_after_spaced_point_is_not_a_hit(value, source):
+    # 比率的小数部分不是独立的比率，差十倍
+    assert anchor_value(value, source).hit is False
+
+
+@pytest.mark.parametrize("number", ["1. ", "（1. ", "3.2. ", "付款。12. "])
+def test_clause_starting_with_percentage_after_list_number_hits(number):
+    # 防误报：序号后面以比例开头的条款原文照常命中
+    clause = "30%预付款于签约后付清"
+    assert anchor_value(clause, f"{number}{clause}").literal is True
 
 
 def test_sentence_after_list_number_still_hits():

@@ -179,6 +179,15 @@ def test_spaced_decimal_marked_the_way_anchoring_decides():
         assert only[whole["start"] : whole["end"]] == spaced
 
 
+def test_amount_after_list_number_is_marked_whole():
+    # 序号后面自带千分位的金额：锚定认整个金额、不认里面的「500」，这里标的也一样
+    text = "已付款：\n1. 234,500.00元"
+    assert anchor_value("234,500.00", text).literal is True
+    assert word_mark(text, "234,500.00", True)["mark"]["start"] == text.index("234")
+    assert anchor_value("500", text).hit is False
+    assert word_mark(text, "500", True)["mark"] is None
+
+
 def test_clause_after_list_number_is_marked():
     # 列表序号后面以数字开头的条款原文：锚定照常命中，这里照常标出（#302）
     clause = "30个工作日内支付至合同总价的60%"

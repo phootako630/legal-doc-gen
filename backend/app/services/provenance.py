@@ -153,8 +153,8 @@ def resolve_provenance(
     才按 src 写的页优先；否则「第 5 页」说不清是哪份文件的，不据此挑页。
     src 没写页码、位置写的是「签章页」「盖章页」这类签章类位置时（_cites_seal_spot，#353），文件照上面选，
     页改按 _seal_page_hit 挑：有盖章字样的页优先，都没有取命中的最后一页，不取名称第一次出现的封面。
-    kind 是值的种类（`anchoring.field_value_kind`，台数传 "qty"、条款位置传 "clause_no"、编号代码传 "code"），原样交给
-    `anchor_value`；条款位置另把同一份文件的全文一并传过去。
+    kind 是值的种类（`anchoring.field_value_kind`，台数传 "qty"、条款位置传 "clause_no"、编号代码传 "code"、合同总价等四栏金额
+    传 "amount_*"），原样交给 `anchor_value`；条款位置另把同一份文件的全文一并传过去。
     value 为空或全部未命中 → Provenance()（page/filename 皆 None，quality=none）。
     """
     if value is None or (isinstance(value, str) and value.strip() == ""):

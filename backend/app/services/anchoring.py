@@ -92,9 +92,13 @@ def _strip_all_ws(text: str) -> str:
 
 # ── 金额等价匹配 ──────────────────────────────────────────────────────────────
 # 抽取值可能是 894934，而原文写作 "894,934.00 元" / "￥894934"，需数值等价而非字面。
-# 小数点两侧夹着空白的也当一个数（「90000. 50」「90000 . 50」= 90000.50，#302，与 `digit_bounded` 同一口径），
-# 否则会从里面切出「90000」来按等价命中
-_AMOUNT_TOKEN_RE = re.compile(r"\d[\d,\s]*(?:\.\s*\d+)?")
+# 小数点两侧夹着空白的也当一个数（「90000. 50」「90000 . 50」= 90000.50，#302），否则会从里面切出「90000」来按等价命中。
+# 点后面的数自带千分位时，它是独立的金额，点前面是列表序号（「1. 100,000.00元」），不当小数，否则会切出「1.100」和「000.00」；
+# 点旁有空白时，自带小数点的也一样（「1. 50000.50元」）。千分位认得出 OCR 的字间空格（「260,00 0」「3 0 0 ,0 0 0」）。
+# 这一段从小数点匹配起，取数字（_AMOUNT_TOKEN_RE）与数字边界（digit_bounded）共用
+_THOUSANDS = r"\d(?:\s*\d){0,2}\s*,(?:\s*\d){3}(?!\d)"
+_FRACTION = rf"(?:(?<=\d)\.|\.\s*(?!\d+\.\d))(?!{_THOUSANDS})\d+"
+_AMOUNT_TOKEN_RE = re.compile(rf"\d[\d,\s]*(?:{_FRACTION})?")
 
 
 def _to_number(raw: str) -> Decimal | None:
@@ -223,32 +227,22 @@ def _is_digit(ch: str) -> bool:
     return len(ch) == 1 and "0" <= unicodedata.normalize("NFKC", ch) <= "9"
 
 
-def _is_point(ch: str) -> bool:
-    """半角或全角句点（按 NFKC 归一后是「.」）；中文句号「。」不是。"""
-    return unicodedata.normalize("NFKC", ch) == "."
+# 命中前面是「数字.」、后面是「.数字」；中间都允许有空白
+_POINT_BEFORE_RE = re.compile(r"(\d\s*)(\.\s*)$")
+_FRACTION_AFTER_RE = re.compile(rf"\s*{_FRACTION}")
+_FRACTION_RE = re.compile(_FRACTION)
+# 片段本身是一个数，后面最多带两个字的单位（「50」「50元整」「5%」「24个月」），或是按天计的比率（「5‰/天」）
+_NUMBER_LIKE_RE = re.compile(r"[\d,.]+(?:\D{0,2}|[%‰元]/[天日])")
+# 列表序号：1–99，前面是开头、空白或标点（在点前面的最后三个字里看）
+_LIST_NO_RE = re.compile(r"(?:.*[\W_])?[1-9]\d?", re.DOTALL)
+# 判断小数点、列表序号时前后各看这么多个字
+_POINT_SPAN = 60
 
 
-# 片段本身是一个数，后面最多带两个字的单位（「50」「50元整」「5%」「24个月」）
-_NUMBER_LIKE_RE = re.compile(r"[\d,.]+\D{0,2}")
-
-
-def _beyond_point(text: str, at: int, step: int) -> Literal["adjacent", "spaced"] | None:
-    """
-    从 at 起朝 step 方向（1 往后、-1 往前）看，是不是先有一个小数点、小数点另一侧是数字。中间允许有空白（空格、
-    换行）：没有空白返回 adjacent，有空白返回 spaced；不是小数点加数字返回 None。
-    """
-    spaced = False
-    seen_point = False
-    while 0 <= at < len(text):
-        ch = text[at]
-        if ch.isspace():
-            spaced = True
-        elif not seen_point and _is_point(ch):
-            seen_point = True
-        else:
-            return ("spaced" if spaced else "adjacent") if seen_point and _is_digit(ch) else None
-        at += step
-    return None
+def _halfwidth(text: str) -> str:
+    """逐字转半角，不改变长度（归一后变成几个字的保留原字），下标照旧可用。"""
+    chars = (unicodedata.normalize("NFKC", ch) for ch in text)
+    return "".join(n if len(n) == 1 else ch for n, ch in zip(chars, text))
 
 
 def digit_bounded(text: str, start: int, end: int) -> bool:
@@ -263,23 +257,29 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     小数点旁夹着空白的同样算（#302）：「90000」不命中在「90000. 50」「90000 .50」「90000 . 50」里，「50」也不命中。空白
     包括换行：锚定比的文字里换行已折叠成空格，画框与 Word 标出传的是保留换行的原文，两边结论要一样。
     句末句点后面正好接着数字的（「90000. 5台设备」「90000.」下一行「2. 付款方式」）与夹空格的小数分不清，按小数处理，
-    宁可标待核实；列表序号后面直接是金额的（「2. 100000元」）也一样。
-    例外：往前看时夹着空白、而片段是以数字开头的一段话（条款原文「30个工作日内支付合同总价的60%」对「2. 30个工作日内
-    支付……」），前面的是列表序号，照常命中；只有片段本身就是一个数（见 `_NUMBER_LIKE_RE`）时才按小数看。
+    宁可标待核实；列表序号后面直接是整数金额的（「2. 100000元」）也一样。
+    两种情形前面的是列表序号，照常命中：点后面的数自带千分位或小数点（「2. 100,000元」，见 `_FRACTION`）；片段是以数字
+    开头的一段话、点前面又像序号（「2. 30个工作日内支付……」，见 `_LIST_NO_RE`）。「0. 5%的违约金」「5‰/天」对「3. 5‰/天」
+    仍是小数。
     锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
     """
     if start >= end:
         return True
-    if _is_digit(text[start]) and start > 0:
-        if _is_digit(text[start - 1]):
+    at = max(0, start - _POINT_SPAN)
+    near = _halfwidth(text[at : end + _POINT_SPAN])
+    start, end = start - at, end - at
+    if _is_digit(near[start]) and start > 0:
+        if _is_digit(near[start - 1]):
             return False
-        before = _beyond_point(text, start - 1, -1)
-        if before == "adjacent":
-            return False
-        if before == "spaced" and _NUMBER_LIKE_RE.fullmatch(_strip_all_ws(text[start:end])):
-            return False
-    if _is_digit(text[end - 1]) and end < len(text):
-        return not _is_digit(text[end]) and _beyond_point(text, end, 1) is None
+        before = _POINT_BEFORE_RE.search(near, 0, start)
+        if before and _FRACTION_RE.match(near, before.start(2)):
+            spaced = len(before.group()) > 2
+            number = _NUMBER_LIKE_RE.fullmatch(_strip_all_ws(near[start:end]))
+            listed = _LIST_NO_RE.fullmatch(near[: before.start(2)].rstrip()[-3:])
+            if not spaced or number or not listed:
+                return False
+    if _is_digit(near[end - 1]) and end < len(near):
+        return not _is_digit(near[end]) and not _FRACTION_AFTER_RE.match(near, end)
     return True
 
 

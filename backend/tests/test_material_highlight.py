@@ -450,6 +450,20 @@ def test_spaced_decimal_is_boxed_the_way_anchoring_decides(lines):
     assert boxes[0]["y0"] < 300 - 230
 
 
+def test_amount_after_list_number_is_boxed_whole():
+    # 序号后面自带千分位的金额：锚定认整个金额、不认里面的「500」，画框也一样
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((20, 40), "已付款：", fontname="china-s", fontsize=10)
+    page.insert_text((20, 70), "1. 234,500.00元", fontname="china-s", fontsize=10)
+    layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
+    assert anchor_value("234,500.00", layer).literal is True
+    result, boxes, hits = material_highlight._search_page(page, "234,500.00")
+    assert (result, hits, len(boxes)) == ("boxed", 1, 1)
+    assert anchor_value("500", layer).hit is False
+    assert material_highlight._search_page(page, "500") == ("not_found", (), 0)
+
+
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
     # 扫描页上带「OCR识别，请核实」附注的字段：只跳页，不画框——即使这一页的扫描文字层里搜得到这个值
     body = _case(monkeypatch, project_site={"value": _SITE, "src": f"《{_SCAN}》第3页"})
