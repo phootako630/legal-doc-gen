@@ -408,3 +408,13 @@ def test_clause_location_not_in_contract_is_unanchored():
     assert fields["breach_interest_clause_location"]["verified"] is False
     assert "原文未找到，待核实" in fields["breach_interest_clause_location"]["src"]
     assert fields["dispute_clause_location"]["verified"] is True
+
+
+def test_spaced_decimal_in_contract_keeps_contract_as_source():
+    # 合同写「90000. 50」（小数点后多了空格，#302）、审批表写「90,000.50」：两处是同一个金额，同等命中，出处仍按模型写的合同
+    files = [
+        {"filename": "审批表.pdf", "pages": [{"page": 1, "text": "安装合同总额\n90,000.50"}]},
+        {"filename": "合同.pdf", "pages": [{"page": 2, "text": "本合同安装总价为人民币90000. 50元"}]},
+    ]
+    prov = resolve_provenance("90000.50", "《合同.pdf》第二条", files)
+    assert (prov.filename, prov.page, prov.anchor_quality) == ("合同.pdf", 2, "exact")

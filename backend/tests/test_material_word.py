@@ -17,6 +17,7 @@ from app import config
 from app.agent import nodes as nodes_mod
 from app.agent import runner
 from app.services import auth_store, file_store, run_log
+from app.services.anchoring import anchor_value
 from app.services.word_material import word_mark
 
 _WORD = "虚构梧桐项目安装合同.docx"
@@ -160,6 +161,48 @@ def test_number_inside_longer_number_not_marked():
     mark = word_mark(text, "90000", True)
     assert mark["mark"]["start"] == text.index("90000元")
     assert mark["others"] == 0
+
+
+def test_spaced_decimal_marked_the_way_anchoring_decides():
+    # 小数点旁夹空白、换行的金额（#302）：锚定不认里面的「90000」，这里也不标、不算另一处；读对的「90000.50」整段标出
+    for spaced in ("90000. 50", "90000 .50", "90000.\n50", "90000\n.50"):
+        text = f"暂估价：{spaced}元\n合同总价：90000元"
+        assert anchor_value("90000", text).literal is True
+        mark = word_mark(text, "90000", True)
+        assert mark["mark"]["start"] == text.rindex("90000")
+        assert mark["others"] == 0
+        only = f"暂估价：{spaced}元"
+        assert anchor_value("90000", only).hit is False
+        assert word_mark(only, "90000", True)["mark"] is None
+        assert anchor_value("90000.50", only).literal is True
+        whole = word_mark(only, "90000.50", True)["mark"]
+        assert only[whole["start"] : whole["end"]] == spaced
+
+
+def test_amount_after_list_number_is_marked_whole():
+    # 序号后面自带千分位的金额：锚定认整个金额、不认里面的「500」，这里标的也一样
+    text = "已付款：\n1. 234,500.00元"
+    assert anchor_value("234,500.00", text).literal is True
+    assert word_mark(text, "234,500.00", True)["mark"]["start"] == text.index("234")
+    assert anchor_value("500", text).hit is False
+    assert word_mark(text, "500", True)["mark"] is None
+
+
+def test_decimal_amount_before_another_amount_is_marked_whole():
+    # 表格一行的几格各占一行：「45,000.50」后面是另一个金额，标整个金额，不标里面的「45,000」
+    text = "未付款金额\n45,000.50\n5,000.00\n"
+    assert anchor_value("45,000", text).hit is False
+    assert word_mark(text, "45,000", True)["mark"] is None
+    assert anchor_value("45,000.50", text).literal is True
+    assert word_mark(text, "45,000.50", True)["mark"]["start"] == text.index("45,000.50")
+
+
+def test_clause_after_list_number_is_marked():
+    # 列表序号后面以数字开头的条款原文：锚定照常命中，这里照常标出（#302）
+    clause = "30个工作日内支付至合同总价的60%"
+    text = f"付款方式：\n2. {clause}"
+    assert anchor_value(clause, text).literal is True
+    assert word_mark(text, clause, True)["mark"]["start"] == text.index(clause)
 
 
 def test_fullwidth_text_marked_on_original_characters():

@@ -97,6 +97,12 @@ def test_ocr_field_not_masked_by_text_material():
     assert attribute("total_amount", "300,000.00", node, files) == OCR_SUSPECT
 
 
+def test_amount_recognized_beside_an_unknown_label_is_an_extract_error():
+    # OCR 认对了数，只是旁边的字样不是合同总价的栏名（应用锚定会标待核实）：不是 OCR 认错
+    files = _files([(1, "协议价 100,000.00元")])
+    assert attribute("total_amount", "100000", _node("10000", 1), files) == EXTRACT
+
+
 def test_branch_table_fields_are_not_ocr():
     for key in ("plaintiff_credit_code", "plaintiff_address", "plaintiff_person_in_charge"):
         assert attribute(key, "91320100000000001Y", {"value": None}, _files(_PAGES)) == NOT_OCR

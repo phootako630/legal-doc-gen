@@ -7,6 +7,8 @@
 #     fuzzy —— 去掉空白后才命中（需降权，可能有噪声）
 #     none  —— 完全找不到（→ 反幻觉置空）
 #   金额 / 日期等价只给整段值本身是金额、日期的值用：地址里的门牌号不当金额（#231）。
+#   合同总价、已付款、未付款、质保金按数值等价命中时，还要看命中处旁边的栏名对不对得上（ValueKind "amount_*"，#303，
+#   见 services/amount_label）：同一页有两个相等的金额时，不会拿已付款那一处证实未付款。
 #   台数是小整数，到处都有同一个数字（日期、条款号），只认前后带「台 / 部 / 数量」的（ValueKind "qty"）。
 #   编号、代码、电话（合同编号、统一社会信用代码等）按字面核对，不当金额比：开头多个 0、末尾差一个 0 就不是同一个
 #   编号了（ValueKind "code"，#474）。
@@ -14,7 +16,8 @@
 #   （ValueKind "clause_no"）。
 #   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
 #   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实；小数部分也算在
-#   数字里（#289）：「90000」不按字面命中在「90000.50」里。
+#   数字里（#289）：「90000」不按字面命中在「90000.50」里；小数点旁夹着空白的（OCR 多出来的，「90000. 50」）一样按
+#   小数看（#302），原文和抽取值都不改。
 #   金额 / 日期按等价命中、而命中处与值只差空白（「2026 年 8 月 15 日」）时也算按字面命中（#280），同样守数字边界。
 from __future__ import annotations
 
@@ -23,15 +26,17 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Literal
+from typing import Literal, get_args
 
+from app.services.amount_label import AmountKind, amount_kind, beside_own_label
 from app.services.clause_no import clause_parts, find_clause_parts
 from app.services.validators import DATE_PATTERN, date_from_match, parse_date
 
 AnchorQuality = Literal["exact", "fuzzy", "none"]
 # 值的种类：qty 是台数（字段 key 以 elevator_qty 开头），clause_no 是条款位置（*_clause_location、
-# payment_cite_location），code 是编号、代码、电话（见 _CODE_KEYS），其余都按 text 看，金额 / 日期看值本身的写法
-ValueKind = Literal["text", "qty", "clause_no", "code"]
+# payment_cite_location），code 是编号、代码、电话（见 _CODE_KEYS），amount_* 是合同总价、已付款、未付款、质保金
+# （amount_label.amount_kind），其余都按 text 看，金额 / 日期看值本身的写法
+ValueKind = Literal["text", "qty", "clause_no", "code"] | AmountKind
 
 # 逐位都有意义的字段：整段是数字也不是金额，只按字面核对（#474）。phone 是联系人里的电话
 _CODE_KEYS = frozenset({"contract_no", "defendant_credit_code", "plaintiff_credit_code", "phone", "plaintiff_phone"})
@@ -41,7 +46,7 @@ def field_value_kind(key: str | None) -> ValueKind:
     """
     按字段 key 定值的种类：台数字段（elevator_qty、elevator_qty_by_approval 等）为 qty；条款位置
     （payment_clause_location、breach_interest_clause_location、dispute_clause_location、payment_cite_location）
-    为 clause_no；合同编号、统一社会信用代码、电话为 code；其余为 text。
+    为 clause_no；合同编号、统一社会信用代码、电话为 code；合同总价、已付款、未付款、质保金为 amount_*；其余为 text。
     """
     if not key:
         return "text"
@@ -51,7 +56,7 @@ def field_value_kind(key: str | None) -> ValueKind:
         return "clause_no"
     if key in _CODE_KEYS:
         return "code"
-    return "text"
+    return amount_kind(key) or "text"
 
 
 @dataclass(frozen=True)
@@ -87,7 +92,22 @@ def _strip_all_ws(text: str) -> str:
 
 # ── 金额等价匹配 ──────────────────────────────────────────────────────────────
 # 抽取值可能是 894934，而原文写作 "894,934.00 元" / "￥894934"，需数值等价而非字面。
-_AMOUNT_TOKEN_RE = re.compile(r"\d[\d,\s]*(?:\.\d+)?")
+# 小数点两侧夹着空白的也当一个数（「90000. 50」「90000 . 50」= 90000.50，#302），否则会从里面切出「90000」来按等价命中。
+# 不从「00」起、不从「数字.」后面起，免得把拆散的「,000.50」当成金额 0 或 50。取之前先用 _mask_list_points 去掉列表序号后面的点
+_AMOUNT_TOKEN_RE = re.compile(r"(?<!\d)(?<!\d\.)(?!00)\d[\d,\s]*(?:\.\s*\d+)?")
+# 列表序号后面的点不是小数点（「1. 100,000.00元」），否则会切出「1.100」和「000.00」。要同时满足两条：
+#   - 点前面单独是 1–99（「45,000.50」里点前面的「000」不是）；
+#   - 点后面的数自带千分位或小数点。点后没有空白的只认写得整齐的千分位（「1.100,000元」），否则「1.5 5,000」会被看成 1 和
+#     55,000；有空白的容忍 OCR 的字间空格（「260,00 0」「3 0 0 ,0 0 0」），但第一段要么连写、要么逐字隔开，「50 5,000」是两个数
+_SEPARATED = r"(?:\d{1,3}|\d(?:\s+\d){1,2})\s*,(?:\s*\d){3}(?!\d)|\d+\.\d|\d{3,}\s*\.\s*\d"
+_LIST_POINT_RE = re.compile(
+    rf"(?<!\d)(?<!\d,)([1-9]\d?\s*)\.(?=\s+(?:{_SEPARATED})|\d{{1,3}}(?:,\d{{3}})+(?!\d))"
+)
+
+
+def _mask_list_points(text: str) -> str:
+    """把列表序号后面的点换成顿号，长度不变；剩下的点，两边都是数字（可隔空白）的就是小数点。取数字与数字边界共用。"""
+    return _LIST_POINT_RE.sub(r"\1、", text)
 
 
 def _to_number(raw: str) -> Decimal | None:
@@ -117,10 +137,21 @@ def _is_amount_value(raw: str) -> bool:
     return bool(_AMOUNT_VALUE_RE.fullmatch(_strip_all_ws(raw)))
 
 
-def _match_amount(value_num: Decimal, source: str) -> int | None:
-    """在原文里扫描所有数字 token，命中数值相等者返回其位置；差一分也不算相等。"""
-    for m in _AMOUNT_TOKEN_RE.finditer(source):
-        if _to_number(m.group()) == value_num:
+def _match_amount(value_num: Decimal, source: str, raw_value: str, label: AmountKind | None) -> int | None:
+    """
+    在原文里扫描所有数字 token，命中数值相等者返回其位置；差一分也不算相等。label 不为空时（#303）逐处看：数值相等、且
+    旁边的栏名对得上的才算（`beside_own_label`）；原文逐字写着这个值、只差空白的（`_same_but_whitespace`）不是「只有
+    数值相等」，与按字面命中一样不看栏名。
+    """
+    for m in _AMOUNT_TOKEN_RE.finditer(_mask_list_points(source)):
+        if _to_number(m.group()) != value_num:
+            continue
+        end = m.start() + len(m.group().rstrip())
+        if (
+            label is None
+            or beside_own_label(label, source, m.start(), end)
+            or _same_but_whitespace(raw_value, source, m.start())
+        ):
             return m.start()
     return None
 
@@ -205,9 +236,22 @@ def _is_digit(ch: str) -> bool:
     return len(ch) == 1 and "0" <= unicodedata.normalize("NFKC", ch) <= "9"
 
 
-def _is_point(ch: str) -> bool:
-    """半角或全角句点（按 NFKC 归一后是「.」）；中文句号「。」不是。"""
-    return unicodedata.normalize("NFKC", ch) == "."
+# 命中前面是「数字.」、后面是「.数字」，中间都允许有空白
+_POINT_BEFORE_RE = re.compile(r"\d(\s*\.\s*)$")
+_FRACTION_AFTER_RE = re.compile(r"\s*\.\s*\d")
+# 片段是一个数，不是一段话：后面最多带两个字（「50」「24个月」），或以金额、比率开头（「5万元整」「5‰每天」「5%的违约金」）。
+# 末位是 0 的百分比除外：付款比例多是整十，「1. 30%预付款」前面的按序号看；代价是末位为 0 的利率（「3. 10%」）认不出是小数
+_NUMBER_LIKE_RE = re.compile(r"[\d,.]+(?:\D{0,2}$|[万亿]?元|万|‰|(?<!0)%)")
+# 列表序号：1–99，前面是开头、空白或标点（在点前面的最后三个字里看）
+_LIST_NO_RE = re.compile(r"(?:.*[\W_])?[1-9]\d?", re.DOTALL)
+# 判断小数点、列表序号时前后各看这么多个字
+_POINT_SPAN = 60
+
+
+def _halfwidth(text: str) -> str:
+    """逐字转半角，不改变长度（归一后变成几个字的保留原字），下标照旧可用。"""
+    chars = (unicodedata.normalize("NFKC", ch) for ch in text)
+    return "".join(n if len(n) == 1 else ch for n, ch in zip(chars, text))
 
 
 def digit_bounded(text: str, start: int, end: int) -> bool:
@@ -219,20 +263,33 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     （「90000」不命中在「90000.50」里），首字是数字时前面不能紧挨「数字.」（「50」不命中在「90000.50」里）；
     句点全角、半角都算，后面不跟数字的句点（句末「90000.」）照常命中。金额「90000」对原文「90000.00」由金额等价
     接住（不按字面）；点分日期、多级条款号里的一段（「2024.8.15」里的「2024」、「第4.1条」里的「4」）同样不按字面命中。
+    小数点旁夹着空白的同样算（#302）：「90000」不命中在「90000. 50」「90000 .50」「90000 . 50」里，「50」也不命中。空白
+    包括换行：锚定比的文字里换行已折叠成空格，画框与 Word 标出传的是保留换行的原文，两边结论要一样。
+    句末句点后面正好接着数字的（「90000. 5台设备」「90000.」下一行「2. 付款方式」）与夹空格的小数分不清，按小数处理，
+    宁可标待核实；列表序号后面直接是整数金额的（「2. 100000元」）也一样。
+    两种情形前面的是列表序号，照常命中：点后面的数自带千分位或小数点（「2. 100,000元」，见 `_LIST_POINT_RE`）；片段是以数字
+    开头的一段话、点前面又像序号（「2. 30个工作日内支付……」，见 `_LIST_NO_RE`）。以金额、比率开头的不算一段话：「2. 5万元整」
+    里的「5万元整」、「3. 5‰/天」里的「5‰/天」仍是小数部分。
     锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
     """
     if start >= end:
         return True
-    if _is_digit(text[start]) and start > 0:
-        if _is_digit(text[start - 1]):
+    at = max(0, start - _POINT_SPAN)
+    near = _halfwidth(text[at : end + _POINT_SPAN])
+    start, end = start - at, end - at
+    if _is_digit(near[start]) and start > 0:
+        if _is_digit(near[start - 1]):
             return False
-        if start > 1 and _is_point(text[start - 1]) and _is_digit(text[start - 2]):
+        # 前面是小数点的不算；是列表序号的照常算：点后面的数自带分隔符（已换成顿号），或片段是以数字开头的一段话
+        point = _POINT_BEFORE_RE.search(_mask_list_points(near)[:start])
+        if point and not (
+            len(point.group(1)) > 1
+            and _LIST_NO_RE.fullmatch(near[: point.start(1)][-3:])
+            and not _NUMBER_LIKE_RE.match(_strip_all_ws(near[start:end]))
+        ):
             return False
-    if _is_digit(text[end - 1]) and end < len(text):
-        if _is_digit(text[end]):
-            return False
-        if end + 1 < len(text) and _is_point(text[end]) and _is_digit(text[end + 1]):
-            return False
+    if _is_digit(near[end - 1]) and end < len(near):
+        return not _is_digit(near[end]) and not _FRACTION_AFTER_RE.match(near, end)
     return True
 
 
@@ -286,6 +343,7 @@ def anchor_value(
     kind="qty"（台数）且值是「3」「3台」这类整数时不走上面三步，只认前后有「台 / 部 / 数量」的同一整数
     （`_match_qty`）→ exact；日期「2024年3月7日」里的 3 不算命中台数 3。
     kind="code"（编号、代码、电话）只做第 1、3 步，不做金额 / 日期等价（#474）。
+    kind="amount_*"（合同总价、已付款、未付款、质保金）照上面三步，金额等价那一步另要求命中处旁边的栏名对得上（#303）。
     kind="clause_no"（条款位置）且值里取得出条号时先按条号核对（`clause_no.find_clause_parts`）→ exact：
     第一段最细一级的条号要在 source_text 这一页，其余条号在 document_text（同一份文件全文，缺省为这一页）里；
     条号核对不中时再按字面兜底，只做第 1、3 步（精确子串 → exact，去空白后包含 → fuzzy），不做金额 / 日期等价。
@@ -327,7 +385,8 @@ def anchor_value(
     # 2) 金额数值等价（整段值是金额才做）
     value_num = _to_number(raw_value) if _is_amount_value(raw_value) else None
     if value_num is not None:
-        pos = _match_amount(value_num, norm_source)
+        label = kind if kind in get_args(AmountKind) else None
+        pos = _match_amount(value_num, norm_source, raw_value, label)
         if pos is not None:
             return AnchorResult(True, "exact", raw_value, pos, literal=_same_but_whitespace(raw_value, norm_source, pos))
 
@@ -342,6 +401,10 @@ def anchor_value(
     return _fuzzy_hit(raw_value, source_text) or AnchorResult(hit=False, quality="none")
 
 
+# 看等价命中处是不是逐字写着值时，前后各取这么多个字：金额、日期连同空白远短于它，不必每处都扫全文
+_NEAR_SPAN = 200
+
+
 def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
     """
     金额 / 日期等价命中在 norm_source 的 pos 处时，那里是不是逐字写着值、只差空白（#280）：把 pos 换算成去空白原文
@@ -349,8 +412,9 @@ def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
     （「¥90000.00」「人民币90000.00元」）时逐字命中从前缀起，所以看范围、不要求起点相等。只看等价命中的这一处，
     不另找别处：账号「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
     """
-    stripped, hits = literal_hits(raw_value, norm_source)
-    at = len(_strip_all_ws(norm_source[:pos]))
+    start = max(0, pos - _NEAR_SPAN)
+    stripped, hits = literal_hits(raw_value, norm_source[start : pos + _NEAR_SPAN])
+    at = len(_strip_all_ws(norm_source[start:pos]))
     length = len(_strip_all_ws(raw_value))
     return any(h <= at < h + length and digit_bounded(stripped, h, h + length) for h in hits)
 

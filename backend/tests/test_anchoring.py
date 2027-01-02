@@ -1,4 +1,6 @@
 # anchoring.py 单测：覆盖精确/金额等价/日期等价/去空白 fuzzy/未命中/反幻觉/台数上下文
+import random
+
 import pytest
 
 from app.services.anchoring import (
@@ -119,7 +121,7 @@ def test_field_value_kind():
     for key in ("elevator_qty", "elevator_qty_by_approval", "elevator_qty_by_contract",
                 "elevator_qty_by_acceptance", "elevator_qty_vge"):
         assert field_value_kind(key) == "qty"
-    for key in ("total_amount", "defendant_address", "qty_consistency", None):
+    for key in ("claim_amount", "defendant_address", "qty_consistency", None):
         assert field_value_kind(key) == "text"
     for key in ("contract_no", "defendant_credit_code", "plaintiff_credit_code", "phone", "plaintiff_phone"):
         assert field_value_kind(key) == "code"
@@ -481,6 +483,23 @@ def test_fuzzy_later_bounded_occurrence_is_used():
         ("90000。50", 0, 5, True),  # 中文句号不是小数点
         ("第.50", 2, 4, True),  # 句点前面不是数字
         ("90000.50", 5, 8, True),  # 片段首字是「.」不是数字：不看前文（只收紧首尾是数字的情形）
+        # 小数点旁夹着空白的同样按小数看（#302）：空格、换行、全角空格与句点，首尾两个方向一样
+        ("90000. 50元", 0, 5, False),
+        ("90000 .50元", 0, 5, False),
+        ("90000 . 50元", 0, 5, False),
+        ("90000.\n50元", 0, 5, False),
+        ("９００００．　５０元", 0, 5, False),
+        ("90000. 50元", 7, 9, False),
+        ("90000 .50元", 7, 9, False),
+        ("90000 . 50元", 8, 10, False),
+        ("90000\n.50元", 7, 9, False),
+        ("0. 5%", 3, 5, False),  # 「5%」不是独立的比例
+        ("90000. ", 0, 5, True),  # 句末句点加空格，后面没有数字
+        ("90000. 付款方式", 0, 5, True),
+        ("90000 50", 0, 5, True),  # 没有小数点：空格隔开的是两个数
+        ("90000。 50", 0, 5, True),  # 中文句号不是小数点
+        ("90000.. 50", 0, 5, True),  # 两个点是省略号，不是小数点
+        ("2. 30个工作日内支付", 3, 12, True),  # 列表序号后面的一段话，不是小数
     ],
 )
 def test_digit_bounded(text, start, end, bounded):
@@ -521,9 +540,165 @@ def test_fuzzy_step_also_respects_decimal_boundary():
     assert r.position == "".join(source.split()).index("HT90000号")
 
 
+# ── 小数点旁夹空白（#302）：OCR 多出来的空格，仍是一个小数 ──────────────────────────────────────────
+@pytest.mark.parametrize("value", ["90000", "90,000", "¥90000", "90000元", "50", "50元"])
+@pytest.mark.parametrize("point", [". ", " .", " . ", ".\n", "\n.", "．　", "． "])
+def test_amount_next_to_spaced_decimal_part_is_not_a_hit(value, point):
+    # 按字面不命中；金额等价也不能从「90000. 50」里切出「90000」来
+    for whole in ("90000", "90,000", "９００００"):
+        r = anchor_value(value, f"合同总价：¥{whole}{point}50元")
+        assert (r.hit, r.quality, r.literal) == (False, "none", False), (whole, point)
+
+
+@pytest.mark.parametrize("source", ["合同总价：90000. 50元", "合同总价：90000 .50元", "合同总价：90000.\n50元"])
+def test_amount_read_right_from_spaced_decimal_is_a_literal_hit(source):
+    # 值读对了、原文只多了空白：算按字面命中，审核工作区照样画框（与 #280 同一口径）
+    r = anchor_value("90000.50", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    # 只写法不同（少写末位的 0）：同一个金额，按等价命中
+    r = anchor_value("90000.5", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", False)
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 句末句点后面正好是数字：与夹空格的小数分不清，标待核实
+        ("90000", "合同总价为90000. 5台设备另行报价"),
+        ("90000", "合同总价为90000.\n2. 付款方式"),
+        # 列表序号后面直接是整数金额：同样分不清
+        ("100000", "付款安排：\n2. 100000元于验收后支付"),
+    ],
+)
+def test_period_then_digit_is_treated_as_decimal(value, source):
+    assert anchor_value(value, source).hit is False
+
+
+@pytest.mark.parametrize(
+    ("value", "amount"),
+    [("100000", "100,000"), ("100000", "100,000.00"), ("50000.50", "50000.50"), ("100", "100.00"), ("234500", "234,500.00"),
+     ("260000", "260,00 0"), ("300000", "3 0 0 ,0 0 0")],
+)
+@pytest.mark.parametrize("number", ["1. ", "12. ", "1 . ", "1.\n", "１．　"])
+def test_amount_with_its_own_separator_after_list_number_is_whole(value, amount, number):
+    # 点后面的数自带千分位或小数点：前面是列表序号，金额整个认，不从中间切出 0、50、500
+    source = f"已付款：\n{number}{amount}元"
+    assert anchor_value(value, source, "amount_paid").hit is True
+    for part in ("0", "50", "500"):
+        if part not in amount.split():
+            assert anchor_value(part, source).hit is False, part
+
+
+@pytest.mark.parametrize("gap", [" ", "\n"])
+@pytest.mark.parametrize(
+    ("amounts", "hits", "misses"),
+    [
+        # 两位小数后面隔着空白又是一个带千分位的金额：不能连成「505,000」，把「.50」当成另一个数
+        (("45,000.50", "5,000.00"), ("45000.50", "5000"), ("45000", "45,000", "50")),
+        (("97,087.38", "2,912.62", "100,000.00"), ("97087.38", "2912.62", "100000"), ("97087", "97,087", "2912")),
+        (("45,000. 50", "5,000.00"), ("45000.50", "5000"), ("45000", "45,000")),
+        (("12.50", "5,000.00"), ("12.5", "5000"), ("12",)),
+        (("1.5", "5,000.00"), ("1.50", "5000"), ("1", "55000")),
+    ],
+)
+def test_neighbouring_amounts_stay_separate(amounts, hits, misses, gap):
+    source = f"小计{gap}{gap.join(amounts)}"
+    for value in hits:
+        assert anchor_value(value, source).hit is True, value
+    for value in misses:
+        assert anchor_value(value, source).hit is False, value
+
+
+def test_spaced_decimal_before_another_amount():
+    source = "总价45,000. 50，300,000.00元"
+    assert anchor_value("45000.50", source).hit is True
+    assert anchor_value("300000", source).hit is True
+    assert anchor_value("45000", source).hit is False
+
+
+@pytest.mark.parametrize("part", ["0", "50"])
+def test_pieces_of_amounts_written_together_are_not_hits(part):
+    # 两格金额连写、中间没有空白：剩下的「,000.50」不当成金额 0 或 50
+    assert anchor_value(part, "5,000.0045,000.50").hit is False
+
+
+def test_small_spaced_decimal_at_sentence_end_is_not_a_list_number():
+    # 「80.」与下一行的「2」不连成「80.2」，「35.」也就不是列表序号
+    source = "合同总价：35. 80.\n2. 付款方式"
+    assert anchor_value("35", source).hit is False
+    assert anchor_value("35.80", source).hit is True
+
+
+def test_list_number_after_a_page_number_line():
+    source = "3\n1. 100,000.00元"
+    assert anchor_value("100000", source).hit is True
+    assert anchor_value("0", source).hit is False
+
+
+def test_every_whole_amount_in_a_row_hits():
+    # 固定种子：金额用空格、换行隔开（前面可有列表序号），每个完整金额都命中；整数部分不算，除非另有同样的金额
+    rng = random.Random(7)
+    for _ in range(500):
+        amounts = [
+            (rng.choice([rng.randint(1, 99), rng.randint(100, 999), rng.randint(1000, 9999999)]), f"{rng.randint(1, 99):02d}")
+            for _ in range(rng.randint(2, 4))
+        ]
+        numbers = rng.choice([("",), ("1. ", "12. ", "3.2. ")])
+        source = "小计 " + "".join(f"{rng.choice(numbers)}{n:,}.{cents}{rng.choice([' ', chr(10)])}" for n, cents in amounts)
+        for n, cents in amounts:
+            assert anchor_value(f"{n}.{cents}", source).hit is True, (n, cents, source)
+            if n >= 1000:
+                assert anchor_value(str(n), source).hit is False, (n, source)
+
+
+def test_thousands_right_after_list_number_without_space():
+    source = "已付款：1.100,000.00元"
+    assert anchor_value("0", source).hit is False
+    assert anchor_value("100000", source, "amount_paid").hit is True
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        ("5‰/天", "按欠款的0. 5‰/天支付违约金"),
+        ("5‰/日", "按欠款的3. 5‰/日支付违约金"),
+        ("5元/天", "每台0 .5元/天"),
+        ("5%的违约金", "支付欠款0. 5%的违约金"),
+        # 点前面像列表序号，但片段以金额、比率开头：分不清，按小数处理
+        ("5万元整", "未付质保金：2. 5万元整"),
+        ("5‰每天", "违约金标准：1. 5‰每天"),
+        ("5%的违约金", "违约金：1. 5%的违约金"),
+        ("5%的违约金作为赔偿", "按3. 5%的违约金作为赔偿"),  # 点前面的 3 紧跟在文字后面，不是序号
+        ("5%的违约金作为赔偿", "支付100. 5%的违约金作为赔偿"),
+    ],
+)
+def test_rate_after_spaced_point_is_not_a_hit(value, source):
+    # 比率的小数部分不是独立的比率，差十倍
+    assert anchor_value(value, source).hit is False
+
+
+@pytest.mark.parametrize("number", ["1. ", "（1. ", "3.2. ", "付款。12. "])
+@pytest.mark.parametrize("clause", ["30%预付款于签约后付清", "30个工作日内支付", "15个工作日内支付"])
+def test_clause_starting_with_number_after_list_number_hits(number, clause):
+    # 防误报：序号后面以数字开头的条款原文照常命中。末位是 0 的比例不会是小数部分（不写「1.30%」）
+    assert anchor_value(clause, f"{number}{clause}").literal is True
+
+
+def test_sentence_after_list_number_still_hits():
+    # 「2. 」是列表序号，后面的条款原文以数字开头、是一段话，不是小数：照常按字面命中
+    clause = "30个工作日内支付至合同总价的60%"
+    r = anchor_value(clause, f"付款方式：\n1. 预付。\n2. {clause}")
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+
+
+def test_spaced_period_then_number_still_counts_as_quantity():
+    # 台数走自己的规则，不受影响：「90000. 5台设备」里的 5 仍是台数
+    assert anchor_value("5", "合同总价为90000. 5台设备另行报价", "qty").hit is True
+
+
 @pytest.mark.parametrize(
     "source",
-    ["合同总价：90000。", "合同总价：90000.", "合同总价：90000元", "合同总价：90000.元"],
+    ["合同总价：90000。", "合同总价：90000.", "合同总价：90000元", "合同总价：90000.元", "合同总价：90000. 付款方式见下"],
 )
 def test_amount_followed_by_period_without_digits_still_hits(source):
     r = anchor_value("90000", source)

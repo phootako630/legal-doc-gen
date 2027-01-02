@@ -2,7 +2,9 @@
 #
 # 扫描件的「原文」就是 OCR 文本：OCR 认错时 LLM 照着错字抽，回原文锚定照样精确命中，锚定发现不了。
 # 这里用确定性代码在 OCR 文本里找标准值（与应用锚定同一个 anchor_value：整段是金额的按数值、整段是日期的按日期、
-# 台数要挨着「台 / 部 / 数量」、条款位置按条号、编号代码按字面、文本去空白），只用已录制的 OCR 结果，不发任何请求：
+# 台数要挨着「台 / 部 / 数量」、条款位置按条号、编号代码按字面、文本去空白），只用已录制的 OCR 结果，不发任何请求。
+# 与应用锚定有一处不同：合同总价、已付款、未付款、质保金不看旁边的栏名——这里只问 OCR 有没有把这个数认对，栏名认不出不是
+# OCR 认错了：
 #   - 抽取错误：系统所引那一页（没引页码则任一已识别页）的 OCR 文本里有标准值；
 #   - 其他页有标准值：引用页没有、别的已识别页有——金额、日期在合同里常出现多次，不能直接算抽取错误；
 #   - 疑似 OCR 错误：扫描件的页全部识别过，哪一页都找不到标准值；
@@ -14,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.amount_label import amount_kind
 from app.services.anchoring import (
     ValueKind,
     anchor_value,
@@ -97,7 +100,7 @@ def attribute(
     cited = next((f for f in files if m and f.get("filename") == m.group(1)), None)
     if cited is not None and not cited.get("is_scanned") and not from_ocr:
         return NOT_OCR
-    kind = field_value_kind(key)
+    kind = "text" if amount_kind(key) else field_value_kind(key)
 
     if cited is not None:
         candidates = [cited]
