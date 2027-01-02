@@ -8,6 +8,8 @@ import pytest
 from app.agent import nodes as nodes_mod
 from app.services import file_store
 from app.services.derived_fields import apply_derived_fields
+from app.services.extraction import mark_strategic_supplement
+from app.services.validators import run_all_checks
 
 MAIN, STRATEGIC, APPROVAL = "虚构采购合同.pdf", "虚构集团战略合同.pdf", "虚构审批表.pdf"
 PAYMENT = ("payment_clause_text", "payment_clause_location", "payment_clause_summary")
@@ -151,9 +153,7 @@ def test_mixed_group_is_not_left_half_and_half(monkeypatch):
 @pytest.mark.parametrize("files, initial", [
     (lambda: _files(MAIN_PAYMENT, MAIN_BREACH, MAIN_DISPUTE), {**M_PAYMENT, **M_BREACH, **M_DISPUTE}),
     (lambda: [_file(STRATEGIC, "战略合同", STRATEGIC_TEXT)], {**S_PAYMENT, **S_BREACH, **S_DISPUTE}),
-    (lambda: [*_files(MAIN_PAYMENT, MAIN_BREACH, MAIN_DISPUTE), _file("虚构安装合同.pdf", "合同", "电梯安装合同\n付款：验收后付清。")],
-     {**S_PAYMENT, **S_BREACH, **S_DISPUTE}),
-], ids=["没有取自战略合同的", "没有主合同", "几份合同认不准"])
+], ids=["没有取自战略合同的", "没有主合同"])
 def test_no_extra_reading(monkeypatch, files, initial):
     got, before, calls, _ = _analyse(monkeypatch, files(), initial)
     assert calls == 1 and got == before
@@ -335,3 +335,150 @@ def test_failed_page_is_named_when_the_filename_has_title_marks(monkeypatch):
     got, _, _, _ = _analyse(monkeypatch, files, {**S_PAYMENT, **S_BREACH, **S_DISPUTE}, {},
                             pages=[HEAD + MAIN_PAYMENT + SIGN, RuntimeError("超时")])
     assert "第2页因识别失败没有读到" in got["breach_clause_text"]["src"]
+
+
+# ── 拿不准时两边的依据都让律师看到 ────────────────────────────────────────────────────────
+def test_unclear_main_contract_marks_the_strategic_clauses(monkeypatch):
+    # 两份文字版合同认不准哪份是本案的：不重读、值不动，标待核实；取自合同的不标
+    files = [*_files(MAIN_PAYMENT, MAIN_BREACH, MAIN_DISPUTE), _file("虚构安装合同.pdf", "合同", "电梯安装合同\n付款：验收后付清。")]
+    initial = {**S_PAYMENT, **M_BREACH, **S_DISPUTE, "breach_interest_clause_location": S_BREACH["breach_interest_clause_location"]}
+    got, before, calls, _ = _analyse(monkeypatch, files, initial)
+    assert calls == 1 and _values(got, initial) == _values(before, initial)
+    for key in (*S_PAYMENT, *S_DISPUTE, "breach_interest_clause_location"):
+        assert "认不准哪份是本案的" in got[key]["src"] and got[key]["src"].endswith("待核实）")
+    assert "认不准" not in got["breach_clause_text"]["src"]
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["战略合同只返回原文", "战略合同整组返回"])
+@pytest.mark.parametrize("scanned", [False, True], ids=["只读出条款号", "有页识别失败"])
+@pytest.mark.parametrize("group, location", [(S_PAYMENT, "payment_clause_location"), (S_BREACH, "breach_interest_clause_location")],
+                         ids=["付款", "违约"])
+def test_replaced_after_being_put_back_is_still_marked(monkeypatch, group, location, scanned, whole):
+    # 初次只从战略合同取到条款号，先放回、后来又被按需读到的整组替换
+    leader = next(iter(group))
+    second = group if whole else {leader: group[leader]}
+    files = [_scan(MAIN, "合同", 2) if scanned else _files("第五条 其他。")[0], _file(STRATEGIC, "战略合同", STRATEGIC_TEXT)]
+    others = {} if scanned else {key: node for key, node in {**M_PAYMENT, **M_BREACH, **M_DISPUTE}.items() if key not in group}
+    got, _, _, _ = _analyse(monkeypatch, files, {**others, location: group[location]}, _nodes(MAIN, **{location: "第五条"}), second,
+                            pages=[HEAD + "第五条 其他。" + SIGN, RuntimeError("超时")])
+    for key in second:
+        assert got[key]["value"] == group[key]["value"]
+    for key in group:
+        if (got.get(key) or {}).get("value"):
+            assert "不能确定本案合同有没有写这一条" in got[key]["src"] and got[key]["src"].endswith("待核实）")
+
+
+@pytest.mark.parametrize("text", ["甲方逾期付款的，按战略合同约定支付违约金", "违约责任按战略合同执行", "违约金利率按战略合同约定执行"])
+@pytest.mark.parametrize("location", ["第七条", None])
+def test_breach_referral_takes_only_the_rate_from_the_strategic_contract(monkeypatch, text, location):
+    own = _nodes(MAIN, breach_clause_text=text, **({"breach_interest_clause_location": location} if location else {}))
+    got, _, _, _ = _analyse(monkeypatch, _files(text), {**M_PAYMENT, **M_DISPUTE, **own}, S_BREACH)
+    assert _values(got, S_BREACH) == [text, "按日万分之一", location]
+
+
+def test_payment_referral_takes_only_the_summary_from_the_strategic_contract(monkeypatch):
+    text = "本合同的货款结算和支付、争议的解决按“战略合同”内相关条款执行，其中："
+    got, _, _, _ = _analyse(monkeypatch, _files(text, MAIN_REFERRAL), {**M_BREACH, **_nodes(MAIN, payment_clause_text=text), **REFERRAL},
+                            {**S_PAYMENT, **S_DISPUTE})
+    assert _values(got, PAYMENT) == [text, None, S_PAYMENT["payment_clause_summary"]["value"]]
+
+
+@pytest.mark.parametrize("initial, text", [
+    (S_BREACH, "甲方逾期付款的按战略合同约定以日万分之三支付违约金"),
+    (S_BREACH, "甲方逾期付款的，按战略合同约定以日万分之三支付违约金"),
+    (S_PAYMENT, "到货后甲方按战略合同约定支付合同总价的90%"),
+])
+def test_terms_in_the_same_phrase_as_the_referral(monkeypatch, initial, text):
+    key = next(iter(initial))
+    got, _, _, _ = _analyse(monkeypatch, _files(text), {**M_PAYMENT, **M_BREACH, **M_DISPUTE, **initial}, _nodes(MAIN, **{key: text}))
+    assert got[key]["value"] == text and MAIN in got[key]["src"]
+    assert f"战略合同写的是「{initial[key]['value']}」" in got[key]["src"] and got[key]["src"].endswith("待核实）")
+
+
+@pytest.mark.parametrize("initial, text", [
+    (S_PAYMENT, "本合同的供货范围、货款结算和支付、违约责任、争议的解决与其他约定按“战略合同”内相关条款执行，其中："),
+    (S_BREACH, "甲方逾期付款的，按战略合同第八条承担违约责任"),
+    (S_BREACH, "违约金利率按战略合同约定执行"),
+    (S_PAYMENT, "付款按双方二〇二三年五月签订的《战略合作协议》执行"),
+])
+def test_condition_or_lead_in_beside_a_referral_is_not_a_doubt(monkeypatch, initial, text):
+    key = next(iter(initial))
+    got, before, _, _ = _analyse(monkeypatch, _files(text), {**M_PAYMENT, **M_BREACH, **M_DISPUTE, **initial}, _nodes(MAIN, **{key: text}))
+    assert _values(got, initial) == _values(before, initial)
+    assert "待核实" not in got[key]["src"]
+
+
+OWN_COURT = "协商不成的，可依法向人民法院起诉"
+
+
+@pytest.mark.parametrize("text, kind", [
+    (f"{OWN_COURT}；其他未尽事宜，双方协商解决或按战略合同执行。", "民事起诉状"),
+    ("协商不成的，向甲方所在地人民法院起诉。诉讼期间，双方应继续按战略合同执行。", "民事起诉状"),
+    (f"{OWN_COURT}。本合同为《战略合作协议》项下的具体采购合同。", None),
+    (f"{OWN_COURT}。本合同作为战略合同的附件。", None),
+])
+@pytest.mark.parametrize("first, uploaded", [("主合同", True), ("主合同", False), ("战略合同", True)])
+def test_own_dispute_clause_is_never_replaced_when_unclear(monkeypatch, text, kind, first, uploaded):
+    own = _nodes(MAIN, dispute_clause_text=text, dispute_clause_location="第九条")
+    initial, read = ({**own, "arbitration_institution": S_DISPUTE["arbitration_institution"]}, []) if first == "主合同" else (S_DISPUTE, [own])
+    if not uploaded:
+        initial = own
+    # 模型把战略合同的仲裁机构也抽出来时会多重读一次主合同
+    read = read or [own]
+    got, _, _, _ = _analyse(monkeypatch, _files("第九条 " + text)[: 2 if uploaded else 1], {**M_PAYMENT, **M_BREACH, **initial}, *read)
+    src = got["dispute_clause_text"]["src"]
+    assert _values(got, DISPUTE) == [text, "第九条", None] and src.startswith(f"《{MAIN}》")
+    assert ("待核实" in src and f"请对照《{STRATEGIC}》的争议条款" in src) is (kind is None and uploaded)
+    assert ("战略合同写的是「提交虚构仲裁委员会仲裁」" in src) is (kind is None and first == "战略合同")
+    apply_derived_fields(got)
+    assert got["document_kind"]["value"] == kind and "仲裁申请书" not in str(got["document_kind"]["value"])
+    if kind is None:
+        assert got["court_district"]["value"] is None and got["addressee"]["value"] is None
+        check = next(c for c in run_all_checks(got) if c.key == "strategic_dispute")
+        assert check.needs_review and "请对照战略合同的争议条款" in check.message and "补充材料" not in check.message
+
+
+def test_unclear_dispute_stays_when_the_strategic_contracts_are_read_for_payment(monkeypatch):
+    # 出处里提醒对照的文件名不是出处：不当成取自补充协议而清空，也不拼上战略合同的条款号
+    text = f"{OWN_COURT}。本合同作为战略合同的附件。"
+    own = _nodes(MAIN, dispute_clause_text=text, dispute_clause_location="第九条")
+    files = [*_files("第九条 " + text), _file("虚构战略合同补充协议.pdf", "战略合同", "战略合同补充协议\n争议提交虚构仲裁委员会仲裁。")]
+    got, _, _, _ = _analyse(monkeypatch, files, {**M_BREACH, **own}, {**S_PAYMENT, **S_DISPUTE})
+    mark_strategic_supplement(got, files)
+    assert got["payment_clause_text"]["value"] == S_PAYMENT["payment_clause_text"]["value"]
+    assert _values(got, DISPUTE) == [text, "第九条", None]
+    assert "strategic_supplement" not in got["dispute_clause_text"]
+
+
+@pytest.mark.parametrize("newline", ["\n", ""])
+def test_line_break_after_the_referral_does_not_change_the_document(monkeypatch, newline):
+    # 抽取把关看到的是带换行的原文，派生规则看到的去掉了空白，两处要得出同一个结论
+    text = f"争议按战略合同执行{newline}因本合同引起的争议，向甲方所在地人民法院起诉"
+    own = _nodes(MAIN, dispute_clause_text=text, dispute_clause_location="第九条")
+    got, _, _, _ = _analyse(monkeypatch, _files("第九条 " + text), {**M_PAYMENT, **M_BREACH, **own})
+    apply_derived_fields(got)
+    assert got["dispute_clause_text"]["value"] == text
+    assert got["document_kind"]["value"] == "民事起诉状"
+
+
+@pytest.mark.parametrize("scanned", [False, True], ids=["重读主合同失败", "主合同有页识别失败"])
+@pytest.mark.parametrize("second", ["原文", "条款号", "整组", "没有"])
+@pytest.mark.parametrize("first", ["原文", "条款号", "整组"])
+def test_strategic_values_never_lose_their_mark_or_get_mixed(monkeypatch, first, second, scanned):
+    # 初次、按需各从战略合同取到一部分，主合同又没读全：不抛错，用了战略合同的都标待核实，不和主合同的混用
+    def part(how: str) -> dict:
+        taken = {}
+        for group in (S_PAYMENT, S_BREACH):
+            keys = list(group)
+            picked = {"原文": keys[:1], "条款号": [key for key in keys if key.endswith("_location")], "整组": keys, "没有": []}[how]
+            taken.update({key: group[key] for key in picked})
+        return taken
+
+    main = _scan(MAIN, "合同", 2) if scanned else _files(MAIN_DISPUTE)[0]
+    read = _nodes(MAIN, payment_clause_location="第五条", breach_interest_clause_location="第七条") if scanned else RuntimeError("超时")
+    got, _, _, _ = _analyse(monkeypatch, [main, _file(STRATEGIC, "战略合同", STRATEGIC_TEXT)], {**part(first), **M_DISPUTE}, read, part(second),
+                            pages=[HEAD + MAIN_DISPUTE + SIGN, RuntimeError("超时")])
+    for group in (S_PAYMENT, S_BREACH):
+        present = [got[key] for key in group if (got.get(key) or {}).get("value")]
+        assert present and {STRATEGIC in node["src"].partition("（")[0] for node in present} == {True}
+        assert all(node["src"].endswith("待核实）") for node in present)

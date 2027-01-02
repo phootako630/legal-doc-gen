@@ -17,7 +17,11 @@ from app.services.acceptance_report import (
 from app.services.anchoring import field_value_kind, literal_hits
 from app.services.cn_numerals import CN_NUMERAL_CHARS
 from app.services.confidence import ConfidenceSignals, compute_confidence
-from app.services.doc_search import STRATEGIC_DISPUTE_REF_RE, refers_to_strategic
+from app.services.doc_search import (
+    STRATEGIC_DISPUTE_REF_RE,
+    dispute_source,
+    refers_to_strategic,
+)
 from app.services.doc_types import UNREAD_TYPE
 from app.services.lawyer_source import is_lawyer_confirmed
 from app.services.ocr_source import has_ocr_mark
@@ -726,12 +730,12 @@ def prefer_strategic_original(fields: dict, files: list[dict]) -> None:
     if not (supplements and originals):
         return
     note = "取自战略合作协议的补充协议，原文也已上传，以原文条款为准（确认单（六）第 5 题），待从原文读取"
-    if _from_files(fields.get("dispute_clause_text"), supplements):
+    if from_files(fields.get("dispute_clause_text"), supplements):
         fields["dispute_clause_text"] = {"value": None, "src": f"争议条款{note}", "strategic_ref": True}
-    if _from_files(fields.get("arbitration_institution"), supplements):
+    if from_files(fields.get("arbitration_institution"), supplements):
         fields["arbitration_institution"] = {"value": None, "src": f"仲裁机构{note}"}
     loc = fields.get("dispute_clause_location")
-    if _from_files(loc, supplements):
+    if from_files(loc, supplements):
         main = str(loc.get("value") or "").split(f"及{STRATEGIC_LABEL}")[0]
         fields["dispute_clause_location"] = (
             {"value": main, "src": _main_ref_src(files)}
@@ -745,7 +749,7 @@ def mark_strategic_supplement(fields: dict, files: list[dict]) -> None:
     supplements = _strategic_names(files, True)
     text = fields.get("dispute_clause_text")
     keys = ("dispute_clause_text", "dispute_clause_location")
-    if not (supplements and isinstance(text, dict) and any(_from_files(fields.get(k), supplements) for k in keys)):
+    if not (supplements and isinstance(text, dict) and any(from_files(fields.get(k), supplements) for k in keys)):
         return
     text["strategic_supplement"] = True
     for key in ("dispute_clause_text", "dispute_clause_location"):
@@ -913,8 +917,13 @@ def strategic_ref_numbers(files: list[dict]) -> list[tuple[str, str | None, bool
     return out
 
 
-def _from_files(node: object, names: list[str]) -> bool:
-    src = str(node.get("src") or "") if isinstance(node, dict) else ""
+# 主合同自己写了起诉、法院或仲裁，又提到战略合同（`doc_search.dispute_source` 的 unclear）：条款留主合同的，出处提醒律师对照
+DISPUTE_UNCLEAR_LEAD = "（这一条提到了战略合同，看不出争议解决是不是也按它执行"
+
+
+def from_files(node: object, names: list[str]) -> bool:
+    """出处写的是不是这几份文件。提醒律师对照战略合同的那句（`DISPUTE_UNCLEAR_LEAD`）里也有文件名，不是出处，不看。"""
+    src = str(node.get("src") or "").partition(DISPUTE_UNCLEAR_LEAD)[0] if isinstance(node, dict) else ""
     return any(name and name in src for name in names)
 
 
@@ -945,7 +954,7 @@ def _from_strategic(key: str, node: object, names: list[str]) -> bool:
         # 只认锚定结果：还没锚定（刚抽出，extract 节点在锚定前也会把关一次）时不按模型写的 src 清空，
         # 等锚定后的那次把关再判断（#150 评审）；命中说不清是哪份文件时也不清空
         return isinstance(node, dict) and "source_file" in node and node["source_file"] in names
-    return _from_files(node, names)
+    return from_files(node, names)
 
 
 def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
@@ -955,9 +964,10 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
     - 争议条款取自战略合同时，位置写成「战略合同第X条」，起诉状不会误写成「案涉合同第X条」（按需读取从战略合同
       读到时，位置另写成「主合同第X条及战略合同第Y条」）；位置只剩「战略合同」、没有条款号时标待核实
       （`mark_label_only_dispute_location`）；
-    - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
+    - 主合同的争议条款把争议解决交给战略合同（`dispute_source` 的 strategic）时清空条款内容、保留主合同条款位置，
       交给按需读取去战略合同里找（律师反馈，PR #56）；
-    - 主合同自己约定了起诉、没约定仲裁时，取自战略合同的仲裁机构清空（#554）；争议条款原文取自战略合同的不清。
+    - 主合同自己约定了起诉、没约定仲裁时，取自战略合同的仲裁机构清空（#554）；争议条款原文取自战略合同的不清；
+    - 主合同自己有约定、又看不出争议是不是也转引（unclear）的：留主合同的条款，出处提醒对照哪份战略合同，不取它的仲裁机构。
     白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有：初次抽取时文字版战略合同的正文与其他材料
     一起交给模型，主合同已有的条款也可能取成战略合同的，由按需读取改用主合同的
     （`strategic_clauses.InitialStrategicClauses`，#285）。
@@ -970,24 +980,27 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
             fields[key] = _dropped_field(node, "按律师规则：战略 / 框架合同不是本案合同，此项不取自战略合同")
     text = fields.get("dispute_clause_text")
     loc = fields.get("dispute_clause_location")
-    if _from_files(text, names) and isinstance(loc, dict) and loc.get("value"):
-        if STRATEGIC_LABEL not in str(loc["value"]) and _from_files(loc, names):
+    if from_files(text, names) and isinstance(loc, dict) and loc.get("value"):
+        if STRATEGIC_LABEL not in str(loc["value"]) and from_files(loc, names):
             loc["value"] = f"{STRATEGIC_LABEL}{loc['value']}"
-    elif isinstance(text, dict) and refers_to_strategic(text.get("value")):
+    elif isinstance(text, dict) and (source := dispute_source(text.get("value"))) == "strategic":
         fields["dispute_clause_text"] = {
             "value": None,
             "src": f"主合同约定争议解决按战略 / 框架合同执行（原文：{text.get('value')}），待从战略合同中读取",
             "strategic_ref": True,
         }
-    elif (
-        isinstance(text, dict)
-        and text.get("value")
-        and "仲裁" not in str(text["value"])
-        and not _from_files(text, names)  # 条款原文就取自战略合同的，机构是同一份合同的
-        and _from_files(fields.get("arbitration_institution"), names)
-    ):
-        # 主合同自己约定了起诉，战略合同的仲裁机构留着会把文书类型推成仲裁申请书（#554）
-        fields["arbitration_institution"] = {"value": None, "src": "主合同自己约定了争议解决方式，仲裁机构不取自战略合同"}
+    elif isinstance(text, dict) and text.get("value") and not from_files(text, names):
+        if source == "unclear" and DISPUTE_UNCLEAR_LEAD not in str(text.get("src") or ""):
+            cited = "、".join(f"《{name}》" for name in names)
+            text["src"] = f"{text.get('src') or ''}{DISPUTE_UNCLEAR_LEAD}，请对照{cited}的争议条款，待核实）"
+        body = fields.get("arbitration_institution")
+        if (source == "unclear" or "仲裁" not in str(text["value"])) and from_files(body, names):
+            # 主合同自己约定了起诉，战略合同的仲裁机构留着会把文书类型推成仲裁申请书（#554）；看不出的两边都不采用，写进出处
+            why = (
+                f"看不出主合同的争议解决是不是也按战略合同执行，没有采用战略合同的「{body['value']}」，待核实"
+                if source == "unclear" else "主合同自己约定了争议解决方式，仲裁机构不取自战略合同"
+            )
+            fields["arbitration_institution"] = {"value": None, "src": why}
     mark_label_only_dispute_location(fields, files)
 
 

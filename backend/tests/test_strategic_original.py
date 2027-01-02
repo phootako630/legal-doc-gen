@@ -269,3 +269,18 @@ def test_main_contract_dispute_does_not_trigger_more_reading(monkeypatch):
     )
     assert read == [FIRST]
     assert got["dispute_clause_text"]["value"] == "向工程所在地人民法院起诉"
+
+
+def test_model_error_on_the_original_falls_back_to_the_supplement(monkeypatch):
+    got, read = _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, SECOND: ORIGINAL_TEXT}, [FROM_SUPPLEMENT, RuntimeError("模型超时")])
+    assert read == [FIRST, SECOND]
+    assert got["dispute_clause_location"]["value"] == "第2条及战略合同第三条"
+    assert got["arbitration_institution"]["value"] == "虚构北方仲裁委员会"
+    src = got["dispute_clause_text"]["src"]
+    assert f"读取《{SECOND}》的条款时失败" in src and src.endswith("待核实")
+
+
+def test_model_error_still_raises_when_other_clauses_are_missing(monkeypatch):
+    with pytest.raises(RuntimeError):
+        _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, SECOND: ORIGINAL_TEXT}, [FROM_SUPPLEMENT, RuntimeError("模型超时")],
+              payment_clause_text={"value": None, "src": ""})

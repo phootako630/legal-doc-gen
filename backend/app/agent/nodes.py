@@ -103,6 +103,7 @@ from app.services.extraction import (
     build_combined_text,
     count_acceptance_units,
     enrich_provenance,
+    from_files,
     incomplete_tail,
     is_strategic_supplement,
     mark_ocr_fields,
@@ -825,7 +826,7 @@ def _mark_strategic_dispute_location(fields: dict, extracted: dict, filename: st
     位置只剩「战略合同」、没有条款号时由随后的 `apply_strategic_guards` 写明并标待核实（#189）。
     """
     text = fields.get("dispute_clause_text")
-    if not (isinstance(text, dict) and filename in str(text.get("src") or "")):
+    if not (isinstance(text, dict) and from_files(text, [filename])):
         return
     loc = extracted.get("dispute_clause_location")
     strategic_loc = str(loc.get("value") or "") if isinstance(loc, dict) else ""
@@ -863,13 +864,13 @@ async def ocr_augment_node(state: GraphState) -> dict:
     合同台数、安装地址，最后重新锚定页码。OCR 不可用则优雅降级、条款保持缺失。
     主合同读完仍缺条款时接着读战略 / 框架合同：只补缺失的条款（`STRATEGIC_CLAUSE_KEYS`），争议条款
     位置写成「主合同第X条及战略合同第Y条」；文字版战略合同不 OCR，直接定向抽取。争议条款读自战略合同的补充协议、还有原文没读的，
-    接着读原文，原文里没读到才用补充协议的（`strategic_clauses.SupplementDispute`）。
+    接着读原文，原文里没读到、或只为它读原文时模型出错，才用补充协议的（`strategic_clauses.SupplementDispute`）。
     取自审批表引述的字段（#366，`clause_source.drop_quoted_clauses`）和同组里缺的（`clause_source.reread_keys`）从主合同里
     重新取：只要有这样的字段，文字版主合同就定向抽取一遍，只取这些字段；扫描合同不为取自引述的质保期等多识别页，
     欠款就是质保金时除外。这些字段不从战略合同补，也不为它们读战略合同（例外见 `clause_source.barred_from_strategic`）；
     有几份文字版主合同时，引述的只从按编号认准的那一份里补，认不准不补。
     初次抽取就取自战略合同的条款（#285，`strategic_clauses.InitialStrategicClauses`）先置缺，同样从主合同里重新取；主合同没写的
-    再放回来，扫描的主合同没读全的标待核实。
+    再放回来，不能确定主合同有没有写的标待核实。有几份合同、认不准本案那一份的，不重读、值不动，同样标待核实。
     有几份合同、其中有扫描件的（#369），这里只看 `case_files` 给的材料：认准了，与只上传了本案合同时一样处理；认不准，哪份都
     不读、也不拿战略合同代替，缺的留空、出处写明原因。
     """
@@ -883,7 +884,7 @@ async def ocr_augment_node(state: GraphState) -> dict:
     picked = pick_case_contract(files)
     reread = set() if picked.why else quoted_keys
     blocked = quoted_keys if picked.why else set()  # 分不清引述的是哪一份：哪份合同都不许补的字段
-    initial = InitialStrategicClauses.hold(fields, files, picked.case)  # 初次抽取取自战略合同的，先看主合同有没有
+    initial = InitialStrategicClauses.hold(fields, files, picked.case, picked.why)  # 初次抽取取自战略合同的，先看主合同有没有
     missing = {c for c, key in _CLAUSE_INDICATOR.items() if _is_missing(fields, key) and key not in blocked}
     need_signature = _needs_signature_page(fields, files)
     # 欠款是质保金、违约金可能按日计时，起算日要用质保期推算：质保期还没读到也要 OCR 找
@@ -991,6 +992,11 @@ async def ocr_augment_node(state: GraphState) -> dict:
         try:
             extracted = await _extract_clauses(f)
         except RuntimeError as exc:
+            if supplement.held and strategic and wanted == {"dispute"} and not find_warranty:
+                # 已有补充协议的争议条款，只为它读原文：读不成就换回补充协议的（#375）
+                logger.warning("读取战略合同原文条款失败（%s）", type(exc).__name__)
+                supplement.failed.add(f.get("filename", "合同"))
+                continue
             if not text_reread or reread:
                 raise
             # 只为初次抽取取自战略合同的条款重读主合同：读不成就用原来的值、标待核实，不让整次分析失败（#285）

@@ -10,6 +10,7 @@ from app.agent.nodes import _clause_ocr_targets
 from app.services import file_store
 from app.services.complaint_renderer import rendered_paragraph
 from app.services.derived_fields import apply_derived_fields
+from app.services.doc_search import dispute_source
 from app.services.extraction import (
     apply_strategic_guards,
     enrich_provenance,
@@ -87,6 +88,24 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
 )
 def test_refers_to_strategic(text, expected):
     assert refers_to_strategic(text) is expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("协商不成的，向甲方所在地起诉；其他事项按战略合同执行。", "main"),
+    ("协商不成的，可依法起诉；其他事项按战略合同执行。", "main"),
+    ("可依法向人民法院起诉，其他事项按战略合同执行。", "main"),
+    ("协商不成的，可依法向人民法院起诉；其他未尽事宜，双方协商解决或按战略合同执行。", "main"),
+    ("争议按战略合同执行，协商不成的，可依法起诉。", "strategic"),
+    ("争议解决方式详见战略合同。", "strategic"),
+    ("管辖法院按战略合同约定。", "strategic"),
+    # 自己的约定写在转引之前，或看不出转引的是什么：两边都不采用
+    ("可依法向人民法院起诉，争议按战略合同执行。", "unclear"),
+    ("仲裁按战略合同执行；协商不成的，向甲方所在地人民法院起诉。", "unclear"),
+    ("协商不成的，可依法向人民法院起诉。争议解决期间，双方应继续按战略合同执行。", "unclear"),
+    ("协商不成的，可依法向人民法院起诉。战略合同优先。", "unclear"),
+])
+def test_dispute_source(text, expected):
+    assert dispute_source(text) == expected
 
 
 @pytest.mark.parametrize(("text", "kind", "court", "addressee"), [

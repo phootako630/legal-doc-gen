@@ -12,7 +12,11 @@ from typing import Literal
 from app.services.clause_absence import BREACH_KEYS, cited_names
 from app.services.clause_source import DISPUTE_KEYS, is_quoted, named_source
 from app.services.derived_fields import OCR_BUDGET_HINT, only_plaintiff_breach
-from app.services.doc_search import STRATEGIC_REF_RE, refers_to_strategic
+from app.services.doc_search import (
+    STRATEGIC_REF_RE,
+    dispute_source,
+    refers_to_strategic,
+)
 from app.services.extraction import is_missing, is_strategic_supplement
 from app.services.page_reads import fully_read
 
@@ -24,15 +28,18 @@ _GROUPS: dict[str, tuple[str, ...]] = {
     "warranty": ("warranty_period",),
     "retention": ("retention_ratio", "retention_clause_text"),
 }
-# 条款写了具体约定（比例、金额、期限、利率）；日期不算，「2023年5月签订的战略合同」不是付款期限
-_DATE_RE = re.compile(r"\d{4}年(?:\d{1,2}月)?(?:\d{1,2}日)?")
+# 条款写了具体约定（比例、金额、期限、贷款利率）；只说「违约金利率按战略合同约定」的不算。日期不算，「2023年5月签订的战略合同」
+# 不是付款期限
+_DATE_RE = re.compile(r"\d{4}年(?:\d{1,2}月)?(?:\d{1,2}日)?|[〇零一二三四五六七八九]{4}年(?:[一二三四五六七八九十]+月)?(?:[一二三四五六七八九十]+日)?")
 _CONCRETE_RE = re.compile(
-    r"\d\s*(?:%|％|元|万|个?月|年|日|天)|[百千万]分之|[一二三四五六七八九十百]+个?(?:日|天|月|年)|付清|一次性|利率|LPR", re.IGNORECASE
+    r"\d\s*(?:%|％|元|万|个?月|年|日|天)|[百千万]分之|[一二三四五六七八九十百]+个?(?:日|天|月|年)|付清|一次性|贷款(?:市场报价)?利率|LPR", re.IGNORECASE
 )
 # 只有编号、小标题的分句（「第五条 付款方式」），不算写了内容
 _HEADING_RE = re.compile(
     r"(?:第?[\d.一二三四五六七八九十]+[条款项、]?)*(?:(?:付款|支付|违约|质保|保修)(?:方式|条件|条款|责任|期|金)?)?"
 )
+# 只写了条件、没写付什么的分句（「甲方逾期付款的」「验收时」），和「其中」一样不算写了内容
+_LEAD_IN_RE = re.compile(r".*(?:的|时)|其中|如下")
 # 转给战略合同的只是其他事项。「付款、违约等其他事项」列出来的也一起转了，不在内
 _REST_REF_RE = re.compile(r"(?<![等及和与、])(?:其他|其它|其余|未尽|未约定|未明确)")
 _PENALTY_RE = re.compile(r"违约金|利息|滞纳金|赔偿|罚|[百千万]分之|[%％]")
@@ -52,6 +59,11 @@ def put_back(fields: dict, keys: tuple[str, ...], values: dict) -> None:
             fields.pop(key, None)
 
 
+def _has_terms(text: str) -> bool:
+    """写了比例、金额、期限或利率（签订日期不算），不管是不是和「战略合同」写在同一分句。"""
+    return bool(_CONCRETE_RE.search(_DATE_RE.sub("", text)))
+
+
 def _states_breach(fields: dict) -> bool:
     """违约条款写了甲方逾期付款要付什么，或读到了费率。只写乙方违约责任、只说工期顺延的不算。"""
     text = str((fields.get("breach_clause_text") or {}).get("value") or "")
@@ -62,7 +74,8 @@ def _states_breach(fields: dict) -> bool:
 
 def written_keys(fields: dict, files: list[dict]) -> set[str]:
     """
-    读一份战略合同之前调用：已有条款原文的组（违约有费率、质保金有比例也算），整组都不从它补，缺的条款号、费率、仲裁机构留空。
+    读一份战略合同之前调用，返回不从它补的字段。已有条款原文的组（违约有费率、质保金有比例也算），整组都不补，缺的条款号、费率、
+    仲裁机构留空。主合同那句只是转引战略合同的例外：原文和条款号用主合同的（没有条款号就留空），费率、归纳句从战略合同补。
     争议条款转引战略合同的原文是空的，不在内；原文已取自战略合同的，仲裁机构仍可以从下一份战略合同补（写在附录、补充协议里）。
     取自审批表引述的组由 clause_source 处理。
     """
@@ -70,6 +83,14 @@ def written_keys(fields: dict, files: list[dict]) -> set[str]:
     written: set[str] = set()
     for group, keys in _GROUPS.items():
         if any(is_quoted(fields.get(key)) for key in keys):
+            continue
+        text_key = next((key for key in keys if key.endswith("_text") and not key.endswith("_rate_text")), keys[0])
+        text = "" if is_missing(fields, text_key) else str(fields[text_key]["value"])
+        if (
+            text and group != "dispute" and named_source(fields[text_key]) not in strategic and not _has_terms(text)
+            and _main_wrote(text) != "written" and not (group == "breach" and only_plaintiff_breach(fields))
+        ):
+            written |= {key for key in keys if key.endswith("_location") or not is_missing(fields, key)}
             continue
         if group == "breach":
             full = _states_breach(fields)
@@ -118,6 +139,7 @@ class SupplementDispute:
 
     held: dict = field(default_factory=dict)
     originals: list[dict] = field(default_factory=list)  # 放到一边之后要读的战略合同
+    failed: set[str] = field(default_factory=set)  # 其中抽取条款时模型调用失败的文件名
 
     def put_off(self, fields: dict, before: dict, f: dict, rest: list[dict]) -> None:
         """
@@ -150,7 +172,8 @@ class SupplementDispute:
         「待核实」由 mark_strategic_supplement 标。在最后一次锚定之后调用：锚定会把出处里的页码改成命中的那一页。
         """
         notes = [
-            _unread_reason(f, failures.get(f.get("filename", "合同")), hit_limit) or f"{cited_names([f])}已全部读过"
+            (f"读取{cited_names([f])}的条款时失败" if f.get("filename") in self.failed else None)
+            or _unread_reason(f, failures.get(f.get("filename", "合同")), hit_limit) or f"{cited_names([f])}已全部读过"
             for f in self.originals if not is_strategic_supplement(f)
         ]
         if notes:
@@ -160,16 +183,18 @@ class SupplementDispute:
 
 def _main_wrote(text: str) -> Literal["written", "refers", "unsure"]:
     """
-    主合同这一条写了自己的约定（written）、只是转引战略合同（refers），还是看不出（unsure）。先去掉提到战略合同的那些分句再看
-    剩下的：什么都没剩的是转引；剩下的写了比例、期限、利率，或转引的只是其他事项，就是主合同自己写了。
+    主合同这一条写了自己的约定（written）、只是转引战略合同（refers），还是看不出（unsure）。先去掉提到战略合同的那些分句、小标题和
+    只写了条件的分句，再看剩下的：什么都没剩的是转引，但比例、期限就写在提到战略合同那一分句里的看不出；剩下的写了比例、期限，
+    或转引的只是其他事项，就是主合同自己写了。
     """
     parts = [part.strip() for part in re.split(r"[。；;，,：:\n]", text)]
     refs = [part for part in parts if STRATEGIC_REF_RE.search(part)]
     if not refs:
         return "written"
-    rest = [part for part in parts if part not in refs and not _HEADING_RE.fullmatch(re.sub(r"\s+", "", part))]
+    rest = [part for part in parts if part not in refs and not any(
+        lead.fullmatch(re.sub(r"\s+", "", part)) for lead in (_HEADING_RE, _LEAD_IN_RE))]
     if not rest:
-        return "refers"
+        return "unsure" if _has_terms(text) else "refers"
     if _CONCRETE_RE.search(_DATE_RE.sub("", "，".join(rest))) or all(_REST_REF_RE.search(part) for part in refs):
         return "written"
     return "unsure"
@@ -186,25 +211,27 @@ class InitialStrategicClauses:
     held: dict[str, dict] = field(default_factory=dict)  # 组名 → 取自战略合同的字段原值
     before: dict[str, dict] = field(default_factory=dict)  # 组名 → 整组字段原值
     given: set[str] = field(default_factory=set)  # 主合同写了的组
-    restored: set[str] = field(default_factory=set)  # 主合同没写、放回战略合同的组
-    doubts: dict[str, str] = field(default_factory=dict)  # 放回战略合同的组里，主合同可能写了的：原因
+    restored: set[str] = field(default_factory=set)  # 主合同没写、放回（或没动）战略合同的组
+    doubts: dict[str, str] = field(default_factory=dict)  # 拿不准该用哪一份的组：原因
+    contracts: set[str] = field(default_factory=set)  # 材料里的各份「合同」，取自它们的值不标「暂用战略合同的」
     absent: dict[str, set[str]] = field(default_factory=dict)  # 组名 → 置缺后没有值的字段
     reread_failed: bool = False  # 为这些条款重读文字版主合同时，模型调用失败
     settled: bool = False
 
     @classmethod
-    def hold(cls, fields: dict, files: list[dict], main: dict | None) -> InitialStrategicClauses:
+    def hold(cls, fields: dict, files: list[dict], main: dict | None, why: str | None = None) -> InitialStrategicClauses:
         """
         取自战略合同的组先置缺。来源按锚定后的结果看；同一个值两份合同里都有、说不清的，看出处写的是哪份：写的是战略合同就
-        照样从主合同重读，条款号两份不一定相同。main 是认准的本案合同，没有、或几份认不准的不动。下列各组不动：
+        照样从主合同重读，条款号两份不一定相同。main 是认准的本案合同；有几份、认不准的，why 是原因：值不动、哪份都不重读，只由
+        `mark_unsure` 标待核实。没有主合同的不处理。下列各组也不处理：
         - 有字段取自审批表引述的，由 clause_source 处理；
         - 已经认出主合同争议转引战略合同的；
         - 条款原文的出处两份合同都写了的：模型把主合同的转引句和战略合同的条款拼在了一起，主合同那一条已经看过。
         不按关键词先判断主合同有没有这一条：「协商不成的，向甲方所在地起诉」里没有「争议」。最多多读一次主合同。
         """
-        self = cls(main=main)
+        self = cls(main=main, contracts={f.get("filename", "合同") for f in files if f.get("identified_type") == "合同"})
         names = {f["filename"] for f in files if f.get("identified_type") == "战略合同" and f.get("filename")}
-        if main is None or not names:
+        if not names or (main is None and not why):
             return self
         for group, keys in _GROUPS.items():
             present = [key for key in keys if not is_missing(fields, key)]
@@ -220,6 +247,10 @@ class InitialStrategicClauses:
             taken += [key for key in present if key not in taken and not named_source(fields[key])]
             self.before[group] = snapshot(fields, keys)
             self.held[group] = snapshot(fields, tuple(taken))
+            if main is None:  # 哪份都不重读，值照旧，只标待核实
+                self.restored.add(group)
+                self.doubts[group] = f"有几份合同，认不准哪份是本案的（{why}）"
+                continue
             for key in taken:
                 fields[key] = {"value": None, "src": f"《{main.get('filename', '合同')}》的这一条里没有读到，不取战略合同的"}
             self.absent[group] = {key for key in keys if is_missing(fields, key)}
@@ -227,32 +258,39 @@ class InitialStrategicClauses:
 
     @property
     def keys(self) -> set[str]:
-        """要从主合同里重新取的字段：置缺的各组里的全部字段。"""
-        return {key for group in self.held for key in _GROUPS[group]}
+        """要从主合同里重新取的字段：置缺的各组里的全部字段。认不准本案合同的没有置缺，不取。"""
+        return {key for group in self.held for key in _GROUPS[group]} if self.main else set()
 
     def settle(self, fields: dict) -> None:
         """
         主合同读过后调用，重复调用没有影响：主合同写了的组用主合同的；没写的整组换回原值。主合同的争议条款只是转引战略合同的，
         等按需读取从战略合同里读，见 `fall_back`。
         """
-        if self.settled:
+        if self.settled or not self.main:
             return
         self.settled = True
         for group in self.held:
             if group == "dispute" and (fields.get(DISPUTE_KEYS[0]) or {}).get("strategic_ref"):
                 continue
             wrote, doubt = self._read_in_main(group, fields)
+            if doubt:
+                self.doubts[group] = doubt
             if wrote:
                 self.given.add(group)
                 continue
-            if doubt:
-                self.doubts[group] = doubt
             # 争议条款的位置可以是主合同的转引条款号，整组放回；其余的组只留战略合同的，不和主合同的混用
             put_back(fields, _GROUPS[group], self.before[group] if group == "dispute" else self.held[group])
             self.restored.add(group)
 
+    def _theirs(self, group: str) -> str:
+        """初次抽取从战略合同取到的这一条；没取到原文的用头一个有值的字段。"""
+        return next(str(node["value"]) for key in _GROUPS[group] if (node := self.held[group].get(key)))
+
     def _read_in_main(self, group: str, fields: dict) -> tuple[bool, str]:
-        """主合同里有没有写这一条；没有、但可能写了的，另给出原因。违约条款没写甲方逾期付款要付什么的，不算有。"""
+        """
+        主合同里有没有写这一条，和拿不准的原因（没有则为空串）：写了、但同一句提到战略合同的，原因里引战略合同的条款；没有、但可能写了
+        的，引主合同的。违约条款没写甲方逾期付款要付什么的，不算有。
+        """
         keys = _GROUPS[group]
         values = {key: str(fields[key]["value"]) for key in keys if not is_missing(fields, key)}
         name = cited_names([self.main or {}])
@@ -260,12 +298,17 @@ class InitialStrategicClauses:
         texts = [values[key] for key in (keys if group in ("warranty", "retention") else keys[:1]) if key in values]
         if texts and group != "dispute":
             said = {_main_wrote(text): text for text in texts}
+            if "written" not in said and _has_terms("；".join(texts)) and (group != "breach" or _states_breach(fields)):
+                # 比例、期限和「战略合同」写在同一分句：用主合同的，战略合同原来取到的写进出处
+                return True, f"这一条提到了战略合同，战略合同写的是「{self._theirs(group)}」"
             if "written" not in said:
                 return False, f"{name}的这一条写的是「{said['unsure']}」，看不出是不是都按战略合同执行" if "unsure" in said else ""
         if group == "breach" and values:
             if _states_breach(fields):
                 return True, ""
         elif texts:
+            if group == "dispute" and dispute_source(texts[0]) == "unclear":  # 出处的提醒由 apply_strategic_guards 写，这里补上战略合同的原文
+                return True, f"战略合同写的是「{self._theirs(group)}」"
             return True, ""
         # 只读出条款号、归纳句（不含初次抽取就有的），没有原文
         if not texts and (got := [key for key in keys if key in values and key in self.absent[group]]):
@@ -289,20 +332,24 @@ class InitialStrategicClauses:
 
     def mark_unsure(self, fields: dict, failures: dict[str, str], hit_limit: bool) -> bool:
         """
-        放回战略合同条款、而主合同可能写了这一条的，标待核实、写明原因：主合同没有重读成、没有全部识别，或读出来了看不准
-        （`_read_in_main`）。标了返回 True。在最后一次锚定之后调用，理由同 `SupplementDispute.note_originals`。
+        拿不准该用哪一份的，标待核实、写明原因，标了返回 True：用了战略合同的条款、而主合同可能写了这一条的（没有重读成、没有全部识别、
+        读出来了看不准，或认不准哪份是本案合同）；用了主合同的、但那一句提到战略合同的（`_read_in_main`）。看的是这一组现在有的值，
+        不是初次抽取的值：放回之后可能又被按需读到的战略合同条款整组替换。在最后一次锚定之后调用，理由同 `SupplementDispute.note_originals`。
         """
-        if not self.main:
-            return False
-        unread = _unread_reason(self.main, failures.get(self.main.get("filename", "合同")), hit_limit)
+        unread = None
+        if self.main:
+            unread = _unread_reason(self.main, failures.get(self.main.get("filename", "合同")), hit_limit)
         if self.reread_failed:
             unread = f"重新读取{cited_names([self.main])}的条款时失败"
         marked = False
-        for group in self.restored:
-            if not (why := unread or self.doubts.get(group)):
+        for group in self.restored | self.given:
+            kept = group in self.given
+            if not (why := self.doubts.get(group) if kept else unread or self.doubts.get(group)):
                 continue
-            for key in self.held[group]:
-                node = fields[key]
-                node["src"] = f"{node.get('src') or ''}（{why}，不能确定本案合同有没有写这一条，暂用战略合同的，待核实）"
+            for key in _GROUPS[group]:
+                if is_missing(fields, key) or (not kept and named_source(fields[key]) in self.contracts):
+                    continue
+                tail = "暂用本案合同的" if kept else "不能确定本案合同有没有写这一条，暂用战略合同的"
+                fields[key]["src"] = f"{fields[key].get('src') or ''}（{why}，{tail}，待核实）"
                 marked = True
         return marked
