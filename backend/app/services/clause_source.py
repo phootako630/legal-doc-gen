@@ -15,14 +15,14 @@ from app.services.derived_fields import (
 )
 from app.services.extraction import field_source_file, is_missing, is_registry_file
 
-_DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
+DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
 # 一组条款字段：（判断整组来源的原文字段, 随它一起去留的字段）。这几组写进「依据合同第X条约定」、诉请计付标准或定
 # 管辖，不是合同原文就清空。合同正文约定的总价同样清空：有补充协议时它写成原合同总价，不拿审批表合同总额顶替
 # （确认单（五）第 8 题）
 _CLAUSE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("payment_clause_text", ("payment_clause_location", "payment_clause_summary")),
     (BREACH_KEYS[0], BREACH_KEYS[1:]),
-    (_DISPUTE_KEYS[0], _DISPUTE_KEYS[1:]),
+    (DISPUTE_KEYS[0], DISPUTE_KEYS[1:]),
     ("contract_total_in_contract", ()),
 )
 # 引述的值留着供律师参考、标待核实，按需读取读到合同后以合同为准。利率、仲裁机构只在同组条款原文取自合同时轮到这里
@@ -89,7 +89,7 @@ def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
     条款顶上会改掉付款依据、违约金费率甚至文书类型。主合同写明争议按战略合同执行（`strategic_ref`）的，争议条款一组放开。
     """
     released = (fields.get("dispute_clause_text") or {}).get("strategic_ref")
-    return keys - set(_DISPUTE_KEYS) if released else keys
+    return keys - set(DISPUTE_KEYS) if released else keys
 
 
 def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[str] | set[str] = frozenset()) -> bool:

@@ -203,6 +203,36 @@ def test_falls_back_to_the_supplement(monkeypatch, second, extracted, why):
     assert got["dispute_clause_text"]["strategic_supplement"]
 
 
+def test_original_that_only_refers_elsewhere_does_not_count(monkeypatch):
+    referring = _clauses(SECOND, "第10条", "争议按双方另行签订的战略合作协议执行。", "")
+    got, _ = _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, SECOND: "虚构集团电梯战略合作合同\n10 争议按双方另行签订的战略合作协议执行。"},
+                   [FROM_SUPPLEMENT, referring])
+    assert got["dispute_clause_location"]["value"] == "第2条及战略合同第三条"
+    assert got["arbitration_institution"]["value"] == "虚构北方仲裁委员会"
+
+
+def test_payment_is_not_mixed_when_reading_on_for_the_dispute(monkeypatch):
+    # 付款条款从「扫描1」补到、没有条款号，为争议条款接着读「扫描2」时不取它的条款号和归纳
+    first = {**FROM_SUPPLEMENT, "payment_clause_text": {"value": "签订后支付20%", "src": f"《{FIRST}》"}}
+    second = {**FROM_ORIGINAL, **{key: {"value": value, "src": f"《{SECOND}》"} for key, value in [
+        ("payment_clause_text", "到货后支付30%"), ("payment_clause_location", "第6条"), ("payment_clause_summary", "到货付30%")]}}
+    got, read = _read(
+        monkeypatch, {FIRST: SUPPLEMENT_TEXT + "签订后支付20%。", SECOND: ORIGINAL_TEXT + "6 到货后支付30%。"}, [first, second],
+        payment_clause_text={"value": None, "src": ""},
+    )
+    assert read == [FIRST, SECOND]
+    assert got["payment_clause_text"]["value"] == "签订后支付20%"
+    assert not any((got.get(key) or {}).get("value") for key in ("payment_clause_location", "payment_clause_summary"))
+    assert got["dispute_clause_location"]["value"] == "第2条及战略合同第10条"
+
+
+def test_failed_page_is_named_even_when_the_filename_has_title_marks(monkeypatch):
+    name = "《战略合作合同》扫描.pdf"
+    got, _ = _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, name: RuntimeError("识别超时")}, [FROM_SUPPLEMENT],
+                   [_scan(FIRST), _scan(name)])
+    assert "第1页因识别失败没有读到" in got["dispute_clause_text"]["src"]
+
+
 def test_page_limit_still_applies(monkeypatch):
     monkeypatch.setattr(nodes_mod, "AGENT_MAX_STRATEGIC_OCR_PAGES", 1)
     got, read = _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, SECOND: ORIGINAL_TEXT}, [FROM_SUPPLEMENT])
