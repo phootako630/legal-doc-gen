@@ -93,12 +93,21 @@ def _strip_all_ws(text: str) -> str:
 # ── 金额等价匹配 ──────────────────────────────────────────────────────────────
 # 抽取值可能是 894934，而原文写作 "894,934.00 元" / "￥894934"，需数值等价而非字面。
 # 小数点两侧夹着空白的也当一个数（「90000. 50」「90000 . 50」= 90000.50，#302），否则会从里面切出「90000」来按等价命中。
-# 点后面的数自带千分位时，它是独立的金额，点前面是列表序号（「1. 100,000.00元」），不当小数，否则会切出「1.100」和「000.00」；
-# 点旁有空白时，自带小数点的也一样（「1. 50000.50元」）。千分位认得出 OCR 的字间空格（「260,00 0」「3 0 0 ,0 0 0」）。
-# 这一段从小数点匹配起，取数字（_AMOUNT_TOKEN_RE）与数字边界（digit_bounded）共用
-_THOUSANDS = r"\d(?:\s*\d){0,2}\s*,(?:\s*\d){3}(?!\d)"
-_FRACTION = rf"(?:(?<=\d)\.|\.\s*(?!\d+\.\d))(?!{_THOUSANDS})\d+"
-_AMOUNT_TOKEN_RE = re.compile(rf"\d[\d,\s]*(?:{_FRACTION})?")
+# 不从「00」起、不从「数字.」后面起，免得把拆散的「,000.50」当成金额 0 或 50。取之前先用 _mask_list_points 去掉列表序号后面的点
+_AMOUNT_TOKEN_RE = re.compile(r"(?<!\d)(?<!\d\.)(?!00)\d[\d,\s]*(?:\.\s*\d+)?")
+# 列表序号后面的点不是小数点（「1. 100,000.00元」），否则会切出「1.100」和「000.00」。要同时满足两条：
+#   - 点前面单独是 1–99（「45,000.50」里点前面的「000」不是）；
+#   - 点后面的数自带千分位或小数点。点后没有空白的只认写得整齐的千分位（「1.100,000元」），否则「1.5 5,000」会被看成 1 和
+#     55,000；有空白的容忍 OCR 的字间空格（「260,00 0」「3 0 0 ,0 0 0」），但第一段要么连写、要么逐字隔开，「50 5,000」是两个数
+_SEPARATED = r"(?:\d{1,3}|\d(?:\s+\d){1,2})\s*,(?:\s*\d){3}(?!\d)|\d+\s*\.\s*\d"
+_LIST_POINT_RE = re.compile(
+    rf"(?<!\d)(?<!\d,)([1-9]\d?\s*)\.(?=\s+(?:{_SEPARATED})|\d{{1,3}}(?:,\d{{3}})+(?!\d))"
+)
+
+
+def _mask_list_points(text: str) -> str:
+    """把列表序号后面的点换成顿号，长度不变；剩下的点，两边都是数字（可隔空白）的就是小数点。取数字与数字边界共用。"""
+    return _LIST_POINT_RE.sub(r"\1、", text)
 
 
 def _to_number(raw: str) -> Decimal | None:
@@ -134,7 +143,7 @@ def _match_amount(value_num: Decimal, source: str, raw_value: str, label: Amount
     旁边的栏名对得上的才算（`beside_own_label`）；原文逐字写着这个值、只差空白的（`_same_but_whitespace`）不是「只有
     数值相等」，与按字面命中一样不看栏名。
     """
-    for m in _AMOUNT_TOKEN_RE.finditer(source):
+    for m in _AMOUNT_TOKEN_RE.finditer(_mask_list_points(source)):
         if _to_number(m.group()) != value_num:
             continue
         end = m.start() + len(m.group().rstrip())
@@ -227,12 +236,12 @@ def _is_digit(ch: str) -> bool:
     return len(ch) == 1 and "0" <= unicodedata.normalize("NFKC", ch) <= "9"
 
 
-# 命中前面是「数字.」、后面是「.数字」；中间都允许有空白
-_POINT_BEFORE_RE = re.compile(r"(\d\s*)(\.\s*)$")
-_FRACTION_AFTER_RE = re.compile(rf"\s*{_FRACTION}")
-_FRACTION_RE = re.compile(_FRACTION)
-# 片段本身是一个数，后面最多带两个字的单位（「50」「50元整」「5%」「24个月」），或是按天计的比率（「5‰/天」）
-_NUMBER_LIKE_RE = re.compile(r"[\d,.]+(?:\D{0,2}|[%‰元]/[天日])")
+# 命中前面是「数字.」、后面是「.数字」，中间都允许有空白
+_POINT_BEFORE_RE = re.compile(r"\d(\s*\.\s*)$")
+_FRACTION_AFTER_RE = re.compile(r"\s*\.\s*\d")
+# 片段是一个数，不是一段话：后面最多带两个字（「50」「24个月」），或以金额、比率开头（「5万元整」「5‰每天」「5%的违约金」）。
+# 末位是 0 的百分比除外：小数不写成「1.30%」，「1. 30%预付款」前面的是序号
+_NUMBER_LIKE_RE = re.compile(r"[\d,.]+(?:\D{0,2}$|[万亿]?元|万|‰|(?<!0)%)")
 # 列表序号：1–99，前面是开头、空白或标点（在点前面的最后三个字里看）
 _LIST_NO_RE = re.compile(r"(?:.*[\W_])?[1-9]\d?", re.DOTALL)
 # 判断小数点、列表序号时前后各看这么多个字
@@ -258,9 +267,9 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     包括换行：锚定比的文字里换行已折叠成空格，画框与 Word 标出传的是保留换行的原文，两边结论要一样。
     句末句点后面正好接着数字的（「90000. 5台设备」「90000.」下一行「2. 付款方式」）与夹空格的小数分不清，按小数处理，
     宁可标待核实；列表序号后面直接是整数金额的（「2. 100000元」）也一样。
-    两种情形前面的是列表序号，照常命中：点后面的数自带千分位或小数点（「2. 100,000元」，见 `_FRACTION`）；片段是以数字
-    开头的一段话、点前面又像序号（「2. 30个工作日内支付……」，见 `_LIST_NO_RE`）。「0. 5%的违约金」「5‰/天」对「3. 5‰/天」
-    仍是小数。
+    两种情形前面的是列表序号，照常命中：点后面的数自带千分位或小数点（「2. 100,000元」，见 `_LIST_POINT_RE`）；片段是以数字
+    开头的一段话、点前面又像序号（「2. 30个工作日内支付……」，见 `_LIST_NO_RE`）。以金额、比率开头的不算一段话：「2. 5万元整」
+    里的「5万元整」、「3. 5‰/天」里的「5‰/天」仍是小数部分。
     锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
     """
     if start >= end:
@@ -271,13 +280,14 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     if _is_digit(near[start]) and start > 0:
         if _is_digit(near[start - 1]):
             return False
-        before = _POINT_BEFORE_RE.search(near, 0, start)
-        if before and _FRACTION_RE.match(near, before.start(2)):
-            spaced = len(before.group()) > 2
-            number = _NUMBER_LIKE_RE.fullmatch(_strip_all_ws(near[start:end]))
-            listed = _LIST_NO_RE.fullmatch(near[: before.start(2)].rstrip()[-3:])
-            if not spaced or number or not listed:
-                return False
+        # 前面是小数点的不算；是列表序号的照常算：点后面的数自带分隔符（已换成顿号），或片段是以数字开头的一段话
+        point = _POINT_BEFORE_RE.search(_mask_list_points(near)[:start])
+        if point and not (
+            len(point.group(1)) > 1
+            and _LIST_NO_RE.fullmatch(near[: point.start(1)][-3:])
+            and not _NUMBER_LIKE_RE.match(_strip_all_ws(near[start:end]))
+        ):
+            return False
     if _is_digit(near[end - 1]) and end < len(near):
         return not _is_digit(near[end]) and not _FRACTION_AFTER_RE.match(near, end)
     return True
@@ -391,6 +401,10 @@ def anchor_value(
     return _fuzzy_hit(raw_value, source_text) or AnchorResult(hit=False, quality="none")
 
 
+# 看等价命中处是不是逐字写着值时，前后各取这么多个字：金额、日期连同空白远短于它，不必每处都扫全文
+_NEAR_SPAN = 200
+
+
 def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
     """
     金额 / 日期等价命中在 norm_source 的 pos 处时，那里是不是逐字写着值、只差空白（#280）：把 pos 换算成去空白原文
@@ -398,8 +412,9 @@ def _same_but_whitespace(raw_value: str, norm_source: str, pos: int) -> bool:
     （「¥90000.00」「人民币90000.00元」）时逐字命中从前缀起，所以看范围、不要求起点相等。只看等价命中的这一处，
     不另找别处：账号「6222 0219 0000 1234」去空白后含「90000」，先走去空白比对会把框画到账号上。
     """
-    stripped, hits = literal_hits(raw_value, norm_source)
-    at = len(_strip_all_ws(norm_source[:pos]))
+    start = max(0, pos - _NEAR_SPAN)
+    stripped, hits = literal_hits(raw_value, norm_source[start : pos + _NEAR_SPAN])
+    at = len(_strip_all_ws(norm_source[start:pos]))
     length = len(_strip_all_ws(raw_value))
     return any(h <= at < h + length and digit_bounded(stripped, h, h + length) for h in hits)
 

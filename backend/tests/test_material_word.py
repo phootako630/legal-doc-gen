@@ -188,6 +188,15 @@ def test_amount_after_list_number_is_marked_whole():
     assert word_mark(text, "500", True)["mark"] is None
 
 
+def test_decimal_amount_before_another_amount_is_marked_whole():
+    # 表格一行的几格各占一行：「45,000.50」后面是另一个金额，标整个金额，不标里面的「45,000」
+    text = "未付款金额\n45,000.50\n5,000.00\n"
+    assert anchor_value("45,000", text).hit is False
+    assert word_mark(text, "45,000", True)["mark"] is None
+    assert anchor_value("45,000.50", text).literal is True
+    assert word_mark(text, "45,000.50", True)["mark"]["start"] == text.index("45,000.50")
+
+
 def test_clause_after_list_number_is_marked():
     # 列表序号后面以数字开头的条款原文：锚定照常命中，这里照常标出（#302）
     clause = "30个工作日内支付至合同总价的60%"

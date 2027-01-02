@@ -23,4 +23,4 @@ AS 里改错的 `total_amount`（`90000`，出处写合同第二条）、`unpaid
 `--mode live` 补录会用真实返回覆盖上面几处，本案就不再守 #302。补录后把 `total_amount`、`contract_total_in_contract`、`unpaid_amount` 按上面改回（只改内容，文件名哈希不动），**不要改 `expected.json`**，再：
 
 1. 跑一次 strict eval，确认 `total_amount`、`unpaid_amount` 都是「错误」、显示「待核实」，不是静默错误，案件没有停在冲突断点；
-2. 把 `app/services/anchoring.py` 里的 `_FRACTION` 临时改成只认紧挨着的小数点（`r"(?<=\d)\.\d+"`），strict eval 应出现这两项的静默错误、基线门槛失败；验证完改回。
+2. 把 `app/services/anchoring.py` 里的 `_AMOUNT_TOKEN_RE` 去掉小数点后面的 `\s*`、`_FRACTION_AFTER_RE` 临时改成 `r"\.\d"`（只认紧挨着的小数点），strict eval 应出现这两项的静默错误、基线门槛失败；验证完改回。

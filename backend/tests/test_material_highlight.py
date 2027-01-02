@@ -464,6 +464,20 @@ def test_amount_after_list_number_is_boxed_whole():
     assert material_highlight._search_page(page, "500") == ("not_found", (), 0)
 
 
+def test_decimal_amount_before_another_amount_is_boxed_whole():
+    # 表格同一行的三格，取出的文字各占一行：框整个「45,000.50」，不框里面的「45,000」
+    doc = fitz.open()
+    page = doc.new_page()
+    for i, cell in enumerate(["未付款金额", "45,000.50", "5,000.00"]):
+        page.insert_text((40 + i * 130, 60), cell, fontname="china-s", fontsize=10)
+    text = page.get_text()
+    assert anchor_value("45,000", text).hit is False
+    assert material_highlight._search_page(page, "45,000") == ("not_found", (), 0)
+    assert anchor_value("45,000.50", text).literal is True
+    result, boxes, hits = material_highlight._search_page(page, "45,000.50")
+    assert (result, hits, len(boxes)) == ("boxed", 1, 1)
+
+
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
     # 扫描页上带「OCR识别，请核实」附注的字段：只跳页，不画框——即使这一页的扫描文字层里搜得到这个值
     body = _case(monkeypatch, project_site={"value": _SITE, "src": f"《{_SCAN}》第3页"})

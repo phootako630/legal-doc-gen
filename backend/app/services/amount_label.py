@@ -8,13 +8,15 @@
 #   - 只看最近的一个，它是别的款项（首付款、税额、结算价……）就算对不上，不越过它认到再前面的栏名；
 #   - 栏名与金额之间只许有「：」「为人民币」「（大写）壹拾万元整（小写）¥」「3台」这类字样（_GAP_RE），出现别的文字，金额说的
 #     就可能是另一笔钱（「未付款原因：甲方仅付……」「合同总价的50%即……」），算对不上；
-#   - 横排表格里几个栏名排在一行、金额在下一行，分不清金额是哪一栏的，算对不上（_in_header_row）；
+#   - 横排表格里几栏的表头排在一行、金额在下一行，分不清金额是哪一栏的，算对不上（_in_header_row）；
 #   - 价格表的「合计 / 总计」行有不含税、税额、含税几个数，只有最大的（含税）才是合同总价（_largest_in_row）。
-# 金额后面紧跟着「元未付」「元已付清」的，按后面这句认；它说的是相反的一栏时，前面的栏名不算。
+# 金额后面紧跟着「元未付」「元已付清」的，按后面这句认（_TRAILING_RE）；说的是相反的一栏时，前面的栏名不算（_VETO_RE，写法
+# 认得宽些：错认了只是多标一处待核实）。
 # 认不出时按对不上处理，字段标待核实，由律师看原件。
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Literal
 
 AmountKind = Literal["amount_total", "amount_paid", "amount_unpaid", "amount_retention"]
@@ -58,26 +60,38 @@ _LABEL_RE = re.compile(
 )
 # 说明括号：里面的「增值税」「质保金」「总价」说的是栏名的口径，不是另一栏。「（不含税）」改变了是哪个数，不去掉
 _NOTE_RE = re.compile(r"\((?:(?:已|包)?含|税率|以下简称|固定|暂定)[^()]*\)")
-# 栏名与金额之间允许出现的全部内容（已去掉空白和说明括号）；最后可以是列表序号（「已付款：1. 100,000.00元」）
+# 栏名与金额之间允许出现的全部内容（已去掉空白和说明括号）；「即」只许紧跟中文大写金额（「壹拾万元整（即¥100,000.00」），
+# 「总价的50%即」说的是另一笔钱；最后可以是列表序号（「已付款：1. 100,000.00元」）
 _GAP_RE = re.compile(
-    r"(?:[:,;(¥$]|大写\)?|小写\)?|暂定|[为是计]|单位|人民币\)?|RMB|CNY|金额|\d{1,3}台"
-    r"|[零〇一二三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟万萬亿元圆角分整正]\)?)*(?:(?<![\d.])\d{1,2}\.)?",
+    r"(?:[:,;()¥$\[\]【】]|大写|小写|暂定|[为是计]|单位|人民币(?:/元)?|RMB|CNY|金额|\d{1,3}台"
+    r"|[零〇一二三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟万萬亿元圆角分整正]|(?<=[元角分整正])\(?即)*(?:(?<![\d.])\d{1,2}\.)?",
     re.IGNORECASE,
 )
 # 「质保金（5%）」：括号里是质保金的比例。合同总价等后面的比例不行，「合同总价（50%）」说的是总价的一半
 _RETENTION_RATIO_RE = re.compile(r"^\(\d+(?:\.\d+)?%\)")
-# 看得出是金额的数：有千分位、有两位小数，或四位以上（年份、日期不算）
-_MONEY = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}(?!\d)|\d{4,}(?:\.\d+)?(?![\d年./-]))"
-_NEXT_MONEY_RE = re.compile(rf"(?:元整?)?[¥$/-]*{_MONEY}")
+# 看得出是金额的数：有千分位（容忍 OCR 的字间空格，「100, 000.00」）、有两位小数，或四位以上（年份、日期不算）
+_MONEY = r"(?:\d{1,3}(?:\s*,(?:\s*\d){3})+(?:\s*\.\s*\d+)?|\d+\.\d{2}(?!\d)|\d{4,}(?:\.\d+)?(?![\d年./-]))"
+# 金额后面紧跟的另一个金额，在保留空白的原文上看，免得后面几个数连成一串
+_NEXT_MONEY_RE = re.compile(rf"\s*(?:元整?)?[\s|¥$/*-]*{_MONEY}")
 # 表格里换了一行，或隔着空格子
 _CELL_BREAK_RE = re.compile(r"\|\s*\|")
-# 两个栏名之间没有别的文字，只有标点和单位（「已付款（元） 未付款（元）」）
-_NO_WORD_RE = re.compile(r"(?:[\W_]|单位|人民币|万?元)*")
-_NOT_CJK_RE = re.compile(r"[^\u4e00-\u9fff]*")
+# 栏名前面隔着空白、竖线或「/」「、」还有别的文字（栏名自己可以带前缀，「买方已付款」）：它可能是表头里靠后的一栏。
+# 前面是金额（「90,000.00元」）的不算
+_HEADER_BEFORE_RE = re.compile(
+    r"(?:[^\W\d_元]|(?<!\d)元)[()%\]】*-]{0,4}[\s|/、][\s|/、*-]*[^\W\d_]{0,8}$"
+)
+# 合计行：只有数字、标点、单位、台数，到下一个别的文字为止
+_ROW_RE = re.compile(r"(?:[^\u4e00-\u9fff]|人民币|单位|[万元整台])*")
 # 金额写在前面：「45,000元未付」。后面要有标点，审批表里下一栏的「已付款金额」不算
 _TRAILING_RE = re.compile(
     r"(?:元整?|万元)(?:\([^()]*\))?(?:至今|尚|仍|均)*"
     r"(?:(?P<amount_unpaid>未付清?|未支付|未付款)|(?P<amount_paid>已付清?|已支付|已付款))[,。;、)]"
+)
+# 只用来否决的宽写法：「元」可以没有，中间可以有「已经」「业已」「已于5月」；一样要有标点
+_VETO_RE = re.compile(
+    r"(?:元整?|万元)?(?:\([^()]*\))?(?:至今|尚|仍|均|业)*"
+    r"(?:(?P<amount_unpaid>未(?:支?付|付款|结清|付清))"
+    r"|(?P<amount_paid>已经?(?:于[^,。;、]{1,12}?)?(?:支?付|付款|付清|结清)))清?[,。;、)]"
 )
 _IGNORED_RE = re.compile(r"[\s|*_#]+")
 # 前后各看这么多个原文字符（去空白前）
@@ -92,23 +106,27 @@ def _squeeze(raw: str) -> tuple[str, list[int]]:
     return "".join(ch for k, ch in enumerate(text) if k not in notes), [i for k, i in enumerate(kept) if k not in notes]
 
 
-def _in_header_row(before_label: str | None, to_amount: str, after: str) -> bool:
+def _in_header_row(before_label: str, to_amount: str, after: str) -> bool:
     """
-    最近的栏名是不是横排表格表头里的一栏。before_label 是它与再前面一个栏名之间的文字（没有前一个为 None），to_amount 是
-    它到金额之间的原文（保留竖线），after 是金额后面的文字（已去掉空白、竖线）。「已付款 | 未付款」下一行「45,000.00 | 45,000.50」里，离前一个
-    金额最近的是表头末栏，不是它自己那一栏。光是栏名连着不算：「已付款金额（空）未付款金额 45,000.00」只是前一栏没填。
+    最近的栏名是不是横排表格表头里的一栏：「已付款 | 未付款」下一行「45,000.00 | 45,000.50」，离前一个金额最近的是表头末栏，
+    不是它自己那一栏。要同时满足两条：栏名前面还有别的文字格（before_label 是栏名前的原文，不管那一格写的是什么栏）；金额
+    后面紧跟另一个金额（after），或栏名与金额之间换了一行、隔着空格子（to_amount）。三段都是保留空白、竖线的原文。
+    只满足前一条的不算：「已付款金额（空）未付款金额 45,000.00」只是前一栏没填。
     """
-    if before_label is None or re.search(r"\d", before_label):
-        return False
-    if _CELL_BREAK_RE.search(to_amount):
-        return True
-    return bool(_NO_WORD_RE.fullmatch(before_label) and _NEXT_MONEY_RE.match(after))
+    return bool(_HEADER_BEFORE_RE.search(before_label)) and bool(
+        _CELL_BREAK_RE.search(to_amount) or _NEXT_MONEY_RE.match(after)
+    )
+
+
+def _number(raw: str) -> Decimal:
+    """原文里的一个金额（可带千分位、OCR 的字间空格）转成数值。"""
+    return Decimal(re.sub(r"[\s,]", "", raw))
 
 
 def _largest_in_row(amount: str, row: str) -> bool:
-    """合计行 row（保留空白的原文，数字不会连成一串）里的金额，有没有比 amount 大的。"""
-    others = [float(m.group().replace(",", "")) for m in re.finditer(rf"(?<![\d.,]){_MONEY}", row)]
-    return float(re.sub(r"[\s,]", "", amount)) >= max(others, default=0)
+    """合计行 row（保留空白的原文，数字不会连成一串）里没有比 amount 更大的金额。"""
+    others = (_number(m.group()) for m in re.finditer(rf"(?<![\d.,]){_MONEY}", row))
+    return all(_number(amount) >= other for other in others)
 
 
 def beside_own_label(kind: AmountKind, text: str, start: int, end: int) -> bool:
@@ -118,7 +136,9 @@ def beside_own_label(kind: AmountKind, text: str, start: int, end: int) -> bool:
     trailing = _TRAILING_RE.match(after)
     if trailing and trailing.lastgroup == kind:
         return True
-    if trailing and kind in ("amount_paid", "amount_unpaid"):
+    opposite = {"amount_paid": "amount_unpaid", "amount_unpaid": "amount_paid"}.get(kind)
+    veto = _VETO_RE.match(after)
+    if veto and veto.lastgroup == opposite:
         return False
 
     before, owner = _squeeze(raw_before)
@@ -128,12 +148,14 @@ def beside_own_label(kind: AmountKind, text: str, start: int, end: int) -> bool:
     label = labels[-1]
     gap = before[label.end() :]
     to_amount = raw_before[owner[label.end() - 1] + 1 :]
-    if kind == "amount_total" and label.group().endswith("计") and _NOT_CJK_RE.fullmatch(gap):
-        rest = _NOT_CJK_RE.match(raw_after)
+    if kind == "amount_total" and label.group().endswith("计") and _ROW_RE.fullmatch(gap):
+        rest = _ROW_RE.match(raw_after)
         return _largest_in_row(text[start:end], to_amount + text[start:end] + (rest.group() if rest else ""))
     if kind == "amount_retention":
         gap = _RETENTION_RATIO_RE.sub("", gap)
     if not _GAP_RE.fullmatch(gap):
         return False
-    between = before[labels[-2].end() : label.start()] if len(labels) > 1 else None
-    return not _in_header_row(between, to_amount, after)
+    # 两个栏名连写（OCR 漏了空白的「已付款未付款」）时补一个空白，照样当两格看
+    joined = len(labels) > 1 and labels[-2].end() == label.start()
+    before_label = raw_before[: owner[label.start()]] + (" " if joined else "")
+    return not _in_header_row(before_label, to_amount, raw_after)
