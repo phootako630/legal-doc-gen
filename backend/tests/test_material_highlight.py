@@ -427,6 +427,29 @@ def test_amount_at_line_end_followed_by_digit_on_next_line_is_boxed():
     assert (result, hits, len(boxes)) == ("boxed", 1, 1)
 
 
+@pytest.mark.parametrize("lines", [["90000. 50元"], ["90000 .50元"], ["90000.", "50元"], ["90000", ".50元"]])
+def test_spaced_decimal_is_boxed_the_way_anchoring_decides(lines):
+    # 小数点旁夹空格、或断行在小数点旁（#302）：锚定不认里面的「90000」，这里也不框；读对的「90000.50」照常画框。
+    # 锚定比的文字里换行已折叠成空格，这里传的是保留换行的文字层，两边结论要一样
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=300)
+    for i, line in enumerate(["暂估价：", *lines]):
+        page.insert_text((20, 40 + 30 * i), line, fontname="china-s", fontsize=10)
+    layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
+    assert anchor_value("90000", layer).hit is False
+    assert material_highlight._search_page(page, "90000") == ("not_found", (), 0)
+    assert anchor_value("90000.50", layer).literal is True
+    result, boxes, hits = material_highlight._search_page(page, "90000.50")
+    assert (result, hits, len(boxes)) == ("boxed", 1, len(lines))
+    # 后面另有一处完整的「90000」：两边都只认那一处
+    page.insert_text((20, 250), "合同总价：90000元", fontname="china-s", fontsize=10)
+    layer = "".join(c for c, _, _ in material_highlight._line_chars(page))
+    assert anchor_value("90000", layer).literal is True
+    result, boxes, hits = material_highlight._search_page(page, "90000")
+    assert (result, hits, len(boxes)) == ("boxed", 1, 1)
+    assert boxes[0]["y0"] < 300 - 230
+
+
 def test_scan_page_field_with_ocr_note_gets_no_box(monkeypatch):
     # 扫描页上带「OCR识别，请核实」附注的字段：只跳页，不画框——即使这一页的扫描文字层里搜得到这个值
     body = _case(monkeypatch, project_site={"value": _SITE, "src": f"《{_SCAN}》第3页"})

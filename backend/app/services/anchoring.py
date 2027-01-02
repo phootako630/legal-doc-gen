@@ -14,7 +14,8 @@
 #   （ValueKind "clause_no"）。
 #   按字面命中（exact、fuzzy 两步）要守数字边界（#278，`digit_bounded`）：值首尾是数字时，原文里紧挨着的字不能
 #   也是数字，否则「90000」会在账号「6222021900001234」里命中、模型编造的数字也会被判为已核实；小数部分也算在
-#   数字里（#289）：「90000」不按字面命中在「90000.50」里。
+#   数字里（#289）：「90000」不按字面命中在「90000.50」里；小数点旁夹着空白的（OCR 多出来的，「90000. 50」）一样按
+#   小数看（#302），原文和抽取值都不改。
 #   金额 / 日期按等价命中、而命中处与值只差空白（「2026 年 8 月 15 日」）时也算按字面命中（#280），同样守数字边界。
 from __future__ import annotations
 
@@ -87,7 +88,9 @@ def _strip_all_ws(text: str) -> str:
 
 # ── 金额等价匹配 ──────────────────────────────────────────────────────────────
 # 抽取值可能是 894934，而原文写作 "894,934.00 元" / "￥894934"，需数值等价而非字面。
-_AMOUNT_TOKEN_RE = re.compile(r"\d[\d,\s]*(?:\.\d+)?")
+# 小数点两侧夹着空白的也当一个数（「90000. 50」「90000 . 50」= 90000.50，#302，与 `digit_bounded` 同一口径），
+# 否则会从里面切出「90000」来按等价命中
+_AMOUNT_TOKEN_RE = re.compile(r"\d[\d,\s]*(?:\.\s*\d+)?")
 
 
 def _to_number(raw: str) -> Decimal | None:
@@ -210,6 +213,29 @@ def _is_point(ch: str) -> bool:
     return unicodedata.normalize("NFKC", ch) == "."
 
 
+# 片段本身是一个数，后面最多带两个字的单位（「50」「50元整」「5%」「24个月」）
+_NUMBER_LIKE_RE = re.compile(r"[\d,.]+\D{0,2}")
+
+
+def _beyond_point(text: str, at: int, step: int) -> Literal["adjacent", "spaced"] | None:
+    """
+    从 at 起朝 step 方向（1 往后、-1 往前）看，是不是先有一个小数点、小数点另一侧是数字。中间允许有空白（空格、
+    换行）：没有空白返回 adjacent，有空白返回 spaced；不是小数点加数字返回 None。
+    """
+    spaced = False
+    seen_point = False
+    while 0 <= at < len(text):
+        ch = text[at]
+        if ch.isspace():
+            spaced = True
+        elif not seen_point and _is_point(ch):
+            seen_point = True
+        else:
+            return ("spaced" if spaced else "adjacent") if seen_point and _is_digit(ch) else None
+        at += step
+    return None
+
+
 def digit_bounded(text: str, start: int, end: int) -> bool:
     """
     text[start:end] 这处命中守不守数字边界（#278）：片段首字是数字时，前一个字不能是数字；尾字是数字时，后一个字
@@ -219,6 +245,12 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     （「90000」不命中在「90000.50」里），首字是数字时前面不能紧挨「数字.」（「50」不命中在「90000.50」里）；
     句点全角、半角都算，后面不跟数字的句点（句末「90000.」）照常命中。金额「90000」对原文「90000.00」由金额等价
     接住（不按字面）；点分日期、多级条款号里的一段（「2024.8.15」里的「2024」、「第4.1条」里的「4」）同样不按字面命中。
+    小数点旁夹着空白的同样算（#302）：「90000」不命中在「90000. 50」「90000 .50」「90000 . 50」里，「50」也不命中。空白
+    包括换行：锚定比的文字里换行已折叠成空格，画框与 Word 标出传的是保留换行的原文，两边结论要一样。
+    句末句点后面正好接着数字的（「90000. 5台设备」「90000.」下一行「2. 付款方式」）与夹空格的小数分不清，按小数处理，
+    宁可标待核实；列表序号后面直接是金额的（「2. 100000元」）也一样。
+    例外：往前看时夹着空白、而片段是以数字开头的一段话（条款原文「30个工作日内支付合同总价的60%」对「2. 30个工作日内
+    支付……」），前面的是列表序号，照常命中；只有片段本身就是一个数（见 `_NUMBER_LIKE_RE`）时才按小数看。
     锚定的字面命中与审核工作区画框（services/material_highlight）都用它，两边判断一致。
     """
     if start >= end:
@@ -226,13 +258,13 @@ def digit_bounded(text: str, start: int, end: int) -> bool:
     if _is_digit(text[start]) and start > 0:
         if _is_digit(text[start - 1]):
             return False
-        if start > 1 and _is_point(text[start - 1]) and _is_digit(text[start - 2]):
+        before = _beyond_point(text, start - 1, -1)
+        if before == "adjacent":
+            return False
+        if before == "spaced" and _NUMBER_LIKE_RE.fullmatch(_strip_all_ws(text[start:end])):
             return False
     if _is_digit(text[end - 1]) and end < len(text):
-        if _is_digit(text[end]):
-            return False
-        if end + 1 < len(text) and _is_point(text[end]) and _is_digit(text[end + 1]):
-            return False
+        return not _is_digit(text[end]) and _beyond_point(text, end, 1) is None
     return True
 
 

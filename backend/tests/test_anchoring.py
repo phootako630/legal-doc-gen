@@ -481,6 +481,23 @@ def test_fuzzy_later_bounded_occurrence_is_used():
         ("90000。50", 0, 5, True),  # 中文句号不是小数点
         ("第.50", 2, 4, True),  # 句点前面不是数字
         ("90000.50", 5, 8, True),  # 片段首字是「.」不是数字：不看前文（只收紧首尾是数字的情形）
+        # 小数点旁夹着空白的同样按小数看（#302）：空格、换行、全角空格与句点，首尾两个方向一样
+        ("90000. 50元", 0, 5, False),
+        ("90000 .50元", 0, 5, False),
+        ("90000 . 50元", 0, 5, False),
+        ("90000.\n50元", 0, 5, False),
+        ("９００００．　５０元", 0, 5, False),
+        ("90000. 50元", 7, 9, False),
+        ("90000 .50元", 7, 9, False),
+        ("90000 . 50元", 8, 10, False),
+        ("90000\n.50元", 7, 9, False),
+        ("0. 5%", 3, 5, False),  # 「5%」不是独立的比例
+        ("90000. ", 0, 5, True),  # 句末句点加空格，后面没有数字
+        ("90000. 付款方式", 0, 5, True),
+        ("90000 50", 0, 5, True),  # 没有小数点：空格隔开的是两个数
+        ("90000。 50", 0, 5, True),  # 中文句号不是小数点
+        ("90000.. 50", 0, 5, True),  # 两个点是省略号，不是小数点
+        ("2. 30个工作日内支付", 3, 12, True),  # 列表序号后面的一段话，不是小数
     ],
 )
 def test_digit_bounded(text, start, end, bounded):
@@ -521,9 +538,56 @@ def test_fuzzy_step_also_respects_decimal_boundary():
     assert r.position == "".join(source.split()).index("HT90000号")
 
 
+# ── 小数点旁夹空白（#302）：OCR 多出来的空格，仍是一个小数 ──────────────────────────────────────────
+@pytest.mark.parametrize("value", ["90000", "90,000", "¥90000", "90000元", "50", "50元"])
+@pytest.mark.parametrize("point", [". ", " .", " . ", ".\n", "\n.", "．　", "． "])
+def test_amount_next_to_spaced_decimal_part_is_not_a_hit(value, point):
+    # 按字面不命中；金额等价也不能从「90000. 50」里切出「90000」来
+    for whole in ("90000", "90,000", "９００００"):
+        r = anchor_value(value, f"合同总价：¥{whole}{point}50元")
+        assert (r.hit, r.quality, r.literal) == (False, "none", False), (whole, point)
+
+
+@pytest.mark.parametrize("source", ["合同总价：90000. 50元", "合同总价：90000 .50元", "合同总价：90000.\n50元"])
+def test_amount_read_right_from_spaced_decimal_is_a_literal_hit(source):
+    # 值读对了、原文只多了空白：算按字面命中，审核工作区照样画框（与 #280 同一口径）
+    r = anchor_value("90000.50", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+    # 只写法不同（少写末位的 0）：同一个金额，按等价命中
+    r = anchor_value("90000.5", source)
+    assert (r.hit, r.quality, r.literal) == (True, "exact", False)
+
+
+@pytest.mark.parametrize(
+    ("value", "source"),
+    [
+        # 句末句点后面正好是数字：与夹空格的小数分不清，标待核实
+        ("90000", "合同总价为90000. 5台设备另行报价"),
+        ("90000", "合同总价为90000.\n2. 付款方式"),
+        # 列表序号后面直接是金额：同样分不清
+        ("100000", "付款安排：\n2. 100000元于验收后支付"),
+        ("100000", "付款安排：\n2. 100,000元于验收后支付"),
+    ],
+)
+def test_period_then_digit_is_treated_as_decimal(value, source):
+    assert anchor_value(value, source).hit is False
+
+
+def test_sentence_after_list_number_still_hits():
+    # 「2. 」是列表序号，后面的条款原文以数字开头、是一段话，不是小数：照常按字面命中
+    clause = "30个工作日内支付至合同总价的60%"
+    r = anchor_value(clause, f"付款方式：\n1. 预付。\n2. {clause}")
+    assert (r.hit, r.quality, r.literal) == (True, "exact", True)
+
+
+def test_spaced_period_then_number_still_counts_as_quantity():
+    # 台数走自己的规则，不受影响：「90000. 5台设备」里的 5 仍是台数
+    assert anchor_value("5", "合同总价为90000. 5台设备另行报价", "qty").hit is True
+
+
 @pytest.mark.parametrize(
     "source",
-    ["合同总价：90000。", "合同总价：90000.", "合同总价：90000元", "合同总价：90000.元"],
+    ["合同总价：90000。", "合同总价：90000.", "合同总价：90000元", "合同总价：90000.元", "合同总价：90000. 付款方式见下"],
 )
 def test_amount_followed_by_period_without_digits_still_hits(source):
     r = anchor_value("90000", source)

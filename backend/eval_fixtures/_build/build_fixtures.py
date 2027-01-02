@@ -3783,6 +3783,67 @@ def case_main_contract_with_orders() -> None:
         })
 
 
+def _amount_anchor_case(case: str, v: dict) -> None:
+    """金额回原文核对的案卷（虚构小数空格案CC、虚构相等金额案CD）：一份审批表、一份文字版安装合同、两份验收报告，只有金额写法不同。"""
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site, no, tail = v["buyer"], v["site"], v["contract_no"], v["contract_no"][-3:]
+    branch = "日立电梯（中国）有限公司梧桐分公司"
+    _approval(case, f"{no}{buyer}诉讼审批表.pdf", {
+        "serial": f"SS2099-000{tail}", "title": f"{no}{buyer}{v['project']}项目",
+        "contract_no": no, "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": v["contact"], "contact_phone": f"13800000{tail}",
+        "buyer_address": "", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-08-15", "qty": "2", "qty_actual": "2",
+        "total": v["total"], "paid": v["paid"], "unpaid": v["unpaid"],
+        "gov_accept": "2025-01-10", "last_pay_date": "2024-09-05", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", f"{v['project']}项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：{no}
+甲方：{buyer}
+乙方：{branch}
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币{v['contract_total']}元（大写：玖万元伍角整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 违约责任
+甲方未按约定付款的，每逾期一日，按应付未付款项的万分之五向乙方支付逾期付款利息。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：{branch}
+签订日期：2024-8-15""",
+    ])
+    for i in (1, 2):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-{tail}{i:02d}", "user": buyer, "installer": branch,
+            "device_code": f"3110310120240000{tail}{i}",
+            "inspect_date": "2025年1月3日", "approve_date": "2025年1月10日", "site": site, "model": "HGP",
+        })
+
+
+def case_spaced_decimal_amounts() -> None:
+    """小数点旁夹着空格的金额按小数看（#302）：合同第二条写安装总价「人民币90000. 50元」，审批表未付款写「50,000. 50」。
+    **LLM 缓存是手工构造的**——合同总价读成「90000」、未付款读成「50000」（模拟模型丢了小数部分）→ 空格后面的「50」仍是小数
+    部分，按字面、按金额等价都不命中，标待核实。不看夹着的空格时两项都命中、显示正常（静默错误），门槛失败。"""
+    _amount_anchor_case("虚构小数空格案CC", {
+        "buyer": "松溪虚构青岚置业有限公司", "site": "虚构省松溪市青岚区虚构路181号虚构岚庭", "project": "虚构岚庭",
+        "contract_no": "AH9000181", "contact": "虚构岚",
+        "contract_total": "90000. 50", "total": "90,000.50", "paid": "40,000.00", "unpaid": "50,000. 50",
+    })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3857,4 +3918,5 @@ if __name__ == "__main__":
     case_text_and_scan_of_same_report()
     case_handover_list()
     case_main_contract_with_orders()
+    case_spaced_decimal_amounts()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
