@@ -16,7 +16,8 @@
 #
 # 补充材料（#598，docs/adr/0004-supplement-reruns-whole-case.md）：重跑用另一个 thread，成功后把 run_meta.graph_thread 改指过去；
 # 没补充过的为空，thread 就是会话编号。进行中、没成功的那一次登记在 supplements 表（一个案件一行）。两处的 thread 都算登记过，
-# 随案件一起到期删除；换下来的旧 thread 没人登记，来不及删的由 purge_expired 兜底。
+# 随案件一起到期删除；换下来的旧 thread 没人登记，来不及删的由 purge_expired 兜底。改选本案合同（#640）走同一套，下文单说「补充」的
+# 也包括它。
 #
 # 律师反馈：feedback 表存律师在审核页提交的字段反馈（分类 + 可选文字说明）；general_feedback 表存
 # 页头「意见反馈」按钮提交的意见反馈（#324：分类、所在步骤、账号、可空的会话号、说明）。文字说明可能
@@ -50,7 +51,7 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 
 # run_meta 建表之后陆续加的列：旧库启动时就地补上。owner 旧会话为空；version 从 0 起，律师保存修改、回答断点各加一；
 # generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
-# 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
+# 或改选后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
 # before_supplement 是「重新分析后有变化」拿来比的旧值：{"fields": 系统值, "finished": 那时流程是否已跑完, "edits": 最近一次替换时律师的
 # 修改, "edits_before_choice": 最近一次改选本案合同（#640）之前律师的修改，生成起诉状之后不再带}，没补充过、没改选过为空。
 # 旧值一般是上一次重新分析之前的；停在断点又重新分析的，是更早那一次的，见 swap_in_supplement
@@ -112,7 +113,7 @@ class RunRecord:
 
     @property
     def supplement_unfinished(self) -> bool:
-        """有一次补充材料的分析还没换进来：正在跑，或没成功。两个 thread 相同是已经换好、只差收尾（supplement_swap.settle）。"""
+        """有一次补充（或改选）的分析还没换进来：正在跑，或没成功。两个 thread 相同是已经换好、只差收尾（supplement_swap.settle）。"""
         return self.supplement_thread is not None and self.supplement_thread != self.thread
 
     @property
@@ -402,7 +403,7 @@ async def mark_generated(run_id: str, user: str | None, version: int | None) -> 
 
 
 async def graph_thread(run_id: str) -> str:
-    """案件当前结果所在的 LangGraph thread；没补充过材料、或没登记过的就是会话编号。"""
+    """案件当前结果所在的 LangGraph thread；没补充过、或没登记过的就是会话编号。"""
     await get_saver()
     assert _conn is not None
     async with _conn.execute(
@@ -604,7 +605,7 @@ async def expired_run_ids(retention_days: float | None = None) -> list[str]:
 
 
 async def purge_expired(retention_days: float | None = None) -> int:
-    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 补充材料的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
+    """删除超过保留期的会话（checkpoint + 含律师修改的登记 + 补充的登记 + 两种反馈）与没有登记的 checkpoint，返回到期会话数。"""
     saver = await get_saver()
     assert _conn is not None
     cutoff = _cutoff(retention_days)

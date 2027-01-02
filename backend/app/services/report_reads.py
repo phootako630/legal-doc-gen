@@ -56,7 +56,7 @@ def plan_pages(
     各份扫描报告（没读过的页码，升序，按份排）这次读哪些页，按读的先后排：（第几份，页码）。先读各份第 1 页，只受全案剩余页数
     left 约束：台数按首页数，60 份报告就要读 60 页。再读各份的第 2 页，最后读其余页，这两类合计不超过 rest_cap，也不超过 left。
     第 1 页已有文字的报告，剩下的页不算首页，排在别的报告首页之后。
-    reused 是补充材料之前识别过的页，不占 left；cap_counts_reused 决定它们占不占 rest_cap（什么时候占见 read_reports）。
+    reused 是重跑（见 ocr_reuse）之前识别过的页，不占 left；cap_counts_reused 决定它们占不占 rest_cap（什么时候占见 read_reports）。
     """
     heads = within_budget([(i, n) for i, pages in enumerate(unread) for n in pages if n == 1], reused, left)
     left -= cost(heads, reused)
@@ -88,7 +88,7 @@ async def read_reports(
     接着读不受 rest_cap 约束，只受全案剩余页数 left 约束，并给后面的步骤留 reserve 页；第一段读的页不因此变少。
     enough(计划, 结果) 判断已读到的台数够不够；没有台数可比时为 None，读完第一段就停。
 
-    reused 是补充材料之前识别过的页：ocr_pages 直接取用，不占页数。第一段仍按它们占 rest_cap 来排，读完才问 enough，
+    reused 是重跑（见 ocr_reuse）之前识别过的页：ocr_pages 直接取用，不占页数。第一段仍按它们占 rest_cap 来排，读完才问 enough，
     停下的位置就与一次传齐相同；没有台数可比、只因 rest_cap 停下的，再用这次的新额度往后读到用满 rest_cap（#598）。
 
     返回计划读的页、逐项对应的结果（识别服务不可用、停下时没读到的不在里面，见 read_in_batches）、占用的页数，以及计划以外的页

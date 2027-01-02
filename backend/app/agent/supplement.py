@@ -153,7 +153,7 @@ async def _open(
 
 
 async def _last_attempt(record: checkpoint.RunRecord) -> checkpoint.Supplement | None:
-    """上次没有成功的那次补充。"""
+    """上次没有成功的那次补充（或改选）。"""
     return await checkpoint.load_supplement(record.run_id) if record.supplement_unfinished else None
 
 

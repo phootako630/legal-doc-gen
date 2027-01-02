@@ -12,9 +12,9 @@
 #                   final（律师确认后的字段）、branch_table；定稿功能开着时另有 system_text（当时生成的全文，
 #                   带 ⟦⟧ 填空标记）
 #       同一目录里还有律师交的定稿，见 final_draft.py
-#   cases/<run_id>/case_supplement.json  生成过起诉状的案件补充材料后（#598），新一次分析的材料、运行条件与断点答案先放
-#       这里，重新生成时才整份换进 case.json：case.json 里的材料、答案、字段始终属于同一次分析，换之前仍能按上次生成的
-#       内容交定稿。没生成过的案件，补充后直接换掉 case.json。补充没有成功的，快照不留痕迹。
+#   cases/<run_id>/case_supplement.json  生成过起诉状的案件补充材料（#598）或改选本案合同（#640）后，新一次分析的材料、
+#       运行条件与断点答案先放这里，重新生成时才整份换进 case.json：case.json 里的材料、答案、字段始终属于同一次分析，换之前仍能按上次生成的
+#       内容交定稿。没生成过的案件，直接换掉 case.json。没有分析成功的，快照不留痕迹。
 #   LLM / OCR 调用的返回另由 call_recorder 录在 calls/。
 #
 # - 开关 SNAPSHOT_ENABLED；保留 SNAPSHOT_RETENTION_DAYS（默认 180 天，律所同意），超期由定时清理循环删除。
@@ -155,7 +155,7 @@ def _read(path: str | None) -> dict[str, Any] | None:
 
 
 def load_current(run_id: str) -> dict[str, Any] | None:
-    """当前这次分析的快照：补充材料后还没重新生成的，是等着换进来的那一份。"""
+    """当前这次分析的快照：补充材料（或改选本案合同）后还没重新生成的，是等着换进来的那一份。"""
     return _read(_supplement_path(run_id)) or load(run_id)
 
 
@@ -250,7 +250,7 @@ def finish(run_id: str | None, delivered: dict | None, final: dict, user: str | 
     review 是交付时审核页的其余状态：validations（确定性校验结论，审核页据此把字段标为冲突）、
     readiness（就绪度），统计「系统标正常、律师却改了」时按审核页口径还原字段状态（#74）。
     system_text 是这次生成的全文，只在定稿功能开着时传（#452）；没传就把上一次的去掉，免得与这次的字段对不上。
-    只更新这个账号自己发起的案件（别人的 run_id 不能改写别人的快照）。补充材料后第一次生成时，整份换成新一次分析的。
+    只更新这个账号自己发起的案件（别人的 run_id 不能改写别人的快照）。补充材料（或改选本案合同）后第一次生成时，整份换成新一次分析的。
     """
     if not config.SNAPSHOT_ENABLED or not run_id:
         return
@@ -290,7 +290,8 @@ def _snapshot_branch_table() -> str | None:
 
 def _used_materials() -> set[str] | None:
     """
-    所有案件快照引用着的上传材料编号，补充材料后等着换进来的也算；有读不了的快照时返回 None（不知道它引用了哪些，不能当作没人用）。
+    所有案件快照引用着的上传材料编号，补充材料（或改选本案合同）后等着换进来的也算；有读不了的快照时返回 None（不知道它引用了
+    哪些，不能当作没人用）。
     """
     used: set[str] = set()
     try:

@@ -110,7 +110,7 @@ export function hasFieldRow(
 }
 
 /**
- * 律师改过、分析结果里却没有这一栏的（补充材料后可能推不出来了，#598）补一个空的，律师的值才能照样显示、照样写进起诉状。
+ * 律师改过、分析结果里却没有这一栏的（重新分析后可能推不出来了，#598）补一个空的，律师的值才能照样显示、照样写进起诉状。
  * 没改过的不补：结果里没有，是这个案件用不上这一栏，不是缺失
  */
 function withEditedKeys(fields: ExtractedFields, edits: Record<string, string>): ExtractedFields {

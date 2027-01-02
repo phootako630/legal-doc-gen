@@ -1,9 +1,10 @@
 # Agent 运行封装：启动/恢复图，把图状态或 interrupt 收敛成对外的 CaseState。
 #
-# run_id 是会话编号；LangGraph 的 thread 一般就是它，补充过材料的是换进来的那次重跑的 thread（checkpoint.graph_thread，#598）。
+# run_id 是会话编号；LangGraph 的 thread 一般就是它，补充过材料、改选过本案合同的是换进来的那次重跑的 thread
+# （checkpoint.graph_thread，#598）。
 # 分析在后台任务里跑：accept_analysis 受理后立即返回会话编号，run_analyze / run_analyze_once 等到跑完；同一请求编号
 # （前端每次上传生成一个）只真正分析一次。reanalyze 让分析失败的案件从中断处接着跑（#373）。
-# 补充材料后重新分析见 agent/supplement.py：在这里登记、放进后台（start_work），用同一套跑图的函数（run_graph）。
+# 补充材料、改选本案合同后重新分析见 agent/supplement.py：在这里登记、放进后台（start_work），用同一套跑图的函数（run_graph）。
 # read_case 推出案件状态（分析中 / 等您选择 / 失败……）；「我的案件」的列表与保存修改见 agent/cases.py。
 from __future__ import annotations
 
@@ -88,7 +89,7 @@ def _interrupt_payload(snapshot) -> dict | None:
 
 
 def _asks_lawyer(snapshot: StateSnapshot, answers: Answers) -> bool:
-    """停在要律师回答的断点上。问题没变、会沿用上次答案的断点（补充材料后）律师没见过，不算。"""
+    """停在要律师回答的断点上。问题没变、会沿用上次答案的断点（补充材料、改选本案合同后）律师没见过，不算。"""
     payload = _interrupt_payload(snapshot)
     return payload is not None and kept_answer(payload["pending"], answers) is None
 
@@ -217,9 +218,10 @@ _running: dict[str, _Running] = {}
 
 # 会话编号 → 上次分析失败的原因，给律师看。只留在内存：重启后没有了，页面照样能重新分析
 _failures: dict[str, str] = {}
-# 会话编号 → 上次补充材料没有分析成功的原因，另放一份：原案件的结果还在，不算「分析失败」
+# 会话编号 → 上次补充材料（或改选本案合同）没有分析成功的原因，另放一份：原案件的结果还在，不算「分析失败」
 supplement_failures: dict[str, str] = {}
-# 会话编号 → 最近发起的一次是不是补充材料（#625）。跑完不去掉：读案件的途中恰好跑完的仍报「分析中」，要说得出跑的是哪一种
+# 会话编号 → 最近发起的一次是不是补充材料或改选本案合同（#625）。跑完不去掉：读案件的途中恰好跑完的仍报「分析中」，
+# 要说得出跑的是哪一种
 _supplementing: dict[str, bool] = {}
 
 
@@ -292,7 +294,7 @@ def can_reanalyze(snapshot: StateSnapshot, status: CaseStatus) -> bool:
 
 
 def supplement_state(record: checkpoint.RunRecord, status: CaseStatus) -> dict:
-    """补充材料相关的几项，案件详情与「我的案件」共用。"""
+    """补充材料、改选本案合同相关的几项，案件详情与「我的案件」共用。"""
     failed = record.supplement_unfinished and status != "analyzing"
     return {
         "can_supplement": status in ("pending", "review", "generated"),
@@ -334,7 +336,7 @@ def _contract_choice(values: dict, record: checkpoint.RunRecord) -> dict:
 
 
 def _pending_decision(pending: dict, record: checkpoint.RunRecord) -> PendingDecision:
-    """补充材料后重新问的断点，附上律师之前给这几栏定的值。"""
+    """补充材料（或改选本案合同）后重新问的断点，附上律师之前给这几栏定的值。"""
     previous = (
         previous_values(pending.get("field_keys") or [], record.edits, record.answers or [])
         if record.before_supplement
@@ -359,7 +361,7 @@ async def _collect(run_id: str) -> CaseState:
     if record is None:
         raise KeyError(run_id)
     snapshot, status = await read_case(record)
-    if was_running:  # 读登记的途中恰好跑完：登记是旧的，补充材料的会被当成没成功。这次仍算分析中，页面稍后再取
+    if was_running:  # 读登记的途中恰好跑完：登记是旧的，补充材料、改选的会被当成没成功。这次仍算分析中，页面稍后再取
         status = "analyzing"
     base = {
         "run_id": run_id,
@@ -433,7 +435,7 @@ async def purge_expired_cases() -> None:
 
 
 async def _settle_supplements() -> None:
-    """补充材料换好之后没收尾完的，在这里补上。"""
+    """补充材料（或改选本案合同）换好之后没收尾完的，在这里补上。"""
     try:
         unsettled = await checkpoint.unsettled_supplements()
     except Exception as exc:  # noqa: BLE001 — 不能挡住保留期清理，下一次再补
@@ -519,7 +521,7 @@ def _end_run() -> None:
 
 
 # ── 发起分析 ──────────────────────────────────────────────────────────────────
-# 首次分析、重新分析与补充材料都由 start_work 登记、放进后台任务：请求断开、律师离开页面都不影响它。
+# 首次分析、重新分析、补充材料与改选本案合同都由 start_work 登记、放进后台任务：请求断开、律师离开页面都不影响它。
 # 每个账号同时最多两个，免得一人占满模型与 OCR；断点作答不占名额。未开启登录（本地开发、eval）没有账号，不限制。
 MAX_ANALYSES_PER_USER = 2
 
@@ -540,7 +542,7 @@ def start_work(
     supplementing: bool = False,
 ) -> _Running:
     """
-    查排空、名额、是否已在跑，登记并放到后台执行；没成功时记下给律师看的原因，补充材料的（supplementing）另放一份。
+    查排空、名额、是否已在跑，登记并放到后台执行；没成功时记下给律师看的原因，补充材料、改选本案合同的（supplementing）另放一份。
     整个函数没有 await：查与登记之间不会被插队，/busy 也不会漏掉刚受理的。
     """
     if run_id in _running:
@@ -770,7 +772,7 @@ async def _answer(run_id: str, decisions: dict, version: int | None) -> None:
     # 恢复成功才记入快照：失败重试不留下没被 agent 接受的回答（#159 评审）；
     # 连同这一轮断点当时问的问题与候选项，统计律师选了哪个候选（#74）
     case_snapshot.add_decisions(run_id, decisions, payload.get("pending"))
-    for entry in applied:  # 补充材料后，律师答完这一个、后面没变的断点沿用了上次的答案
+    for entry in applied:  # 补充材料（或改选本案合同）后，律师答完这一个、后面没变的断点沿用了上次的答案
         case_snapshot.add_decisions(run_id, entry["answers"], entry["pending"])
 
 

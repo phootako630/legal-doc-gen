@@ -34,7 +34,7 @@ class GraphState(TypedDict, total=False):
     pending: dict | None           # 命中的待决断点（None 表示无）
     ocr_pages_used: int            # 本次分析已送 OCR 的页数（各 OCR 节点共用总上限）
 
-    # 补充材料后重跑才有（services/ocr_reuse）：之前识别过的页 {暂存编号: [页, …]}，只有识别那一层取用
+    # 补充材料（或改选本案合同）后重跑才有（services/ocr_reuse）：之前识别过的页 {暂存编号: [页, …]}，只有识别那一层取用
     ocr_done: dict[str, list[dict]]
     # 从头重跑、本案合同以律师的选择为准的（#635）才有：当时列出的几份合同，见 contract_choice.chosen_contracts
     chosen_contracts: list[dict]
@@ -72,8 +72,8 @@ class PendingDecision(BaseModel):
     field_keys: list[str] = []     # 涉及的字段 key
     # 冲突断点：各字段的候选值及来源 {字段 key: [ConflictOption]}；options 是所有字段共用的候选
     field_options: dict[str, list[ConflictOption]] = {}
-    # 补充材料后重新问的断点（#598）：律师之前给这几栏定的值 {字段 key: 取值}，取审核页的修改，没有改过的取上次断点答案。
-    # 没定过的不在里面，当时留空的为空串。只供显示，不当作这次的答案
+    # 补充材料（或改选本案合同）后重新问的断点（#598）：律师之前给这几栏定的值 {字段 key: 取值}，取审核页的修改，没有改过的
+    # 取上次断点答案。没定过的不在里面，当时留空的为空串。只供显示，不当作这次的答案
     previous_values: dict[str, str] = {}
     # kind 为 contract 时可选的几份合同；答案的形状见 services/contract_choice
     contracts: list[ContractOption] = []
@@ -353,7 +353,7 @@ class CaseState(BaseModel):
     expires_at: float | None = None  # 到期清除时间（秒级时间戳）
     can_reanalyze: bool = False  # 同 CaseSummary.can_reanalyze
     failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
-    # 补充材料（#598）。能不能补充：正在分析的、第一次分析就失败的不能
+    # 补充材料（#598）。能不能补充材料：正在分析的、第一次分析就失败的不能
     can_supplement: bool = False
     # 正在分析补充的材料，或改选本案合同后正在重跑（#640）；分析中而为 False 的，是首次分析、重新分析或处理断点作答
     supplementing: bool = False

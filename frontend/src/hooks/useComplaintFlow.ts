@@ -315,7 +315,7 @@ export function useComplaintFlow(
       loadCase(next, { keepView: true });
     } catch (err) {
       if (!(err instanceof CaseChangedError)) onUnsure(cs.run_id);
-      // 别处已经又开始分析，可能是在补充材料：改等那一次
+      // 别处已经又开始分析，可能是补充材料或改选本案合同：改等那一次
       else if (err.latest.status === 'analyzing') onAnalyzing(cs.run_id, err.latest.supplementing);
       if (opened.current?.saver !== saver) return;
       if (!(err instanceof CaseChangedError)) throw err;

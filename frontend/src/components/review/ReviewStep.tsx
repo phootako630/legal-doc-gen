@@ -89,7 +89,7 @@ export function ReviewStep({
       const normalized: Decisions = {};
       for (const [k, v] of Object.entries(decisions)) normalized[k] = v === '' ? null : v;
       await onAnswer(normalized);
-      // 答题时点候选值会转到「材料」；答完回到「需处理」，补充材料后的变化列在那里
+      // 答题时点候选值会转到「材料」；答完回到「需处理」，重新分析后的变化列在那里
       selection.setTab('overview');
     } catch (e) {
       setResumeError(e instanceof Error ? e.message : '提交失败，请重试');

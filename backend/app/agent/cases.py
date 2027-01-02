@@ -100,13 +100,13 @@ async def save_edits(run_id: str, user: str | None, version: int, edits: dict[st
 async def mark_generated(run_id: str, user: str | None, version: int | None) -> None:
     """
     记下用这个版本生成了起诉状。version 为空是升级前就开着的旧页面：记不上也照常生成，不报错。
-    案件正在分析时（补充材料后重跑、断点作答还在处理）一律不能生成，旧页面也一样。
+    案件正在分析时（补充材料、改选本案合同后重跑、断点作答还在处理）一律不能生成，旧页面也一样。
     """
     if await checkpoint.can_access(run_id, user):
         if runner.is_running(run_id):
             raise runner.CaseChanged(run_id)
         await supplement_swap.settle(run_id)  # 起诉状要记进换好之后的那份案件快照
-        # 收尾的途中可能刚受理了一次补充。从这里到 UPDATE 排进数据库线程之间不会让出（checkpoint 的连接已打开、锁没人占），
+        # 收尾的途中可能刚受理了一次补充（或改选）。从这里到 UPDATE 排进数据库线程之间不会让出（checkpoint 的连接已打开、锁没人占），
         # 之后才受理的，读写都排在它后面，等于先生成、再补充
         if runner.is_running(run_id):
             raise runner.CaseChanged(run_id)

@@ -52,7 +52,7 @@ export interface CaseWatch {
 
 export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
   let state = EMPTY_WATCH;
-  /** 分析中、结束后要提醒的案件 → 这次是不是补充材料 */
+  /** 分析中、结束后要提醒的案件 → 这次是不是补充材料（或改选本案合同） */
   const tracked = new Map<string, boolean>();
   let shown: string | null = null;
   let session: AbortController | null = null;
@@ -102,7 +102,7 @@ export function createCaseWatch(options: CaseWatchOptions): CaseWatch {
     const kept = state.notices.flatMap((n) => {
       const found = byId.get(n.run_id);
       if (!found) return [];
-      // 补充没成功、停在断点的，后来不在断点了：在别处答完了，最近一次分析不是补充材料。一时读不出的不算
+      // 补充材料（或改选本案合同）没成功、停在断点的，后来不在断点了：在别处答完了，最近一次分析不是它。一时读不出的不算
       const answered = n.status === 'pending' && !['pending', 'unreadable'].includes(found.status);
       return { ...found, waitedSupplement: n.waitedSupplement && !answered };
     });

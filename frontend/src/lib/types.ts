@@ -204,7 +204,7 @@ export interface PendingDecision {
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;
-  /** 补充材料后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
+  /** 补充材料（或改选本案合同）后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
   previous_values?: Record<string, string>;
   /** kind 为 contract 时可选的几份合同（#635）；旧会话没有 */
   contracts?: ContractOption[];
@@ -265,13 +265,13 @@ export interface PendingDraftList {
   complete: boolean;
 }
 
-/** 补充材料的情况（#598），案件和列表里都有；旧后端不返回 */
+/** 补充材料（#598）、改选本案合同（#640）的情况，案件和列表里都有；旧后端不返回 */
 export interface SupplementState {
-  /** 能不能补充：正在分析的、第一次分析就失败的不能 */
+  /** 能不能补充材料：正在分析的、第一次分析就失败的不能 */
   can_supplement?: boolean;
   /** 正在分析补充的材料，或改选本案合同后正在重新分析；分析中而为 false 的，是首次分析、重新分析或处理断点作答 */
   supplementing?: boolean;
-  /** 上次补充的材料没有分析成功，案件仍是补充之前的样子 */
+  /** 上次补充的材料、或改选本案合同没有分析成功，案件仍是之前的样子 */
   supplement_failed?: boolean;
   /** 没成功的原因；说不清、服务重启过的为 null */
   supplement_failure?: string | null;
