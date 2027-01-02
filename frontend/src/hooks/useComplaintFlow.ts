@@ -32,7 +32,7 @@ import {
 } from '@/lib/conflict-notice';
 import { commitDraft } from '@/lib/draft';
 import { setErrorContext } from '@/lib/error-report';
-import { generateSaved } from '@/lib/generate-saved';
+import { generatedCase, generateSaved } from '@/lib/generate-saved';
 import type { RecheckOutcome, UpdateOutcome } from '@/lib/live-validations';
 import {
   leaveRisk,
@@ -87,7 +87,7 @@ const stepFor = (cs: CaseState): FlowStep =>
 /**
  * owner：案件所属账号，换人时由 App 整个重新挂载；signedIn：当前能不能发请求（登录过期时为 false）；
  * onAnalyzing：有案件开始分析（首次、重新分析、答完断点），或作答被拒、别处已经在分析，律师离开了也要在结束时提醒；
- * supplementing 是那次分析的是不是补充材料；
+ * supplementing 是那次分析的是不是补充材料（或改选本案合同）；
  * onUnsure：上面几种提交没成功或没收到答复，要向服务器核对到底开始了没有
  */
 export function useComplaintFlow(
@@ -281,7 +281,7 @@ export function useComplaintFlow(
     if (seq === pageSeq.current) showProgress(id);
   };
 
-  /** 案件又开始分析了（重新分析、补充材料）：页面上正开着它就转到进度页 */
+  /** 案件又开始分析了（重新分析、补充材料、改选本案合同）：页面上正开着它就转到进度页 */
   const showRestarted = (id: string, supplementing = false) => {
     if (opened.current?.runId !== id) return;
     opened.current.saver.stop();
@@ -315,7 +315,7 @@ export function useComplaintFlow(
       loadCase(next, { keepView: true });
     } catch (err) {
       if (!(err instanceof CaseChangedError)) onUnsure(cs.run_id);
-      // 别处已经又开始分析，可能是在补充材料：改等那一次
+      // 别处已经又开始分析，可能是补充材料或改选本案合同：改等那一次
       else if (err.latest.status === 'analyzing') onAnalyzing(cs.run_id, err.latest.supplementing);
       if (opened.current?.saver !== saver) return;
       if (!(err instanceof CaseChangedError)) throw err;
@@ -346,12 +346,7 @@ export function useComplaintFlow(
       ...s,
       step: 'preview',
       complaint,
-      caseState: s.caseState && {
-        ...s.caseState,
-        status: 'generated',
-        generated_version: version,
-        generated_before_supplement: false,
-      },
+      caseState: s.caseState && generatedCase(s.caseState, version),
     }));
   };
 
@@ -373,6 +368,13 @@ export function useComplaintFlow(
     reanalyze,
     showRestarted,
     loadCase: (cs: CaseState, conflict?: ConflictNotice) => loadCase(cs, { conflict }),
+    /** 页面内容换没换过（载入最新内容、打开别的案件、离开）：换一次变一次，等待途中也能看到最新的 */
+    pageId: () => pageSeq.current,
+    /** 此刻打开的案件 */
+    openedId: () => opened.current?.runId ?? null,
+    /** 给打开的案件加一条说明，同一种的只留一条 */
+    addConflict: (notice: ConflictNotice) =>
+      setNotices([...(opened.current?.notices ?? []).filter((n) => n.kind !== notice.kind), notice]),
     /** 打开的案件此刻的版本：等保存之后要取最新的，state 是等之前的 */
     currentVersion: () => opened.current?.saver.state().version ?? null,
     openCase,

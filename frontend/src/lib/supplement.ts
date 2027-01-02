@@ -1,6 +1,7 @@
 // 补充材料页（#598）：案件里已有的材料去掉哪些、改成什么类型，和新增的材料合起来看齐不齐、能不能提交。纯函数
 import type { SupplementRequest } from './supplement-api';
-import type { CaseMaterial, DocType, ParsedFile } from './types';
+import { answerText } from './contract-choice';
+import type { CaseMaterial, ContractAnswer, DocType, ParsedFile } from './types';
 
 /** 律师对一份已有材料的改动；没改过的不记 */
 export interface SavedChoice {
@@ -119,14 +120,25 @@ export function supplementRequest(
   };
 }
 
-/** 上次补充的材料没有分析成功；reason 说不清、服务重启过的为空。预览页没有按钮，写明在哪一步点 */
+/**
+ * 上次补充的材料、或改选本案合同（choice 是当时选的）没有分析成功；reason 说不清、服务重启过的为空。
+ * 预览页没有按钮，写明在哪一步点
+ */
 export function supplementFailedText(
   reason: string | null | undefined,
   step: 'review' | 'preview',
+  choice?: ContractAnswer | null,
 ): string {
   const where = step === 'preview' ? '在「核对信息」一步点' : '点';
+  const why = reason ? `（${reason}）` : '';
+  if (choice) {
+    return (
+      `上次改选本案合同没有分析成功${why}，案件仍按原来的选择。` +
+      `当时改选的是：${answerText(choice)}。要再试，请${where}「改选」。`
+    );
+  }
   return (
-    `上次补充的材料没有分析成功${reason ? `（${reason}）` : ''}，案件还是补充前的样子。` +
+    `上次补充的材料没有分析成功${why}，案件还是补充前的样子。` +
     `要再试，请${where}「补充材料」，不用重新上传。`
   );
 }

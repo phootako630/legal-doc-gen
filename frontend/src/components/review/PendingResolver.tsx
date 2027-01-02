@@ -87,7 +87,7 @@ export function PendingResolver({
                   onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
                 />
               </FormField>
-              {/* 补充材料后重新问的：写明之前定的值，不替律师填进输入框 */}
+              {/* 补充材料（或改选本案合同）后重新问的：写明之前定的值，不替律师填进输入框 */}
               {previousAnswer(pending.previous_values, key) && (
                 <p className="text-sm">{previousAnswer(pending.previous_values, key)}</p>
               )}

@@ -6,11 +6,12 @@
 # POST /api/case/{run_id}/reanalyze：分析失败的案件从中断处接着跑（#373），受理后立即返回
 # GET /api/case/{run_id}/materials：补充材料时列出案件里已有的材料（#598）
 # POST /api/case/{run_id}/supplement：补充材料后把改动后的全部材料从头重跑，受理后立即返回，进度同上
+# POST /api/case/{run_id}/contract-choice：改选本案合同后把当前的全部材料从头重跑（#640），同上
 #
 # 不是本人的案件一律按不存在处理（404）。版本不是最新：409，附最新的案件；已到期：410。
 # 生成起诉状、断点作答的拒绝也用这里的 rejected()，前端按同一口径处理。
 import re
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -20,8 +21,10 @@ from app.agent import cases, supplement
 from app.agent.runner import (
     CaseChanged,
     CaseExpired,
+    InvalidAnswer,
     case_progress,
     get_case,
+    is_running,
     reanalyze,
 )
 from app.agent.state import CaseState, CaseSummary
@@ -44,6 +47,7 @@ _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 NOT_FOUND = "案件不存在或已到期清除，请重新上传材料"
 EXPIRED = "案件已到期清除，请重新上传材料"
 CHANGED = "这个案件在别处改过，请载入最新内容"
+ANALYZING = "这个案件正在分析，请等分析完再改选"
 NOT_FAILED = "这个案件已经在重新分析，或已分析完，请看最新状态"
 
 FieldKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -149,4 +153,23 @@ async def supplement_case(run_id: str, req: SupplementRequest) -> Response:
     except REFUSALS as exc:
         raise not_started(exc) from exc
     log_type_overrides(req.added)
+    return Response(status_code=204)
+
+
+class ContractChoiceRequest(BaseModel):
+    version: int  # 律师看到的版本
+    answer: Any = None  # 形状同断点作答，见 services/contract_choice；由那里校验，给出中文原因
+
+
+@router.post("/case/{run_id}/contract-choice", status_code=204)
+async def rechoose_contract(run_id: str, req: ContractChoiceRequest) -> Response:
+    """成功之前原案件和原来的选择都不变；没成功时案件状态里带 failed_contract_choice，用同一个接口再试。"""
+    try:
+        await supplement.rechoose(run_id, run_log.current_user(), req.version, req.answer)
+    except (KeyError, CaseChanged) as exc:
+        return await rejected(run_id, exc, ANALYZING if is_running(run_id) else CHANGED)
+    except InvalidAnswer as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except REFUSALS as exc:
+        raise not_started(exc) from exc
     return Response(status_code=204)

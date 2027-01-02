@@ -1,4 +1,4 @@
-// 「本案是哪份合同」断点（#635）：律师在页面上的选择、提交前缺什么、写成文字。
+// 「本案是哪份合同」（#635）：律师在页面上的选择、提交前缺什么、写成文字；审核页改选（#640）时带出原来的选择、看有没有变。
 // 同一份材料只能标一种（主合同或订单），所以主合同不会同时又是订单；后端另有一道校验（services/contract_choice.py）
 import type { ContractAnswer, ContractOption } from './types';
 
@@ -54,6 +54,30 @@ export function toAnswer(
     return { error: '请至少选择一份订单；没有订单的，请选「只诉其中一份合同」' };
   }
   return { answer: { choice, contract, orders } };
+}
+
+/** 改选时带出原来的选择 */
+export function toDraft({ choice, contract, orders = [] }: ContractAnswer): ContractDraft {
+  const roles = Object.fromEntries(orders.map((name): [string, ContractRole] => [name, 'order']));
+  return { choice, roles: contract ? { ...roles, [contract]: 'contract' } : roles };
+}
+
+/** 是不是同一种选择；订单的先后不算。后端另有一道（contract_choice.normalized） */
+export function sameAnswer(a: ContractAnswer, b: ContractAnswer): boolean {
+  const key = ({ choice, contract, orders = [] }: ContractAnswer) =>
+    JSON.stringify([choice, contract ?? null, [...orders].sort()]);
+  return key(a) === key(b);
+}
+
+/** 改选时可以提交的选择；还缺什么、或和原来相同不用重新分析的，写明原因 */
+export function toNewAnswer(
+  draft: ContractDraft,
+  contracts: ContractOption[],
+  current: ContractAnswer,
+): { answer: ContractAnswer } | { error: string } | { same: string } {
+  const result = toAnswer(draft, contracts);
+  if ('error' in result || !sameAnswer(result.answer, current)) return result;
+  return { same: '和原来的选择相同，没有重新分析。' };
 }
 
 /** 写成文字，与后端 contract_choice.answer_text 一致：重新问、没生效时告诉律师当时选的是什么 */

@@ -634,7 +634,7 @@ async def _ocr_pages(targets: list[tuple[bytes, int]], reused: list[dict | None]
     自动重试一次，仍超时 / 出错的为 None（实测密集表格页偶发超时），仍没认全的带 partial 标记返回；空白页没送识别
     （`ocr_page`）、不重试，带 blank 标记返回（#570）。
     一批里有多页且全都抛错的不重试：识别服务多半不可用，再等也没用。重试不另占页数预算：调用方按 targets 计。
-    reused 与 targets 逐项对应：补充材料之前识别过的页（ocr_reuse），不送识别，当作这次识别成功；没有的为 None。
+    reused 与 targets 逐项对应：补充材料、改选本案合同之前识别过的页（ocr_reuse），不送识别，当作这次识别成功；没有的为 None。
     """
     send = [i for i, page in enumerate(reused) if page is None]
     results: list[str | BaseException] = [page["text"] if page else "" for page in reused]
@@ -754,7 +754,7 @@ async def _ocr_for_targets(
     读完第一批后若有目录页，按目录把与目标条款有关的部分排到前面先读（`contract_toc.toc_priority_pages`，
     长合同的条款常在 50 页上限之后）；没有目录照原顺序。认本案合同时识别过的开头几页字数再少也不重复识别，同一批里有它们
     就不算整批失败（只上传本案合同时，它们在这一批里识别成功）。
-    reused 是补充材料之前识别过的页：轮到时才取用，不占预算，不影响在哪一批停；没轮到的不返回。
+    reused 是补充材料、改选本案合同之前识别过的页：轮到时才取用，不占预算，不影响在哪一批停；没轮到的不返回。
     """
     reused = reused or {}
     head = {p["page"]: p for p in f.get("head_pages") or []}

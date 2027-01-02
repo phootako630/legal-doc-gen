@@ -1,4 +1,4 @@
-// 案件顶部的提醒：修改没存上、已到期、最后一天、补充的材料没有分析成功、生成后又改过或又补充过材料
+// 案件顶部的提醒：修改没存上、已到期、最后一天、补充材料或改选本案合同没有分析成功、生成后又改过或又重新分析过
 import { useEffect, useState } from 'react';
 import type { SaveState } from '@/lib/auto-save';
 import { purgeInfo } from '@/lib/case-list';
@@ -9,7 +9,7 @@ import { Notice } from '@/components/layout/Notice';
 interface CaseNoticesProps {
   caseState: CaseState;
   save: SaveState | null;
-  /** 在哪一步：预览页没有「补充材料」按钮 */
+  /** 在哪一步：预览页没有「补充材料」「改选」按钮 */
   step: 'review' | 'preview';
 }
 
@@ -51,10 +51,12 @@ export function CaseNotices({ caseState, save, step }: CaseNoticesProps) {
         <Notice>已生成起诉状，之后又改过。请重新生成，以免用到旧的内容。</Notice>
       )}
       {!expired && caseState.supplement_failed && (
-        <Notice>{supplementFailedText(caseState.supplement_failure, step)}</Notice>
+        <Notice>
+          {supplementFailedText(caseState.supplement_failure, step, caseState.failed_contract_choice)}
+        </Notice>
       )}
       {!expired && caseState.generated_before_supplement && (
-        <Notice>起诉状是补充材料之前生成的。请核对后重新生成，以免用到旧的内容。</Notice>
+        <Notice>起诉状是重新分析之前生成的。请核对后重新生成，以免用到旧的内容。</Notice>
       )}
     </div>
   );

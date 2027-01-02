@@ -2,7 +2,7 @@
 import { fetchAnalyzeResult, fetchCase, fetchCaseProgress } from './api';
 import type { CaseState, LlmProgress } from './types';
 
-/** case 已受理的案件，supplementing 是这次分析的是补充的材料；key 升级前发起的，标签页里只记着请求编号 */
+/** case 已受理的案件，supplementing 是这次因补充材料（或改选本案合同）而分析；key 升级前发起的，标签页里只记着请求编号 */
 export type AnalysisSource =
   | { kind: 'case'; runId: string; supplementing?: boolean }
   | { kind: 'key'; analyzeKey: string };
@@ -28,7 +28,7 @@ export async function waitForCase(
   return fetchCase(source.runId, signal);
 }
 
-/** 等的这次没成功（补充材料的，案件回到补充前的样子）。回答断点不清掉 supplement_failed，不能只看它（#625） */
+/** 等的这次没成功（补充材料、改选本案合同的，案件仍是之前的样子）。回答断点不清掉 supplement_failed，不能只看它（#625） */
 export function endedInFailure(source: AnalysisSource, result: CaseState): boolean {
   if (result.status === 'failed') return true;
   const supplementing = source.kind === 'case' && source.supplementing;

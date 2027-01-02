@@ -213,7 +213,7 @@ def graph_values(run_id: str) -> dict:
 # 两个案件本来就不同的项：编号、版本、时间，和只在补充过的案件里有的说明
 _OWN = {
     "run_id", "version", "edits", "expires_at", "generated_version", "generated_before_supplement", "supplement_changes",
-    "supplement_failed", "supplement_failure",
+    "supplement_failed", "supplement_failure", "failed_contract_choice", "edits_before_choice",
 }
 
 

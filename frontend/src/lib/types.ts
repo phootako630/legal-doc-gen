@@ -204,7 +204,7 @@ export interface PendingDecision {
   field_keys: string[]; // 涉及的字段 key
   /** 冲突断点：各字段的候选值及来源（旧会话可能没有） */
   field_options?: Record<string, FieldOption[]>;
-  /** 补充材料后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
+  /** 补充材料（或改选本案合同）后重新问的：律师之前定的值（字段 key → 值），空串是当时留空；第一次问的没有 */
   previous_values?: Record<string, string>;
   /** kind 为 contract 时可选的几份合同（#635）；旧会话没有 */
   contracts?: ContractOption[];
@@ -265,21 +265,23 @@ export interface PendingDraftList {
   complete: boolean;
 }
 
-/** 补充材料的情况（#598），案件和列表里都有；旧后端不返回 */
+/** 补充材料（#598）、改选本案合同（#640）的情况，案件和列表里都有；旧后端不返回 */
 export interface SupplementState {
-  /** 能不能补充：正在分析的、第一次分析就失败的不能 */
+  /** 能不能补充材料：正在分析的、第一次分析就失败的不能 */
   can_supplement?: boolean;
-  /** 正在分析补充的材料；分析中而为 false 的，是首次分析、重新分析或处理断点作答 */
+  /** 正在分析补充的材料，或改选本案合同后正在重新分析；分析中而为 false 的，是首次分析、重新分析或处理断点作答 */
   supplementing?: boolean;
-  /** 上次补充的材料没有分析成功，案件仍是补充之前的样子 */
+  /** 上次补充的材料、或改选本案合同没有分析成功，案件仍是之前的样子 */
   supplement_failed?: boolean;
   /** 没成功的原因；说不清、服务重启过的为 null */
   supplement_failure?: string | null;
-  /** 起诉状是补充材料之前生成的，要重新生成 */
+  /** 没成功的是改选本案合同（#640）时：当时选的，案件仍按原来的；补充材料没成功的为 null。旧后端不返回 */
+  failed_contract_choice?: ContractAnswer | null;
+  /** 起诉状是补充材料（或改选）之前生成的，要重新生成 */
   generated_before_supplement?: boolean;
 }
 
-/** 补充材料后系统读出的值变了的一栏；没有读到的为 null */
+/** 重新分析（补充材料、改选本案合同）后系统读出的值变了的一栏；没有读到的为 null */
 export interface SupplementChange {
   key: string;
   old: string | null;
@@ -351,14 +353,18 @@ export interface CaseState extends SupplementState {
   can_reanalyze: boolean;
   /** 分析失败的原因；服务重启打断的、说不清原因的为 null */
   failure: string | null;
-  /** 「补充材料后有变化」，律师改过的在前；停在断点时为空。可能有审核页不显示的字段 */
+  /** 「重新分析后有变化」，律师改过的在前；停在断点时为空。可能有审核页不显示的字段 */
   supplement_changes?: SupplementChange[];
   extracted_fields: ExtractedFields;
   validations: ValidationCheck[];
   /** 分不清本案合同：是哪几份、为什么、影响哪些字段（字段 key）；认准了、只有一份合同的为 null。旧后端不返回 */
   contract_unclear?: { contracts: string[]; reason: string; fields: string[] } | null;
-  /** 律师在「本案是哪份合同」断点选了什么；没问过的为 null。旧后端不返回 */
+  /** 当前的结果按律师的哪种选择认本案合同；没问过、这次没用上的为 null。旧后端不返回 */
   contract_choice?: ContractAnswer | null;
+  /** 改选时可选的几份合同（#640）；没有可改选的为空 */
+  contract_options?: ContractOption[];
+  /** 改选之前律师改过的字段（字段 key → 值），改选后照样保留，要核对；没改选过、之后生成过起诉状的为空 */
+  edits_before_choice?: Record<string, string>;
   readiness: number;
   pending: PendingDecision | null;
   /**

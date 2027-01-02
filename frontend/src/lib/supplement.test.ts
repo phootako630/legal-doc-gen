@@ -314,11 +314,14 @@ describe('案件和列表的提示', () => {
   it('列表：没有分析成功的、要重新生成的都写出来', () => {
     expect(statusHints(summary({}))).toEqual([]);
     expect(statusHints(summary({ generated_before_supplement: true }))).toEqual([
-      '补充过材料，请重新生成起诉状',
+      '重新分析过，请重新生成起诉状',
     ]);
     expect(
       statusHints(summary({ status: 'generated', supplement_failed: true, changed_since_generated: true })),
     ).toEqual(['之后又改过，请重新生成', '补充的材料没有分析成功']);
+    expect(statusHints(summary({ supplement_failed: true, failed_contract_choice: { choice: 'merge' } }))).toEqual([
+      '改选本案合同没有分析成功',
+    ]);
     expect(statusHints(summary({ status: 'failed' }))).toEqual(['请重新上传材料']);
   });
 
@@ -333,6 +336,13 @@ describe('案件和列表的提示', () => {
     });
     expect(noticeText(notice(true, { supplement_failed: true }))).toMatchObject({
       title: '补充的材料没有分析成功',
+      tone: 'failed',
+    });
+    expect(
+      noticeText(notice(true, { supplement_failed: true, failed_contract_choice: { choice: 'merge' } })),
+    ).toEqual({
+      title: '改选本案合同没有分析成功',
+      detail: '案件仍按原来的选择，打开后可以再试',
       tone: 'failed',
     });
     expect(noticeText(notice(true, {})).title).toBe('分析完成');
@@ -352,7 +362,15 @@ describe('案件和列表的提示', () => {
     expect(notices(failed)).toContain('请点「补充材料」');
     expect(notices(failed, 'preview')).toContain('请在「核对信息」一步点「补充材料」');
     expect(notices({ ...failed, supplement_failure: null })).toContain('没有分析成功，案件');
-    expect(notices({ generated_before_supplement: true })).toContain('补充材料之前生成的');
-    expect(notices({})).not.toContain('补充');
+    expect(notices({ generated_before_supplement: true })).toContain('重新分析之前生成的');
+    expect(notices({})).not.toMatch(/补充|重新分析/);
+    // 没成功的是改选本案合同：写明仍按原来的选择、当时改选的是什么，不叫律师去点「补充材料」
+    const rechoosing = { ...failed, failed_contract_choice: { choice: 'single', contract: '虚构订单.pdf' } as const };
+    expect(notices(rechoosing)).toContain(
+      '上次改选本案合同没有分析成功（模型服务暂时不可用），案件仍按原来的选择。' +
+        '当时改选的是：只诉其中一份合同（《虚构订单.pdf》）。要再试，请点「改选」。',
+    );
+    expect(notices(rechoosing, 'preview')).toContain('请在「核对信息」一步点「改选」');
+    expect(notices(rechoosing)).not.toContain('补充');
   });
 });

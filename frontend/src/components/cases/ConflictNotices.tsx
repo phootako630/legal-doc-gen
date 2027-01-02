@@ -11,6 +11,8 @@ const TEXT: Record<ConflictNotice['kind'], string> = {
   retry: '上一次回答没有处理成功，请重新选择。',
   supplement:
     '这个案件已经在重新分析（可能在别处提交，也可能是您刚才提交的），这次选的材料没有再提交。分析完后请核对材料是否齐全，缺了的再点「补充材料」。',
+  rechoose:
+    '这个案件在别处改过或正在重新分析（也可能是您刚才提交的），这次改选没有提交。请看最新内容里的本案合同对不对，不对再点「改选」。',
 };
 
 interface ConflictNoticesProps {

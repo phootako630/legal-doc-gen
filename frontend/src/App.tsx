@@ -12,6 +12,7 @@ import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useLeaveWarning } from '@/hooks/useLeaveWarning';
 import { useMyEntries } from '@/hooks/useMyEntries';
 import { useOverdueCount } from '@/hooks/useOverdueCount';
+import { useRechoose } from '@/hooks/useRechoose';
 import { useSupplement } from '@/hooks/useSupplement';
 import { useUploadDraft } from '@/hooks/useUploadDraft';
 import { useAccountLink } from '@/hooks/useAccountLink';
@@ -41,6 +42,7 @@ import { SupplementStep } from '@/components/upload/SupplementStep';
 import { UploadStep } from '@/components/upload/UploadStep';
 import { ProcessingStep } from '@/components/processing/ProcessingStep';
 import { CaseSkeleton } from '@/components/review/CaseSkeleton';
+import { ContractRechooseStep } from '@/components/review/ContractRechooseStep';
 import { ReviewStep } from '@/components/review/ReviewStep';
 import { PreviewStep } from '@/components/preview/PreviewStep';
 import { BranchTablePage } from '@/components/branches/BranchTablePage';
@@ -115,12 +117,16 @@ function Workspace({ auth }: { auth: AuthState }) {
     }
     return leave;
   };
-  const supplement = useSupplement({
+  const rerun = {
     flow,
-    onAnalyzing: (runId) => watch.track(runId, true),
+    onAnalyzing: (runId: string) => watch.track(runId, true),
     onUnsure: watch.recheck,
     confirmDiscard,
-  });
+  };
+  const supplement = useSupplement(rerun);
+  const rechoose = useRechoose(rerun);
+  /** 正在补充材料或改选本案合同，审核页先藏起来 */
+  const aside = supplement.visible || rechoose.visible;
   useLeaveWarning(() => flow.hasUnsaved() || draft.busy || supplement.busy);
   /** 离开当前案件前：等修改存上；会丢东西时问律师，返回是否可以离开 */
   const canLeave = async () => {
@@ -206,7 +212,7 @@ function Workspace({ auth }: { auth: AuthState }) {
   }[view];
   // 审核页、预览页铺满工作区（字段表与右侧面板并排）；上传页带右侧材料清单；处理页只有进度，限宽便于阅读
   // 审核工作区（#257）：审核页不限宽，宽屏下两栏都舒展开；<1600 左侧导航收成图标栏
-  const workspaceReview = view === 'flow' && flow.step === 'review' && !supplement.visible;
+  const workspaceReview = view === 'flow' && flow.step === 'review' && !aside;
   // 正在取回案件时先按审核页摆放（骨架也是审核页的样子），取回后内容不横移
   const reviewLayout = workspaceReview || (view === 'flow' && flow.restoring === 'loading');
   const flowWidth: PageWidth = reviewLayout
@@ -348,12 +354,15 @@ function Workspace({ auth }: { auth: AuthState }) {
             onBack={() => void closeSupplement()}
           />
         )}
-        {(flow.step === 'review' || flow.step === 'preview') && !supplement.visible && caseState && (
+        {rechoose.visible && caseState && (
+          <ContractRechooseStep rechoose={rechoose} contracts={caseState.contract_options ?? []} />
+        )}
+        {(flow.step === 'review' || flow.step === 'preview') && !aside && caseState && (
           <CaseNotices caseState={caseState} save={flow.save} step={flow.step} />
         )}
         {flow.step === 'review' && flow.caseState && (
-          // 补充材料时只隐藏：断点里填了没提交的、选中的字段，返回后都还在
-          <div className={supplement.visible ? 'hidden' : 'contents'}>
+          // 补充材料、改选时只隐藏：断点里填了没提交的、选中的字段，返回后都还在
+          <div className={aside ? 'hidden' : 'contents'}>
             <ReviewStep
               key={flow.caseSeq}
               caseState={flow.caseState}
@@ -365,6 +374,7 @@ function Workspace({ auth }: { auth: AuthState }) {
               onGenerate={flow.generate}
               onBack={() => void leaveCase()}
               onSupplement={flow.caseState.can_supplement ? supplement.enter : undefined}
+              onRechoose={caseState?.contract_options?.length ? rechoose.enter : undefined}
             />
           </div>
         )}

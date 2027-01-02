@@ -1,8 +1,8 @@
-# 补充材料后从头重跑时，复用上次已经识别过的页（#598，docs/adr/0004-supplement-reruns-whole-case.md）。
+# 补充材料（#598）、改选本案合同（#640）后从头重跑时，复用上次已经识别过的页（docs/adr/0004-supplement-reruns-whole-case.md）。
 #
 # 图状态里单放一个键 ocr_done：{暂存编号: [页, …]}，不写进材料，也不进提示词：先填进材料的话，第一次抽取会看到一次传齐时
 # 看不到的正文，结果就不同了。识别那一层（nodes._ocr_pages）轮到某一页时才取用，当作这次识别成功，所以「整批失败就停」
-# 「找到目标条款就停」「数够台数就停」的判断都与一次传齐相同。没有补充过的案件没有这个键，一切照旧。
+# 「找到目标条款就停」「数够台数就停」的判断都与一次传齐相同。没有这样重跑过的案件没有这个键，一切照旧。
 #
 # 页数额度只算真正送识别的：复用的页成本为 0，其余为 1（cost、within_budget）。
 from __future__ import annotations
@@ -75,7 +75,7 @@ def within_budget(targets: Iterable[_Target], reused: Container[_Target], budget
 
 @dataclass
 class PageTally:
-    """一次补充重跑真正送识别的页数、复用的页数，记进运行日志；中途失败时图状态里读不全，所以另外数。"""
+    """一次重跑真正送识别的页数、复用的页数，记进运行日志；中途失败时图状态里读不全，所以另外数。"""
 
     sent: int = 0
     reused: int = 0
@@ -96,7 +96,7 @@ def tally_pages() -> Iterator[PageTally]:
 
 
 def count_pages(sent: int, reused: int = 0) -> None:
-    """识别了一批页；不在补充重跑里时不数。"""
+    """识别了一批页；不在重跑里时不数。"""
     if (tally := _tally.get()) is not None:
         tally.sent += sent
         tally.reused += reused

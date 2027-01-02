@@ -3,7 +3,7 @@
 import { expect, it, vi } from 'vitest';
 import { CaseChangedError } from './api';
 import type { LeaveRisk } from './opened-case';
-import { submitSaved } from './supplement-submit';
+import { submitAfterSaving, submitSaved } from './supplement-submit';
 import type { CaseMaterial, CaseState } from './types';
 
 const material = (id: string, over: Partial<CaseMaterial> = {}) =>
@@ -69,6 +69,25 @@ it('等保存的途中律师离开了、案件关掉了：不提交', async () =
   expect(await closed.run()).toEqual({ type: 'left' });
   expect(left.options.send).not.toHaveBeenCalled();
   expect(closed.options.send).not.toHaveBeenCalled();
+});
+
+it('存的时候页面已不是提交时那一页：不问要不要放弃，也不提交', async () => {
+  const t = setup(LOST);
+  t.options.settle.mockImplementationOnce(async () => {
+    t.page.current = false;
+    return LOST;
+  });
+  expect(await t.run()).toEqual({ type: 'left' });
+  expect(t.options.confirmDiscard).not.toHaveBeenCalled();
+  expect(t.options.send).not.toHaveBeenCalled();
+});
+
+it('改选本案合同：同样先存完再提交，不用读材料列表', async () => {
+  const t = setup();
+  const submit = vi.fn(async () => ({ type: 'started' as const }));
+  expect(await submitAfterSaving(t.options, submit)).toEqual({ type: 'started' });
+  expect(submit).toHaveBeenCalledExactlyOnceWith(4);
+  expect(t.options.fetchList).not.toHaveBeenCalled();
 });
 
 it('在别处改过、正在分析：交出最新内容；其他原因照样抛出', async () => {

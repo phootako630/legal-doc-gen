@@ -135,8 +135,8 @@ it('没点「知道了」的说明一直留着，同一种的合并；重新选�
   ]);
 });
 
-it('补充材料没提交的说明：分析完重新载入后还在，不重复', () => {
-  const notice: ConflictNotice = { kind: 'supplement' };
+it.each(['supplement', 'rechoose'] as const)('补充材料、改选没提交的说明（%s）：分析完重新载入后还在，不重复', (kind) => {
+  const notice: ConflictNotice = { kind };
   expect(noticesAfterLoad([], latest({ status: 'analyzing' }), notice)).toEqual([notice]);
   expect(noticesAfterLoad([notice], latest())).toEqual([notice]);
   expect(noticesAfterLoad([notice], latest(), notice)).toEqual([notice]);

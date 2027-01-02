@@ -1,4 +1,4 @@
-// 字段表里律师改过的一栏，补充材料后系统给出了别的值（#598）：写明新值，点「改用新值」换过去，不点就保留律师的
+// 字段表里律师改过的一栏，重新分析后系统给出了别的值（#598）：写明新值，点「改用新值」换过去，不点就保留律师的
 import { Button } from '@/components/ui/button';
 import { valueText } from '@/lib/supplement-changes';
 

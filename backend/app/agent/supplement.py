@@ -5,6 +5,9 @@
 # 识别到那一页才取用（services/ocr_reuse）。
 # 分析在后台跑，与首次分析共用登记、名额和进度（runner.start_work）；换好之后的收尾见 supplement_swap.py。
 # 没成功的那一次留在 supplements 表里：再试时列出那次的材料，不用重新上传，已识别的页也接着用。
+#
+# 改选本案合同（#640，rechoose）走同一套：材料不动，换掉「本案是哪份合同」的答案，把当前的全部材料从头重跑。先选好再重跑：
+# 停在断点上再问的话，那时原来的结果已经换掉，律师反悔就退不回去了。
 from __future__ import annotations
 
 import asyncio
@@ -13,6 +16,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 from langgraph.types import StateSnapshot
 from pydantic import BaseModel
@@ -20,7 +24,16 @@ from pydantic import BaseModel
 from app.agent import checkpoint, runner, supplement_swap
 from app.agent.graph import get_graph
 from app.services import case_snapshot, file_store, ocr_reuse, run_log
-from app.services.contract_choice import chosen_contracts
+from app.services.breakpoint_answers import with_answer
+from app.services.contract_choice import (
+    CONTRACT_CHOICE_KEY,
+    answer_error,
+    chosen_contracts,
+    last_answer,
+    listed_contracts,
+    normalized,
+    rechosen_pending,
+)
 from app.services.doc_types import DocType
 from app.services.error_category import error_types
 from app.services.file_names import unique_filenames
@@ -117,10 +130,12 @@ def _known(run_id: str, uploaded: list[dict], attempt: checkpoint.Supplement | N
     return known
 
 
-async def _open(run_id: str, user: str | None) -> checkpoint.RunRecord:
+async def _open(
+    run_id: str, user: str | None, what: str = "补充材料"
+) -> tuple[checkpoint.RunRecord, StateSnapshot]:
     """
-    能不能补充。不存在或不是该账号的抛 KeyError，到期抛 CaseExpired，正在分析抛 CaseChanged，第一次分析就没成功的抛
-    CannotContinue。
+    能不能补充（或改选，what 写进原因里），能的返回登记与案件停在哪。不存在或不是该账号的抛 KeyError，到期抛 CaseExpired，正在分析
+    抛 CaseChanged，第一次分析就没成功的抛 CannotContinue。
     """
     record = await checkpoint.load_run(run_id)
     if record is None or not await checkpoint.can_access(run_id, user):
@@ -129,22 +144,22 @@ async def _open(run_id: str, user: str | None) -> checkpoint.RunRecord:
         raise runner.CaseExpired(run_id)
     if runner.is_running(run_id):
         raise runner.CaseChanged(run_id)
-    _, status = await runner.read_case(record)
+    snapshot, status = await runner.read_case(record)
     if status == "analyzing":
         raise runner.CaseChanged(run_id)
     if status == "failed":
-        raise runner.CannotContinue("这个案件还没有分析成功，不能补充材料")
-    return record
+        raise runner.CannotContinue(f"这个案件还没有分析成功，不能{what}")
+    return record, snapshot
 
 
 async def _last_attempt(record: checkpoint.RunRecord) -> checkpoint.Supplement | None:
-    """上次没有成功的那次补充。"""
+    """上次没有成功的那次补充（或改选）。"""
     return await checkpoint.load_supplement(record.run_id) if record.supplement_unfinished else None
 
 
 async def case_materials(run_id: str, user: str | None) -> CaseMaterials:
     """补充页列出的已有材料。不能补充的，抛的异常同 _open。"""
-    record = await _open(run_id, user)
+    record, _ = await _open(run_id, user)
     uploaded, _ = await _uploaded(record)
     known = _known(run_id, uploaded, await _last_attempt(record))
     return CaseMaterials(
@@ -181,11 +196,11 @@ def _check_staged(new: list[dict]) -> None:
             raise runner.CannotContinue(f"新增的《{f['filename']}》已不在系统里，{advice}，再点「重新分析」")
 
 
-def _check_scans(files: list[dict]) -> None:
-    """扫描件原件取不到就不开跑：识别那几步会当成没有文字接着往下走，用更差的结果换掉好的。"""
+def _check_scans(files: list[dict], where: str = "") -> None:
+    """扫描件原件取不到就不开跑：识别那几步会当成没有文字接着往下走，用更差的结果换掉好的。where 写明在哪里去掉、重新上传。"""
     for f in files:
         if f.get("is_scanned") and f.get("file_id") and file_store.path(f["file_id"]) is None:
-            raise runner.CannotContinue(f"《{f.get('filename')}》的扫描件已到期清除，请去掉这一份、重新上传后再分析")
+            raise runner.CannotContinue(f"《{f.get('filename')}》的扫描件已到期清除，请{where}去掉这一份、重新上传后再分析")
 
 
 def _same_content(a: dict, b: dict) -> bool:
@@ -234,7 +249,7 @@ async def start(
     不同抛 CaseChanged；原有材料一份都没留、扫描件或新增的原件取不到、内容相同的两份类型不同抛 CannotContinue；另有名额已满、
     服务准备重启（runner.start_work）。材料没有任何改动也受理：律师可能只是想让没读到的页再识别一次。
     """
-    record = await _open(run_id, user)
+    record, _ = await _open(run_id, user)
     if version != record.version:
         raise runner.CaseChanged(run_id)
     await supplement_swap.settle(run_id)  # 上次换好没收尾的先补上：登记这次的会换掉那次的登记
@@ -255,16 +270,8 @@ async def start(
     names = unique_filenames([f.get("filename") or "" for f in files])
     files = [{**f, "filename": name} for f, name in zip(files, names)]
     _check_scans(files)
-    in_use = {f.get("file_id") for f in files}
     maybe_unused = [f.get("file_id") for f in (*(m.file for m in known.values()), *added)]
-    maybe_unused += last.unused if last else []
-    rerun = checkpoint.Supplement(
-        run_id=run_id,
-        thread=uuid.uuid4().hex,
-        replaces=record.thread,
-        files=files,
-        unused=[file_id for file_id in dict.fromkeys(maybe_unused) if file_id and file_id not in in_use],
-    )
+    rerun = _attempt(record, files, maybe_unused, last)
     originals = {_material_id(run_id, f): f.get("identified_type") for f in uploaded}
     stays = originals.keys() & kept.keys()
     counts = {  # 上次没成功的那次加的，仍算这次新增
@@ -273,7 +280,70 @@ async def start(
         "removed": len(originals) - len(stays),
         "retyped": sum(kept[ref] != originals[ref] for ref in stays),
     }
-    work = partial(_rerun, record, rerun, attempt, uploaded, internet_allowed, counts)
+    await _accept(partial(_rerun, record, rerun, attempt, uploaded, internet_allowed, counts), run_id, user)
+
+
+async def rechoose(run_id: str, user: str | None, version: int, answer: object) -> None:
+    """
+    改选本案合同（#640）：受理后放到后台，受理后返回。用的是案件当前结果的材料。不能改选的抛的异常同 start；选择不合要求抛
+    InvalidAnswer；没问过这一题、和原来的选择相同、上次补充的材料没有成功的抛 CannotContinue。
+
+    上次补充的材料没有成功时不受理：只按案件现在的材料跑，登记一换，那次上传的就丢了；带上那次的材料跑，律师又是对着现在的几份
+    合同选的。那次没有改动（材料相同的重试、没成功的改选）的没有东西可丢，照常受理。
+    """
+    record, snapshot = await _open(run_id, user, "改选本案合同")
+    if version != record.version:
+        raise runner.CaseChanged(run_id)
+    current = runner.current_choice(snapshot.values, record)
+    if current is None:
+        raise runner.CannotContinue("系统按现在的材料没有问过本案是哪份合同，不能改选")
+    await supplement_swap.settle(run_id)
+    files, internet_allowed = await _uploaded(record)
+    contracts = listed_contracts(files, [f["source_id"] for f in files])
+    if error := answer_error({"contracts": contracts}, answer):
+        raise runner.InvalidAnswer(error)
+    choice = normalized(answer, contracts)
+    if choice == normalized(current, contracts):
+        raise runner.CannotContinue("和原来的选择相同，没有重新分析")
+    last = await checkpoint.load_supplement(run_id)
+    attempt = last if record.supplement_unfinished else None
+    if attempt and _as_submitted(run_id, attempt.files) != _as_submitted(run_id, files):
+        raise runner.CannotContinue(
+            "上次补充的材料还没有分析成功，现在改选会丢掉那次的改动。请先到「补充材料」里重新分析（不要的改动可以改回来），成功后再改选"
+        )
+    _check_scans(files, "在「补充材料」里")
+    rerun = _attempt(record, files, [], last, choice)
+    counts = {"kept": len(files), "added": 0, "removed": 0, "retyped": 0}
+    await _accept(partial(_rerun, record, rerun, attempt, files, internet_allowed, counts), run_id, user)
+
+
+def _as_submitted(run_id: str, files: list[dict]) -> set[tuple[str, str | None]]:
+    """这组材料是哪几份、各是什么类型。"""
+    return {(_material_id(run_id, f), f.get("identified_type")) for f in files}
+
+
+def _attempt(
+    record: checkpoint.RunRecord,
+    files: list[dict],
+    maybe_unused: list[str | None],
+    last: checkpoint.Supplement | None,
+    choice: dict[str, Any] | None = None,
+) -> checkpoint.Supplement:
+    """要登记的这一次。maybe_unused 里这次没用的暂存文件，连同上一次登记里等着删的，成功后删掉。"""
+    in_use = {f.get("file_id") for f in files}
+    unused = dict.fromkeys([*maybe_unused, *(last.unused if last else [])])
+    return checkpoint.Supplement(
+        run_id=record.run_id,
+        thread=uuid.uuid4().hex,
+        replaces=record.thread,
+        files=files,
+        unused=[file_id for file_id in unused if file_id and file_id not in in_use],
+        choice=choice,
+    )
+
+
+async def _accept(work: runner.Work, run_id: str, user: str | None) -> None:
+    """放到后台，等到受理。"""
     entry = runner.start_work(run_id, work, user, supplementing=True)
     await asyncio.shield(entry.accepted)
 
@@ -315,17 +385,22 @@ async def _rerun(
     accepted()
     if attempt:
         await checkpoint.delete_thread(attempt.thread)
-    run_log.log_event("supplement", files=len(rerun.files), **counts)
+    run_log.log_event("supplement", files=len(rerun.files), **counts, **({"rechosen": True} if rerun.choice else {}))
 
     given = runner.graph_input(rerun.files, internet_allowed)
     if done:
         given["ocr_done"] = done
     answers = runner.prior_answers(record)
+    if rerun.choice:
+        contracts = listed_contracts(rerun.files, [f["source_id"] for f in rerun.files])
+        answers = with_answer(answers, rechosen_pending(contracts), {CONTRACT_CHOICE_KEY: rerun.choice})
     if chosen := chosen_contracts(answers):
         given["chosen_contracts"] = chosen
     with ocr_reuse.tally_pages() as tally:
         try:
             applied = await runner.run_graph(rerun.thread, given, answers)
+            if rerun.choice and last_answer(applied) != rerun.choice:
+                raise RuntimeError("改选的本案合同没有用上")  # 换进去的话，律师会以为结果是按新选择来的
             swapped = await _swap(rerun, answers, applied)
         except BaseException as exc:
             _log_done("failed", tally, **error_types(exc))

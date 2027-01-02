@@ -1,7 +1,7 @@
-// 补充材料（#598）的两个接口：列出案件已有的材料、提交后重新分析。被拒绝的原因都是给律师看的中文
+// 补充材料（#598）的两个接口：列出案件已有的材料、提交后重新分析；改选本案合同（#640）也是重新分析。被拒绝的原因都是给律师看的中文
 import { CaseChangedError, CaseGoneError, fileInputs, LoginRequiredError } from './api';
 import { jsonBody, request, RequestError, send } from './request';
-import type { CaseMaterials, CaseState, DocType, ParsedFile } from './types';
+import type { CaseMaterials, CaseState, ContractAnswer, DocType, ParsedFile } from './types';
 
 export interface SupplementRequest {
   /** 提交时所见的案件版本 */
@@ -45,6 +45,23 @@ export async function submitSupplement(runId: string, body: SupplementRequest): 
     throw rejected(err);
   }
 }
+
+/** 改选本案合同：按新的选择重新分析案件现在的全部材料，受理后返回；没受理抛中文原因 */
+export async function rechooseContract(
+  runId: string,
+  version: number,
+  answer: ContractAnswer,
+): Promise<void> {
+  try {
+    await send(urlOf(runId, 'contract-choice'), jsonBody({ version, answer }), '没能重新分析');
+  } catch (err) {
+    throw rejected(err);
+  }
+}
+
+/** 没能重新分析时给律师看的原因 */
+export const reanalyzeError = (err: unknown) =>
+  err instanceof Error ? err.message : '没能重新分析，请重试';
 
 /** 同一组材料稍后再点一次就行：名额已满、系统更新、断网、登录过期。其余要先照原因改 */
 export function canRetryLater(err: unknown): boolean {

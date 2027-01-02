@@ -25,7 +25,7 @@ interface FieldTableProps {
   initialEdits?: Record<string, string>;
   /** 每次修改后回报全部修改，由流程状态保存 */
   onEditsChange?: (edits: Record<string, string>) => void;
-  /** 律师改过、补充材料后系统给出别的值的几栏（#598）：给「改用新值」 */
+  /** 律师改过、重新分析后系统给出别的值的几栏（#598）：给「改用新值」 */
   newValueKeys?: ReadonlySet<string>;
   /** 审核工作区（#246）：当前选中的字段 */
   selectedKey: string | null;
