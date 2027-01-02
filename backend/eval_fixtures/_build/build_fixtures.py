@@ -3830,6 +3830,52 @@ def case_other_matters_by_strategic() -> None:
     ])
 
 
+def case_strategic_supplement_scanned_first() -> None:
+    """战略合作合同原文与补充协议都是扫描件、文件名只有「扫描1」「扫描2」，补充协议排在前面（#375）：主合同（文字版）争议
+    转引战略合同 → 读完补充协议接着读原文，以原文第10条为准，位置写「第十五条及战略合同第10条」。"""
+    case, buyer = "虚构补充协议在前案BY", "扬州虚构城建有限公司"
+    _sales_case(
+        case, "75", buyer, "邗江区", "扬州市", "虚构汀", "虚构酉",
+        {"buyer_address": "扬州市广陵区虚构路75号", "sign_iso": "2024-04-18", "sign_cn": "2024年4月18日",
+         "accept_iso": "2024-10-22", "accept_cn": "2024年10月22日", "inspect_cn": "2024年10月15日", "last_pay": "2024-11-08"},
+        {"total": "320,000.00", "paid": "288,000.00", "unpaid": "32,000.00"},
+        _BREACH_PENALTY, "本合同争议的解决按“战略合同”内相关条款执行。",
+    )
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "扫描1.pdf"), [
+        """扬州虚构集团电梯战略合作协议补充协议（二）
+
+甲方：扬州虚构集团有限公司
+乙方：日立电梯（中国）有限公司
+
+第一条 合作期限
+原战略合作合同有效期延长至2026年12月31日。
+
+第三条 争议解决
+因本协议产生的争议由双方友好协商解决；协商不成的，提交扬州虚构仲裁委员会仲裁。
+
+第四条 其他
+本补充协议未约定事项，仍按原战略合作合同执行。""",
+    ])
+    _scanned_pdf(os.path.join(ROOT, case, "materials", "扫描2.pdf"), [
+        """扬州虚构集团电梯战略合作合同
+
+甲方：扬州虚构集团有限公司
+乙方：日立电梯（中国）有限公司
+
+1 合作范围
+甲方下属各项目公司向乙方采购电梯设备，具体以各项目采购合同为准。
+
+9 文件解释顺序
+本合同及其附件均为合同的组成部分，内容不一致时以本合同条款为准。
+
+10 争议
+凡因执行本合同及各项目采购合同所发生的一切争议，双方应通过友好协商解决；协商不能达成一致的，应提交扬州虚构仲裁委员会仲裁。仲裁裁决是终局的，对双方均有约束力。
+
+11 其他
+本合同自双方盖章之日起生效。""",
+    ])
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3905,4 +3951,5 @@ if __name__ == "__main__":
     case_handover_list()
     case_main_contract_with_orders()
     case_other_matters_by_strategic()
+    case_strategic_supplement_scanned_first()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
