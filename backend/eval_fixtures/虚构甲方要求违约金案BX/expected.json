@@ -1,0 +1,35 @@
+{
+  "title": "虚构甲方要求违约金案 BX（违约条款只写了乙方违约、由甲方要求违约金 → 不当成被告的、不引用，写逾期付款利息 + 一年期 LPR，标待核实，#593）",
+  "decisions": {},
+  "fields": {
+    "plaintiff_name_final": "日立电梯（中国）有限公司梧桐分公司",
+    "defendant_name": "扬州虚构置业有限公司",
+    "contract_sign_date": "2024年4月15日",
+    "total_amount": 80000,
+    "paid_amount": 40000,
+    "unpaid_amount": 40000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年10月25日",
+    "payable_ratio": "100%",
+    "interest_term": {
+      "value": "逾期付款利息",
+      "review": "待核实",
+      "note": "合同只写了乙方违约时甲方要求支付违约金，没有甲方逾期付款的约定 → 逾期付款利息，标待核实（complaint-rules「逾期利息」：开发口径，律师未明确，维护者 2027-01-02 决定，#593）。写成「违约金」就是把乙方的违约金当成被告的"
+    },
+    "interest_rate_basis": {
+      "value": "贷款市场报价利率",
+      "match": "contains",
+      "review": "待核实",
+      "note": "同 interest_term：10000元不是被告应付的违约金，按合同没约定写一年期 LPR"
+    },
+    "breach_clause_sentence": {
+      "value": null,
+      "note": "乙方的违约条款不引用"
+    },
+    "court_district": "扬州市邗江区",
+    "addressee": {
+      "value": "扬州市邗江区人民法院",
+      "match": "contains"
+    }
+  }
+}

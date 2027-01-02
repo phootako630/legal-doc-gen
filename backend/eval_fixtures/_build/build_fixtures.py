@@ -3783,6 +3783,59 @@ def case_main_contract_with_orders() -> None:
         })
 
 
+def case_penalty_claimed_by_defendant() -> None:
+    """违约条款只写了乙方违约、由甲方要求违约金（「乙方未按甲方要求完成安装的，甲方有权要求支付违约金10000元」，#593）：不把这笔
+    违约金当成被告应付的、不引用，按合同没约定写逾期付款利息 + 一年期 LPR，标待核实。**LLM 缓存是手工构造的**（见该案 NOTES.md）。"""
+    case = "虚构甲方要求违约金案BX"
+    os.makedirs(os.path.join(ROOT, case, "materials"), exist_ok=True)
+    buyer, site = "扬州虚构置业有限公司", "扬州市邗江区虚构路76号虚构苑"
+    _approval(case, f"AH9000076{buyer}诉讼审批表.pdf", {
+        "serial": "SS2099-000176", "title": f"AH9000076{buyer}虚构苑项目",
+        "contract_no": "AH9000076", "branch_path": "集团/营销网络/梧桐分公司",
+        "buyer": buyer, "contact": "虚构午", "contact_phone": "13800000076",
+        "buyer_address": "扬州市邗江区虚构路76号", "site": site,
+        "contract_type": "安装合同", "amount_label": "安装", "sign_date": "2024-04-10", "qty": "2", "qty_actual": "2",
+        "total": "80,000.00", "paid": "40,000.00", "unpaid": "40,000.00",
+        "gov_accept": "2024-10-25", "last_pay_date": "2024-06-20", "reason": "电梯已验收，买方未支付验收款。",
+    })
+    _text_pdf(os.path.join(ROOT, case, "materials", "扬州虚构苑项目电梯安装合同.pdf"), [
+        f"""电梯安装合同
+
+合同编号：AH9000076
+甲方：{buyer}
+乙方：日立电梯（中国）有限公司梧桐分公司
+
+第一条 工程概况
+工程地点：{site}。乙方负责安装电梯2台。
+
+第二条 合同价款
+本合同安装总价为人民币80,000元（大写：捌万元整）。
+
+第三条 付款方式
+3.1 电梯进场后10日内，甲方支付合同价款的50%。
+3.2 电梯经政府验收合格后15日内，甲方支付至合同价款的100%。
+
+第四条 工期与违约责任
+4.1 乙方应在具备安装条件后60日内完成安装。
+4.2 乙方未按甲方要求完成安装的，甲方有权要求支付违约金10000元。
+
+第五条 争议解决
+因本合同发生的争议，双方协商不成的，向工程所在地人民法院提起诉讼。
+
+（以下无正文）
+甲方（盖章）：{buyer}
+乙方（盖章）：日立电梯（中国）有限公司梧桐分公司
+签订日期：2024年4月15日""",
+    ])
+    for i in (1, 2):
+        _report(case, f"电梯监督检验报告{i}.pdf", {
+            "report_no": f"XG-DTJ-2024-976{i}", "user": buyer,
+            "installer": "日立电梯（中国）有限公司梧桐分公司", "device_code": f"3110321003202400007{i}",
+            "inspect_date": "2024年10月21日", "approve_date": "2024年10月25日",
+            "site": site, "model": "HGP",
+        })
+
+
 if __name__ == "__main__":
     case_install_scanned()
     case_sales_arbitration()
@@ -3857,4 +3910,5 @@ if __name__ == "__main__":
     case_text_and_scan_of_same_report()
     case_handover_list()
     case_main_contract_with_orders()
+    case_penalty_claimed_by_defendant()
     print("已生成：", ", ".join(sorted(n for n in os.listdir(ROOT) if not n.startswith(("_", ".")) and os.path.isdir(os.path.join(ROOT, n)))))
