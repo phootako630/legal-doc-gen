@@ -1,0 +1,27 @@
+{
+  "title": "虚构补充协议在前案 BY（战略合作合同原文与补充协议都是扫描件、文件名看不出来、补充协议排在前面 → 接着读原文，以原文第10条为准）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "扬州虚构城建有限公司",
+    "contract_sign_date": "2024年4月18日",
+    "total_amount": 320000,
+    "paid_amount": 288000,
+    "unpaid_amount": 32000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年10月22日",
+    "dispute_clause_text": {
+      "value": "凡因执行本合同及各项目采购合同所发生的一切争议",
+      "match": "contains",
+      "source": "扫描2"
+    },
+    "dispute_clause_location": {
+      "value": "第十五条及战略合同第10条",
+      "note": "确认单（六）第 5 题选 B：以战略合作合同原文条款为准，补充协议只作确认"
+    },
+    "document_kind": "仲裁申请书",
+    "addressee": {
+      "value": "扬州虚构仲裁委员会",
+      "match": "contains"
+    }
+  }
+}

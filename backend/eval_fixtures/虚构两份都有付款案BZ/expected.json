@@ -1,0 +1,32 @@
+{
+  "title": "虚构两份都有付款案 BZ（文字版主合同与战略合同都写了付款、违约条款且内容不同 → 取主合同的；主合同没写质保期，用战略合同的）",
+  "decisions": {},
+  "fields": {
+    "defendant_name": "泰州虚构城建有限公司",
+    "contract_sign_date": "2024年5月16日",
+    "total_amount": 360000,
+    "paid_amount": 324000,
+    "unpaid_amount": 36000,
+    "elevator_qty": 2,
+    "acceptance_latest_date": "2024年11月20日",
+    "payment_clause_text": {
+      "value": "电梯到货后15日内，甲方支付合同总价的90%",
+      "match": "contains",
+      "source": "虚构澜项目电梯采购合同",
+      "note": "主合同写了的条款以主合同为准，战略合同只补主合同缺的（#285）"
+    },
+    "payment_clause_location": "第5条",
+    "breach_clause_text": {
+      "value": "每日万分之三向乙方支付违约金",
+      "match": "contains",
+      "source": "虚构澜项目电梯采购合同"
+    },
+    "warranty_period": {
+      "value": "24个月",
+      "match": "contains",
+      "source": "电梯采购战略合同"
+    },
+    "document_kind": "民事起诉状",
+    "court_district": "泰州市海陵区"
+  }
+}

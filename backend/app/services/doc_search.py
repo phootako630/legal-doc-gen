@@ -3,10 +3,13 @@
 # 设计意图：
 #   扫描合同逐页 OCR 后，用关键词定位付款/违约/争议三类条款出现在第几页，
 #   供 agent 判断“是否已拿到该找的条款、可以停止继续 OCR”。纯函数、可单测。
+#   另判断争议解决看主合同还是战略 / 框架合同，看不出的交给律师（`dispute_source`，#126、#554）：抽取后的把关、派生规则、
+#   校验都用它定文书类型和法院。
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 # 三类条款的定位关键词（命中任一即认为该条款出现在此页）
 CLAUSE_KEYWORDS: dict[str, list[str]] = {
@@ -120,8 +123,6 @@ def locate_clause_bodies(pages: list[dict]) -> set[str]:
     return found
 
 
-# 主合同只写「争议的解决……按战略合同内相关条款执行」，本身没有约定仲裁 / 法院（律师反馈；#126）
-STRATEGIC_REF_RE = re.compile(r"(?:战略|框架)(?:合同|协议|合作)")
 # 「诉讼期间」「诉讼费用」这类套话不算主合同自己的约定
 FORUM_RE = re.compile(r"仲裁(?!期间|费)|法院|诉讼(?!期间|费)|管辖")
 # 主合同里把争议解决交给战略合同的那句（常写在「合同的组成及解释」列表里，不在争议解决章节）
@@ -135,10 +136,92 @@ _STRATEGIC_REF_SPAN_RE = re.compile(
     r"(?:按|依|依据|按照|适用)[^。；;]{0,20}?(?:战略|框架)(?:合同|协议|合作)[^。；;]{0,30}?(?:执行|办理|处理|约定|为准)"
 )
 
+# ── 争议解决看哪份合同（#554）：只认两头明确的，中间的一律留给律师 ──────────────────────────
+# 提到战略 / 框架合同，连同名称的后半截（「战略合作协议》」）。「战略合作的原则」「战略合作精神」「战略合作伙伴」说的不是合同
+STRATEGIC_MENTION_RE = re.compile(
+    r"(?:战略|框架)(?:合同|协议|合作(?!(?:伙伴)?(?:关系)?的?(?:原则|精神|理念|宗旨|关系|基础|目的|诚意|意愿|伙伴)(?!协议|合同))(?:合同|协议)?)[”\"」』》]*"
+)
+# 说的是战略合同自己，不是转引：「因本战略合同引起的争议」「依据战略合同签订的各项目合同」「战略合同争议解决方式：」。争议条款
+# 取自战略合同时，原文里就有这些说法。一句以「执行」收尾的（「按双方依据战略合同签订的补充协议执行」）仍是转引
+_SELF_BEFORE_RE = re.compile(r"本[“\"「『《]?(?:电梯|设备|采购|集团)*$|因(?:本合同[与和及])?(?:履行|执行)?[“\"「『《]?$")
+_SELF_AFTER_RE = re.compile(
+    r"(?!.*(?:执行|办理|处理|为准)$)"
+    r"(?:(?:项下)?所?(?:签订|订立|签署)(?:$|[^，,。；;]{0,12}?(?:合同|订单))|(?:双方)?(?:引起|产生|发生)|(?:的?争议|争议的?)(?:解决)?(?:方式)?$)"
+)
+_DISPUTE_RE = re.compile(r"争议|纠纷|争端|分歧")
+# 说的是合同的全部争议（「因本合同引起的争议」「本合同争议」）；「质量争议」「价格争议」只是其中一类
+_ANY_DISPUTE_RE = re.compile(r"(?:^|[，,\d.、条]|引起的?|产生的?|发生的?|有关的?|合同的?|协议的?|一切|任何|所有)(?:争议|纠纷)")
+# 交给战略合同的明确是别的事：同一句里写了「其他事项」「未尽事宜」，或提到战略合同的那一分句点名了付款、违约等。「安装合同」说的
+# 是合同名称，不算
+_REST_MATTER_RE = re.compile(r"其他|其它|其余|未尽|未约定|未明确")
+_NAMED_MATTER_RE = re.compile(
+    r"付款|支付|结算|价款|价格|单价|违约|质保|保修|验收|交货|运输|包装|发票|保密|(?:安装|技术|服务)(?!合同|协议|项目|工程)"
+)
+# 「除争议解决外，其他事项按战略合同执行」里的「争议」不算；「除付款外的其他事项」可能含争议，不在内
+_EXCEPT_DISPUTE_RE = re.compile(r"除[^，,。；;]{0,15}?(?:争议|纠纷)[^，,。；;]{0,15}?(?:以外|之外|外)的?")
+# 写明不按战略合同的，不能换成它的条款
+_NOT_APPLIED_RE = re.compile(
+    r"不(?:再)?(?:适用|受|按|依|执行|采用|参照)[^，,。；;]{0,15}?(?:战略|框架)(?:合同|协议|合作)"
+    r"|(?:战略|框架)(?:合同|协议|合作)[^，,。；;]{0,15}?不(?:再)?适用"
+)
+# 主合同自己约定了争议解决方式：除 `FORUM_RE` 外还认「起诉」。「起诉之日」「不得起诉」不算
+_OWN_FORUM_RE = re.compile(rf"{FORUM_RE.pattern}|(?<!不得)(?<!不能)起诉(?!之日|期间|费|状)")
+# 写明了由哪里的法院、哪个仲裁机构解决
+_FORUM_NAMED_RE = re.compile(
+    r"仲裁委员会|仲裁院|仲裁中心|(?:所在地|住所地|签订地|履行地|[区县市])[^，,。；;]{0,6}(?:法院|起诉|诉讼)"
+)
+
+
+def _refers(part: str) -> bool:
+    """这一分句提到战略合同，说的又不是它自己。"""
+    return any(
+        not _SELF_BEFORE_RE.search(part[: m.start()]) and not _SELF_AFTER_RE.match(part[m.end() :])
+        for m in STRATEGIC_MENTION_RE.finditer(part)
+    )
+
+
+def _only_other_matters(parts: list[str]) -> bool:
+    """
+    转引战略合同的一句（按逗号分开、去掉主合同自己约定起诉或仲裁的分句）明确只把别的事交给它：点名了其他事项或付款、违约等，
+    又没有提到争议、诉讼、仲裁。「除付款外……」可能含争议，不算。
+    """
+    sentence = "，".join(parts)
+    if _DISPUTE_RE.search(sentence) or _OWN_FORUM_RE.search(sentence) or "除" in sentence:
+        return False
+    return bool(_REST_MATTER_RE.search(sentence)) or all(_NAMED_MATTER_RE.search(part) for part in parts if _refers(part))
+
+
+def dispute_source(text: str | None) -> Literal["main", "strategic", "unclear"]:
+    """
+    争议解决看哪份合同（#554）。
+    - strategic：提到战略合同，自己没写起诉、法院或仲裁，可以整条换成战略合同的；
+    - main：没有提到战略合同，或说的都是战略合同自己；自己写了起诉、法院或仲裁，又明确只把其他事项交给战略合同（`_only_other_matters`）；或转引句之后
+      另起一句，写明了合同的争议由哪里解决。模型常把主合同的转引句和战略合同的争议条款拼成一段（「……按战略合同执行。因本协议引起的
+      争议，提交虚构仲裁委员会仲裁」），这样的不当作没读到；
+    - unclear：其余自己写了、又提到战略合同的，和写明不按战略合同的。不猜哪份优先，留主合同原文交给律师。「争议按战略合同执行，
+      协商不成的，可依法起诉」也在内：战略合同可能约定仲裁，两种写法都可能错。
+    """
+    compact = re.sub(r"\s+", "", text or "")
+    first = STRATEGIC_MENTION_RE.search(compact)
+    if not first:
+        return "main"
+    own, refs = False, []
+    for sentence in re.split(r"[。；;：:（）()]", compact):
+        parts = re.split("[，,]", _EXCEPT_DISPUTE_RE.sub("", sentence))
+        mine = [part for part in parts if _OWN_FORUM_RE.search(part) and not _refers(part)]
+        own = own or bool(mine)
+        if any(map(_refers, parts)):
+            refs.append([part for part in parts if part not in mine])
+    if not own and not _OWN_FORUM_RE.search(_STRATEGIC_REF_SPAN_RE.sub("", compact)):
+        return "unclear" if _NOT_APPLIED_RE.search(compact) else "strategic"
+    if not refs:
+        return "main"
+    later = re.split(r"。|(?=因[^，,。；;]{0,20}争议)", compact[first.end() :])[1:]
+    if any(_ANY_DISPUTE_RE.search(said) and _FORUM_NAMED_RE.search(said) and not _refers(said) for said in later):
+        return "main"
+    return "main" if all(map(_only_other_matters, refs)) else "unclear"
+
 
 def refers_to_strategic(text: str | None) -> bool:
-    """争议条款只是转引战略 / 框架合同，主合同自己没写仲裁机构或法院（转引段里的字眼不算）。"""
-    compact = re.sub(r"\s+", "", text or "")
-    if not STRATEGIC_REF_RE.search(compact):
-        return False
-    return not FORUM_RE.search(_STRATEGIC_REF_SPAN_RE.sub("", compact))
+    """主合同的争议条款不能（或不能确定）按主合同自己的约定定文书类型和法院，见 `dispute_source`。"""
+    return dispute_source(text) != "main"

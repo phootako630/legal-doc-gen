@@ -13,7 +13,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from app.services.doc_search import refers_to_strategic
+from app.services.doc_search import dispute_source, refers_to_strategic
 from app.services.lawyer_source import is_lawyer_src
 from app.services.ocr_source import is_ocr_src
 from app.services.payment_nodes import (
@@ -420,18 +420,27 @@ def check_payment_progress(
 def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationCheck:
     """
     争议解决按战略 / 框架合同执行、却没读到战略合同的争议条款（#126）：管辖与文书类型定不了，
-    琥珀色提醒律师上传战略合同，不算冲突。
+    琥珀色提醒律师上传战略合同，不算冲突。看不出争议是不是也转引的（#554），提醒对照战略合同，不叫律师上传。
     """
     key = "strategic_dispute"
     related = ["dispute_clause_text", "document_kind", "court_district", "addressee"]
     text = str(dispute) if dispute not in (None, "") else ""
     if not (refers_to_strategic(text) or (not text and strategic_ref)):
         return ValidationCheck(key, True, "争议条款未转引战略合同。", related, applicable=False)
+    if dispute_source(text) == "unclear":
+        message = (
+            "争议条款自己写了争议怎么解决，又提到战略 / 框架合同，看不出争议解决是不是也按战略合同执行：请对照战略合同的争议条款，"
+            "确定文书类型（起诉状 / 仲裁申请书）与管辖法院。没有上传战略合同的，请点「补充材料」加上。"
+        )
+    else:
+        message = (
+            "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请点「补充材料」加上战略合同后重新分析，"
+            "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。"
+        )
     return ValidationCheck(
         key,
         True,
-        "合同约定争议解决按战略 / 框架合同执行，但没有读到战略合同的争议条款：请点「补充材料」加上战略合同后重新分析，"
-        "或查看战略合同后确定文书类型（起诉状 / 仲裁申请书）与管辖。",
+        message,
         related,
         needs_review=True,
     )

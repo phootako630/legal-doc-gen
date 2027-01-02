@@ -15,14 +15,14 @@ from app.services.derived_fields import (
 )
 from app.services.extraction import field_source_file, is_missing, is_registry_file
 
-_DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
+DISPUTE_KEYS = ("dispute_clause_text", "dispute_clause_location", "arbitration_institution")
 # 一组条款字段：（判断整组来源的原文字段, 随它一起去留的字段）。这几组写进「依据合同第X条约定」、诉请计付标准或定
 # 管辖，不是合同原文就清空。合同正文约定的总价同样清空：有补充协议时它写成原合同总价，不拿审批表合同总额顶替
 # （确认单（五）第 8 题）
 _CLAUSE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("payment_clause_text", ("payment_clause_location", "payment_clause_summary")),
     (BREACH_KEYS[0], BREACH_KEYS[1:]),
-    (_DISPUTE_KEYS[0], _DISPUTE_KEYS[1:]),
+    (DISPUTE_KEYS[0], DISPUTE_KEYS[1:]),
     ("contract_total_in_contract", ()),
 )
 # 引述的值留着供律师参考、标待核实，按需读取读到合同后以合同为准。利率、仲裁机构只在同组条款原文取自合同时轮到这里
@@ -37,7 +37,7 @@ _APPROVAL_FIRST_RE = re.compile(r"《?[^《》]*审批表")
 _REPLACEABLE_NOTE = "（不是取自合同原文，待核实）"
 
 
-def _named_source(node: dict) -> str:
+def named_source(node: dict) -> str:
     """字段出自哪份文件；命中几份材料（source_file 为 None）时按出处写的那份算，《文件名｜类型》里的类型在锚定时已去掉。"""
     return field_source_file(node) or field_source_file({"src": str(node.get("src") or "")}) or ""
 
@@ -50,7 +50,7 @@ def _quoted_from(node: object, files: list[dict]) -> str | None:
     if not isinstance(node, dict) or node.get("value") in (None, ""):
         return None
     src = str(node.get("src") or "")
-    name = _named_source(node)
+    name = named_source(node)
     cited = next((f for f in files if f.get("filename") == name), None)
     if cited is None:
         return "审批表" if _APPROVAL_FIRST_RE.match(src) else None  # 没写完整文件名：「审批表沟通说明引述合同第3.5条」
@@ -89,7 +89,7 @@ def barred_from_strategic(fields: dict, keys: set[str]) -> set[str]:
     条款顶上会改掉付款依据、违约金费率甚至文书类型。主合同写明争议按战略合同执行（`strategic_ref`）的，争议条款一组放开。
     """
     released = (fields.get("dispute_clause_text") or {}).get("strategic_ref")
-    return keys - set(_DISPUTE_KEYS) if released else keys
+    return keys - set(DISPUTE_KEYS) if released else keys
 
 
 def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[str] | set[str] = frozenset()) -> bool:
@@ -112,7 +112,7 @@ def mark_unknown_materials(fields: dict, files: list[dict], reread: frozenset[st
         if not isinstance(node, dict) or is_missing(fields, key) or is_quoted(node):
             continue
         src = str(node.get("src") or "")
-        if (key in reread or _named_source(node) in scans) and UNKNOWN_MATERIAL_LEAD not in src:
+        if (key in reread or named_source(node) in scans) and UNKNOWN_MATERIAL_LEAD not in src:
             node["src"] = f"{src}{note}"
             marked = True
     return marked
@@ -128,7 +128,7 @@ def mark_contract_unclear(fields: dict, files: list[dict], why: str, keys: list[
     note = f"{CONTRACT_UNCLEAR_HINT}：{cited_names(contracts)}（{why}），没有从扫描的合同里取，请律师核对"
     for key in dict.fromkeys([*keys, *(k for k, node in fields.items() if isinstance(node, dict))]):
         node = fields.get(key) if isinstance(fields.get(key), dict) else {}
-        src, source = str(node.get("src") or ""), _named_source(node)
+        src, source = str(node.get("src") or ""), named_source(node)
         if not is_missing(fields, key):
             if source in names or (key in keys and source not in others):
                 node["src"] = f"{src}（{CONTRACT_UNCLEAR_HINT}，请核对，待核实）"
