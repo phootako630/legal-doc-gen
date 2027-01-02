@@ -36,7 +36,7 @@ class GraphState(TypedDict, total=False):
 
     # 补充材料后重跑才有（services/ocr_reuse）：之前识别过的页 {暂存编号: [页, …]}，只有识别那一层取用
     ocr_done: dict[str, list[dict]]
-    # 补充材料之前律师指定过本案合同（#635）才有：当时列出的几份合同，见 contract_choice.contract_pending
+    # 从头重跑、本案合同以律师的选择为准的（#635）才有：当时列出的几份合同，见 contract_choice.chosen_contracts
     chosen_contracts: list[dict]
 
 
@@ -320,10 +320,11 @@ class CaseSummary(BaseModel):
     changed_since_generated: bool = False
     # 分析失败、可以从中断处接着跑；失败而为 False 的只能重新上传
     can_reanalyze: bool = False
-    can_supplement: bool = False  # 以下五项同 CaseState
+    can_supplement: bool = False  # 以下六项同 CaseState
     supplementing: bool = False
     supplement_failed: bool = False
     supplement_failure: str | None = None
+    failed_contract_choice: dict[str, Any] | None = None
     generated_before_supplement: bool = False
     # 定稿状态（#452）；为空时不显示入口：功能没开，或这个案件不能交（还没生成起诉状、没有快照）
     final_draft: FinalDraft | None = None
@@ -354,12 +355,14 @@ class CaseState(BaseModel):
     failure: str | None = None  # 分析失败的原因，给律师看；重启打断的、说不清原因的为 None
     # 补充材料（#598）。能不能补充：正在分析的、第一次分析就失败的不能
     can_supplement: bool = False
-    # 正在分析补充的材料；分析中而为 False 的，是首次分析、重新分析或处理断点作答
+    # 正在分析补充的材料，或改选本案合同后正在重跑（#640）；分析中而为 False 的，是首次分析、重新分析或处理断点作答
     supplementing: bool = False
-    # 上次补充的材料没有分析成功：案件仍是补充之前的样子，可以再试；原因说不清、服务重启过的，supplement_failure 为 None
+    # 上次补充的材料、或改选本案合同（#640）没有分析成功：案件仍是之前的样子，可以再试；原因说不清、服务重启过的，supplement_failure 为 None
     supplement_failed: bool = False
     supplement_failure: str | None = None
-    # 生成过起诉状，但那是补充材料之前的内容，要重新生成
+    # 没有成功的那次是改选本案合同：当时选的，形状同 contract_choice；案件仍按 contract_choice。补充材料没成功的为 None
+    failed_contract_choice: dict[str, Any] | None = None
+    # 生成过起诉状，但那是补充材料（或改选）之前的内容，要重新生成
     generated_before_supplement: bool = False
     # 「补充材料后有变化」，律师改过的排最前；停在断点时为空，一直显示到下次补充
     supplement_changes: list[SupplementChange] = []
@@ -367,8 +370,12 @@ class CaseState(BaseModel):
     validations: list[dict[str, Any]] = []
     # 分不清本案合同（#369）时给：审核页把受影响的字段合成一件事（#586）；认准了、只有一份合同的为 None
     contract_unclear: ContractUnclear | None = None
-    # 律师在「本案是哪份合同」断点（#635）选了什么，形状见 services/contract_choice；没问过的为 None
+    # 当前的结果按律师的哪种选择认本案合同（#635），形状见 services/contract_choice；没问过、这次没用上的为 None
     contract_choice: dict[str, Any] | None = None
+    # 改选时可选的几份合同（#640）；contract_choice 为 None 时为空
+    contract_options: list[ContractOption] = []
+    # 改选之前律师改过的字段（key → 当时改成的值），改选后照样保留，要核对是否适用；没改选过、之后生成过起诉状的为空
+    edits_before_choice: dict[str, str] = {}
     # 不再生成（#586），固定为空：升级前打开、还没刷新的页面仍在读，缺了会白屏
     validation_report: str = ""
     highlight_list: str = ""

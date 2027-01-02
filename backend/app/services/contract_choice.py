@@ -6,6 +6,8 @@
 #   {"choice": "main_orders", "contract": 主合同, "orders": [订单, …]}
 #   {"choice": "merge"} 合并起诉（系统还不支持） / {"choice": "unsure"} 不确定：都不动材料上「认不准」的结论，结果同没问过
 # 合同以文件名指代：同一案件里文件名不重复，补充材料时保留的材料文件名不变。
+#
+# 律师还可以在审核页改选（#640，agent/supplement.rechoose）：先选好新的，再把全部材料从头重跑，这一题当作答过。
 from __future__ import annotations
 
 import hashlib
@@ -52,9 +54,9 @@ def contract_set(contracts: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]
 
 def contract_pending(files: list[dict], source_ids: Sequence[str | None] | None, chosen: list[dict] | None) -> dict | None:
     """
-    要不要停下来问律师，要问时返回断点。chosen 是补充材料之前律师指定过本案合同的那一次列出的合同（`chosen_contracts`）：
-    合同没变，即使新加的审批表让编号认得准了，也以律师指定的为准，不改按编号认（断点照样抛出，由 kept_answer 自动作答）。
-    除此以外编号认得准的不问。
+    要不要停下来问律师，要问时返回断点。chosen 是以律师的选择为准的那一次列出的合同（`chosen_contracts`）：合同没变，即使编号
+    认得准了（如新加了审批表、上次没认出的页这次认出了），也以律师的选择为准，不改按编号认（断点照样抛出，由 kept_answer 自动
+    作答）。除此以外编号认得准的不问。
     """
     contracts = listed_contracts(files, source_ids)
     why = unclear_reason(files)
@@ -98,9 +100,14 @@ def apply_answer(files: list[dict], answer: Mapping[str, Any]) -> None:
     """
     把律师的选择记在材料上，供 `case_contract.case_files` 用。指定了本案合同（主合同）的，其余合同都不看，与只上传了那一份、
     或按编号认准了一样；主合同与订单另记下，主合同写的总价、台数不当本案的（order_totals），订单只用来比对。
-    合并起诉、不确定的什么都不改。
+    合并起诉、不确定的什么都不改；改选成这两种、编号却认得准的，改记成认不准，否则会按编号只取其中一份，与律师选的不符。
     """
     if answer["choice"] not in (SINGLE, MAIN_ORDERS):
+        if not unclear_reason(files):
+            for f in files:
+                if f.get("identified_type") == "合同":
+                    f.pop("other_contract", None)
+                    f["contract_unclear"] = f"律师选了「{choice_label(answer)}」"
         return
     orders = answer.get("orders") or []
     for f in files:
@@ -117,17 +124,51 @@ def apply_answer(files: list[dict], answer: Mapping[str, Any]) -> None:
 
 
 def chosen_contracts(answers: Sequence[Mapping[str, Any]]) -> list[dict] | None:
-    """律师最近一次指定了本案合同时列出的几份合同；没问过，或选的是合并起诉、不确定的为 None。"""
+    """
+    律师最近一次指定了本案合同、或改选过的，当时列出的几份合同。没问过的、第一次就答合并起诉或不确定的为 None：后者等于没有
+    指定，之后编号认得准了就按编号认；改选成这两种的，是律师看过结果后定的，不改按编号认。
+    """
     entry = _last_entry(answers)
-    if entry is None or entry["answers"][CONTRACT_CHOICE_KEY]["choice"] not in (SINGLE, MAIN_ORDERS):
+    if entry is None:
         return None
-    return entry["pending"]["contracts"]
+    if entry["answers"][CONTRACT_CHOICE_KEY]["choice"] in (SINGLE, MAIN_ORDERS) or entry["pending"].get("rechosen"):
+        return entry["pending"]["contracts"]
+    return None
+
+
+def rechosen_pending(contracts: list[dict]) -> dict:
+    """改选的答案配的断点（breakpoint_answers.with_answer）：律师没有停在断点上，重跑到这一步时由 kept_answer 按它作答。"""
+    return {"kind": PENDING_KIND, "field_keys": [CONTRACT_CHOICE_KEY], "contracts": contracts, "rechosen": True}
 
 
 def last_answer(answers: Sequence[Mapping[str, Any]]) -> dict | None:
-    """律师最近一次在这个断点选了什么；没问过为 None。答案没被接受时，页面据此说明这次的选择有没有生效。"""
+    """律师最近一次在这个断点选了什么；没问过为 None。"""
     entry = _last_entry(answers)
     return entry["answers"][CONTRACT_CHOICE_KEY] if entry else None
+
+
+def choice_in_effect(
+    files: list[dict], source_ids: Sequence[str | None] | None, answers: Sequence[Mapping[str, Any]]
+) -> dict | None:
+    """
+    案件当前的结果用的是哪一种选择，files 是当前结果的材料（带认本案合同的结论）。没问过的为 None；以前选过、之后补充材料换了
+    合同或编号认得准了，这次没用上的也为 None：还照旧写出来，律师会以为结果是按它来的。
+    """
+    entry = _last_entry(answers)
+    if entry is None or contract_set(entry["pending"]["contracts"]) != contract_set(listed_contracts(files, source_ids)):
+        return None
+    answer = entry["answers"][CONTRACT_CHOICE_KEY]
+    return answer if answer["choice"] in (SINGLE, MAIN_ORDERS) or unclear_reason(files) else None
+
+
+def normalized(answer: Mapping[str, Any], contracts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """校验过的选择（answer_error）写成统一的样子：只留用得上的几项，订单按材料的先后、不重复。改选时据此判断和原来是否相同。"""
+    choice, picked = answer["choice"], {"choice": answer["choice"]}
+    if choice in (SINGLE, MAIN_ORDERS):
+        picked["contract"] = answer["contract"]
+    if choice == MAIN_ORDERS:
+        picked["orders"] = [c["filename"] for c in contracts if c["filename"] in answer["orders"]]
+    return picked
 
 
 def _last_entry(answers: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:

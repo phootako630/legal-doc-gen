@@ -27,6 +27,7 @@ from app.agent.graph import get_graph
 from app.agent.state import (
     CaseState,
     CaseStatus,
+    ContractOption,
     ContractUnclear,
     MergedMaterial,
     PendingDecision,
@@ -51,7 +52,8 @@ from app.services.contract_choice import (
     CONTRACT_CHOICE_KEY,
     PENDING_KIND,
     answer_error,
-    last_answer,
+    choice_in_effect,
+    listed_contracts,
 )
 from app.services.derived_fields import contract_unclear_fields
 from app.services.error_category import error_types, lawyer_reason
@@ -297,6 +299,7 @@ def supplement_state(record: checkpoint.RunRecord, status: CaseStatus) -> dict:
         "supplementing": status == "analyzing" and _supplementing.get(record.run_id, False),
         "supplement_failed": failed,
         "supplement_failure": supplement_failures.get(record.run_id) if failed else None,
+        "failed_contract_choice": record.supplement_choice if failed else None,
         "generated_before_supplement": record.generated_before_supplement,
     }
 
@@ -312,6 +315,23 @@ def _contract_unclear(values: dict) -> ContractUnclear | None:
         reason=reason,
         fields=contract_unclear_fields(values.get("extracted_fields") or {}),
     )
+
+
+def current_choice(values: dict, record: checkpoint.RunRecord) -> dict | None:
+    """当前的结果按律师的哪种选择认本案合同，见 contract_choice.choice_in_effect。"""
+    return choice_in_effect(values.get("files") or [], values.get("source_ids"), record.answers or [])
+
+
+def _contract_choice(values: dict, record: checkpoint.RunRecord) -> dict:
+    """本案合同选的是什么、改选时可选哪几份，以及改选之前律师改过、要核对的字段。"""
+    choice = current_choice(values, record)
+    contracts = listed_contracts(values.get("files") or [], values.get("source_ids")) if choice else []
+    before = record.before_supplement or {}
+    return {
+        "contract_choice": choice,
+        "contract_options": [ContractOption(**c) for c in contracts],
+        "edits_before_choice": before.get("edits_before_choice", {}) if record.generated_version is None else {},
+    }
 
 
 def _pending_decision(pending: dict, record: checkpoint.RunRecord) -> PendingDecision:
@@ -366,7 +386,7 @@ async def _collect(run_id: str) -> CaseState:
         extracted_fields=values.get("extracted_fields") or {},
         validations=validations,
         contract_unclear=_contract_unclear(values),
-        contract_choice=last_answer(record.answers or []),
+        **_contract_choice(values, record),
         readiness=source.get("readiness") or 0,
         pending=_pending_decision(pending, record) if pending else None,
         supplement_changes=_changes(record, status, values.get("extracted_fields") or {}),
@@ -510,12 +530,12 @@ class TooManyAnalyses(Exception):
 
 
 # 分析的内容：完成登记、核对后调用收到的函数，表示已受理，接着跑到断点或跑完
-_Work = Callable[[Callable[[], None]], Awaitable[None]]
+Work = Callable[[Callable[[], None]], Awaitable[None]]
 
 
 def start_work(
     run_id: str,
-    work: _Work,
+    work: Work,
     owner: str | None,
     progress_id: str | None = None,
     supplementing: bool = False,
@@ -571,7 +591,7 @@ def _first_analysis(
     internet_allowed: bool,
     owner: str | None,
     request: tuple[str, str] | None = None,
-) -> _Work:
+) -> Work:
     """从头分析一组材料。request 是（请求编号，请求摘要），与会话同时登记：失败后同一编号再来，认得出是同一个案件。"""
 
     async def work(accepted: Callable[[], None]) -> None:

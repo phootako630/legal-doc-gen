@@ -52,7 +52,8 @@ _init_lock_loop: asyncio.AbstractEventLoop | None = None
 # generated_version 为空即当前结果还没生成过起诉状；generated_at 是最近一次生成的时间，first_generated_at 是第一次（#392），补充材料
 # 后这两项保留。graph_thread 是当前结果所在的 thread；answers 是律师在断点处的答案（breakpoint_answers），升级后没答过断点的为空；
 # before_supplement 是「补充材料后有变化」拿来比的旧值：{"fields": 系统值, "finished": 那时流程是否已跑完, "edits": 最近一次替换时律师的
-# 修改}，没补充过为空。旧值一般是上一次补充之前的；停在断点又补充的，是更早那一次的，见 swap_in_supplement
+# 修改, "edits_before_choice": 最近一次改选本案合同（#640）之前律师的修改，生成起诉状之后不再带}，没补充过、没改选过为空。
+# 旧值一般是上一次补充之前的；停在断点又补充的，是更早那一次的，见 swap_in_supplement
 _ADDED_COLUMNS = {
     "owner": "TEXT",
     "version": "INTEGER NOT NULL DEFAULT 0",
@@ -64,11 +65,13 @@ _ADDED_COLUMNS = {
     "answers": "TEXT",
     "before_supplement": "TEXT",
 }
+# supplements 后来加的列。choice 是改选本案合同的那次选的是什么，补充材料的为空
+_ADDED_SUPPLEMENT_COLUMNS = {"choice": "TEXT"}
 
 
 @dataclass(frozen=True)
 class Supplement:
-    """一次补充材料的尝试。留着没删的：没成功，再试时列出这次的材料、复用已识别的页；或已换好、还没收尾。"""
+    """一次补充材料（或改选本案合同）的尝试。留着没删的：没成功，再试时列出这次的材料、复用已识别的页；或已换好、还没收尾。"""
 
     run_id: str
     thread: str
@@ -77,6 +80,7 @@ class Supplement:
     unused: list[str]  # 换好后要删的暂存文件：原案件的、历次补充加过的，这次都没用
     applied: list[dict[str, Any]] = field(default_factory=list)  # 这次沿用的断点答案，按先后；换之前才写
     snapshot_saved: bool = False  # 案件快照已换好，收尾时不再换（supplement_swap.settle）
+    choice: dict[str, Any] | None = None  # 改选本案合同（#640）的那次：新的选择；补充材料的为 None
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ class RunRecord:
     answers: list[dict[str, Any]] | None = None
     before_supplement: dict[str, Any] | None = None
     supplement_thread: str | None = None  # supplements 表里登记的那次补充；没有登记为 None
+    supplement_choice: dict[str, Any] | None = None  # 登记的那次是改选本案合同：新的选择
 
     def shown(self, fields: dict, key: str) -> str | None:
         """列表上显示的字段值：律师改过的优先，空白算没有。fields 是 checkpoint 里的 extracted_fields。"""
@@ -117,7 +122,7 @@ class RunRecord:
 
     @property
     def generated_before_supplement(self) -> bool:
-        """生成过起诉状，但那是补充材料之前的内容。"""
+        """生成过起诉状，但那是补充材料（或改选本案合同）之前的内容。"""
         return self.first_generated_at is not None and self.generated_version is None
 
     @property
@@ -135,6 +140,15 @@ def _lock_for(loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
     if _init_lock is None or _init_lock_loop is not loop:
         _init_lock, _init_lock_loop = asyncio.Lock(), loop
     return _init_lock
+
+
+async def _add_columns(conn: aiosqlite.Connection, table: str, added: dict[str, str]) -> None:
+    """旧库里没有的列就地补上。"""
+    async with conn.execute(f"PRAGMA table_info({table})") as cur:
+        columns = {row[1] async for row in cur}
+    for name, spec in added.items():
+        if name not in columns:
+            await conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {spec}")
 
 
 async def get_saver() -> AsyncSqliteSaver:
@@ -160,11 +174,7 @@ async def get_saver() -> AsyncSqliteSaver:
                 "CREATE TABLE IF NOT EXISTS run_meta "
                 "(thread_id TEXT PRIMARY KEY, created_at REAL NOT NULL)"
             )
-            async with conn.execute("PRAGMA table_info(run_meta)") as cur:
-                columns = {row[1] async for row in cur}
-            for name, spec in _ADDED_COLUMNS.items():
-                if name not in columns:
-                    await conn.execute(f"ALTER TABLE run_meta ADD COLUMN {name} {spec}")
+            await _add_columns(conn, "run_meta", _ADDED_COLUMNS)
             # fingerprint：请求内容的摘要，防止同一编号被误用于另一组材料
             await conn.execute(
                 "CREATE TABLE IF NOT EXISTS analyze_keys "
@@ -189,6 +199,7 @@ async def get_saver() -> AsyncSqliteSaver:
                 "files TEXT NOT NULL, unused TEXT NOT NULL, applied TEXT, created_at REAL NOT NULL, "
                 "snapshot_saved INTEGER NOT NULL DEFAULT 0)"
             )
+            await _add_columns(conn, "supplements", _ADDED_SUPPLEMENT_COLUMNS)
             await conn.commit()
             saver = AsyncSqliteSaver(conn)
             await saver.setup()
@@ -276,12 +287,13 @@ async def accessible(run_id: str, user: str | None) -> bool:
 _RECORD_COLUMNS = (
     "thread_id, created_at, owner, version, edits, generated_version, first_generated_at, "
     "COALESCE(graph_thread, thread_id), answers, before_supplement, "
-    "(SELECT thread FROM supplements WHERE run_id = run_meta.thread_id)"
+    "(SELECT thread FROM supplements WHERE run_id = run_meta.thread_id), "
+    "(SELECT choice FROM supplements WHERE run_id = run_meta.thread_id)"
 )
 
 
 def _record(row: tuple) -> RunRecord:
-    run_id, created_at, owner, version, edits, generated_version, first, thread, answers, before, attempt = row
+    run_id, created_at, owner, version, edits, generated_version, first, thread, answers, before, attempt, choice = row
     return RunRecord(
         run_id=run_id,
         created_at=created_at,
@@ -294,6 +306,7 @@ def _record(row: tuple) -> RunRecord:
         answers=json.loads(answers) if answers else None,
         before_supplement=json.loads(before) if before else None,
         supplement_thread=attempt,
+        supplement_choice=json.loads(choice) if choice else None,
     )
 
 
@@ -421,7 +434,7 @@ async def bump_version(run_id: str, answers: list[dict[str, Any]], decided: Iter
     def change(record: RunRecord) -> tuple[str, tuple]:
         before = record.before_supplement
         if before is not None:
-            before = {**before, "edits": without(before["edits"])}
+            before = {**before, **{k: without(before[k]) for k in ("edits", "edits_before_choice") if k in before}}
         edits = without(record.edits) if record.edits else None
         return (
             "version = version + 1, answers = ?, edits = COALESCE(?, edits), before_supplement = ?",
@@ -436,17 +449,17 @@ async def register_supplement(attempt: Supplement) -> None:
     await get_saver()
     assert _conn is not None
     await _conn.execute(
-        "INSERT OR REPLACE INTO supplements (run_id, thread, replaces, files, unused, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO supplements (run_id, thread, replaces, files, unused, choice, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             attempt.run_id, attempt.thread, attempt.replaces,
-            _json(attempt.files), _json(attempt.unused), time.time(),
+            _json(attempt.files), _json(attempt.unused), _json(attempt.choice), time.time(),
         ),
     )
     await _conn.commit()
 
 
-_SUPPLEMENT_COLUMNS = "s.run_id, s.thread, s.replaces, s.files, s.unused, s.applied, s.snapshot_saved"
+_SUPPLEMENT_COLUMNS = "s.run_id, s.thread, s.replaces, s.files, s.unused, s.applied, s.snapshot_saved, s.choice"
 
 
 async def _supplement(sql: str, run_id: str) -> Supplement | None:
@@ -458,7 +471,7 @@ async def _supplement(sql: str, run_id: str) -> Supplement | None:
     if row is None:
         return None
     files, unused, applied = (json.loads(x) if x else [] for x in row[3:6])
-    return Supplement(row[0], row[1], row[2], files, unused, applied, bool(row[6]))
+    return Supplement(row[0], row[1], row[2], files, unused, applied, bool(row[6]), json.loads(row[7]) if row[7] else None)
 
 
 async def load_supplement(run_id: str) -> Supplement | None:
@@ -514,11 +527,20 @@ async def swap_in_supplement(
 
     old_fields、old_finished 是当前结果的系统值与是否已跑完。没跑完、之前又补充过的，上一次的变化还没列给律师看过，仍从上一次的旧值
     比起，不记这一次的。
+
+    改选本案合同的（attempt.choice），另记下此刻律师的修改，审核页提醒核对；改选之后又补充材料的接着带着，生成过起诉状的算核对过。
     """
+
+    def to_check(record: RunRecord) -> dict[str, str]:
+        if attempt.choice:
+            return record.edits
+        earlier = record.before_supplement or {}
+        return earlier.get("edits_before_choice", {}) if record.generated_version is None else {}
 
     def before(record: RunRecord) -> dict[str, Any]:
         kept = None if old_finished else record.before_supplement
-        return {**(kept or {"fields": old_fields, "finished": old_finished}), "edits": record.edits}
+        old = kept or {"fields": old_fields, "finished": old_finished}
+        return {**old, "edits": record.edits, "edits_before_choice": to_check(record)}
 
     await get_saver()
     assert _conn is not None
