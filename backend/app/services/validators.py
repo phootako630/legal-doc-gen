@@ -430,7 +430,7 @@ def check_strategic_dispute(dispute: object, strategic_ref: bool) -> ValidationC
     if dispute_source(text) == "unclear":
         message = (
             "争议条款自己写了争议怎么解决，又提到战略 / 框架合同，看不出争议解决是不是也按战略合同执行：请对照战略合同的争议条款，"
-            "确定文书类型（起诉状 / 仲裁申请书）与管辖法院。"
+            "确定文书类型（起诉状 / 仲裁申请书）与管辖法院。没有上传战略合同的，请点「补充材料」加上。"
         )
     else:
         message = (

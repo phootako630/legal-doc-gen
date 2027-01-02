@@ -200,7 +200,6 @@ RATE = "甲方逾期付款的，按{}向乙方支付利息，其他违约责任�
     (S_BREACH, "甲方逾期付款的，应支付违约金，其他违约责任按战略合同执行"),
     (S_PAYMENT, "设备验收合格后甲方一次性支付全部合同价款，其他付款事项按战略合同执行"),
     (S_PAYMENT, "设备验收合格后甲方支付全部余款，其他付款事项按战略合同执行"),
-    (S_PAYMENT, "付款按战略合同执行，其中到货后15日内支付60%"),
 ])
 def test_own_terms_beside_a_referral_come_from_the_main_contract(monkeypatch, initial, text):
     key = next(iter(initial))
@@ -209,14 +208,66 @@ def test_own_terms_beside_a_referral_come_from_the_main_contract(monkeypatch, in
     assert _values(got, list(initial)[1:]) == [None] * (len(initial) - 1)
 
 
-@pytest.mark.parametrize("text", [
-    "付款按双方2023年5月签订的《战略合作协议》执行", "付款、违约等其他事项按战略合同执行", "第五条 付款方式：按战略合同执行",
+@pytest.mark.parametrize("initial, text", [
+    (S_PAYMENT, "付款按双方2023年5月签订的《战略合作协议》执行"),
+    (S_PAYMENT, "付款、违约等其他事项按战略合同执行"),
+    (S_PAYMENT, "第五条 付款方式：按战略合同执行"),
+    (S_PAYMENT, "付款按战略合同执行，其中到货后15日内支付60%"),
+    (S_PAYMENT, "到货后甲方按战略合同约定支付合同总价的90%"),
+    (S_PAYMENT, "本合同的供货范围、货款结算和支付、违约责任、争议的解决与其他约定按“战略合同”内相关条款执行，其中："),
+    (S_BREACH, "甲方逾期付款的按战略合同约定以日万分之三支付违约金"),
+    (S_BREACH, "甲方逾期付款的，按战略合同第八条承担违约责任"),
+    (S_BREACH, "甲方逾期付款超过30日的，按战略合同约定支付违约金"),
+    (S_BREACH, "甲方未在验收后7日内付款的，违约金标准按战略合同执行"),
+    (S_BREACH, "违约金按战略合同约定执行，但不超过合同总价的5%"),
+    (S_BREACH, "逾期付款累计达合同总价5%的，按战略合同约定支付违约金"),
 ])
-def test_bare_referral_keeps_the_strategic_terms(monkeypatch, text):
-    got, before, _, _ = _analyse(
-        monkeypatch, _files(text), {**S_PAYMENT, **M_BREACH, **M_DISPUTE}, _nodes(MAIN, payment_clause_text=text, payment_clause_location="第五条"))
-    assert _values(got, PAYMENT) == _values(before, PAYMENT)
-    assert "待核实" not in got["payment_clause_text"]["src"]
+@pytest.mark.parametrize("first", ["战略合同", "主合同"])
+def test_clause_naming_the_strategic_contract_is_left_to_the_lawyer(monkeypatch, initial, text, first):
+    # 不判断哪份优先：初次取自战略合同的放回原值，初次取自主合同的留原文和条款号、只补费率或归纳句；取自战略合同的都标待核实、引主合同原文
+    leader, location = (key for key in initial if key.endswith(("clause_text", "_location")))
+    extra = next(key for key in initial if key not in (leader, location))
+    own = _nodes(MAIN, **{leader: text, location: "第五条"})
+    others = {key: node for key, node in {**M_PAYMENT, **M_BREACH}.items() if key not in initial}
+    if first == "战略合同":
+        got, before, _, _ = _analyse(monkeypatch, _files(text), {**others, **M_DISPUTE, **initial}, own)
+        assert _values(got, initial) == _values(before, initial)
+        marked = list(initial)
+    else:
+        got, _, _, _ = _analyse(monkeypatch, _files(text, MAIN_REFERRAL), {**others, **REFERRAL, **own}, {**initial, **S_DISPUTE})
+        assert _values(got, (leader, location, extra)) == [text, "第五条", initial[extra]["value"]]
+        marked = [extra]
+    for key in marked:
+        assert STRATEGIC in got[key]["src"] and f"「{text}」" in got[key]["src"] and got[key]["src"].endswith("待核实）")
+    if initial is S_BREACH:
+        apply_derived_fields(got)
+        assert got["interest_rate_basis"]["value"] == "按日万分之一"
+
+
+@pytest.mark.parametrize("initial, text, extra", [
+    (S_BREACH, "甲方逾期付款的，按战略合同约定支付违约金", "breach_interest_rate_text"),
+    (S_PAYMENT, "付款按战略合同执行", "payment_clause_summary"),
+], ids=["违约", "付款"])
+@pytest.mark.parametrize("reread", [True, False], ids=["重读到同一句", "重读什么都没返回"])
+def test_main_wording_and_number_survive_a_strategic_rate_or_summary(monkeypatch, initial, text, extra, reread):
+    leader, location = (key for key in initial if key.endswith(("clause_text", "_location")))
+    own = _nodes(MAIN, **{leader: text, location: "第七条"})
+    others = {key: node for key, node in {**M_PAYMENT, **M_BREACH}.items() if key not in initial}
+    got, _, _, _ = _analyse(monkeypatch, _files(text), {**others, **M_DISPUTE, **own, extra: initial[extra]}, own if reread else {})
+    assert _values(got, (leader, location, extra)) == [text, "第七条", initial[extra]["value"]]
+    assert MAIN in got[leader]["src"] and "待核实" in got[extra]["src"] and f"「{text}」" in got[extra]["src"]
+    if initial is S_BREACH:
+        apply_derived_fields(got)
+        assert got["breach_clause_sentence"]["value"].startswith("依据合同第七条约定，被告逾期付款的，")
+
+
+@pytest.mark.parametrize("first", [{}, {"payment_clause_location": S_PAYMENT["payment_clause_location"]}], ids=["初次取自主合同", "初次取到战略合同的条款号"])
+def test_main_wording_without_anything_from_the_strategic_contract_is_marked(monkeypatch, first):
+    text = "到货后甲方按战略合同约定支付合同总价的90%"
+    own = _nodes(MAIN, payment_clause_text=text, payment_clause_location="第五条")
+    got, _, _, _ = _analyse(monkeypatch, _files(text), {**M_BREACH, **M_DISPUTE, **(first or own)}, own)
+    assert _values(got, PAYMENT) == [text, "第五条", None]
+    assert "请对照战略合同的约定" in got["payment_clause_text"]["src"] and got["payment_clause_text"]["src"].endswith("待核实）")
 
 
 @pytest.mark.parametrize("read, why", [
@@ -280,8 +331,7 @@ def test_location_alone_is_not_paired_with_a_strategic_rate_less_clause(monkeypa
 
 
 def test_bare_referral_followed_by_a_place_takes_the_strategic_arbitration(monkeypatch):
-    for text in ("争议的解决按战略合同执行。本合同履行地为工程所在地。", "争议解决遵循战略合同约定；协商不成的，可依法向人民法院起诉。",
-                 "争议按战略合同执行。协商不成的，向甲方所在地人民法院起诉。"):
+    for text in ("争议的解决按战略合同执行。本合同履行地为工程所在地。", "争议解决遵循战略合同约定。"):
         own = _nodes(MAIN, dispute_clause_text=text, dispute_clause_location="第九条")
         got, _, _, _ = _analyse(monkeypatch, _files("第九条 " + text), {**M_PAYMENT, **M_BREACH, **own}, S_DISPUTE)
         apply_derived_fields(got)
@@ -383,37 +433,18 @@ def test_payment_referral_takes_only_the_summary_from_the_strategic_contract(mon
     assert _values(got, PAYMENT) == [text, None, S_PAYMENT["payment_clause_summary"]["value"]]
 
 
-@pytest.mark.parametrize("initial, text", [
-    (S_BREACH, "甲方逾期付款的按战略合同约定以日万分之三支付违约金"),
-    (S_BREACH, "甲方逾期付款的，按战略合同约定以日万分之三支付违约金"),
-    (S_PAYMENT, "到货后甲方按战略合同约定支付合同总价的90%"),
-])
-def test_terms_in_the_same_phrase_as_the_referral(monkeypatch, initial, text):
-    key = next(iter(initial))
-    got, _, _, _ = _analyse(monkeypatch, _files(text), {**M_PAYMENT, **M_BREACH, **M_DISPUTE, **initial}, _nodes(MAIN, **{key: text}))
-    assert got[key]["value"] == text and MAIN in got[key]["src"]
-    assert f"战略合同写的是「{initial[key]['value']}」" in got[key]["src"] and got[key]["src"].endswith("待核实）")
-
-
-@pytest.mark.parametrize("initial, text", [
-    (S_PAYMENT, "本合同的供货范围、货款结算和支付、违约责任、争议的解决与其他约定按“战略合同”内相关条款执行，其中："),
-    (S_BREACH, "甲方逾期付款的，按战略合同第八条承担违约责任"),
-    (S_BREACH, "违约金利率按战略合同约定执行"),
-    (S_PAYMENT, "付款按双方二〇二三年五月签订的《战略合作协议》执行"),
-])
-def test_condition_or_lead_in_beside_a_referral_is_not_a_doubt(monkeypatch, initial, text):
-    key = next(iter(initial))
-    got, before, _, _ = _analyse(monkeypatch, _files(text), {**M_PAYMENT, **M_BREACH, **M_DISPUTE, **initial}, _nodes(MAIN, **{key: text}))
-    assert _values(got, initial) == _values(before, initial)
-    assert "待核实" not in got[key]["src"]
-
-
 OWN_COURT = "协商不成的，可依法向人民法院起诉"
 
 
 @pytest.mark.parametrize("text, kind", [
     (f"{OWN_COURT}；其他未尽事宜，双方协商解决或按战略合同执行。", "民事起诉状"),
-    ("协商不成的，向甲方所在地人民法院起诉。诉讼期间，双方应继续按战略合同执行。", "民事起诉状"),
+    ("协商不成的，向甲方所在地人民法院起诉。诉讼期间，双方应继续按战略合同执行。", None),
+    ("双方应本着战略合作的原则友好协商解决，协商不成的，向甲方所在地人民法院起诉。", "民事起诉状"),
+    ("双方发生争议时，应按照本合同及战略合同的约定友好协商解决；协商不成的，向甲方所在地人民法院提起诉讼。", None),
+    ("质量争议按战略合同约定的检测机构鉴定；其他争议向甲方所在地人民法院起诉。", None),
+    ("争议解决不适用战略合同的约定，双方协商不成的，向甲方所在地人民法院起诉。", None),
+    ("由双方按战略合同约定的联络人先行沟通，沟通不成的，向甲方所在地人民法院起诉。", None),
+    ("争议按战略合同执行，协商不成的，可依法起诉。", None),
     (f"{OWN_COURT}。本合同为《战略合作协议》项下的具体采购合同。", None),
     (f"{OWN_COURT}。本合同作为战略合同的附件。", None),
 ])
@@ -435,7 +466,19 @@ def test_own_dispute_clause_is_never_replaced_when_unclear(monkeypatch, text, ki
     if kind is None:
         assert got["court_district"]["value"] is None and got["addressee"]["value"] is None
         check = next(c for c in run_all_checks(got) if c.key == "strategic_dispute")
-        assert check.needs_review and "请对照战略合同的争议条款" in check.message and "补充材料" not in check.message
+        assert check.needs_review and "请对照战略合同的争议条款" in check.message and "没有上传战略合同的" in check.message
+
+
+def test_dispute_number_taken_from_the_strategic_contract_is_reread(monkeypatch):
+    # 原文取自主合同、看不出是不是转引，条款号却取自战略合同：出处里提醒对照的文件名不算出处，照样从主合同重读
+    text = f"{OWN_COURT}。本合同作为战略合同的附件。"
+    initial = {**_nodes(MAIN, dispute_clause_text=text), "dispute_clause_location": S_DISPUTE["dispute_clause_location"]}
+    got, _, calls, _ = _analyse(monkeypatch, _files("第九条 " + text), {**M_PAYMENT, **M_BREACH, **initial},
+                                _nodes(MAIN, dispute_clause_text=text, dispute_clause_location="第九条"))
+    assert calls == 2
+    src = got["dispute_clause_location"]["src"]
+    assert got["dispute_clause_location"]["value"] == "第九条" and MAIN in src
+    assert "战略合同的条款号是第十二条，没有读到原文" in src and src.endswith("待核实）")
 
 
 def test_unclear_dispute_stays_when_the_strategic_contracts_are_read_for_payment(monkeypatch):

@@ -211,6 +211,15 @@ def test_original_that_only_refers_elsewhere_does_not_count(monkeypatch):
     assert got["arbitration_institution"]["value"] == "虚构北方仲裁委员会"
 
 
+def test_original_mentioning_strategic_cooperation_still_counts(monkeypatch):
+    text = "发生争议的，双方应本着战略合作精神协商解决；协商不成的，提交虚构国际仲裁委员会仲裁。"
+    original = {**FROM_ORIGINAL, "dispute_clause_text": {"value": text, "src": f"《{SECOND}》"}}
+    got, _ = _read(monkeypatch, {FIRST: SUPPLEMENT_TEXT, SECOND: f"虚构集团电梯战略合作合同\n10 {text}"}, [FROM_SUPPLEMENT, original])
+    assert got["dispute_clause_text"]["value"] == text
+    assert got["dispute_clause_location"]["value"] == "第2条及战略合同第10条"
+    assert "没有读到" not in got["dispute_clause_text"]["src"]
+
+
 def test_payment_is_not_mixed_when_reading_on_for_the_dispute(monkeypatch):
     # 付款条款从「扫描1」补到、没有条款号，为争议条款接着读「扫描2」时不取它的条款号和归纳
     first = {**FROM_SUPPLEMENT, "payment_clause_text": {"value": "签订后支付20%", "src": f"《{FIRST}》"}}
