@@ -3,6 +3,8 @@
 # 设计意图：
 #   扫描合同逐页 OCR 后，用关键词定位付款/违约/争议三类条款出现在第几页，
 #   供 agent 判断“是否已拿到该找的条款、可以停止继续 OCR”。纯函数、可单测。
+#   另判断主合同的争议条款是不是转引战略 / 框架合同、转引的是争议还是其他事项（`refers_to_strategic`，#126、#554）：
+#   抽取后的把关、派生规则、校验都用它定文书类型和法院看哪份合同。
 from __future__ import annotations
 
 import re
@@ -138,16 +140,21 @@ _STRATEGIC_REF_SPAN_RE = re.compile(
 # ── 转引的对象（#554）：转引「争议」的留给律师，转引「其他事项」的看主合同自己怎么约定 ──────────────
 # 分句：标点、冒号（「争议解决：」是小标题）、括号都隔开
 _REF_PART_RE = re.compile(r"[^。；;，,：:（）()]+")
-# 引出战略合同的字，取离它最近的一个；「依法」的「依」不算
-_REF_LEAD_RE = re.compile(r"按照?|依据|依照|依(?!法)|根据|参照|适用|遵照|以|见|同|与")
-_DISPUTE_WORD_RE = re.compile(r"争议|纠纷|协商|仲裁|管辖|诉讼|起诉")
+# 战略合同的名称连同后半截（「战略合作协议》」），好看它前后各写了什么
+_MENTION_RE = re.compile(rf"{STRATEGIC_REF_RE.pattern}(?:合同|协议)?[”\"」』》]*")
+# 说的是战略合同自己，不是转引：「因本战略合同引起的争议」「依据战略合同签订的各项目合同」「与战略合同不一致的」。争议条款取自
+# 战略合同时，原文里就有这些说法
+_SELF_BEFORE_RE = re.compile(r"本[“\"「『《]?(?:电梯|设备|采购|集团)*$|因(?:履行|执行)?[“\"「『《]?$")
+_SELF_AFTER_RE = re.compile(
+    r"(?:项下)?所?(?:签订|订立|签署)"
+    r"|(?:(?!执行|办理|处理|约定|规定|为准)[^，,。；;]){0,8}?(?:引起|产生|发生|不一致|冲突|抵触|有关的(?:一切|任何|所有)?(?:争议|纠纷))"
+)
+_DISPUTE_WORD_RE = re.compile(r"争议|纠纷|协商(?!一致|签订|订立)|仲裁|管辖|诉讼|起诉")
 _OTHER_WORD = r"(?:其他|其它|其余|未尽|未约定|未明确)"
 # 写明是别的事项：「其他事项」「未尽事宜」，或点名的付款、违约等条款
 _OTHER_MATTER_RE = re.compile(
     rf"{_OTHER_WORD}|付款|支付|结算|价款|价格|单价|违约|质保|保修|验收|交货|运输|包装|发票|保密|安装|技术|服务"
 )
-# 转引的对象没写在这一句、要看前一句的写法：「……，均按战略合同执行」「……，双方同意按战略合同处理」
-_NO_SUBJECT_RE = re.compile(r"(?:双方|甲乙|同意|均|都|应|则|并|也|一律|由|可以?)*")
 # 说的是「争议之外的事项」，里面的「争议」不算转引的对象：「除争议解决外的其他事项」「与争议有关的其他事项」，以及
 # 前一句没有标点、连在一起的「……起诉其他事项」。「争议等其他事项」「争议解决及其他事项」不在内，争议也转引了
 _NOT_DISPUTE_RE = re.compile(
@@ -156,31 +163,37 @@ _NOT_DISPUTE_RE = re.compile(
 )
 # 主合同自己约定了争议解决方式：除 `FORUM_RE` 外还认「起诉」。只在转引的不是争议时才看它；「起诉之日」「不得起诉」不算
 _OWN_FORUM_RE = re.compile(rf"{FORUM_RE.pattern}|(?<!不得)(?<!不能)起诉(?!之日|期间|费|状)")
-# 写明了在哪里解决：点名的仲裁机构，或哪里的法院。「可依法向人民法院起诉」没写明是哪里
-_FORUM_NAMED = r"(?:仲裁委员会|仲裁院|仲裁中心|所在地|住所地|签订地|履行地|[区县市]人民法院)"
-# 转引争议、同一句紧接着写明了在哪里解决：「争议按战略合同约定提交虚构仲裁委员会仲裁」。「按战略合同执行，协商不成的，……」
-# 是两种说法并列，不算
+# 写明了在哪里解决：点名的仲裁机构，或哪里的法院。「可依法向人民法院起诉」没写明是哪里；只写「合同履行地为……」的不是在讲怎么
+# 解决争议，同一分句还要有起诉、仲裁这类字（`_names_forum`）
+_FORUM_NAMED_RE = re.compile(r"仲裁委员会|仲裁院|仲裁中心|所在地|住所地|签订地|履行地|[区县市]人民法院")
+_FORUM_ACTION_RE = re.compile(r"起诉|诉讼|法院|仲裁|管辖")
+# 转引争议、紧接着写在哪里解决：「争议按战略合同约定提交虚构仲裁委员会仲裁」。「按战略合同执行，协商不成的，……」是两种说法
+# 并列，不算
 _SPELLED_OUT_RE = re.compile(
-    r"^[^，,。；;]*?(?:约定|规定|执行|办理|处理)的?(?:方式|条款)?[，,：:]?(?:均|应|可|即|并|由双方)?(?:提交|向|由)"
-    rf"[^。；;]*?{_FORUM_NAMED}"
+    r"^[^，,。；;]*?(?:约定|规定|执行|办理|处理)的?(?:争议解决)?(?:方式|条款)?[，,：:]?(?:均|应|可|即|并|由双方)?"
+    r"((?:提交|向|由)[^，,。；;]*)"
 )
+
+
+def _names_forum(part: str) -> bool:
+    """这一分句写明了由哪里的法院、哪个仲裁机构解决。"""
+    return bool(_FORUM_NAMED_RE.search(part) and _FORUM_ACTION_RE.search(part))
 
 
 def _ref_object(parts: list[str], i: int, mention: re.Match[str]) -> str:
     """
-    第 i 个分句里转引战略合同的是什么：争议（dispute）、别的事项（other）、看不出（unknown）。同时写了争议和别的事项的算
-    争议。「因本合同引起的争议，按战略合同执行」这样对象写在前一个分句的，看前一句。
-    没有「按、见、以」这类字引出来的不是转引，也算看不出：争议条款取自战略合同时，原文里就有「因本战略合同引起的争议」
-    「依据战略合同签订的各项目合同发生争议的」「本合同与战略合同不一致的」。
+    第 i 个分句提到战略合同：说的是战略合同自己（self），或转引给它的是争议（dispute）、别的事项（other）、看不出（unknown）。
+    不看用什么字引出来：「按、见、遵循、同、由战略合同约定」都是转引，只看对象。同时写了争议和别的事项的算争议。
+    这一分句看不出对象的看前一句：「发生争议时，双方应当严格按战略合同执行」；前一句已经写了自己的起诉、法院的不算。
     """
-    before, after = parts[i][: mention.start()], parts[i][mention.end() :]
-    leads = list(_REF_LEAD_RE.finditer(before))
-    if not leads or before.endswith("本") or re.match("签订|订立|签署", after):
-        return "unknown"
-    if leads[-1][0] in "与同" and not re.search("一致|相同", after):
-        return "unknown"
-    subject = _NOT_DISPUTE_RE.sub("", before[: leads[-1].start()])
-    # 「按战略合同关于争议解决的条款执行」「其他事项按战略合同执行，包括争议解决」
+    subject, after = parts[i][: mention.start()], parts[i][mention.end() :]
+    if _SELF_BEFORE_RE.search(subject) or _SELF_AFTER_RE.match(after):
+        return "self"
+    subject = _NOT_DISPUTE_RE.sub("", subject)
+    # 「按战略合同关于争议解决的条款执行」「其他事项按战略合同执行，包括争议解决」。开头就是「战略合同争议解决方式：」的是
+    # 战略合同自己的小标题
+    if not subject and not re.search("执行|办理|处理|约定|规定|适用|为准", after):
+        after = ""
     if i + 1 < len(parts) and re.match("包括|包含|含|其中", parts[i + 1]):
         after += parts[i + 1]
     if _DISPUTE_WORD_RE.search(subject + after):
@@ -193,47 +206,53 @@ def _ref_object(parts: list[str], i: int, mention: re.Match[str]) -> str:
             if len(part) > 6 or not _OTHER_MATTER_RE.search(part):
                 break
         return "other"
-    if not i or not _NO_SUBJECT_RE.fullmatch(subject):
-        return "unknown"
-    previous = _NOT_DISPUTE_RE.sub("", parts[i - 1])
-    if _DISPUTE_WORD_RE.search(previous):
+    previous = _NOT_DISPUTE_RE.sub("", parts[i - 1]) if i else ""
+    if _DISPUTE_WORD_RE.search(previous) and not _OWN_FORUM_RE.search(previous):
         return "dispute"
     return "other" if _OTHER_MATTER_RE.search(previous) else "unknown"
 
 
 def _forum_named_after(compact: str) -> bool:
     """
-    转引争议的那句之后写明了在哪里解决。模型常把主合同的转引句和战略合同的争议条款拼成一段（「……按战略合同执行。因本协议
-    引起的争议，提交虚构仲裁委员会仲裁」），另起一句写明的不再当作没读到战略合同。
+    转引争议之后，又完整写明了争议在哪里解决。模型常把主合同的转引句和战略合同的争议条款拼成一段（「……按战略合同执行。因本协议
+    引起的争议，提交虚构仲裁委员会仲裁」），这样的不再当作没读到战略合同。另起的那一句要自己写了「争议」：「……按战略合同执行。
+    协商不成的，向甲方所在地人民法院起诉」是接着上一句说的，和写成逗号一样留给律师。
     """
     for m in STRATEGIC_REF_RE.finditer(compact):
         rest = compact[m.end() :]
-        if _SPELLED_OUT_RE.match(rest) or re.search(_FORUM_NAMED, rest.partition("。")[2]):
+        if (spelled := _SPELLED_OUT_RE.match(rest)) and _names_forum(spelled[1]):
             return True
+        for sentence in rest.split("。")[1:]:
+            if re.search("争议|纠纷", sentence) and any(map(_names_forum, _REF_PART_RE.findall(sentence))):
+                return True
     return False
 
 
 def refers_to_strategic(text: str | None) -> bool:
     """
     主合同的争议条款把争议解决交给了战略 / 框架合同，文书类型、法院要看战略合同才能定。看转引的对象（#554）：
-    - 转引的是争议：算，哪怕同一句后面又写「协商不成的，可依法向人民法院起诉」：战略合同可能约定仲裁，不能据此写成
-      起诉状。接着写明了在哪里解决的不算（`_forum_named_after`）；
+    - 转引的是争议：算，哪怕后面又写「协商不成的，可依法向人民法院起诉」：战略合同可能约定仲裁，不能据此写成起诉状。
+      另外完整写明了争议在哪里解决的不算（`_forum_named_after`）；
     - 转引的是其他事项（「其他事项」「未尽事宜」、点名的付款、违约等）：主合同自己约定了起诉、法院或仲裁的不算，
       什么都没约定的仍算；
-    - 看不出转引什么：转引段之外写了仲裁或法院的不算。只写「起诉」的仍算，拿不准留给律师。
+    - 看不出转引什么：写明了由哪里的法院、哪个仲裁机构解决的不算，其余拿不准，留给律师；
+    - 提到战略合同、但说的都是它自己，不是转引（`_ref_object` 的 self）：写了仲裁或法院的不算。
     """
     # 转引句后面直接换行、没写句号的，也是另起一句
     compact = re.sub(r"\s+", "", re.sub(r"(?<=执行|办理|处理|为准)[ \t]*\n", "。", text or ""))
     if not STRATEGIC_REF_RE.search(compact):
         return False
     parts = _REF_PART_RE.findall(compact)
-    found = [(i, _ref_object(parts, i, m)) for i, part in enumerate(parts) for m in STRATEGIC_REF_RE.finditer(part)]
-    objects = {kind for _, kind in found}
+    found = [(i, _ref_object(parts, i, m)) for i, part in enumerate(parts) for m in _MENTION_RE.finditer(part)]
+    objects = {kind for _, kind in found} - {"self"}
+    if not objects:
+        return not FORUM_RE.search(_STRATEGIC_REF_SPAN_RE.sub("", compact))
     if "dispute" in objects:
         return not _forum_named_after(compact)
     if objects == {"other"}:
         # 转引所在的分句去掉，只留连在一起没加标点的前一句（「……起诉其他事项按战略合同执行」）
-        own = [part for i, part in enumerate(parts) if i not in {i for i, _ in found}]
-        own += [m[0] for i, _ in found if (m := _NOT_DISPUTE_RE.match(parts[i])) and not m[0].startswith("除")]
+        others = {i for i, kind in found if kind == "other"}
+        own = [part for i, part in enumerate(parts) if i not in others]
+        own += [m[0] for i in others if (m := _NOT_DISPUTE_RE.match(parts[i])) and not m[0].startswith("除")]
         return not any(_OWN_FORUM_RE.search(part) for part in own)
-    return not FORUM_RE.search(_STRATEGIC_REF_SPAN_RE.sub("", compact))
+    return not any(map(_names_forum, parts))

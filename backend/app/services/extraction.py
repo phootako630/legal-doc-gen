@@ -957,7 +957,7 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
       （`mark_label_only_dispute_location`）；
     - 主合同的争议条款只是转引战略合同（没写仲裁 / 法院）时清空条款内容、保留主合同条款位置，
       交给按需读取去战略合同里找（律师反馈，PR #56）；
-    - 主合同自己约定了起诉、没约定仲裁时，取自战略合同的仲裁机构清空（#554）。
+    - 主合同自己约定了起诉、没约定仲裁时，取自战略合同的仲裁机构清空（#554）；争议条款原文取自战略合同的不清。
     白名单条款（`STRATEGIC_CLAUSE_KEYS`）取自战略合同时照留，不看主合同有没有：初次抽取时文字版战略合同的正文与其他材料
     一起交给模型，主合同已有的条款也可能取成战略合同的，由按需读取改用主合同的
     （`strategic_clauses.InitialStrategicClauses`，#285）。
@@ -983,6 +983,7 @@ def apply_strategic_guards(fields: dict, files: list[dict]) -> None:
         isinstance(text, dict)
         and text.get("value")
         and "仲裁" not in str(text["value"])
+        and not _from_files(text, names)  # 条款原文就取自战略合同的，机构是同一份合同的
         and _from_files(fields.get("arbitration_institution"), names)
     ):
         # 主合同自己约定了起诉，战略合同的仲裁机构留着会把文书类型推成仲裁申请书（#554）

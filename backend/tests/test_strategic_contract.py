@@ -51,6 +51,12 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
         # 模型把主合同的转引句和战略合同的争议条款拼成一段
         ("本合同争议的解决，按《电梯战略合作协议》约定执行。10.1 因本协议引起的争议，提交虚构仲裁委员会仲裁。", False),
         ("争议按战略合同执行\n因本合同引起的争议，向甲方所在地人民法院起诉", False),
+        # 看不出转引什么：写明了哪里的法院才按主合同
+        ("争议向工程所在地人民法院起诉，本项目按战略合同执行。", False),
+        ("争议通过诉讼解决，本项目按战略合同执行。", True),
+        ("争议可依法起诉，价格执行战略合同。", False),
+        ("本合同依据战略合同签订；争议可依法向人民法院起诉。", False),
+        ("因履行战略合同发生的争议，可依法向人民法院起诉。", False),
         # 争议条款取自战略合同时，原文提到战略合同自己，不是转引
         ("关于本战略合同争议的解决：因本合同及各项目具体合同引起的争议，提交虚构仲裁委员会仲裁。", False),
         ("依据战略合同签订的各项目合同发生争议的，提交虚构仲裁委员会仲裁。", False),
@@ -63,6 +69,16 @@ _STRATEGIC_TEXT = "电梯采购战略合同\n第三条 争议解决：因本合�
         ("争议等其他事项按战略合同执行；协商不成的，可依法起诉。", True),
         ("其他事项，包括争议解决，按战略合同执行；协商不成的，可依法起诉。", True),
         ("其他事项按战略合同关于争议解决的条款执行；可依法起诉。", True),
+        # 另起一句，但没有自己写明争议在哪里解决
+        ("争议按战略合同执行。协商不成的，向甲方所在地人民法院起诉。", True),
+        ("争议按战略合同执行，协商不成的，向甲方所在地人民法院起诉。", True),
+        ("争议的解决按战略合同执行。本合同履行地为工程所在地。", True),
+        ("争议的解决按战略合同执行。甲方住所地：南京市。", True),
+        # 不管用什么字引出战略合同
+        *[(f"{said}；协商不成的，可依法向人民法院起诉。", True) for said in (
+            "争议解决遵循战略合同约定", "争议解决执行战略合同约定", "争议解决方式同战略合同", "争议解决由战略合同约定",
+            "与甲方有关的争议遵循战略合同约定", "发生争议时，双方应当严格按战略合同执行",
+        )],
         # 主合同没约定，或看不出转引什么、又只写了起诉
         ("其他事项按战略合同执行。", True),
         ("逾期利息自起诉之日起算；其他事项按战略合同执行。", True),
@@ -78,6 +94,9 @@ def test_refers_to_strategic(text, expected):
     ("协商不成的，可依法起诉；其他事项按战略合同执行。", "民事起诉状", "南京市鼓楼区", "南京市鼓楼区人民法院"),
     ("可依法向人民法院起诉，其他事项按战略合同执行。", "民事起诉状", "南京市鼓楼区", "南京市鼓楼区人民法院"),
     ("争议按战略合同执行，协商不成的，可依法起诉。", None, None, None),
+    ("争议按战略合同执行。协商不成的，向甲方所在地人民法院起诉。", None, None, None),
+    ("争议解决遵循战略合同约定；协商不成的，可依法向人民法院起诉。", None, None, None),
+    ("发生争议时，双方应当严格按战略合同执行；协商不成的，可依法向人民法院起诉。", None, None, None),
 ])
 @pytest.mark.parametrize("uploaded", [True, False], ids=["已上传战略合同", "没上传"])
 def test_document_follows_the_main_contract_unless_disputes_are_referred(text, kind, court, addressee, uploaded):
@@ -95,6 +114,16 @@ def test_document_follows_the_main_contract_unless_disputes_are_referred(text, k
     assert fields["document_kind"]["value"] == kind
     assert fields["court_district"]["value"] == court
     assert fields["addressee"]["value"] == addressee
+
+
+def test_institution_of_a_strategic_clause_is_kept():
+    # 争议条款原文就取自战略合同、机构写在它的附录里：不当成主合同自己约定了起诉
+    fields = {
+        "dispute_clause_text": {"value": "争议提交附录一所列机构解决", "src": "《集团战略合同.pdf》"},
+        "arbitration_institution": {"value": "虚构仲裁委员会", "src": "《集团战略合同.pdf》附录一"},
+    }
+    apply_strategic_guards(fields, _FILES)
+    assert fields["arbitration_institution"]["value"] == "虚构仲裁委员会"
 
 
 def test_strategic_contract_read_after_main_contract():
